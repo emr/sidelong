@@ -89,7 +89,7 @@ runtimes = [
     {"id": "r2", "name": "Claude", "status": "online", "custom_name": "Linux (Workstation)", "provider": "claude",
      "device_info": "workstation", "daemon_id": "d2"},
     {"id": "r3", "name": "Claude", "status": "offline", "custom_name": "Windows (Workstation)", "provider": "claude",
-     "device_info": "workstation", "daemon_id": "d3", "last_seen_at": iso(now - dt.timedelta(hours=20))},
+     "device_info": "workstation-win", "daemon_id": "d3", "last_seen_at": iso(now - dt.timedelta(hours=20))},
 ]
 agents = [
     {"id": "a1", "name": "Reviewer", "status": "working", "runtime_id": "r2"},
