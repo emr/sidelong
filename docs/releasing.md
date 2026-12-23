@@ -4,7 +4,7 @@ Every version goes through these steps. Versions are `major.minor.patch`: patch 
 
 1. In a pull request, set the new number in `VERSION` and add a `## X.Y.Z` section to `CHANGELOG.md`.
 2. If the dashboard looks different, run the **Screenshots** workflow on that branch. It redraws the README images from made-up data.
-3. Check the diff for personal data, then merge once CI passes.
+3. Check the diff for personal data, run `scripts/check.sh` on a Mac, and merge once it passes. GitHub doesn't build pull requests.
 4. Tag the merged commit:
 
    ```sh
