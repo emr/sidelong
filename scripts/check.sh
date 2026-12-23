@@ -1,6 +1,6 @@
 #!/bin/bash
-# Every check a pull request must pass before it's merged. Run it on a Mac: GitHub doesn't build pull requests, because
-# its Mac runners can take half an hour to start. Installs nothing.
+# Every check a branch must pass before it goes into main. Run it on a Mac: GitHub doesn't build branches, because its Mac
+# runners can take half an hour to start. Installs nothing.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

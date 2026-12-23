@@ -11,16 +11,28 @@ README screenshots come from made-up data (scripts/screenshots).
 
 - `./build.sh`: release build, then wraps it into `build/Sidelong.app` and signs it (see below).
 - `./build.sh --install`: also replaces `~/Applications/Sidelong.app` and launches it.
-- `scripts/check.sh`: every check a pull request must pass (tests, build, companion scripts). Run it on a Mac on the
-  latest commit, with the target branch merged in, before merging: there is no CI build on GitHub.
+- `scripts/check.sh`: every check a branch must pass (tests, build, companion scripts). It needs a Mac, and there is no CI
+  build on GitHub.
 - `swift build` alone only checks that it compiles; the app needs the bundle (Info.plist, LSUIElement).
 - Signed ad-hoc by default. Set `SIGN_IDENTITY` in `build.local.env` (not in git) to a certificate of your own, so
   Input Monitoring survives rebuilds.
 
+## Getting a change into main
+
+No GitHub pull requests. Each change gets its own branch:
+
+1. Merge `main` into the branch and push it.
+2. Someone who didn't write the change reviews it, also for personal data. A fresh agent will do.
+3. Fix what the review finds. If `main` has moved, merge it in again. Then run `scripts/check.sh` on a Mac on the branch's
+   latest commit.
+4. Squash the branch into one commit on `main`, with the repository's owner as its author (`git commit --author`, as in the
+   merges already on `main`; their name there is fine, unlike in the code). If `main` moved after the check, go back to
+   step 3. Never force-push `main`.
+
 ## Releases
 
-Every new version follows docs/releasing.md: bump `VERSION`, add its section to `CHANGELOG.md`, merge, then push the
-tag `vX.Y.Z`. `.github/workflows/release.yml` builds and publishes it. Never upload a build by hand.
+Every new version follows docs/releasing.md: bump `VERSION`, add its section to `CHANGELOG.md`, get it into `main`, then
+push the tag `vX.Y.Z`. `.github/workflows/release.yml` builds and publishes it. Never upload a build by hand.
 
 ## Layout
 
