@@ -10,7 +10,11 @@ enum SessionWindow {
 
     /// False when no window was found, e.g. for a session inside tmux. For an agent on a paired server, Orca itself comes up.
     @MainActor static func open(_ s: RuntimeSession) async -> Bool {
-        if let url = s.url ?? s.local?.hostSessionId.flatMap(claudeLink) { return NSWorkspace.shared.open(url) }
+        if let url = s.url {
+            let link = claudeAppLink(url).flatMap { NSWorkspace.shared.urlForApplication(toOpen: $0) == nil ? nil : $0 }
+            return NSWorkspace.shared.open(link ?? url)
+        }
+        if let link = s.local?.hostSessionId.flatMap(claudeLink) { return NSWorkspace.shared.open(link) }
         let origin: Origin = if let pid = s.local?.pid { await Task.detached { Origin(of: pid) }.value } else { Origin() }
         let windowed = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.compactMap { app in
             app.bundleURL.map { App(path: $0.path, id: app.bundleIdentifier ?? "") }
@@ -65,6 +69,14 @@ enum SessionWindow {
     /// The app an executable belongs to. Helpers are apps inside the app.
     static func app(in path: String) -> String? {
         path.range(of: ".app/").map { path[..<$0.lowerBound] + ".app" }
+    }
+
+    /// Opens a page of claude.ai in the Claude app: macOS gives its web address to the browser.
+    static func claudeAppLink(_ url: URL) -> URL? {
+        guard url.scheme == "https", url.host() == "claude.ai",
+              var parts = URLComponents(url: url, resolvingAgainstBaseURL: true) else { return nil }
+        parts.scheme = "claude"
+        return parts.url
     }
 
     /// Opens a session of the Claude app, in its own window if it has one.
