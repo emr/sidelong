@@ -58,7 +58,9 @@ final class ModuleRegistry: ObservableObject {
 
     init(_ modules: [any MonitorModule]) {
         all = modules
-        disabled = Self.load(Keys.disabled)
+        // Modules keep being off after getting another id.
+        let renamed = ["claude": "usage", "anthropicAPI": "apiCost"]
+        disabled = Set(Self.load(Keys.disabled).map { renamed[$0] ?? $0 })
         collapsed = Self.load(Keys.collapsed)
         for m in modules {
             m.changes.sink { [weak self] in self?.objectWillChange.send() }.store(in: &subscriptions)

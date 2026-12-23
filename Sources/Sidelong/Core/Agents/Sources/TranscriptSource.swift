@@ -75,8 +75,8 @@ protocol TranscriptReader: Sendable {
     var commands: Set<String> { get }
     func files() -> [URL]
     func companions(of file: URL) -> [URL]
-    /// The sessions in a file: one, or for a database the latest few.
-    func read(_ file: URL) -> [Transcript]
+    /// The sessions in a file: one, or for a database the latest few. Nil when it can't be read right now.
+    func read(_ file: URL) -> [Transcript]?
 }
 
 extension TranscriptReader {
@@ -116,7 +116,8 @@ final class TranscriptSource: AgentSessionSource, @unchecked Sendable {
         for file in recent {
             let stamp = stamp(file)
             if let hit = cache[file.path], hit.stamp == stamp { fresh[file.path] = hit; continue }
-            let transcripts = reader.read(file).map { t in
+            guard let read = reader.read(file) else { fresh[file.path] = cache[file.path]; continue }
+            let transcripts = read.map { t in
                 var t = t
                 t.lastActivity = t.lastActivity ?? stamp.modified
                 return t

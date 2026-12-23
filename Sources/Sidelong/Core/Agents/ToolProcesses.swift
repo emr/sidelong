@@ -40,8 +40,11 @@ private final class ProcessNames: @unchecked Sendable {
         guard Self.interpreters.contains(p.comm) || p.comm.lowercased().hasPrefix("python") else { return p.comm }
         lock.lock(); defer { lock.unlock() }
         if let k = known[p.pid], k.start == p.start { return k.name }
-        let script = (ProcessTable.arguments(p.pid) ?? []).dropFirst().first { !$0.hasPrefix("-") } ?? p.comm
-        let name = Self.commandName(script)
+        let arguments = ProcessTable.arguments(p.pid) ?? []
+        // A program that gives its process a title overwrites its arguments with it: "kimi-code" instead of "node …".
+        let title = arguments.first.map { URL(fileURLWithPath: $0).lastPathComponent } ?? p.comm
+        let isTitled = !Self.interpreters.contains(title) && !title.lowercased().hasPrefix("python")
+        let name = isTitled ? title : Self.commandName(arguments.dropFirst().first { !$0.isEmpty && !$0.hasPrefix("-") } ?? p.comm)
         if known.count > 2000 { known = [:] }
         known[p.pid] = Known(start: p.start, name: name)
         return name

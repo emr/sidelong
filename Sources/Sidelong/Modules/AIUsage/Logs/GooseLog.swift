@@ -8,8 +8,8 @@ struct GooseLog: UsageLog {
     func files() -> [URL] { [root.appendingPathComponent("sessions.db")].filter(AgentFiles.exists) }
     func companions(of file: URL) -> [URL] { [URL(fileURLWithPath: file.path + "-wal")] }
 
-    func parse(_ file: URL) -> [UsageEntry] {
-        guard let db = SQLiteFile(file) else { return [] }
+    func parse(_ file: URL) -> [UsageEntry]? {
+        guard let db = SQLiteFile(file) else { return nil }
         var out: [UsageEntry] = []
         var listed = Set<String>()
         let requests = !db.hasTable("usage_ledger") ? [] : db.query("""
@@ -28,7 +28,7 @@ struct GooseLog: UsageLog {
                              cwd: s.string("working_dir"), input: s.count("accumulated_input_tokens"),
                              output: s.count("accumulated_output_tokens")) { out.append(e) }
         }
-        return out
+        return db.failed ? nil : out
     }
 
     private static func model(_ row: JSONObject) -> String? {

@@ -24,7 +24,7 @@ struct CursorLimits: LimitsClient {
         guard let claims: JSONObject = Data(base64Encoded: payload).flatMap(JSONFile.object),
               let user = claims.string("sub")?.split(separator: "|").last,
               user.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "._-".contains($0)) }) else { return nil }
-        if let expires = claims.date("exp"), expires < now { throw LimitsError.expired }
+        if let expires = claims.date("exp"), expires < now { throw LimitsError.expiredBefore }
         return "WorkosCursorSessionToken=\(user)%3A%3A\(token)"
     }
 

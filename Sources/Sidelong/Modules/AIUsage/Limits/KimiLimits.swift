@@ -10,7 +10,7 @@ struct KimiLimits: LimitsClient {
         // Logins for other servers are in files of their own.
         guard let login = JSONFile.object(root.appendingPathComponent("credentials/kimi-code.json")), let token = login.string("access_token")
         else { throw LimitsError.notSignedIn }
-        if let expires = login.date("expires_at"), expires < Date() { throw LimitsError.expired }
+        if let expires = login.date("expires_at"), expires < Date() { throw LimitsError.expiredBefore }
         return try parse(await PrivateRequest.get(Self.endpoint, headers: ["Authorization": "Bearer \(token)"]).limitsJSON())
     }
 

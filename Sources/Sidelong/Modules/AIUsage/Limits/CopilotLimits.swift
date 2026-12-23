@@ -1,6 +1,6 @@
 import Foundation
 
-/// GitHub Copilot's monthly requests, from the endpoint its editor extensions use, with the login they share in
+/// GitHub Copilot's monthly limits (requests or credits, depending on the plan), from the endpoint its editor extensions use, with the login they share in
 /// ~/.config/github-copilot. The Copilot CLI alone keeps its login in the Keychain, which isn't read.
 struct CopilotLimits: LimitsClient {
     let tool = AITool.copilot
@@ -30,7 +30,7 @@ struct CopilotLimits: LimitsClient {
             guard let q = quotas.object(key), q.bool("unlimited") != true, let left = q.double("percent_remaining"),
                   let entitlement = q.double("entitlement"), entitlement > 0 else { return nil }
             return UsageLimit(id: key, tool: tool, label: label, usedPercent: 100 - left, used: entitlement * (1 - left / 100),
-                              limit: entitlement, unit: "requests",
+                              limit: entitlement,
                               windowStart: resets.flatMap { Self.utc.date(byAdding: .month, value: -1, to: $0) }, resetsAt: resets)
         }
         return LimitsReading(limits: limits, plan: planName(json.string("copilot_plan")))

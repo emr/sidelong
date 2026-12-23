@@ -19,12 +19,12 @@ struct CodexTranscripts: TranscriptReader {
 
     func files() -> [URL] { AgentFiles.list(root.appendingPathComponent("sessions")) { $0.pathExtension == "jsonl" } }
 
-    func read(_ file: URL) -> [Transcript] {
+    func read(_ file: URL) -> [Transcript]? {
         guard let ends = JSONFile.ends(file, head: 256 << 10, tail: 256 << 10) else { return [] }
         var meta: JSONObject?
         JSONFile.lines(ends.head, containing: ["\"session_meta\""]) { if meta == nil { meta = $0.object("payload") } }
-        // A subagent's log names its parent as an object; the parent is the session.
-        guard let meta, meta.object("source") == nil else { return [] }
+        // Subagents and Codex's own helpers aren't sessions of the user.
+        guard let meta, meta.object("source").map({ $0["subagent"] == nil && $0["internal"] == nil }) ?? true else { return [] }
         var t = Transcript(id: meta.string("id") ?? file.lastPathComponent)
         t.cwd = meta.string("cwd")
         JSONFile.lines(ends.tail) { o in
@@ -35,6 +35,13 @@ struct CodexTranscripts: TranscriptReader {
             case ("event_msg", "task_started"): t.prompt(nil, at: at)
             case ("event_msg", "user_message"): t.prompt(p.string("message"), at: at)
             case ("event_msg", "agent_message"): t.reply(p.string("message"), at: at)
+            case ("event_msg", "item_completed"):   // what newer versions write instead of the two above
+                let item = p.object("item")
+                switch item?.string("type") {
+                case "UserMessage": t.prompt(text(item?["content"]), at: at)
+                case "AgentMessage": t.reply(text(item?["content"]), at: at)
+                default: break
+                }
             case ("event_msg", "task_complete"), ("event_msg", "turn_aborted"): t.endTurn(at: at)
             case ("response_item", "function_call"), ("response_item", "custom_tool_call"), ("response_item", "local_shell_call"):
                 let input: JSONObject? = p.string("arguments").flatMap(JSONFile.object) ?? p.object("action")
@@ -58,7 +65,7 @@ struct GeminiTranscripts: TranscriptReader {
         AgentFiles.list(root) { $0.pathExtension == "jsonl" && $0.deletingLastPathComponent().lastPathComponent == "chats" }
     }
 
-    func read(_ file: URL) -> [Transcript] {
+    func read(_ file: URL) -> [Transcript]? {
         guard let ends = JSONFile.ends(file, head: 64 << 10, tail: 512 << 10) else { return [] }
         var id: String?
         JSONFile.lines(ends.head, containing: ["\"sessionId\""]) { id = id ?? $0.string("sessionId") }
@@ -94,7 +101,7 @@ struct QwenTranscripts: TranscriptReader {
 
     func files() -> [URL] { QwenLog(root: root).files() }
 
-    func read(_ file: URL) -> [Transcript] {
+    func read(_ file: URL) -> [Transcript]? {
         guard let ends = JSONFile.ends(file, head: 0, tail: 512 << 10) else { return [] }
         var t = Transcript(id: file.deletingPathExtension().lastPathComponent)
         JSONFile.lines(ends.tail) { o in
@@ -125,7 +132,7 @@ struct CopilotTranscripts: TranscriptReader {
     func files() -> [URL] { AgentFiles.list(root.appendingPathComponent("session-state")) { $0.lastPathComponent == "events.jsonl" } }
     func companions(of file: URL) -> [URL] { [file.deletingLastPathComponent().appendingPathComponent("workspace.yaml")] }
 
-    func read(_ file: URL) -> [Transcript] {
+    func read(_ file: URL) -> [Transcript]? {
         guard let ends = JSONFile.ends(file, head: 64 << 10, tail: 256 << 10) else { return [] }
         var t = Transcript(id: file.deletingLastPathComponent().lastPathComponent)
         JSONFile.lines(ends.head, containing: ["\"session.start\""]) { t.cwd = $0.object("data")?.object("context")?.string("cwd") ?? t.cwd }
@@ -161,15 +168,15 @@ struct OpenCodeTranscripts: TranscriptReader {
     func files() -> [URL] { OpenCodeLog(root: root).files() }
     func companions(of file: URL) -> [URL] { OpenCodeLog(root: root).companions(of: file) }
 
-    func read(_ file: URL) -> [Transcript] {
-        guard let db = SQLiteFile(file) else { return [] }
+    func read(_ file: URL) -> [Transcript]? {
+        guard let db = SQLiteFile(file) else { return nil }
         let new = db.hasTable("session_v2") && db.hasTable("session_message")
         let role = new ? "type" : "json_extract(data, '$.role')"
         let sessions = db.query("""
             SELECT id, title, directory FROM \(new ? "session_v2" : "session") WHERE parent_id IS NULL
             ORDER BY time_updated DESC LIMIT 10
             """) ?? []
-        return sessions.compactMap { s in
+        let found = sessions.compactMap { s -> Transcript? in
             guard let id = s.string("id") else { return nil }
             var t = Transcript(id: id)
             t.cwd = s.string("directory"); t.title = s.string("title")
@@ -191,6 +198,7 @@ struct OpenCodeTranscripts: TranscriptReader {
             }
             return t
         }
+        return db.failed ? nil : found
     }
 }
 
@@ -202,7 +210,7 @@ struct GrokTranscripts: TranscriptReader {
 
     func files() -> [URL] { AgentFiles.list(root.appendingPathComponent("sessions")) { $0.lastPathComponent == "updates.jsonl" } }
 
-    func read(_ file: URL) -> [Transcript] {
+    func read(_ file: URL) -> [Transcript]? {
         let folder = file.deletingLastPathComponent()
         let summary = JSONFile.object(folder.appendingPathComponent("summary.json")) ?? [:]
         guard let ends = JSONFile.ends(file, head: 0, tail: 256 << 10) else { return [] }
@@ -238,7 +246,7 @@ struct DroidTranscripts: TranscriptReader {
 
     func files() -> [URL] { DroidLog(root: root).files() }
 
-    func read(_ file: URL) -> [Transcript] {
+    func read(_ file: URL) -> [Transcript]? {
         guard let ends = JSONFile.ends(file, head: 64 << 10, tail: 256 << 10) else { return [] }
         var t = Transcript(id: file.deletingPathExtension().lastPathComponent)
         JSONFile.lines(ends.head, containing: ["\"session_start\""]) { t.cwd = $0.string("cwd") ?? t.cwd; t.title = $0.string("title") }
@@ -269,9 +277,9 @@ struct GooseTranscripts: TranscriptReader {
     func files() -> [URL] { GooseLog(root: root).files() }
     func companions(of file: URL) -> [URL] { GooseLog(root: root).companions(of: file) }
 
-    func read(_ file: URL) -> [Transcript] {
-        guard let db = SQLiteFile(file) else { return [] }
-        return (db.query("SELECT * FROM sessions ORDER BY updated_at DESC LIMIT 10") ?? []).compactMap { s in
+    func read(_ file: URL) -> [Transcript]? {
+        guard let db = SQLiteFile(file) else { return nil }
+        let found = (db.query("SELECT * FROM sessions ORDER BY updated_at DESC LIMIT 10") ?? []).compactMap { s -> Transcript? in
             guard let id = s.string("id") else { return nil }
             var t = Transcript(id: id)
             t.cwd = s.string("working_dir"); t.title = s.string("description") ?? s.string("name")
@@ -295,6 +303,7 @@ struct GooseTranscripts: TranscriptReader {
             }
             return t
         }
+        return db.failed ? nil : found
     }
 }
 
@@ -306,7 +315,7 @@ struct AmpTranscripts: TranscriptReader {
 
     func files() -> [URL] { AmpLog(root: root).files() }
 
-    func read(_ file: URL) -> [Transcript] {
+    func read(_ file: URL) -> [Transcript]? {
         guard let thread = JSONFile.object(file) else { return [] }
         var t = Transcript(id: thread.string("id") ?? file.lastPathComponent)
         t.cwd = AmpLog.cwd(thread); t.title = thread.string("title")
@@ -325,8 +334,8 @@ struct AmpTranscripts: TranscriptReader {
     }
 }
 
-/// Kimi Code: ~/.kimi-code/sessions/<folder>/<session>/agents/main/wire.jsonl and state.json. How it logs the end of a turn
-/// isn't known, so a session counts as running while its log grows.
+/// Kimi Code: ~/.kimi-code/sessions/<folder>/<session>/agents/main/wire.jsonl and state.json. Older versions don't log
+/// the end of a turn; then a session counts as running while its log grows.
 struct KimiTranscripts: TranscriptReader {
     let tool = AITool.kimi
     let commands: Set<String> = ["kimi", "kimi-code"]
@@ -334,17 +343,25 @@ struct KimiTranscripts: TranscriptReader {
 
     func files() -> [URL] { KimiLog(root: root).files().filter { $0.deletingLastPathComponent().lastPathComponent == "main" } }
 
-    func read(_ file: URL) -> [Transcript] {
+    func read(_ file: URL) -> [Transcript]? {
         guard let ends = JSONFile.ends(file, head: 0, tail: 256 << 10) else { return [] }
         let session = file.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let state = JSONFile.object(session.appendingPathComponent("state.json")) ?? [:]
         var t = Transcript(id: session.lastPathComponent)
         t.cwd = state.string("workDir") ?? state.string("cwd"); t.title = state.string("title")
+        var logsEnds = false
         JSONFile.lines(ends.tail) { o in
-            if o.string("type") == "turn.prompt" { t.prompt(text(o["input"]), at: o.date("time")) }
-            t.touch(o.date("time"))
+            let at = o.date("time")
+            switch o.string("type") {
+            case "turn.prompt", "turn.steer":
+                t.prompt(text(o["input"]), at: at)
+                if o["turnId"] != nil { logsEnds = true }
+            case "turn.ended": t.endTurn(at: at); logsEnds = true
+            case "turn.cancel" where o.string("target") != "queued": t.endTurn(at: at)
+            default: t.touch(at)
+            }
         }
-        t.turnOver = nil
+        if !logsEnds { t.turnOver = nil }
         return [t]
     }
 }
@@ -352,7 +369,7 @@ struct KimiTranscripts: TranscriptReader {
 /// The words of a message: plain text, or the text blocks in a list of blocks.
 private func text(_ content: Any?) -> String? {
     let words = content as? String ?? (content as? [Any])?.compactMap { block -> String? in
-        guard let block = block as? JSONObject, block["type"] == nil || ["text", "input_text", "output_text"].contains(block.string("type") ?? "")
+        guard let block = block as? JSONObject, block["type"] == nil || ["text", "Text", "input_text", "output_text"].contains(block.string("type") ?? "")
         else { return nil }
         return block.string("text")
     }.joined(separator: "\n\n")

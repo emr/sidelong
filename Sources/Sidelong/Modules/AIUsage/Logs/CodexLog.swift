@@ -12,37 +12,44 @@ struct CodexLog: UsageLog {
         }
     }
 
-    func parse(_ file: URL) -> [UsageEntry] {
+    func parse(_ file: URL) -> [UsageEntry]? {
         var out: [UsageEntry] = []
         var thread = file.deletingPathExtension().lastPathComponent
-        var sawMeta = false
+        var metas = Set<String>(), isCopy = false
         var cwd: String?, model: String?
-        var hasRecords = false
+        var hasRecords = false, events: [UsageEntry] = []
         var previous: JSONObject = [:]   // the running totals last seen
 
-        func add(_ key: String, _ o: JSONObject, _ usage: JSONObject) {
+        func made(_ key: String, _ o: JSONObject, _ usage: JSONObject) -> UsageEntry? {
             let all = usage.count("input_tokens")
             let read = min(usage.count("cached_input_tokens"), all)
             let write = min(usage.count("cache_write_input_tokens"), all - read)
-            if let e = entry("\(thread):\(key)", at: o.date("timestamp"), model: model, cwd: cwd, input: all - read - write,
-                             cacheWrite: write, cacheRead: read, output: usage.count("output_tokens")) { out.append(e) }
+            return entry(key, at: o.date("timestamp"), model: model, cwd: cwd, input: all - read - write,
+                         cacheWrite: write, cacheRead: read, output: usage.count("output_tokens"))
         }
 
         JSONFile.lines(file, containing: ["\"session_meta\"", "\"turn_context\"", "\"token_count\"", "\"token_usage_record\""]) { o in
             guard let payload = o.object("payload") else { return }
             switch o.string("type") {
-            case "session_meta" where !sawMeta:
-                sawMeta = true
-                // A forked session starts with a copy of its parent's log: counting under the parent's id drops the copy.
-                thread = payload.string("forked_from_id") ?? payload.string("id") ?? thread
-                cwd = payload.string("cwd")
+            case "session_meta":
+                // A fork, and a subagent that knows its parent's history, starts with a copy of the parent's log, which can
+                // itself start with a copy. Counting under the first ancestor's id drops them all.
+                guard let id = payload.string("id"), metas.insert(id).inserted else { return }
+                let spawn = payload.object("source")?.object("subagent")?.object("thread_spawn")
+                let parent = payload.string("forked_from_id") ?? payload.string("parent_thread_id") ?? spawn?.string("parent_thread_id")
+                thread = parent ?? id
+                if metas.count == 1 { cwd = payload.string("cwd"); isCopy = parent != nil }
             case "turn_context":
                 model = payload.string("model") ?? model
                 cwd = payload.string("cwd") ?? cwd
             case "token_usage_record":
                 guard let usage = payload.object("usage") else { return }
                 hasRecords = true   // newer versions; the token_count events beside them repeat it
-                add(payload.string("response_id") ?? "record:\(out.count)", o, usage)
+                model = payload.string("model") ?? model
+                guard let e = made(payload.string("response_id") ?? "\(thread):record:\(out.count)", o, usage) else { return }
+                // Its own token_count event may have come first.
+                if let last = events.last, (last.input, last.cacheRead, last.output) == (e.input, e.cacheRead, e.output) { events.removeLast() }
+                out.append(e)
             case "event_msg" where payload.string("type") == "token_count":
                 guard !hasRecords, let info = payload.object("info") else { return }
                 let total = info.object("total_token_usage")
@@ -55,10 +62,12 @@ struct CodexLog: UsageLog {
                 }
                 previous = total ?? previous
                 guard let last else { return }
-                add(running.map { $0.map(String.init).joined(separator: "-") } ?? "event:\(out.count)", o, last)
+                let key = running.map { $0.map(String.init).joined(separator: "-") } ?? "event:\(events.count)"
+                if let e = made("\(thread):\(key)", o, last) { events.append(e) }
             default: break
             }
         }
-        return out
+        // What a copy has from before the first record is counted in its parent, maybe from a record.
+        return isCopy && hasRecords ? out : events + out
     }
 }

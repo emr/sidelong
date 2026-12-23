@@ -7,7 +7,7 @@ struct AmpLog: UsageLog {
 
     func files() -> [URL] { AgentFiles.list(root) { $0.pathExtension == "json" } }
 
-    func parse(_ file: URL) -> [UsageEntry] {
+    func parse(_ file: URL) -> [UsageEntry]? {
         guard let thread = JSONFile.object(file) else { return [] }
         let id = thread.string("id") ?? file.lastPathComponent
         let cwd = Self.cwd(thread)

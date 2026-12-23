@@ -7,14 +7,12 @@ protocol UsageLog: Sendable {
     func files() -> [URL]
     /// Files that are read along with `file`: it's read again when one of them changes.
     func companions(of file: URL) -> [URL]
-    func parse(_ file: URL) -> [UsageEntry]
-    /// Joins the files' entries, for tools that log a request in more than one place under different keys.
-    func combine(_ entries: [UsageEntry]) -> [UsageEntry]
+    /// Nil when the file can't be read right now, e.g. a locked database: what was read before then stays.
+    func parse(_ file: URL) -> [UsageEntry]?
 }
 
 extension UsageLog {
     func companions(of file: URL) -> [URL] { [] }
-    func combine(_ entries: [UsageEntry]) -> [UsageEntry] { entries }
 
     /// An entry, or nil when it has no date or no tokens.
     func entry(_ key: String, at date: Date?, model: String?, cwd: String?, project: String? = nil,
@@ -42,7 +40,10 @@ final class UsageScanner: @unchecked Sendable {
     private var cache: [String: Cached] = [:]
     private var results: [AITool: [UsageEntry]] = [:]
 
-    init(logs: [any UsageLog] = UsageLogs.all) { self.logs = logs }
+    /// How long a file is left alone after a read, as a multiple of the time that read took.
+    private let pause: Double
+
+    init(logs: [any UsageLog] = UsageLogs.all, pause: Double = 30) { self.logs = logs; self.pause = pause }
 
     /// All usage, oldest first. With `tools`, the others keep what was read before.
     func scan(_ tools: Set<AITool>? = nil) -> [UsageEntry] {
@@ -59,10 +60,11 @@ final class UsageScanner: @unchecked Sendable {
                 buffer[i] = entries(files[i], log)
             }
         }
-        // Keep the most complete copy of a request: streaming and resumed sessions log it again.
+        // Keep the most complete copy of a request, and of equal ones the first: streaming, resumed and forked sessions
+        // log it again.
         var unique: [String: UsageEntry] = [:]
-        for e in log.combine(perFile.flatMap { $0 }) {
-            if let other = unique[e.key], other.output >= e.output { continue }
+        for e in perFile.joined() {
+            if let other = unique[e.key], (other.output, e.timestamp) >= (e.output, other.timestamp) { continue }
             unique[e.key] = e
         }
         return Array(unique.values)
@@ -73,8 +75,8 @@ final class UsageScanner: @unchecked Sendable {
         lock.lock(); let hit = cache[file.path]; lock.unlock()
         let start = Date()
         // A big database that changes all the time isn't worth reading every time: spend at most a few percent on it.
-        if let hit, hit.stamp == stamp || start.timeIntervalSince(hit.readAt) < hit.cost * 30 { return hit.entries }
-        let entries = log.parse(file)
+        if let hit, hit.stamp == stamp || start.timeIntervalSince(hit.readAt) < hit.cost * pause { return hit.entries }
+        guard let entries = log.parse(file) else { return hit?.entries ?? [] }
         let now = Date()
         lock.lock()
         cache[file.path] = Cached(stamp: stamp, readAt: now, cost: now.timeIntervalSince(start), entries: entries)

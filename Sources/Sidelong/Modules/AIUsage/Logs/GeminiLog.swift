@@ -9,7 +9,7 @@ struct GeminiLog: UsageLog {
         AgentFiles.list(root) { ["json", "jsonl"].contains($0.pathExtension) && $0.pathComponents.contains("chats") }
     }
 
-    func parse(_ file: URL) -> [UsageEntry] {
+    func parse(_ file: URL) -> [UsageEntry]? {
         let project = Self.cwd(file)
         var session = file.deletingPathExtension().lastPathComponent
         var messages: [JSONObject] = []

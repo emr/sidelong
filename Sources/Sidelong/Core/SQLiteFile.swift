@@ -4,6 +4,9 @@ import SQLite3
 /// Another program's SQLite database, opened read-only.
 final class SQLiteFile {
     private let db: OpaquePointer
+    /// A query failed for another reason than the database's shape, e.g. because it was locked: what's missing may well be
+    /// there.
+    private(set) var failed = false
 
     init?(_ url: URL) {
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
@@ -30,17 +33,22 @@ final class SQLiteFile {
         Set((query("SELECT name FROM pragma_table_info(?)", [table]) ?? []).compactMap { $0.string("name") })
     }
 
+    private func note(_ result: Int32) -> Int32 {
+        if ![SQLITE_OK, SQLITE_ROW, SQLITE_DONE, SQLITE_ERROR].contains(result) { failed = true }
+        return result
+    }
+
     /// The rows by column name; nil when the query fails, e.g. because the database has another shape or is locked.
     func query(_ sql: String, _ values: [String] = []) -> [JSONObject]? {
         var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return nil }
+        guard note(sqlite3_prepare_v2(db, sql, -1, &statement, nil)) == SQLITE_OK, let statement else { return nil }
         defer { sqlite3_finalize(statement) }
         let copy = unsafeBitCast(-1, to: sqlite3_destructor_type.self)   // SQLITE_TRANSIENT
         for (i, v) in values.enumerated() { sqlite3_bind_text(statement, Int32(i + 1), v, -1, copy) }
         let names = (0..<sqlite3_column_count(statement)).map { String(cString: sqlite3_column_name(statement, $0)) }
         var rows: [JSONObject] = []
         while true {
-            switch sqlite3_step(statement) {
+            switch note(sqlite3_step(statement)) {
             case SQLITE_DONE: return rows
             case SQLITE_ROW: break
             default: return nil

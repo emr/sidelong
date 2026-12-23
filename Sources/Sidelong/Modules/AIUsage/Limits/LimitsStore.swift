@@ -18,6 +18,9 @@ final class LimitsStore: ObservableObject {
         var backoff: TimeInterval = 0
     }
 
+    /// Why limits are fetched, which decides whether a problem is worth a line.
+    enum Reason { case background, inUse, asked }
+
     @Published private(set) var states: [String: State] = [:]
 
     private let clients: [any LimitsClient]
@@ -42,29 +45,28 @@ final class LimitsStore: ObservableObject {
 
     /// Asks for each tool's limits (one or two requests to its own service), unless the last try is newer than `minAge`
     /// seconds or it asked us to wait.
-    func refresh(minAge: TimeInterval, _ include: (AITool) -> Bool) {
+    func refresh(minAge: TimeInterval, _ reason: Reason = .background, _ include: (AITool) -> Bool) {
         let now = Date()
         for client in clients where include(client.tool) && !fetching.contains(client.tool) {
-            var state = states[client.tool.id] ?? State()
+            let state = states[client.tool.id] ?? State()
             if let until = state.backoffUntil, now < until { continue }
             guard now.timeIntervalSince(state.lastFetch) >= minAge else { continue }
-            state.lastFetch = now
             fetching.insert(client.tool)
             Task {
                 let result: Result<LimitsReading, Error>
                 do { result = .success(try await client.fetch()) } catch { result = .failure(error) }
                 fetching.remove(client.tool)
-                states[client.tool.id] = Self.next(state, result, now: Date())
+                states[client.tool.id] = Self.next(state, result, now: Date(), reason)
                 save()
             }
         }
     }
 
     /// Whether one of the tool's limits has reset since the last try, so its numbers are from the window before.
-    func hasReset(_ tool: AITool) -> Bool {
-        let now = Date()
-        guard let s = states[tool.id] else { return false }
-        return s.limits.contains { $0.resetsAt.map { $0 <= now && s.lastFetch < $0 } ?? false }
+    func hasReset(_ tool: AITool) -> Bool { states[tool.id].map { Self.hasReset($0, now: Date()) } ?? false }
+
+    nonisolated static func hasReset(_ s: State, now: Date) -> Bool {
+        s.limits.contains { $0.resetsAt.map { $0 <= now && s.lastFetch < $0 } ?? false }
     }
 
     func forget(_ tool: AITool) {
@@ -72,27 +74,37 @@ final class LimitsStore: ObservableObject {
         save()
     }
 
-    static func next(_ state: State, _ result: Result<LimitsReading, Error>, now: Date) -> State {
+    nonisolated static func next(_ state: State, _ result: Result<LimitsReading, Error>, now: Date, _ reason: Reason) -> State {
         var state = state
+        // Nothing was asked with a login that's over, so a renewed one can be used at once.
+        if case .failure(LimitsError.expiredBefore) = result {} else { state.lastFetch = now }
+        // A tool that never gave a reading may just be a leftover, or have no plan.
+        let speaks = reason == .asked || state.updated != nil
         switch result {
         case .success(let reading):
-            state = State(limits: reading.limits, plan: reading.plan, updated: now, lastFetch: state.lastFetch)
+            // The numbers come from services that promise nothing, and are saved: an absurd one must not break the view.
+            let limits = reading.limits.map { l in
+                var l = l
+                l.usedPercent = l.usedPercent.flatMap { $0.isFinite ? min(max($0, 0), 999) : nil }
+                return l
+            }
+            state = State(limits: limits, plan: reading.plan, updated: now, lastFetch: state.lastFetch)
         case .failure(LimitsError.notSignedIn):
             state = State(signedOut: true, lastFetch: state.lastFetch)
-        case .failure(LimitsError.expired):
-            // Normal for a tool that hasn't been used for a while: only worth a line when its limits would still count.
+        case .failure(LimitsError.expired), .failure(LimitsError.expiredBefore):
+            // Normal for a tool that hasn't been used for a while. Its limits stay until they reset.
             state.limits.removeAll { $0.resetsAt.map { $0 <= now } ?? true }
-            state.error = state.limits.isEmpty ? nil : LimitsError.expired.localizedDescription
+            state.error = reason == .background || state.limits.isEmpty ? nil : LimitsError.expired.localizedDescription
         case .failure(LimitsError.rateLimited(let retryAfter)):
             // Honor Retry-After; otherwise back off 5 → 10 → 20 → 30 min.
             state.backoff = min(max(state.backoff * 2, 300), 1800)
             let until = now.addingTimeInterval(max(retryAfter ?? 0, state.backoff))
             state.backoffUntil = until
-            state.error = "Asked too often. Next try \(until.formatted(date: .omitted, time: .shortened))."
+            state.error = speaks ? "Asked too often. Next try \(until.formatted(date: .omitted, time: .shortened))." : nil
         case .failure(is URLError):
             state.error = nil   // offline: nothing about this tool, and nothing to do about it here
         case .failure(let error):
-            state.error = error.localizedDescription
+            state.error = speaks ? error.localizedDescription : nil
         }
         return state
     }

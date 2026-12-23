@@ -37,6 +37,7 @@ extension AgentSession {
             case .text: return "Writing…"
             case .prompt, .tool, .toolResult: return "Working…"
             case .turnEnd, nil:
+                guard tool == .claudeCode else { return "Working…" }   // the others don't tell more
                 // The turn is over but it delegated work (subagents, background tasks) that's still going.
                 return commands.isEmpty ? "Subagents or background tasks running" : "Background work running"
             }

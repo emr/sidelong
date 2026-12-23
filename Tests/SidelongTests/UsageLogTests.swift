@@ -106,20 +106,89 @@ final class UsageLogTests: XCTestCase {
         XCTAssertEqual(all.first?.timestamp, utc("2026-01-02T10:00:00Z"))
     }
 
-    func testGrokUsesTheSessionOnlyWithoutTheRequestLog() throws {
-        try home.write("logs/unified.jsonl", [
-            #"{"ts":"2026-01-02T10:00:00Z","sid":"s1","msg":"session created","ctx":{"cwd":"/Users/me/atlas-web"}}"#,
-            #"{"ts":"2026-01-02T10:00:00Z","sid":"s1","msg":"model changed","ctx":{"model":"grok-5"}}"#,
-            #"{"ts":"2026-01-02T10:00:01Z","sid":"s1","msg":"shell.turn.inference_done","ctx":{"loop_index":1,"prompt_tokens":100,"cached_prompt_tokens":70,"completion_tokens":6,"reasoning_tokens":2}}"#,
-        ].joined(separator: "\n"))
-        for id in ["s1", "s2"] {
-            try home.write("sessions/%2FUsers%2Fme%2Fatlas-web/\(id)/summary.json", #"{"info":{"id":"\#(id)","cwd":"/Users/me/atlas-web"},"updated_at":"2026-01-03T10:00:00Z","current_model_id":"grok-5"}"#)
-            try home.write("sessions/%2FUsers%2Fme%2Fatlas-web/\(id)/updates.jsonl", #"{"params":{"update":{"sessionUpdate":"turn_completed","prompt_id":"p1","usage":{"inputTokens":50,"cachedReadTokens":20,"outputTokens":3}}}}"#)
+    func testGrokCountsForkedTurnsOnceAndSubagentsNotAtAll() throws {
+        func session(_ id: String, _ kind: String, _ turns: [(String, String)]) throws {
+            let folder = "sessions/%2FUsers%2Fme%2Fatlas-web/\(id)"
+            try home.write("\(folder)/summary.json", #"{"info":{"id":"\#(id)","cwd":"/Users/me/atlas-web"},"session_kind":"\#(kind)","current_model_id":"grok-5"}"#)
+            try home.write("\(folder)/updates.jsonl", turns.map { prompt, copied in
+                #"{"timestamp":\#(copied),"params":{"_meta":{"agentTimestampMs":1767348000000},"update":{"sessionUpdate":"turn_completed","prompt_id":"\#(prompt)","usage":{"inputTokens":50,"cachedReadTokens":20,"outputTokens":3}}}}"#
+            }.joined(separator: "\n"))
         }
+        try session("s1", "parent", [("p1", "1767348000")])
+        try session("s2", "fork", [("p1", "1769940000"), ("p2", "1769940000")])
+        try session("s3", "subagent", [("p3", "1767348000")])
         let all = scan(GrokLog(root: home.url))
         XCTAssertEqual(all.count, 2)
-        check(all.first, "grok-5", "atlas-web", [30, 0, 70, 6])
-        check(all.last, "grok-5", "atlas-web", [30, 0, 20, 3])
+        check(all.first, "grok-5", "atlas-web", [30, 0, 20, 3])
+        XCTAssertEqual(all.map(\.timestamp), [utc("2026-01-02T10:00:00Z"), utc("2026-01-02T10:00:00Z")])
+    }
+
+    func testQwenCountsABranchOnce() throws {
+        for id in ["s1", "s2"] {
+            try home.write("p/chats/\(id).jsonl", #"{"uuid":"u1","sessionId":"\#(id)","timestamp":"2026-01-02T10:00:00.000Z","type":"assistant","model":"qwen4","usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":5,"totalTokenCount":15}}"#)
+        }
+        XCTAssertEqual(scan(QwenLog(root: home.url)).count, 1)
+    }
+
+    func testKimiCountsAForkOnce() throws {
+        func line(_ time: Int) -> String { #"{"type":"usage.record","time":\#(time),"model":"k","usage":{"inputOther":10,"output":3}}"# }
+        try home.write("sessions/wd/s1/agents/main/wire.jsonl", line(1767348000000))
+        try home.write("sessions/wd/s2/agents/main/wire.jsonl", line(1767348000000) + "\n" + line(1767348000001))
+        XCTAssertEqual(scan(KimiLog(root: home.url)).count, 2)
+    }
+
+    func testOpenCodeCountsAForkOnce() throws {
+        let data = #"{"model":{"id":"claude-opus-5-5"},"tokens":{"input":10,"output":4,"cache":{"read":30}}}"#
+        try home.database("opencode.db", """
+            CREATE TABLE session_v2 (id TEXT, directory TEXT); CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, time_created INTEGER, data TEXT);
+            INSERT INTO session_v2 VALUES ('s1', '/Users/me/a'), ('s2', '/Users/me/a');
+            INSERT INTO session_message VALUES ('m1', 's1', 'assistant', 1767348000000, '\(data)'), ('m2', 's2', 'assistant', 1767348000000, '\(data)'),
+                ('m3', 's2', 'assistant', 1767348009000, '\(data)');
+            """)
+        XCTAssertEqual(scan(OpenCodeLog(root: home.url)).count, 2)
+    }
+
+    func testCodexCountsNestedForksAndSubagentsOnce() throws {
+        let one = codex([100, 60, 10], [100, 60, 10]), two = codex([300, 160, 30], [200, 100, 20]), three = codex([350, 200, 35], [50, 40, 5])
+        func meta(_ id: String, _ more: String = "") -> String { #"{"type":"session_meta","payload":{"id":"\#(id)","cwd":"/Users/me/a"\#(more)}}"# }
+        let b = meta("b", #","forked_from_id":"a""#)
+        let spawned = meta("d", #","source":{"subagent":{"thread_spawn":{"parent_thread_id":"a","depth":1}}}"#)
+        try home.write("sessions/2026/01/02/rollout-a.jsonl", [meta("a"), one].joined(separator: "\n"))
+        try home.write("sessions/2026/01/02/rollout-b.jsonl", [b, meta("a"), one, two].joined(separator: "\n"))
+        try home.write("sessions/2026/01/02/rollout-c.jsonl", [meta("c", #","forked_from_id":"b""#), b, meta("a"), one, two, three].joined(separator: "\n"))
+        try home.write("sessions/2026/01/02/rollout-d.jsonl", [spawned, meta("a"), one].joined(separator: "\n"))
+        XCTAssertEqual(scan(CodexLog(root: home.url)).map(\.totalTokens).sorted(), [55, 110, 220])
+    }
+
+    func testCodexCopiesOfARecordedSession() throws {
+        let record = #"{"timestamp":"2026-01-02T10:00:00Z","type":"token_usage_record","payload":{"response_id":"r1","model":"gpt-6","usage":{"input_tokens":100,"cached_input_tokens":60,"output_tokens":10}}}"#
+        let old = codex([40, 0, 4], [40, 0, 4]), event = codex([140, 60, 14], [100, 60, 10])
+        let a = #"{"type":"session_meta","payload":{"id":"a","cwd":"/Users/me/a"}}"#
+        // The event comes before the record of the same request, and what an older version logged stays.
+        try home.write("sessions/2026/01/02/rollout-a.jsonl", [a, old, event, record].joined(separator: "\n"))
+        try home.write("sessions/2026/01/02/rollout-b.jsonl", [
+            #"{"type":"session_meta","payload":{"id":"b","forked_from_id":"a","cwd":"/Users/me/a"}}"#, a, old, event, record,
+            record.replacingOccurrences(of: "r1", with: "r2"),
+        ].joined(separator: "\n"))
+        XCTAssertEqual(scan(CodexLog(root: home.url)).map(\.totalTokens).sorted(), [44, 110, 110])
+    }
+
+    func testALockedDatabaseKeepsWhatWasRead() throws {
+        final class Flaky: UsageLog, @unchecked Sendable {
+            let tool = AITool.goose
+            let file: URL
+            var isLocked = false
+            init(_ file: URL) { self.file = file }
+            func files() -> [URL] { [file] }
+            func parse(_ file: URL) -> [UsageEntry]? { isLocked ? nil : [entry("1", at: Date(), model: "m", cwd: nil, input: 1, output: 1)!] }
+        }
+        let log = Flaky(try home.write("a.db", "1")), scanner = UsageScanner(logs: [log], pause: 0)
+        XCTAssertEqual(scanner.scan().count, 1)
+        log.isLocked = true
+        try home.write("a.db", "12")
+        XCTAssertEqual(scanner.scan().count, 1)
+        // A real one that can't be read.
+        XCTAssertNil(GooseLog(root: home.url).parse(try home.write("broken.db", String(repeating: "not a database ", count: 100))))
     }
 
     func testAmp() throws {
@@ -172,13 +241,12 @@ final class UsageLogTests: XCTestCase {
 
     func testScannerReadsAFileAgainWhenItGrows() throws {
         func line(_ id: String) -> String {
-            #"{"type":"usage.record","time":1767348000000,"model":"k","usage":{"inputOther":10,"output":\#(id)}}"# + "\n"
+            #"{"type":"usage.record","time":176734800000\#(id),"model":"k","usage":{"inputOther":10,"output":\#(id)}}"# + "\n"
         }
         let path = "sessions/wd/s/agents/main/wire.jsonl"
-        let scanner = UsageScanner(logs: [KimiLog(root: home.url)])
+        let scanner = UsageScanner(logs: [KimiLog(root: home.url)], pause: 0)
         try home.write(path, line("1"))
         XCTAssertEqual(scanner.scan().count, 1)
-        Thread.sleep(forTimeInterval: 0.2)   // reading again waits a multiple of what reading took
         try home.write(path, line("1") + line("2"))
         XCTAssertEqual(scanner.scan([.codex]).count, 1)
         XCTAssertEqual(scanner.scan([.kimi]).count, 2)

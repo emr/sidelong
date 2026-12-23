@@ -14,7 +14,7 @@ struct GrokLimits: LimitsClient {
             let new = "https://auth.x.ai::"
             return a.hasPrefix(new) != b.hasPrefix(new) ? a.hasPrefix(new) : a < b
         }), let login = logins[scope], let token = login.string("key") else { throw LimitsError.notSignedIn }
-        if let expires = login.date("expires_at"), expires < Date() { throw LimitsError.expired }
+        if let expires = login.date("expires_at"), expires < Date() { throw LimitsError.expiredBefore }
         return try parse(await PrivateRequest.get(Self.endpoint, headers: [
             "Authorization": "Bearer \(token)", "x-xai-token-auth": "xai-grok-cli",
         ]).limitsJSON())

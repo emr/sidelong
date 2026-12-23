@@ -7,7 +7,7 @@ struct ClaudeCodeLog: UsageLog {
 
     func files() -> [URL] { AgentFiles.list(root) { $0.pathExtension == "jsonl" } }
 
-    func parse(_ file: URL) -> [UsageEntry] {
+    func parse(_ file: URL) -> [UsageEntry]? {
         let folder = file.pathComponents.dropFirst(root.pathComponents.count).first
         var out: [UsageEntry] = []
         JSONFile.lines(file, containing: ["\"usage\""]) { o in

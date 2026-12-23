@@ -55,7 +55,7 @@ final class UsageStore: ObservableObject {
         agents.start()
         refresh(limitsMinAge: 300)
         // Every 30 s, look at the tools that are working: read their logs and, at most every 5 min, their limits. When
-        // one finishes, once more. Everything is read again every 15 min, for tools whose sessions can't be seen.
+        // one finishes, once more. Every 15 min all logs are read again, and the limits of tools whose sessions can't be seen.
         timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
@@ -69,17 +69,21 @@ final class UsageStore: ObservableObject {
         agents.stop()
     }
 
+    /// Tools without sessions to tell when they're used.
+    private static let unseen: Set<AITool> = [.cursor]
+
     private func tick() {
         guard timer != nil else { return }
         let busy = agents.busyTools, finished = busyBefore.subtracting(busy)
         busyBefore = busy
         if Date().timeIntervalSince(lastFullScan) > 15 * 60 {
-            refresh(limitsMinAge: 300)
+            scan(nil)
+            limitsStore.refresh(minAge: 300) { Self.unseen.contains($0) && !isHidden($0) }
         } else if !busy.isEmpty || !finished.isEmpty {
             scan(busy.union(finished))
-            limitsStore.refresh(minAge: 300) { busy.contains($0) && !isHidden($0) }
-            limitsStore.refresh(minAge: 60) { finished.contains($0) && !isHidden($0) }
         }
+        limitsStore.refresh(minAge: 300, .inUse) { busy.contains($0) && !isHidden($0) }
+        limitsStore.refresh(minAge: 60) { finished.contains($0) && !isHidden($0) }
         // A limit that has reset: get the new numbers once, even though the tool isn't running.
         limitsStore.refresh(minAge: 300) { limitsStore.hasReset($0) && !isHidden($0) }
     }
@@ -87,7 +91,7 @@ final class UsageStore: ObservableObject {
     /// Reads every tool's logs, and its limits unless they were asked for less than `limitsMinAge` seconds ago: 5 min
     /// in the background, 1 min when the window opens, 0 for the refresh button.
     func refresh(limitsMinAge: TimeInterval) {
-        limitsStore.refresh(minAge: limitsMinAge) { !isHidden($0) }
+        limitsStore.refresh(minAge: limitsMinAge, limitsMinAge > 0 ? .background : .asked) { !isHidden($0) }
         scan(nil)
     }
 
@@ -160,7 +164,7 @@ final class UsageStore: ObservableObject {
     /// Tokens a tool used on this Mac in the window its limit covers. Nil when that isn't known, or when the limit is for
     /// one model only.
     func usage(for limit: UsageLimit) -> Totals? {
-        guard let start = limit.windowStart, start < Date(), !limit.id.contains(":"),
+        guard let start = limit.windowStart, start < Date(), !limit.id.contains(":"), limit.tool != .gemini,   // whose limits are all for one model
               entries.contains(where: { $0.tool == limit.tool }) else { return nil }
         var t = Totals()
         for e in entries.reversed() {

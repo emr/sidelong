@@ -9,7 +9,7 @@ struct DroidLog: UsageLog {
     func files() -> [URL] { AgentFiles.list(root) { $0.pathExtension == "jsonl" } }
     func companions(of file: URL) -> [URL] { [file.deletingPathExtension().appendingPathExtension("settings.json")] }
 
-    func parse(_ file: URL) -> [UsageEntry] {
+    func parse(_ file: URL) -> [UsageEntry]? {
         guard let settings = JSONFile.object(companions(of: file)[0]), let usage = settings.object("tokenUsage") else { return [] }
         var cwd: String?
         var answers: [Date] = []

@@ -8,7 +8,7 @@ final class TranscriptTests: XCTestCase {
     override func setUpWithError() throws { home = try FakeHome() }
 
     private func read(_ reader: any TranscriptReader) -> Transcript? {
-        reader.files().sorted { $0.path < $1.path }.flatMap(reader.read).first
+        reader.files().sorted { $0.path < $1.path }.flatMap { reader.read($0) ?? [] }.first
     }
 
     func testCodex() throws {
@@ -34,6 +34,28 @@ final class TranscriptTests: XCTestCase {
         XCTAssertEqual(t?.turnOver, true)
         XCTAssertEqual(t?.lastReply, "The map works.")
         XCTAssertEqual(t?.lastActivity, utc("2026-01-02T10:00:11Z"))
+    }
+
+    func testCodexItemsAndCustomClients() throws {
+        try home.write("sessions/2026/01/02/rollout-a.jsonl", [
+            #"{"timestamp":"2026-01-02T10:00:00Z","type":"session_meta","payload":{"id":"a","cwd":"/Users/me/atlas-web","source":{"custom":"my-client"}}}"#,
+            #"{"timestamp":"2026-01-02T10:00:01Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"Fix the map"}]}}}"#,
+            #"{"timestamp":"2026-01-02T10:00:02Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","content":[{"type":"Text","text":"It works."}]}}}"#,
+        ].joined(separator: "\n"))
+        let t = read(CodexTranscripts(root: home.url))
+        XCTAssertEqual(t?.lastPrompt, "Fix the map")
+        XCTAssertEqual(t?.lastReply, "It works.")
+    }
+
+    func testKimiLogsTheEndOfATurn() throws {
+        let path = "sessions/wd/s1/agents/main/wire.jsonl"
+        let prompt = #"{"type":"turn.prompt","time":1767348000000,"turnId":1,"input":[{"type":"text","text":"Go"}]}"#
+        try home.write(path, prompt)
+        XCTAssertEqual(read(KimiTranscripts(root: home.url))?.turnOver, false)
+        try home.write(path, prompt + "\n" + #"{"type":"turn.ended","time":1767348001000,"turnId":1,"reason":"completed"}"#)
+        XCTAssertEqual(read(KimiTranscripts(root: home.url))?.turnOver, true)
+        try home.write(path, #"{"type":"turn.prompt","time":1767348000000,"input":[{"type":"text","text":"Go"}]}"#)
+        XCTAssertNil(read(KimiTranscripts(root: home.url))?.turnOver)
     }
 
     func testCodexSubagentsAreNotSessions() throws {
@@ -86,7 +108,7 @@ final class TranscriptTests: XCTestCase {
             INSERT INTO session VALUES ('s1', NULL, 'Paint it', '/Users/me/paper-lantern', 2);
             INSERT INTO message VALUES ('m2', 's1', 1767348001000, '{"role":"assistant","finish":"stop","time":{"completed":1767348002000}}');
             """)
-        t = OpenCodeTranscripts(root: home.url).read(home.folder("opencode-2.db")).first
+        t = OpenCodeTranscripts(root: home.url).read(home.folder("opencode-2.db"))?.first
         XCTAssertEqual(t?.turnOver, true)
     }
 

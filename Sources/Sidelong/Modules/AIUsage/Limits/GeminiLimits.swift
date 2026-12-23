@@ -10,7 +10,7 @@ struct GeminiLimits: LimitsClient {
     func fetch() async throws -> LimitsReading {
         guard let login = JSONFile.object(root.appendingPathComponent("oauth_creds.json")), let token = login.string("access_token")
         else { throw LimitsError.notSignedIn }
-        if let expires = login.date("expiry_date"), expires < Date() { throw LimitsError.expired }
+        if let expires = login.date("expiry_date"), expires < Date() { throw LimitsError.expiredBefore }
         let headers = ["Authorization": "Bearer \(token)"]
         let account = try await PrivateRequest.post(URL(string: Self.endpoint + "loadCodeAssist")!, headers: headers,
                                                     json: ["metadata": ["ideType": "GEMINI_CLI", "pluginType": "GEMINI"]]).limitsJSON()

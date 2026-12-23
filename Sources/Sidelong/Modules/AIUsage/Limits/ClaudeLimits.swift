@@ -17,7 +17,7 @@ struct ClaudeLimits: LimitsClient {
         guard let text = Keychain.read(service: "Claude Code-credentials"),
               let oauth = JSONFile.object(text)?.object("claudeAiOauth"), let token = oauth.string("accessToken")
         else { throw LimitsError.notSignedIn }
-        if let expires = oauth.date("expiresAt"), expires < Date() { throw LimitsError.expired }
+        if let expires = oauth.date("expiresAt"), expires < Date() { throw LimitsError.expiredBefore }
         return (token, oauth.string("subscriptionType"))
     }
 

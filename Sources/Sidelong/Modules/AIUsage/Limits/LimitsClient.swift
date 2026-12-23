@@ -18,7 +18,10 @@ struct LimitsReading: Equatable, Sendable {
 enum LimitsError: LocalizedError, Equatable {
     /// The tool isn't installed, isn't signed in, or uses an API key: plan limits don't apply.
     case notSignedIn
+    /// The service refused the login.
     case expired
+    /// The login says itself that it's over, so nothing was sent.
+    case expiredBefore
     case rateLimited(retryAfter: TimeInterval?)
     case http(Int)
     case badResponse
@@ -26,7 +29,7 @@ enum LimitsError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .notSignedIn: "Not signed in."
-        case .expired: "Login expired. Use the tool once to renew it."
+        case .expired, .expiredBefore: "Login expired. Use the tool once to renew it."
         case .rateLimited: "Asked too often."
         case .http(let code): "Couldn't read the limits (HTTP \(code))."
         case .badResponse: "Couldn't read the limits: unexpected answer."
