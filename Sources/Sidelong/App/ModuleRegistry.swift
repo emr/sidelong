@@ -5,10 +5,12 @@ import Combine
 @MainActor
 enum ModuleCatalog {
     static func make() -> [any MonitorModule] {
-        [
+        // This account's AI coding sessions, read once for the modules that need them. Add new tools here.
+        let agents = AgentStore(sources: [ClaudeCodeSource()])
+        return [
             DisplaysModule(),
-            RuntimesModule(),
-            ClaudeUsageModule(),
+            RuntimesModule(agents: agents),
+            ClaudeUsageModule(agents: agents),
             AnthropicAPIModule(),
         ]
     }

@@ -26,7 +26,7 @@ Turn sections on or off behind the gear.
 | Section | Needs |
 |---|---|
 | Displays | [`m1ddc`](https://github.com/waydabber/m1ddc) for external screens. Can also [switch a monitor shared with a PC](docs/shared-monitor.md) |
-| Agent Runtimes | Multica or Orca |
+| Agent Runtimes | Claude Code. Multica and Orca are optional, and add their agents on all your machines |
 | Claude Usage | Claude Code |
 | Anthropic API | An Admin API key |
 

@@ -1,24 +1,26 @@
 import Foundation
 import SwiftUI
 
-/// Live list of running Claude Code sessions and what each is doing. Session files are tiny, so this polls
-/// every 3 s while any agent is active and every 10 s when all are idle; transcripts are only re-read when they change.
+/// Live list of the AI coding sessions running in this account and what each is doing, from every source.
+/// Polls every 3 s while any agent is active and every 10 s when all are idle.
+/// One store serves every module that needs the sessions; it runs while at least one of them does.
 @MainActor
 final class AgentStore: ObservableObject {
     @Published private(set) var sessions: [AgentSession] = []
 
-    /// Called when "some agent is busy" flips, so usage can refresh right away instead of on its next tick.
-    var onBusyChange: ((Bool) -> Void)?
+    /// Called when a tool starts or stops being busy, so usage can refresh right away instead of on its next tick.
+    var onBusyChange: (() -> Void)?
 
-    private let scanner: AgentScanner
+    private let sources: [any AgentSessionSource]
     private var timer: Timer?
     private var scanning = false
     private var lastScan = Date.distantPast
+    private var users = 0
 
-    init(projectsDir: URL) { scanner = AgentScanner(projectsDir: projectsDir) }
+    init(sources: [any AgentSessionSource]) { self.sources = sources }
 
-    var busyCount: Int { sessions.filter { $0.status == .busy }.count }
-    var waitingCount: Int { sessions.filter { $0.status == .waiting }.count }
+    /// The tools with a turn running.
+    var busyTools: Set<AITool> { Set(sessions.filter { $0.status == .busy }.map(\.tool)) }
     var activeCount: Int { sessions.filter(\.isActive).count }
 
     /// Active agents per project, most urgent status first.
@@ -26,7 +28,9 @@ final class AgentStore: ObservableObject {
         Dictionary(grouping: sessions.filter(\.isActive), by: \.project)
     }
 
+    /// Call `stop()` once for every `start()`.
     func start() {
+        users += 1
         guard timer == nil else { return }
         scan()
         timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
@@ -35,6 +39,8 @@ final class AgentStore: ObservableObject {
     }
 
     func stop() {
+        users = max(0, users - 1)
+        guard users == 0 else { return }
         timer?.invalidate()
         timer = nil
     }
@@ -48,15 +54,18 @@ final class AgentStore: ObservableObject {
         guard !scanning else { return }
         scanning = true
         lastScan = Date()
-        let scanner = scanner
+        let sources = sources
         Task.detached(priority: .utility) {
-            let result = scanner.scan()
+            let processes = ProcessTable()
+            let result = sources.flatMap { $0.scan(processes) }.sorted {
+                if $0.status.rank != $1.status.rank { return $0.status.rank < $1.status.rank }
+                return ($0.since ?? .distantPast) > ($1.since ?? .distantPast)
+            }
             await MainActor.run {
                 self.scanning = false
-                let wasBusy = self.busyCount > 0
+                let before = self.busyTools
                 if result != self.sessions { self.sessions = result }
-                let isBusy = self.busyCount > 0
-                if wasBusy != isBusy { self.onBusyChange?(isBusy) }
+                if self.busyTools != before { self.onBusyChange?() }
             }
         }
     }

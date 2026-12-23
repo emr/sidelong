@@ -8,20 +8,20 @@ final class ClaudeUsageModule: MonitorModule {
     let id = "claude"
     let title = "Claude Usage"
     let symbol = "sparkle"
-    let store = UsageStore()
+    let store: UsageStore
+
+    /// Usage is re-read while an agent works, and projects with one are highlighted.
+    init(agents: AgentStore) { store = UsageStore(agents: agents) }
 
     var changes: AnyPublisher<Void, Never> {
         store.objectWillChange.merge(with: store.agents.objectWillChange).eraseToAnyPublisher()
     }
 
     var menuBarText: String? {
-        // Agents waiting for you come first, so they're seen from anywhere.
-        let waiting = store.agents.waitingCount
-        let prefix = waiting > 0 ? "✋\(waiting) " : ""
         if let s = store.sessionLimitPercent, let w = store.weeklyLimitPercent {
-            return prefix + "\(Int(s.rounded()))% · \(Int(w.rounded()))%"
+            return "\(Int(s.rounded()))% · \(Int(w.rounded()))%"
         }
-        return prefix + Fmt.compact(store.today.tokens)
+        return Fmt.compact(store.today.tokens)
     }
 
     func makeDashboard() -> AnyView {
@@ -31,7 +31,7 @@ final class ClaudeUsageModule: MonitorModule {
         AnyView(ClaudeHeaderStatus().environmentObject(store).environmentObject(store.agents))
     }
     func makeMenuItems() -> AnyView? {
-        AnyView(ClaudeMenuItems().environmentObject(store).environmentObject(store.agents))
+        AnyView(ClaudeMenuItems().environmentObject(store))
     }
 
     func start() { store.start() }
@@ -47,15 +47,13 @@ final class ClaudeUsageModule: MonitorModule {
     }
 }
 
-/// Header status: agents needing you / running, a loading spinner, refresh, and the rarely needed facts in a menu.
+/// Header status: a loading spinner, refresh, and the rarely needed facts in a menu.
 struct ClaudeHeaderStatus: View {
     @EnvironmentObject var store: UsageStore
     @EnvironmentObject var agents: AgentStore
 
     var body: some View {
         HStack(spacing: 10) {
-            CountBadge(symbol: "hand.raised.fill", count: agents.waitingCount, color: .orange, label: "need you")
-            CountBadge(symbol: "circle.fill", count: agents.busyCount, color: .green, label: "running")
             if store.isLoading { ProgressView().controlSize(.small) }
             Button { store.refresh(planMinAge: 0); agents.scan() } label: { Image(systemName: "arrow.clockwise") }
                 .buttonStyle(.borderless)
@@ -71,16 +69,11 @@ struct ClaudeHeaderStatus: View {
     }
 }
 
-/// Menu-bar dropdown items: active agents, plan limits and today's tokens.
+/// Menu-bar dropdown items: plan limits and today's tokens.
 struct ClaudeMenuItems: View {
     @EnvironmentObject var store: UsageStore
-    @EnvironmentObject var agents: AgentStore
 
     var body: some View {
-        ForEach(agents.sessions.filter(\.isActive)) { a in
-            let cmd = a.otherCommands.first.map { " · $ \($0.display)" } ?? ""
-            Text("\(a.symbolText) \(a.project): \(a.headline)\(cmd)")
-        }
         ForEach(store.planLimits) { l in
             Text("\(l.label): \(Int(l.percent.rounded()))%")
         }

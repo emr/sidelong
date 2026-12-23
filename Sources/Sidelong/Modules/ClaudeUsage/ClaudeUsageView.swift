@@ -2,7 +2,7 @@ import SwiftUI
 import Charts
 import AppKit
 
-/// The Claude section of the dashboard: running agents, plan limits, usage tiles, daily chart, project/model breakdown.
+/// The Claude section of the dashboard: plan limits, usage tiles, daily chart, project/model breakdown.
 struct ClaudeUsageView: View {
     @EnvironmentObject var store: UsageStore
     @EnvironmentObject var agents: AgentStore
@@ -12,7 +12,6 @@ struct ClaudeUsageView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            AgentsCard()
             limitsCard
             HStack(spacing: 8) {
                 StatTile(title: "Today", totals: store.today, showDetails: $showTotals)

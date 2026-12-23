@@ -1,0 +1,56 @@
+import SwiftUI
+
+/// What an opened session shows below its headline: the commands it's running, the last prompt and reply,
+/// and where it runs.
+struct AgentSessionDetails: View {
+    let session: AgentSession
+    let now: Date
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            commandList
+            details
+        }
+    }
+
+    /// Shell commands it's running. The one the headline already names is left out.
+    @ViewBuilder private var commandList: some View {
+        let cmds = session.otherCommands
+        if !cmds.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(cmds) { c in
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        Image(systemName: "terminal").foregroundStyle(.teal)
+                        Text(c.display).lineLimit(3).truncationMode(.tail)
+                            .help(c.command)
+                        Spacer(minLength: 4)
+                        Text(Fmt.ago(c.started, now: now)).monospacedDigit().foregroundStyle(.secondary).fixedSize()
+                    }
+                }
+            }
+            .font(.caption)
+        }
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let p = session.lastPrompt { detailLine("You", p) }
+            if let r = session.lastReply, session.status != .idle { detailLine(session.tool.name, r) }
+            if let b = session.background, session.commands.isEmpty { detailLine("Last background command", b) }
+            if let t = session.lastActivity { detailLine("Last activity", Fmt.ago(t, now: now) + " ago") }
+            HStack(spacing: 6) {
+                Text((session.cwd as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle)
+                Spacer()
+                Text(([session.permissionMode.map { "\($0) mode" }, session.kind == "interactive" ? nil : session.kind,
+                       session.pid.map { "pid \($0)" }].compactMap { $0 }).joined(separator: " · "))
+                    .fixedSize()
+            }
+            .font(.caption2).foregroundStyle(.tertiary)
+        }
+    }
+
+    private func detailLine(_ label: String, _ text: String) -> some View {
+        (Text(label + ": ").foregroundStyle(.secondary) + Text(text))
+            .font(.caption).fixedSize(horizontal: false, vertical: true)
+    }
+}

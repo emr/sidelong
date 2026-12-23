@@ -43,15 +43,15 @@ final class UsageStore: ObservableObject {
     private var entries: [UsageEntry] = []
     private var detectedWeeklyResets: [Date] = []
     private var timer: Timer?
-    /// Running Claude Code sessions and their status.
+    /// Running AI coding sessions and their status.
     let agents: AgentStore
     private var wasActive = false
 
-    init() {
-        agents = AgentStore(projectsDir: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/projects"))
+    init(agents: AgentStore) {
+        self.agents = agents
         loadPlanState()
         // Re-read logs as soon as an agent starts or finishes, not only on the next 30 s tick.
-        agents.onBusyChange = { [weak self] _ in self?.tick() }
+        agents.onBusyChange = { [weak self] in self?.tick() }
     }
 
     func start() {
@@ -97,7 +97,7 @@ final class UsageStore: ObservableObject {
     }
 
     private func tick() {
-        let active = agents.busyCount > 0
+        let active = agents.busyTools.contains(.claudeCode)
         defer { wasActive = active }
         if active {
             refresh()

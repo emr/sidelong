@@ -1,0 +1,91 @@
+import Foundation
+
+/// One session of an AI coding tool in this account (an "agent"). Its tool's `AgentSessionSource` reads it; what a tool
+/// doesn't report stays nil.
+struct AgentSession: Identifiable, Equatable, Sendable {
+    enum Status: String, Sendable {
+        /// Blocked on the user: a permission prompt, a question, a dialog.
+        case waiting
+        /// A turn is running, or work it delegated (subagents, background tasks) is.
+        case busy
+        /// The turn is over but a background shell command (a dev server, a watcher) is still running.
+        case shell
+        /// Done; waiting for the next prompt.
+        case idle
+
+        /// Sort order: what needs attention first.
+        var rank: Int {
+            switch self { case .waiting: 0; case .busy: 1; case .shell: 2; case .idle: 3 }
+        }
+    }
+
+    /// What the transcript says happened last.
+    enum LastEvent: Sendable { case prompt, thinking, text, tool, toolResult, turnEnd }
+
+    /// A shell command the session is running right now (foreground or background).
+    struct Command: Identifiable, Equatable, Sendable {
+        let pid: Int32
+        let command: String
+        /// What the agent said the command does, when known.
+        var description: String?
+        let started: Date
+        var id: Int32 { pid }
+
+        /// The description, else the command without leading setup (`source …`, `export …`, `cd …`).
+        var display: String { description ?? Self.essential(command) }
+
+        static func essential(_ cmd: String) -> String {
+            let parts = cmd.components(separatedBy: " && ")
+            let setup = try! NSRegularExpression(pattern: #"^\s*(source|\.|export|cd|set|unset|ulimit)\s|^\s*\w+=\S*\s*$"#)
+            let kept = parts.drop { setup.firstMatch(in: $0, range: NSRange($0.startIndex..., in: $0)) != nil }
+            return kept.isEmpty ? cmd : kept.joined(separator: " && ")
+        }
+    }
+
+    /// "<tool id>:<session id or pid>".
+    let id: String
+    let tool: AITool
+    var pid: Int32? = nil
+    var sessionId: String? = nil
+    let cwd: String
+    let project: String
+    /// The session's name, given by the user or the tool.
+    var name: String? = nil
+    /// The title generated for the conversation.
+    var title: String? = nil
+    /// How it runs, e.g. "interactive" or "background".
+    var kind: String? = nil
+    let status: Status
+    /// When `status` last changed.
+    var since: Date? = nil
+    /// For `.waiting`: what kind of answer it needs ("permission prompt", "input needed", …).
+    var waitingFor: String? = nil
+    /// A short description of what it needs from you, when the tool gives one.
+    var needs: String? = nil
+    /// The tool call that hasn't returned yet, e.g. "Bash: Build the app".
+    var pendingTool: String? = nil
+    /// The most recent command started in the background.
+    var background: String? = nil
+    var lastEvent: LastEvent? = nil
+    var lastPrompt: String? = nil
+    var lastReply: String? = nil
+    var lastActivity: Date? = nil
+    var permissionMode: String? = nil
+    /// Shell commands running now, newest first.
+    var commands: [Command] = []
+
+    /// Idle sessions that finished within this long stay in the main list ("Done"), above the folded idle ones.
+    static let recentlyDoneWindow: TimeInterval = 30 * 60
+
+    /// Running or needing you (not idle): these highlight their project.
+    var isActive: Bool { status != .idle }
+}
+
+enum ProjectName {
+    /// The project a working directory belongs to: its folder name. Agents in isolated worktrees
+    /// (<project>/.claude/worktrees/agent-…) count under <project>.
+    static func from(cwd: String) -> String {
+        let path = cwd.components(separatedBy: "/.claude/worktrees/").first ?? cwd
+        return URL(fileURLWithPath: path).lastPathComponent
+    }
+}
