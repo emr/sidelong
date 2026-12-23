@@ -29,9 +29,6 @@ final class UsageStore: ObservableObject {
     /// Ids of tools the user turned off: neither their logs nor their logins are read.
     @AppStorage("usage.hiddenTools") private var hiddenTools = ""
 
-    /// Days covered by the project list.
-    static let projectDays = 7
-
     /// Running sessions and their status: usage is read again while a tool works.
     let agents: AgentStore
     private let limitsStore = LimitsStore()
@@ -46,8 +43,6 @@ final class UsageStore: ObservableObject {
 
     init(agents: AgentStore) {
         self.agents = agents
-        // Read logs again as soon as an agent starts or finishes, not only on the next tick.
-        agents.onBusyChange = { [weak self] in self?.tick() }
         limitsStore.$states.dropFirst().receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.updateLimits() }.store(in: &subscriptions)
         updateLimits()
@@ -55,6 +50,8 @@ final class UsageStore: ObservableObject {
 
     func start() {
         guard timer == nil else { return }
+        // Read logs again as soon as an agent starts or finishes, not only on the next tick.
+        agents.onBusyChange = { [weak self] in self?.tick() }
         agents.start()
         refresh(limitsMinAge: 300)
         // Every 30 s, look at the tools that are working: read their logs and, at most every 5 min, their limits. When
@@ -68,6 +65,7 @@ final class UsageStore: ObservableObject {
         guard timer != nil else { return }
         timer?.invalidate()
         timer = nil
+        agents.onBusyChange = nil   // the agent store may keep running for another module
         agents.stop()
     }
 
@@ -199,8 +197,6 @@ final class UsageStore: ObservableObject {
         func daysAgo(_ n: Int) -> Date { cal.date(byAdding: .day, value: -n, to: startToday)! }
         let startWeek = daysAgo(6), startMonth = cal.dateInterval(of: .month, for: startToday)?.start ?? startToday
         let rangeStart = daysAgo(breakdownRange - 1)
-        // The project list always covers the last 7 days, whatever the chart's range.
-        let projectStart = daysAgo(Self.projectDays - 1)
 
         var t = Totals(), w = Totals(), m = Totals(), a = Totals()
         var dayModel: [Date: [String: Int]] = [:]
@@ -214,9 +210,9 @@ final class UsageStore: ObservableObject {
         for e in entries where !hidden.contains(e.tool) {
             let name = names[e.model] ?? ModelName.display(e.model)
             names[e.model] = name
-            if e.timestamp >= rangeStart { allModels[name, default: 0] += e.totalTokens }
-            if e.timestamp >= projectStart {
-                // Every recent project, so you can switch between them.
+            if e.timestamp >= rangeStart {
+                allModels[name, default: 0] += e.totalTokens
+                // Every project in the range, so you can switch between them.
                 projects[e.project, default: [:]][name, default: Totals()].add(e)
                 projectLast[e.project] = max(projectLast[e.project] ?? e.timestamp, e.timestamp)
             }
