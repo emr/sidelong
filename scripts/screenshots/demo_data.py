@@ -126,7 +126,7 @@ swift = lambda t: t.timestamp() - 978307200
 limit = lambda kind, label, percent, hours: {"kind": kind, "label": label, "percent": percent, "severity": "normal",
                                              "resetsAt": swift(now + dt.timedelta(hours=hours)), "isActive": True}
 plan = {"plan": "max", "updated": swift(now), "lastFetch": swift(now + dt.timedelta(hours=1)), "backoff": 0, "limits": [
-    limit("session", "Session (5h)", 42, 2.2), limit("weekly_all", "Weekly · all models", 31, 97),
-    limit("weekly_scoped", "Weekly · Opus", 48, 97)]}
+    limit("session", "Session (5h)", 42, 2.2), limit("weekly_all", "Weekly · all models", 71, 72),
+    limit("weekly_scoped", "Weekly · Opus", 38, 72)]}
 settings = {"app.uiScale": 1.3, "claude.planState": json.dumps(plan).encode(), "claude.breakdownRange": 30}
 subprocess.run(["defaults", "import", "io.github.emr.sidelong", "-"], input=plistlib.dumps(settings), check=True)

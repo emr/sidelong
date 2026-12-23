@@ -22,6 +22,14 @@ enum Fmt {
         default: return "\(Int(s / 86400))d"
         }
     }
+
+    /// "5d 04h", "2h 05m", "14m", "<1m": time left.
+    static func duration(_ t: TimeInterval) -> String {
+        let m = Int(t / 60)
+        if m < 1 { return "<1m" }
+        if m >= 1440 { return String(format: "%dd %02dh", m / 1440, (m % 1440) / 60) }
+        return m >= 60 ? String(format: "%dh %02dm", m / 60, m % 60) : "\(m)m"
+    }
 }
 
 extension Double {

@@ -137,6 +137,35 @@ final class UsageStore: ObservableObject {
         }
     }
 
+    /// The plan limits as the dashboard shows them. Without Claude's own numbers, the 5-hour window estimated from the logs.
+    var toolLimits: ToolLimits {
+        // The 5-hour session first.
+        let known = planLimits.filter { $0.kind == "session" } + planLimits.filter { $0.kind != "session" }
+        var limits = known.map { l in
+            let length: TimeInterval? = l.kind == "session" ? Self.sessionLength : l.kind.hasPrefix("weekly") ? Self.weekLength : nil
+            // "Weekly · all models" is "Week", "Weekly · Opus" is "Opus".
+            let label = switch l.kind {
+            case "session": "5h"
+            case "weekly_all": "Week"
+            default: l.label.components(separatedBy: " · ").last ?? l.label
+            }
+            return UsageLimit(id: l.id, tool: .claudeCode, label: label, usedPercent: l.percent,
+                              windowStart: length.flatMap { n in l.resetsAt.map { $0.addingTimeInterval(-n) } },
+                              resetsAt: l.resetsAt, severity: UsageLimit.Severity(rawValue: l.severity),
+                              updatedAt: planUpdated ?? Date())
+        }
+        if !planLimits.contains(where: { $0.kind == "session" }), !usingAPIKey, let b = currentBlock, b.end > Date() {
+            limits.insert(UsageLimit(id: "session", tool: .claudeCode, label: "5h", windowStart: b.start, resetsAt: b.end,
+                                     isEstimated: true), at: 0)
+        }
+        return ToolLimits(tool: .claudeCode, limits: limits, plan: plan, error: planError)
+    }
+
+    /// What this Mac used in a limit's window, from the logs.
+    func usage(for l: UsageLimit) -> Totals? {
+        switch l.label { case "5h": currentBlock?.totals; case "Week": weekAll; default: nil }
+    }
+
     var weeklyLimitPercent: Double? { planLimits.first { $0.kind == "weekly_all" }?.percent }
     /// Length of a plan session window (the "5h" limit).
     static let sessionLength: TimeInterval = 5 * 3600

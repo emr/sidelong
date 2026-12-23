@@ -11,6 +11,8 @@ struct AgentSessionDetails: View {
             commandList
             details
         }
+        // No colors of its own: it's shown on the dark background and on the yellow cards.
+        .font(.boardSmall)
     }
 
     /// Shell commands it's running. The one the headline already names is left out.
@@ -20,15 +22,14 @@ struct AgentSessionDetails: View {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(cmds) { c in
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
-                        Image(systemName: "terminal").foregroundStyle(.teal)
+                        Image(systemName: "terminal")
                         Text(c.display).lineLimit(3).truncationMode(.tail)
                             .help(c.command)
                         Spacer(minLength: 4)
-                        Text(Fmt.ago(c.started, now: now)).monospacedDigit().foregroundStyle(.secondary).fixedSize()
+                        Text(Fmt.ago(c.started, now: now)).monospacedDigit().opacity(0.7).fixedSize()
                     }
                 }
             }
-            .font(.caption)
         }
     }
 
@@ -48,12 +49,12 @@ struct AgentSessionDetails: View {
                        session.pid.map { "pid \($0)" }].compactMap { $0 }).joined(separator: " · "))
                     .fixedSize()
             }
-            .font(.caption2).foregroundStyle(.tertiary)
+            .opacity(0.7)
         }
     }
 
     private func detailLine(_ label: String, _ text: String) -> some View {
-        (Text(label + ": ").foregroundStyle(.secondary) + Text(text))
-            .font(.caption).fixedSize(horizontal: false, vertical: true)
+        (Text(label + ": ").fontWeight(.semibold) + Text(text))
+            .fixedSize(horizontal: false, vertical: true)
     }
 }

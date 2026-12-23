@@ -1,6 +1,6 @@
-import SwiftUI
+import Foundation
 
-/// How a session looks and reads wherever it is shown.
+/// How a session reads wherever it is shown.
 extension AgentSession {
     /// Short status for the row's right side.
     func label(now: Date) -> String {
@@ -14,26 +14,6 @@ extension AgentSession {
 
     func recentlyDone(now: Date) -> Bool {
         status == .idle && now.timeIntervalSince(since ?? .distantPast) < AgentSession.recentlyDoneWindow
-    }
-
-    var tint: Color { tint(now: Date()) }
-
-    func tint(now: Date) -> Color {
-        switch status {
-        case .waiting: .orange
-        case .busy: .green
-        case .shell: .teal
-        case .idle: recentlyDone(now: now) ? .blue : .secondary
-        }
-    }
-
-    @ViewBuilder func icon(now: Date) -> some View {
-        switch status {
-        case .waiting: Image(systemName: "hand.raised.fill").symbolEffect(.pulse)
-        case .busy: Image(systemName: "circle.fill").font(.caption2)
-        case .shell: Image(systemName: "terminal.fill")
-        case .idle: Image(systemName: recentlyDone(now: now) ? "checkmark.circle.fill" : "moon.zzz")
-        }
     }
 
     /// Plain-text marker for the menu-bar dropdown, which shows only text.

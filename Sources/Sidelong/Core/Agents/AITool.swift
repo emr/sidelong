@@ -1,9 +1,20 @@
-/// An AI coding tool whose sessions the app can show.
-struct AITool: Hashable, Sendable, Identifiable {
+/// An AI coding tool the app knows: its sessions, token usage or plan limits.
+struct AITool: Hashable, Sendable, Identifiable, Codable {
     let id: String
     let name: String
     /// SF Symbol that marks its sessions.
     var symbol = "chevron.left.forwardslash.chevron.right"
 
     static let claudeCode = AITool(id: "claude-code", name: "Claude Code", symbol: "sparkle")
+    static let codex = AITool(id: "codex", name: "Codex", symbol: "hexagon")
+    static let gemini = AITool(id: "gemini-cli", name: "Gemini CLI", symbol: "sparkles")
+    static let copilot = AITool(id: "copilot-cli", name: "Copilot CLI", symbol: "airplane")
+    static let cursor = AITool(id: "cursor", name: "Cursor", symbol: "cursorarrow")
+    static let openCode = AITool(id: "opencode", name: "OpenCode", symbol: "square.dashed")
+    static let grok = AITool(id: "grok", name: "Grok Build", symbol: "bolt")
+    static let qwen = AITool(id: "qwen-code", name: "Qwen Code", symbol: "cloud")
+    static let amp = AITool(id: "amp", name: "Amp", symbol: "waveform")
+    static let droid = AITool(id: "droid", name: "Droid", symbol: "gearshape.2")
+    static let goose = AITool(id: "goose", name: "Goose", symbol: "bird")
+    static let kimi = AITool(id: "kimi-code", name: "Kimi Code", symbol: "moon")
 }

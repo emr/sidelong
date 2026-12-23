@@ -51,8 +51,24 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         return waiting > 0 ? "✋\(waiting)" : nil
     }
     func makeDashboard() -> AnyView { AnyView(RuntimesView(module: self)) }
-    func makeHeaderAccessory() -> AnyView? { AnyView(RuntimesHeaderStatus(module: self)) }
+    var sections: [DashboardSection] {
+        [DashboardSection(id: id, title: "Working", content: makeDashboard(),
+                          accessory: isLoading ? AnyView(ProgressView().controlSize(.small)) : nil)]
+    }
+    func makeStatus() -> AnyView? { AnyView(RuntimesStatus(module: self)) }
+    func makeBanner() -> AnyView? { needYou.isEmpty ? nil : AnyView(NeedsYouCards(module: self)) }
     func makeMenuItems() -> AnyView? { AnyView(RuntimesMenuItems(module: self)) }
+
+    struct Waiting: Identifiable {
+        let host: RuntimeHost, session: RuntimeSession
+        var id: String { session.id }
+    }
+
+    /// Sessions that need the user, longest wait first.
+    var needYou: [Waiting] {
+        hosts.flatMap { h in h.sessions.filter { $0.state == .needsYou }.map { Waiting(host: h, session: $0) } }
+            .sorted { ($0.session.since ?? .distantPast) < ($1.session.since ?? .distantPast) }
+    }
 
     func count(_ state: RuntimeSession.State) -> Int { hosts.reduce(0) { $0 + $1.count(state) } }
 

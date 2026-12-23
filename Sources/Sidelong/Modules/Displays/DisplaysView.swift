@@ -22,20 +22,18 @@ struct DisplaysView: View {
     }
 
     private var sharedMonitorCard: some View {
-        GroupBox {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 10) {
-                    ForEach(SharedMonitor.inputs) { input in inputButton(input) }
-                }
-                problem
-                if module.canFollow { followRow }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                ForEach(SharedMonitor.inputs) { input in inputButton(input) }
             }
+            problem
+            if module.canFollow { followRow }
         }
     }
 
     @ViewBuilder private var problem: some View {
         if let m = module.message {
-            Text(m).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            ProblemLine(text: m)
         }
     }
 
@@ -43,8 +41,7 @@ struct DisplaysView: View {
     private var followRow: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
-                Toggle("Follow \(DisplaysSetup.current?.travellingKeyboard ?? "keyboard and mouse")", isOn: $module.followKeyboard)
-                    .toggleStyle(.switch).controlSize(.small).font(.callout)
+                Text("Follow \(DisplaysSetup.current?.travellingKeyboard ?? "keyboard and mouse")").lineLimit(1)
                 Spacer(minLength: 4)
                 if module.switching != nil { ProgressView().controlSize(.small).help("Confirming the switch") }
                 if module.followKeyboard {
@@ -52,30 +49,31 @@ struct DisplaysView: View {
                     Button { showStatus.toggle() } label: {
                         Image(systemName: "link").frame(minWidth: 32, minHeight: 28).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).foregroundStyle(module.pcLinked ? Color.accentColor : .secondary.opacity(0.6))
+                    .buttonStyle(.plain).foregroundStyle(module.pcLinked ? Theme.data : Theme.secondary.opacity(0.6))
                     .help(module.pcLinked ? "Linked to the PC" : "Not linked to the PC")
                 }
+                Toggle("Follow the keyboard and mouse", isOn: $module.followKeyboard).toggleStyle(.switch).labelsHidden()
             }
             .help("A key on the Mac's keyboard or the travelling keyboard connecting here brings the monitor to this Mac; "
                   + "the PC takes it the same way. The mouse follows the monitor, "
                   + "and brings it here when you switch the mouse back from the PC with the button under it.")
             if module.followKeyboard && !module.keyboardPermission {
                 HStack(spacing: 6) {
-                    Text("Needs Input Monitoring to see key presses.").font(.caption).foregroundStyle(.orange)
+                    ProblemLine(text: "Needs Input Monitoring to see key presses.")
                     Button("Open Settings") {
                         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")!)
                     }
-                    .buttonStyle(.link).font(.caption)
+                    .buttonStyle(.link).font(.boardSmall)
                 }
             }
             if module.followKeyboard, showStatus {
                 Label(module.pcLinked ? "Linked to the PC: the mouse moves instantly"
                                       : "Not linked to the PC: the mouse follows within a second or two",
                       systemImage: module.pcLinked ? "link" : "link.badge.plus")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.boardSmall).foregroundStyle(Theme.secondary)
             }
             if module.followKeyboard, showStatus, let s = module.followStatus {
-                Text(s).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(s).font(.boardSmall).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -85,17 +83,17 @@ struct DisplaysView: View {
         let active = module.current == input
         return Button { module.switchTo(input) } label: {
             HStack(spacing: 8) {
-                Image(systemName: input.symbol).font(.title3)
+                Image(systemName: input.symbol).font(.system(size: 20)).foregroundStyle(active ? Theme.ink : Theme.secondary)
                 HStack(spacing: 5) {
-                    Text(input.name).font(.callout.weight(active ? .semibold : .regular))
+                    Text(input.name).font(.system(size: 15, weight: active ? .semibold : .regular))
                     if input == SharedMonitor.pc, let system = module.pcSystem { PCSystemBadge(system: system) }
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .background(RoundedRectangle(cornerRadius: 8)
-                .fill(active ? Color.accentColor.opacity(0.25) : Color.secondary.opacity(0.12)))
-            .overlay(RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(active ? Color.accentColor : .clear, lineWidth: 1.5))
+            .frame(maxWidth: .infinity, minHeight: 62)
+            .background(RoundedRectangle(cornerRadius: 12)
+                .fill(active ? Theme.dataTrack : Theme.surface))
+            .overlay(RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(active ? Theme.data : .clear, lineWidth: 2))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -106,12 +104,12 @@ struct DisplaysView: View {
     private func screenRow(_ s: ScreenInfo) -> some View {
         HStack(spacing: 8) {
             Image(systemName: s.isBuiltIn ? "laptopcomputer" : s.size.height > s.size.width ? "rectangle.portrait" : "display")
-                .foregroundStyle(.secondary).frame(width: 18)
+                .foregroundStyle(Theme.secondary).frame(width: 18)
             Text(s.name).lineLimit(1)
             if s.isMain { badge("main") }
             Spacer()
             Text(verbatim: "\(Int(s.size.width))×\(Int(s.size.height)) · \(s.refreshRate) Hz")
-                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                .font(.boardSmall.monospacedDigit()).foregroundStyle(Theme.secondary)
         }
     }
 
@@ -122,14 +120,13 @@ struct DisplaysView: View {
         Button { withAnimation(.easeInOut(duration: 0.15)) { showLevels.toggle() } } label: {
             HStack(spacing: 6) {
             Image(systemName: module.isNight ? "moon.fill" : "sun.max.fill")
-                .foregroundStyle(module.isNight ? Color.indigo : Color.orange)
-            Text(module.isNight ? "Night levels" : "Day levels").fontWeight(.medium)
+                .foregroundStyle(Theme.secondary)
+            Text(module.isNight ? "Night levels" : "Day levels")
             Spacer(minLength: 4)
-            Image(systemName: "chevron.down").foregroundStyle(.secondary)
+            Image(systemName: "chevron.down").foregroundStyle(Theme.secondary)
                 .rotationEffect(.degrees(showLevels ? 0 : -90))
             }
-            .font(.callout)
-            .frame(minHeight: 28)
+            .frame(minHeight: 32)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -150,7 +147,7 @@ struct DisplaysView: View {
     private func levelSlider(_ s: ScreenInfo, _ c: LevelControl) -> some View {
         let value = module.levels[s.name]?[c]
         return HStack(spacing: 6) {
-            Image(systemName: c.symbol).font(.caption).foregroundStyle(.secondary).frame(width: 14)
+            Image(systemName: c.symbol).font(.caption).foregroundStyle(Theme.secondary).frame(width: 14)
                 .help(c.label)
             Slider(value: Binding(get: { Double(value ?? 50) },
                                   set: { module.setLevel(s, c, Int($0.rounded())) }),
@@ -158,7 +155,7 @@ struct DisplaysView: View {
                 .controlSize(.large)
                 .accessibilityLabel("\(s.name) \(c.label.lowercased())")
             Text(value.map(String.init) ?? "–")
-                .font(.caption.monospacedDigit()).foregroundStyle(value == nil ? .secondary : .primary)
+                .font(.boardSmall.monospacedDigit()).foregroundStyle(value == nil ? Theme.secondary : Theme.ink)
                 .frame(width: 24, alignment: .trailing)
         }
         .frame(maxWidth: .infinity)
@@ -177,13 +174,13 @@ struct PCSystemBadge: View {
     var body: some View {
         HStack(spacing: 3) {
             switch system {
-            case .windows: Image(systemName: "square.grid.2x2.fill").foregroundStyle(Color(red: 0, green: 0.47, blue: 0.84))
-            case .linux: Text(verbatim: "🐧")
-            case .off: Image(systemName: "power").foregroundStyle(.secondary)
+            case .windows: Image(systemName: "square.grid.2x2.fill").foregroundStyle(Theme.secondary)
+            case .linux: Text(verbatim: "🐧").grayscale(1)
+            case .off: Image(systemName: "power").foregroundStyle(Theme.secondary)
             }
-            Text(system.name).foregroundStyle(.secondary)
+            Text(system.name).foregroundStyle(Theme.secondary)
         }
-        .font(.caption)
+        .font(.boardSmall)
         .accessibilityElement(children: .combine)
     }
 }
