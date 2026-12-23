@@ -8,7 +8,8 @@
 A macOS dashboard for the **Corsair XENEON EDGE**, standing in portrait next to your main screen. It shows your running coding agents, their usage and plan limits, API cost, and display controls. Without that monitor, it slides in from the right edge of your screen as a side panel.
 
 <p align="center">
-  <img src="docs/images/dashboard.png" alt="Sidelong on a XENEON EDGE, with made-up data" width="360">
+  <a href="docs/images/dashboard.png"><img src="docs/images/workspace.jpg" alt="A desk with a XENEON EDGE standing in portrait next to the main screen, running Sidelong with made-up data" width="100%"></a>
+  <br><sub>Click the picture to see the dashboard in full size.</sub>
 </p>
 
 ## Install

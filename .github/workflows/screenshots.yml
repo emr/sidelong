@@ -14,6 +14,11 @@ jobs:
       - uses: actions/checkout@v7
       - run: ./build.sh
       - run: scripts/screenshots/run.sh
+      - name: Put the screenshot on the desk picture
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --only-binary :all: pillow==13.0.0
+          "$RUNNER_TEMP/venv/bin/python" scripts/mockup/compose.py
       - name: Commit
         run: |
           git config user.name "github-actions[bot]"
