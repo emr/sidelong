@@ -61,6 +61,23 @@ final class ClaudeCloudTests: XCTestCase {
         XCTAssertEqual(limited, .rateLimited(900))
     }
 
+    func testEveryRequestHasTheHeadersTheServiceNeeds() async throws {
+        let service = Service()
+        service.setProjects(["a"])
+        service.setThreads("a", "idle")
+        // Header by header what a request that worked had.
+        let expected = ["Authorization": "Bearer made-up", "anthropic-beta": "oauth-2025-04-20",
+                        "anthropic-version": "2023-06-01", "x-organization-uuid": "org"]
+        let client = Client(login: { ClaudeLogin(token: "made-up", plan: nil, expires: nil) }, organization: { "org" },
+                            fetch: { url, headers in
+            XCTAssertEqual(headers, expected)
+            return service.answer(url)
+        })
+        let reading = try await client.read(now: now)
+        XCTAssertEqual(reading.threads.count, 1)
+        XCTAssertEqual(service.asked().count, 2)
+    }
+
     func testAnExpiredLoginIsNotSent() async {
         let service = Service()
         let expired = await readFailure(makeClient(service, expires: now.addingTimeInterval(-1)))
