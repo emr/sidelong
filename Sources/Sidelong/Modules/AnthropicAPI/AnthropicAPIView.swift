@@ -38,7 +38,7 @@ struct AnthropicAPIView: View {
                 .foregroundStyle(by: .value("Model", r.model))
         }
         .chartForegroundStyleScale(domain: module.modelOrder, range: module.modelOrder.map(color))
-        .chartXAxis { DayAxis() }
+        .chartXAxis { dayAxis() }
         .chartYAxis { AxisMarks(values: .automatic(desiredCount: 3)) { v in
             AxisGridLine().foregroundStyle(Theme.rule)
             AxisValueLabel {
