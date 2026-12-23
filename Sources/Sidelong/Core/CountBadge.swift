@@ -27,6 +27,7 @@ struct MoreMenu<Items: View>: View {
 
     var body: some View {
         Menu { items } label: { Image(systemName: "ellipsis").font(.system(size: 14)).frame(width: 30, height: 30).contentShape(Rectangle()) }
-            .menuStyle(.button).buttonStyle(.borderless).menuIndicator(.hidden).fixedSize().help("More")
+            .menuStyle(.button).buttonStyle(.borderless).menuIndicator(.hidden).tint(Theme.secondary)
+            .fixedSize().help("More")
     }
 }

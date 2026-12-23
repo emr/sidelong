@@ -160,6 +160,7 @@ extension RuntimeSession {
         switch state {
         case .needsYou: Image(systemName: "hand.raised.fill").foregroundStyle(Theme.attention)
         case .running: Image(systemName: "circle.fill").font(.system(size: 7)).foregroundStyle(Theme.running)
+            .offset(y: -1.5)   // centers it on the text
         case .background: Image(systemName: "terminal.fill").font(.system(size: 10)).foregroundStyle(Theme.running)
         case .queued: Image(systemName: "clock").foregroundStyle(Theme.secondary)
         case .done: Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.secondary)
