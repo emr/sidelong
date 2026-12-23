@@ -4,7 +4,7 @@ Every version goes through these steps. Versions are `major.minor.patch`: patch 
 
 1. On a branch, set the new number in `VERSION` and add a `## X.Y.Z` section to `CHANGELOG.md`.
 2. If the dashboard looks different, run the **Screenshots** workflow on that branch. It redraws the README images from made-up data.
-3. Check the diff for personal data, run `scripts/check.sh` on a Mac, and squash the branch into `main` once it passes. GitHub doesn't build branches.
+3. Get the branch into `main`, including the commit that the Screenshots workflow added. "Getting a change into main" in [CLAUDE.md](../CLAUDE.md) has the steps: a review, also for personal data, and `scripts/check.sh` on a Mac.
 4. Tag that commit:
 
    ```sh

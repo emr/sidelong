@@ -23,14 +23,16 @@ No GitHub pull requests. Each change gets its own branch:
 
 1. Merge `main` into the branch and push it.
 2. Someone who didn't write the change reviews it, also for personal data. A fresh agent will do.
-3. Fix what the review finds, then run `scripts/check.sh` on a Mac on the branch's latest commit.
-4. Squash the branch into one commit on `main`, with the repository's owner as its author (their name there is fine, unlike
-   in the code). Never force-push `main`.
+3. Fix what the review finds. If `main` has moved, merge it in again. Then run `scripts/check.sh` on a Mac on the branch's
+   latest commit.
+4. Squash the branch into one commit on `main`, with the repository's owner as its author (`git commit --author`, as in the
+   merges already on `main`; their name there is fine, unlike in the code). If `main` moved after the check, go back to
+   step 3. Never force-push `main`.
 
 ## Releases
 
-Every new version follows docs/releasing.md: bump `VERSION`, add its section to `CHANGELOG.md`, get it into `main`, then push the
-tag `vX.Y.Z`. `.github/workflows/release.yml` builds and publishes it. Never upload a build by hand.
+Every new version follows docs/releasing.md: bump `VERSION`, add its section to `CHANGELOG.md`, get it into `main`, then
+push the tag `vX.Y.Z`. `.github/workflows/release.yml` builds and publishes it. Never upload a build by hand.
 
 ## Layout
 
