@@ -1,4 +1,5 @@
 import SwiftUI
+import Charts
 
 /// The app's mark: two eyes looking sideways.
 struct Logo: View {
@@ -117,5 +118,14 @@ extension View {
     /// A hairline above a row, to separate it from the one before.
     func ruleAbove() -> some View {
         overlay(alignment: .top) { Rectangle().fill(Theme.rule).frame(height: 1) }
+    }
+}
+
+/// A few dates under a chart by day, so its bars can be dated.
+struct DayAxis: AxisContent {
+    var body: some AxisContent {
+        AxisMarks(values: .automatic(desiredCount: 4)) { _ in
+            AxisValueLabel(format: .dateTime.month(.abbreviated).day()).foregroundStyle(Theme.secondary)
+        }
     }
 }

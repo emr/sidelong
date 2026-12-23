@@ -105,12 +105,16 @@ final class UsageStore: ObservableObject {
             refresh()
         } else if wasActive {
             refresh(planMinAge: 60)
+        } else if planLimits.contains(where: { $0.resetsAt.map { $0 <= Date() && lastPlanFetch < $0 } ?? false }) {
+            // A limit has reset since the last fetch: get the new numbers once, even though nothing is running.
+            refreshPlanLimits(minAge: 300, quietly: true)
         }
     }
 
     /// Fetches plan limits (one GET to api.anthropic.com) unless the last fetch is newer than `minAge` seconds
     /// or we're backing off after a 429. On failure the last good values stay on screen.
-    func refreshPlanLimits(minAge: TimeInterval) {
+    /// `quietly`: an expired login isn't a problem while Claude Code isn't used, so it isn't shown.
+    func refreshPlanLimits(minAge: TimeInterval, quietly: Bool = false) {
         let now = Date()
         if let until = planBackoffUntil, now < until { return }
         guard now.timeIntervalSince(lastPlanFetch) >= minAge else { return }
@@ -132,6 +136,7 @@ final class UsageStore: ObservableObject {
                 // No subscription login (e.g. Claude Code is using an API key): plan limits don't apply.
                 planLimits = []; plan = "API key"; planError = nil; planUpdated = nil
                 savePlanState()
+            } catch PlanLimitsError.tokenExpired where quietly {
             } catch {
                 planError = error.localizedDescription
             }
@@ -209,6 +214,12 @@ final class UsageStore: ObservableObject {
         let startMonth = cal.dateInterval(of: .month, for: now)?.start ?? startToday
         let rangeStart = cal.date(byAdding: .day, value: -(breakdownRange - 1), to: startToday)!
 
+        // A selected project that isn't in the range has no row to deselect it with.
+        if let sel = selectedProject, !entries.contains(where: { $0.project == sel && $0.timestamp >= rangeStart }) {
+            selectedProject = nil   // recomputes
+            return
+        }
+
         var t = Totals(), w = Totals(), m = Totals(), a = Totals(), wAll = Totals()
         var dayModel: [Date: [String: Int]] = [:]
         var models: [String: Totals] = [:], projects: [String: Totals] = [:]
@@ -219,8 +230,8 @@ final class UsageStore: ObservableObject {
         for e in entries {
             let name = ModelName.display(e.model)
             if e.timestamp >= startWeek { wAll.add(e) }
-            if e.timestamp >= rangeStart { allModels[name, default: 0] += e.totalTokens }
             if e.timestamp >= rangeStart {
+                allModels[name, default: 0] += e.totalTokens
                 // The project list covers every project in the range so you can switch between them. Subagent usage
                 // is included in its parent's project.
                 projects[e.project, default: Totals()].add(e)
