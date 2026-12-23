@@ -6,7 +6,7 @@ import Combine
 /// across relaunches (display, frame, full screen).
 ///
 /// SwiftUI marks this window "no full screen" (`.fullScreenNone`), which turns the green button into a plain
-/// zoom; DashboardView opts back in with `.windowFullScreenBehavior(.enabled)`, and `allowFullScreen` covers
+/// zoom; DashboardWindow opts back in with `.windowFullScreenBehavior(.enabled)`, and `allowFullScreen` covers
 /// macOS 14 and the restore at launch.
 ///
 /// SwiftUI autosaves the frame ("NSWindow Frame main") but never restores it, and overwrites it with its
@@ -18,17 +18,32 @@ final class MainWindowController: ObservableObject {
     private var subscriptions: [AnyCancellable] = []
 
     private static let fullScreenKey = "app.fullScreen"
+    private static var hasOpened = false
     private static let frameKey = "app.windowFrame"
+
+    /// Opens the window or brings it to the front. SwiftUI's action for it, set by the app.
+    private static var open: () -> Void = {}
+    static func setOpen(_ action: @escaping () -> Void) { open = action }
+    static func show() {
+        open()
+        NSApp.activate(ignoringOtherApps: true)
+    }
+    static var isVisible: Bool { NSApp.windows.contains { $0.canBecomeMain && $0.isVisible } }
 
     func attach(_ w: NSWindow) {
         guard window !== w else { return }
+        let isLaunch = !Self.hasOpened
+        Self.hasOpened = true
+        // macOS 15 doesn't open it in the first place (`opensAtLaunch`).
+        if isLaunch, SidePanel.replacesWindow, #unavailable(macOS 15.0) { return closeAtLaunch(w) }
         window = w
         subscriptions = []
         Self.allowFullScreen(w)
+        w.acceptsMouseMovedEvents = true   // so the side panel's screen edge also works while this window is in front
 
         // Read before observing: SwiftUI's initial placement would otherwise overwrite it.
         let d = UserDefaults.standard
-        let edge = d.object(forKey: Self.frameKey) == nil && d.object(forKey: Self.fullScreenKey) == nil ? Self.edge : nil
+        let edge = Self.wasUsed ? nil : Self.edge
         let savedFrame = edge?.visibleFrame ?? d.string(forKey: Self.frameKey).map(NSRectFromString)
         let restoreFullScreen = edge != nil || d.bool(forKey: Self.fullScreenKey)
 
@@ -57,8 +72,23 @@ final class MainWindowController: ObservableObject {
         }
     }
 
-    /// The Corsair XENEON EDGE, the screen this app is made for.
-    private static var edge: NSScreen? {
+    /// Nothing is saved until the user opens it: SwiftUI's placement would replace the user's.
+    private func closeAtLaunch(_ w: NSWindow) {
+        DispatchQueue.main.async { [weak self] in
+            w.close()
+            guard let self else { return }
+            NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification, object: w).first()
+                .sink { [weak self] _ in MainActor.assumeIsolated { self?.attach(w) } }
+                .store(in: &self.subscriptions)
+        }
+    }
+
+    /// Whether the window was open before, and whether it was full screen when it was last used.
+    static var wasUsed: Bool { [frameKey, fullScreenKey].contains { UserDefaults.standard.object(forKey: $0) != nil } }
+    static var wasFullScreen: Bool { UserDefaults.standard.bool(forKey: fullScreenKey) }
+
+    /// The Corsair XENEON EDGE, the screen the window is made for.
+    static var edge: NSScreen? {
         NSScreen.screens.first { $0.localizedName.localizedCaseInsensitiveContains("XENEON EDGE") }
     }
 
@@ -92,6 +122,17 @@ final class MainWindowController: ObservableObject {
         f.origin.x = min(max(f.minX, area.minX), area.maxX - f.width)
         f.origin.y = min(max(f.minY, area.minY), area.maxY - f.height)
         w.setFrame(f, display: true)
+    }
+}
+
+extension Scene {
+    /// Whether macOS opens this window at launch, or only when the user asks for it.
+    func opensAtLaunch(_ on: Bool) -> some Scene {
+        if #available(macOS 15.0, *) {
+            return defaultLaunchBehavior(on ? .automatic : .suppressed).restorationBehavior(on ? .automatic : .disabled)
+        } else {
+            return self
+        }
     }
 }
 

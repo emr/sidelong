@@ -2,11 +2,32 @@ import SwiftUI
 import AppKit
 import ServiceManagement
 
-/// The main window: one scrolling column for a portrait monitor, most urgent first. What needs the user goes on top, then
-/// the modules' sections, each of which collapses.
-struct DashboardView: View {
+/// The main window.
+struct DashboardWindow: View {
     @EnvironmentObject var modules: ModuleRegistry
     @StateObject private var window = MainWindowController()
+    @AppStorage("app.uiScale") private var uiScale = 1.0
+
+    var body: some View {
+        let s = min(max(uiScale, UIScale.min), UIScale.max)
+        DashboardView()
+            // The unscaled layout reflows down to 380 pt wide; the window's minimum grows with the scale.
+            .frame(minWidth: 380 * s, idealWidth: 540, minHeight: 500, idealHeight: 1400)
+            .background(WindowAccessor { window.attach($0) })
+            .allowsNativeFullScreen()
+            .onAppear { modules.refreshAll(.windowActivated) }
+            // Refresh whenever the window comes to the front.
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+                modules.refreshAll(.windowActivated)
+            }
+    }
+}
+
+/// What the main window and the side panel show: one scrolling column for a portrait monitor, most urgent first. What needs
+/// the user goes on top, then the modules' sections, each of which collapses.
+struct DashboardView: View {
+    var isPanel = false
+    @EnvironmentObject var modules: ModuleRegistry
     @AppStorage("app.uiScale") private var uiScale = 1.0
 
     /// Scales the whole UI: lay the content out at (window size / scale), then magnify it to fill the window.
@@ -18,25 +39,16 @@ struct DashboardView: View {
                 .scaleEffect(s, anchor: .topLeading)
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
         }
-        // The unscaled layout reflows down to 380 pt wide; the window's minimum grows with the scale.
-        .frame(minWidth: 380 * s, idealWidth: 540, minHeight: 500, idealHeight: 1400)
         .background(Theme.background.ignoresSafeArea())
-        .background(WindowAccessor { window.attach($0) })
         .preferredColorScheme(.dark)
-        .allowsNativeFullScreen()
-        .onAppear { modules.refreshAll(.windowActivated) }
-        // Refresh whenever the window comes to the front.
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
-            modules.refreshAll(.windowActivated)
-        }
     }
 
     private var content: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 topBar
-                UpdateRow()
                 ForEach(modules.enabled, id: \.id) { m in m.makeBanner() }
+                UpdateRow()
                 ForEach(modules.places) { PlaceView(place: $0) }
                 if modules.enabled.isEmpty { Text("All modules are off.").foregroundStyle(Theme.secondary) }
             }
@@ -52,14 +64,17 @@ struct DashboardView: View {
             Logo()
             ForEach(modules.enabled, id: \.id) { m in m.makeStatus() }
             Spacer(minLength: 4)
+            if isPanel { PinButton() }
             SettingsButton()
         }
     }
 }
 
-/// App-wide settings: UI scale, which modules are on, launch at login, refresh, quit.
+/// App-wide settings: UI scale, which modules are on, side panel, notifications, launch at login, refresh, quit.
 struct SettingsButton: View {
     @EnvironmentObject var modules: ModuleRegistry
+    @EnvironmentObject var panel: SidePanel
+    @EnvironmentObject var alerts: AlertCenter
     @AppStorage("app.uiScale") private var uiScale = 1.0
     @State private var isOpen = false
     /// The scale while the slider is dragged. Applied on release: the popover moves with the layout.
@@ -95,6 +110,8 @@ struct SettingsButton: View {
                 }
             }
             Divider()
+            Toggle("Side panel at the right edge (⌃⌥S)", isOn: Binding { panel.isEnabled } set: { panel.setEnabled($0) })
+            Toggle("Notify when something needs you", isOn: Binding { alerts.isOn } set: { alerts.setOn($0) })
             Toggle("Launch at login", isOn: $launchAtLogin)
                 .onChange(of: launchAtLogin) { _, on in
                     do { on ? try SMAppService.mainApp.register() : try SMAppService.mainApp.unregister() }

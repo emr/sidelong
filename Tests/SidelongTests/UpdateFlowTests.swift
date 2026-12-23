@@ -5,7 +5,7 @@ final class UpdateFlowTests: XCTestCase {
     func testTheDailyCheckOnlyRemembersWhatIsOut() {
         var flow = UpdateFlow()
         XCTAssertFalse(flow.found("1.1.0"))
-        XCTAssertFalse(flow.ended(daily: true))
+        flow.ended(daily: true)
         XCTAssertEqual(flow.available, "1.1.0")
         XCTAssertEqual(flow.phase, .idle)
     }
@@ -36,7 +36,7 @@ final class UpdateFlowTests: XCTestCase {
         XCTAssertEqual(flow.phase, .idle)
         XCTAssertTrue(flow.begin(.look))
         flow.foundNothing()
-        XCTAssertFalse(flow.ended(daily: false))
+        flow.ended(daily: false)
         XCTAssertEqual(flow.phase, .upToDate)
         XCTAssertNil(flow.available)
     }
@@ -47,7 +47,7 @@ final class UpdateFlowTests: XCTestCase {
         _ = flow.begin(.install)
         _ = flow.found("1.1.0")
         flow.failed("No connection")
-        XCTAssertFalse(flow.ended(daily: false))
+        flow.ended(daily: false)
         XCTAssertEqual(flow.phase, .failed("No connection"))
         XCTAssertEqual(flow.available, "1.1.0")
         XCTAssertTrue(flow.begin(.install))
@@ -59,16 +59,19 @@ final class UpdateFlowTests: XCTestCase {
         _ = flow.begin(.install)
         _ = flow.found("1.1.0")
         flow.installing()
-        XCTAssertFalse(flow.ended(daily: false))
+        flow.ended(daily: false)
         XCTAssertEqual(flow.phase, .idle)
     }
 
     func testAClickDuringTheDailyCheckIsNotLost() {
         var flow = UpdateFlow()
         XCTAssertTrue(flow.begin(.look))
-        XCTAssertTrue(flow.ended(daily: true), "the daily check says nothing when it finds nothing")
+        flow.ended(daily: true)
+        XCTAssertEqual(flow.goal, .look, "the daily check says nothing when it finds nothing")
+        XCTAssertEqual(flow.phase, .checking)
         flow.foundNothing()
-        XCTAssertFalse(flow.ended(daily: false))
+        flow.ended(daily: false)
+        XCTAssertNil(flow.goal)
 
         XCTAssertTrue(flow.begin(.install))
         XCTAssertTrue(flow.found("1.1.0"), "the daily check finds it")

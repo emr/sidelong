@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import Sparkle
 
 /// Updates Sidelong to its newest release: looks once a day, and after a click downloads, installs and restarts. Sparkle does
@@ -15,6 +16,7 @@ final class Updater: NSObject, ObservableObject {
     @Published private(set) var flow = UpdateFlow()
     @Published private var skipped = UserDefaults.standard.string(forKey: skippedKey)
     private var sparkle: SPUUpdater?
+    private var sessions: AnyCancellable?
 
     /// Whether this build can update itself.
     var isOn: Bool { sparkle != nil }
@@ -32,6 +34,11 @@ final class Updater: NSObject, ObservableObject {
         do { try updater.start() } catch { return NSLog("Updates are off: %@", error.localizedDescription) }
         objectWillChange.send()
         sparkle = updater
+        // Sparkle does nothing with a question that comes while it's busy, and it starts sessions of its own. So a click waits
+        // until it's free. One step later, because it still finishes up after saying so.
+        sessions = updater.publisher(for: \.sessionInProgress).filter { !$0 }.receive(on: DispatchQueue.main).sink { [weak self] _ in
+            MainActor.assumeIsolated { self?.askSparkle() }
+        }
         // What the last check found isn't kept, so look at every launch too.
         if updater.automaticallyChecksForUpdates { updater.checkForUpdatesInBackground() }
     }
@@ -56,17 +63,18 @@ final class Updater: NSObject, ObservableObject {
     }
 
     private func ask(_ goal: UpdateFlow.Goal) {
-        guard let sparkle, flow.begin(goal) else { return }
-        // Otherwise the daily check is running, and `ended` asks again.
-        if !sparkle.sessionInProgress { sparkle.checkForUpdates() }
+        if sparkle != nil, flow.begin(goal) { askSparkle() }
+    }
+
+    private func askSparkle() {
+        guard let sparkle, flow.goal != nil, !sparkle.sessionInProgress else { return }
+        sparkle.checkForUpdates()
     }
 }
 
 extension Updater: SPUUpdaterDelegate {
     func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
-        guard flow.ended(daily: updateCheck != .updates) else { return }
-        // Sparkle is still finishing this check.
-        DispatchQueue.main.async { updater.checkForUpdates() }
+        flow.ended(daily: updateCheck != .updates)
     }
 }
 

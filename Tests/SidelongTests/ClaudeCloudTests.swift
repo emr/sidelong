@@ -218,4 +218,27 @@ final class ClaudeCloudTests: XCTestCase {
         let waiting = ClaudeCloud.row([thread(.needsYou, sessions: ["01abc"])], sessions: sessions, now: now)
         XCTAssertEqual(waiting.host?.sessions.map(\.state), [.needsYou])
     }
+
+    // MARK: Notifications
+
+    func testWhenAThreadBeganToNeedTheUser() {
+        func thread(_ state: Client.Thread.State, reply: Date?) -> Client.Thread {
+            Client.Thread(id: "t", project: "Garden", title: nil, state: state, since: reply, url: nil)
+        }
+        let reply = now.addingTimeInterval(-3600)
+        var alerts = ClaudeCloud.Alerts()
+        alerts.update([thread(.needsYou, reply: reply)], now: now)
+        XCTAssertEqual(alerts.since["t"], .distantPast, "it did so before Sidelong started")
+        alerts.update([thread(.working, reply: reply)], now: now)
+        XCTAssertNil(alerts.since["t"])
+        // The last reply is still the old one.
+        alerts.update([thread(.needsYou, reply: reply)], now: now)
+        XCTAssertEqual(alerts.since["t"], now)
+        let later = now.addingTimeInterval(60)
+        alerts.update([thread(.needsYou, reply: reply)], now: later)
+        alerts.update([], now: later)
+        XCTAssertEqual(alerts.since["t"], now)
+        alerts.update([thread(.needsYou, reply: later)], now: later)
+        XCTAssertEqual(alerts.since["t"], later, "it asks again")
+    }
 }

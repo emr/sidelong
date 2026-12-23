@@ -11,8 +11,12 @@ permissions:
 jobs:
   release:
     runs-on: macos-26
+    # Holds the key that signs updates. Only tags v* may use it, and only after the owner approves the run.
+    environment: release
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Check that the tag, VERSION and CHANGELOG.md agree
         run: |
           version=$(cat VERSION)

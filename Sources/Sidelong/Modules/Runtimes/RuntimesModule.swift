@@ -42,6 +42,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     private var orcaServers: [OrcaClient.Server] = []
     private var orcaServerStates: [String: OrcaServerState] = [:]
     private var projectThreads: [ClaudeProjectsClient.Thread] = []
+    private var projectAlerts = ClaudeCloud.Alerts()
     /// Set after Claude's service asked to wait: no calls until then, not even for the refresh button.
     private var projectsBreak = Date.distantPast
     private var projectsTask: Task<ClaudeProjectsClient.Reading, Error>?
@@ -69,6 +70,18 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     func makeStatus() -> AnyView? { AnyView(RuntimesStatus(module: self)) }
     func makeBanner() -> AnyView? { needYou.isEmpty ? nil : AnyView(NeedsYouCards(module: self)) }
     func makeMenuItems() -> AnyView? { AnyView(RuntimesMenuItems(module: self)) }
+    var alerts: [ModuleAlert] {
+        needYou.map { w in
+            ModuleAlert(ids: w.session.alertIds, title: w.session.agent, subtitle: w.session.title,
+                        body: AgentText.clean(w.session.activity ?? "Waiting for you"),
+                        since: w.session.needsYouSince(projects: projectAlerts))
+        }
+    }
+    func openAlert(_ ids: Set<String>) async -> Bool {
+        guard let s = needYou.first(where: { !$0.session.alertIds.isDisjoint(with: ids) })?.session,
+              SessionWindow.isKnown(for: s) else { return false }
+        return await openWindow(of: s)
+    }
 
     struct Waiting: Identifiable {
         let host: RuntimeHost, session: RuntimeSession
@@ -137,6 +150,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         if !on {
             projectsTask?.cancel()
             projectThreads = []
+            projectAlerts = ClaudeCloud.Alerts()
             failures[Self.projectsName] = nil
             Task { await claudeProjects.forget() }
         }
@@ -247,6 +261,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         projectsTask = nil
         let step = ClaudeCloud.next(projectThreads, result)
         projectThreads = step.threads
+        if case .success = result { projectAlerts.update(step.threads, now: Date()) }
         failures[Self.projectsName] = step.problem
         if step.isBreak { projectsBreak = Date().addingTimeInterval(step.wait) }
         return step.wait

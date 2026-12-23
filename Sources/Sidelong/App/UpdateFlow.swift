@@ -69,12 +69,11 @@ struct UpdateFlow: Equatable {
 
     mutating func installing() { phase = .installing }
 
-    /// A check ended, whatever came of it. True when the user asked for something while the daily check was running, which
-    /// doesn't answer them: ask again.
-    mutating func ended(daily: Bool) -> Bool {
-        if daily, goal != nil { return true }
+    /// A check ended, whatever came of it. The daily one only speaks up when it finds something, so what the user asked for
+    /// meanwhile still waits for an answer.
+    mutating func ended(daily: Bool) {
+        if daily, goal != nil { return }
         goal = nil
         if isBusy { phase = .idle }
-        return false
     }
 }

@@ -4,13 +4,31 @@ import AppKit
 @main
 struct SidelongApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @StateObject private var modules = ModuleRegistry(ModuleCatalog.make())
+    @StateObject private var modules: ModuleRegistry
+    @StateObject private var panel: SidePanel
+    @StateObject private var alerts: AlertCenter
     @AppStorage("app.uiScale") private var uiScale = 1.0
+    @Environment(\.openWindow) private var openWindow
+
+    init() {
+        let modules = ModuleRegistry(ModuleCatalog.make())
+        let panel = SidePanel(modules), alerts = AlertCenter(modules, panel)
+        _modules = StateObject(wrappedValue: modules)
+        _panel = StateObject(wrappedValue: panel)
+        _alerts = StateObject(wrappedValue: alerts)
+        panel.content = {
+            AnyView(SidePanelView(panel: panel).environmentObject(modules).environmentObject(panel).environmentObject(alerts))
+        }
+        URLRouter.panel = panel
+    }
 
     var body: some Scene {
+        // Only SwiftUI can open it, but not only views need to.
+        let _ = MainWindowController.setOpen { openWindow(id: "main") }
         Window("Sidelong", id: "main") {
-            DashboardView().environmentObject(modules)
+            DashboardWindow().environmentObject(modules).environmentObject(panel).environmentObject(alerts)
         }
+        .opensAtLaunch(!SidePanel.replacesWindow)
         .defaultSize(width: 540, height: 1400)
         .windowResizability(.contentMinSize)
         .commands {
@@ -25,7 +43,7 @@ struct SidelongApp: App {
         }
 
         MenuBarExtra {
-            MenuBarMenu().environmentObject(modules)
+            MenuBarMenu().environmentObject(modules).environmentObject(panel)
         } label: {
             // One Image + one Text: the menu-bar label renders only simple content.
             let status = modules.enabled.compactMap { $0.menuBarText }
@@ -41,7 +59,7 @@ struct SidelongApp: App {
 /// Menu-bar dropdown: each module's quick numbers, plus a way back to the window.
 struct MenuBarMenu: View {
     @EnvironmentObject var modules: ModuleRegistry
-    @Environment(\.openWindow) private var openWindow
+    @EnvironmentObject var panel: SidePanel
 
     var body: some View {
         ForEach(modules.enabled, id: \.id) { m in
@@ -50,11 +68,10 @@ struct MenuBarMenu: View {
             }
         }
         Section {
-            Button("Open Sidelong") {
-                openWindow(id: "main")
-                NSApp.activate(ignoringOtherApps: true)
+            if panel.isEnabled {
+                Button("Side Panel") { panel.toggle() }.keyboardShortcut("s", modifiers: [.control, .option])
             }
-            .keyboardShortcut("o")
+            Button("Open Sidelong") { MainWindowController.show() }.keyboardShortcut("o")
             Button("Refresh") { modules.refreshAll(.user) }.keyboardShortcut("r")
         }
         Section {
