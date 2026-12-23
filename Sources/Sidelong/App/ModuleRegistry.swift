@@ -5,12 +5,12 @@ import Combine
 @MainActor
 enum ModuleCatalog {
     static func make() -> [any MonitorModule] {
-        // This account's AI coding sessions, read once for the modules that need them. Add new tools here.
-        let agents = AgentStore(sources: [ClaudeCodeSource()])
+        // This account's AI coding sessions, read once for the modules that need them. New tools go in `AgentSources`.
+        let agents = AgentStore(sources: AgentSources.all())
         return [
             RuntimesModule(agents: agents),
-            ClaudeUsageModule(agents: agents),
-            AnthropicAPIModule(),
+            AIUsageModule(agents: agents),
+            APICostModule(),
             DisplaysModule(),   // last: its buttons are easiest to reach at the bottom of the screen
         ]
     }
@@ -58,7 +58,9 @@ final class ModuleRegistry: ObservableObject {
 
     init(_ modules: [any MonitorModule]) {
         all = modules
-        disabled = Self.load(Keys.disabled)
+        // Modules keep being off after getting another id.
+        let renamed = ["claude": "usage", "anthropicAPI": "apiCost"]
+        disabled = Set(Self.load(Keys.disabled).map { renamed[$0] ?? $0 })
         collapsed = Self.load(Keys.collapsed)
         for m in modules {
             m.changes.sink { [weak self] in self?.objectWillChange.send() }.store(in: &subscriptions)

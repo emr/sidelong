@@ -4,15 +4,15 @@ Sidelong can switch another monitor, one connected to both your Mac and a PC, fr
 
 ## On the Mac
 
-1. `brew install m1ddc`
+1. `brew install m1ddc`, or install [`betterdisplaycli`](https://github.com/waydabber/betterdisplaycli) if you already use BetterDisplay
 2. Copy [`examples/displays.json`](../examples/displays.json) to `~/.config/sidelong/displays.json` and change it to your devices.
 3. Restart Sidelong.
 
 | Field | Needed | Meaning |
 |---|---|---|
-| `monitor` | yes | Name from `m1ddc display list` |
+| `monitor` | yes | Name from `m1ddc display list`, or as BetterDisplay shows it |
 | `macInput`, `pcInput` | yes | Input codes to select each computer. Commonly 15 and 16 for DisplayPort, 17 and 18 for HDMI, 27 for USB-C |
-| `macInputReads`, `pcInputReads` | no | What `m1ddc display 1 get input` reports, if it differs from the code you set |
+| `macInputReads`, `pcInputReads` | no | What the monitor reports (`m1ddc display 1 get input`), if it differs from the code you set |
 | `pcHost` | no | The PC's IP address. Needed for the mouse to follow |
 | `travellingKeyboard` | no | Part of the Bluetooth name of the keyboard you move between the computers |
 | `macKeyboard` | no | Part of the Bluetooth name of a keyboard that stays with the Mac. Needs the Input Monitoring permission |

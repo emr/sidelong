@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-if [[ -d Tests ]]; then swift test; fi
+swift test
 ./build.sh
 
 # The companions run on the PC, so here they're only checked for syntax.

@@ -47,6 +47,20 @@ for project, weight in PROJECTS.items():
     write(home / f".claude/projects/-Users-me-{project}/history.jsonl", "\n".join(map(json.dumps, lines)))
 
 
+# Codex: a month of usage in two projects.
+for project in ("recipe-box", "birdwatch"):
+    lines = [{"type": "session_meta", "payload": {"id": project, "cwd": f"/Users/me/{project}"}},
+             {"type": "turn_context", "payload": {"model": "gpt-5.2-codex", "cwd": f"/Users/me/{project}"}}]
+    for day in range(29, -1, -1):
+        for i in range(rnd.randint(2, 14)):
+            cached = rnd.randint(40_000, 200_000)
+            lines.append({"type": "token_usage_record", "timestamp": iso(now - dt.timedelta(days=day, minutes=600 - 40 * i)),
+                          "payload": {"response_id": f"{project}-{day}-{i}", "usage": {
+                              "input_tokens": cached + rnd.randint(1000, 9000), "cached_input_tokens": cached,
+                              "output_tokens": rnd.randint(300, 5000)}}})
+    write(home / f".codex/sessions/2026/01/01/rollout-{project}.jsonl", "\n".join(map(json.dumps, lines)))
+
+
 # Claude Code: running sessions. Each needs a live process with its pid.
 def session(project, title, status, minutes, tool=None, reply=None, **extra):
     pid = subprocess.Popen(["/bin/sleep", "3600"], start_new_session=True).pid
@@ -123,10 +137,20 @@ esac
 
 # Settings, with plan limits as if just fetched (dates are seconds since 2001, as Swift's JSONEncoder writes them).
 swift = lambda t: t.timestamp() - 978307200
-limit = lambda kind, label, percent, hours: {"kind": kind, "label": label, "percent": percent, "severity": "normal",
-                                             "resetsAt": swift(now + dt.timedelta(hours=hours)), "isActive": True}
-plan = {"plan": "max", "updated": swift(now), "lastFetch": swift(now + dt.timedelta(hours=1)), "backoff": 0, "limits": [
-    limit("session", "Session (5h)", 42, 2.2), limit("weekly_all", "Weekly · all models", 71, 72),
-    limit("weekly_scoped", "Weekly · Opus", 38, 72)]}
-settings = {"app.uiScale": 1.3, "claude.planState": json.dumps(plan).encode(), "claude.breakdownRange": 30}
+CLAUDE = {"id": "claude-code", "name": "Claude Code", "symbol": "sparkle"}
+CODEX = {"id": "codex", "name": "Codex", "symbol": "hexagon"}
+
+
+def limits(tool, plan, *rows):
+    return {"plan": plan, "signedOut": False, "updated": swift(now), "lastFetch": swift(now + dt.timedelta(hours=1)),
+            "backoff": 0, "limits": [
+                {"id": label, "tool": tool, "label": label, "usedPercent": percent, "updatedAt": swift(now),
+                 "windowStart": swift(now + dt.timedelta(hours=hours - length)),
+                 "resetsAt": swift(now + dt.timedelta(hours=hours)), "isEstimated": False}
+                for label, percent, hours, length in rows]}
+
+
+plans = {"claude-code": limits(CLAUDE, "Max", ("5h", 42, 2.2, 5), ("Week", 71, 72, 168), ("Opus", 38, 72, 168)),
+         "codex": limits(CODEX, "Plus", ("5h", 18, 3.5, 5), ("Week", 55, 60, 168))}
+settings = {"app.uiScale": 1.2, "usage.limits": json.dumps(plans).encode(), "usage.breakdownRange": 30}
 subprocess.run(["defaults", "import", "io.github.emr.sidelong", "-"], input=plistlib.dumps(settings), check=True)

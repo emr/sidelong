@@ -1,71 +1,38 @@
 import SwiftUI
 import Charts
-import AppKit
 
-/// Plan limits, the 5-hour session first. Uses Claude's own session window when the plan limits are known, otherwise the
-/// window estimated from the logs.
-struct ClaudeLimitsView: View {
+/// Every tool's plan limits, with what this Mac used of each.
+struct AILimitsView: View {
     @EnvironmentObject var store: UsageStore
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            UsageLimitsView(tools: [store.toolLimits]) { l in
-                store.usage(for: l).map { "\(Fmt.compact($0.tokens)) tokens · \($0.requests.formatted()) requests" }
-            }
-            if store.planLimits.isEmpty { weeklyResetRow }
-        }
-    }
-
-    /// Fallback when plan limits can't be fetched: let the user set the weekly reset time.
-    @ViewBuilder private var weeklyResetRow: some View {
-        HStack(spacing: 6) {
-            Text("Weekly limit resets")
-            if store.weekResetDetected, let r = store.weekReset {
-                Text(r.formatted(.dateTime.weekday(.wide).hour().minute())).fontWeight(.medium)
-                Text("(from logs)").foregroundStyle(Theme.secondary)
-            } else {
-                Picker("", selection: $store.weeklyResetWeekday) {
-                    ForEach(1...7, id: \.self) { d in Text(Calendar.current.weekdaySymbols[d - 1]).tag(d) }
-                }
-                .labelsHidden().fixedSize()
-                DatePicker("", selection: resetTime, displayedComponents: .hourAndMinute)
-                    .labelsHidden()
-            }
-            Spacer()
-        }
-        .font(.boardSmall)
-    }
-
-    private var resetTime: Binding<Date> {
-        Binding {
-            Calendar.current.startOfDay(for: Date()).addingTimeInterval(TimeInterval(store.weeklyResetMinutes * 60))
-        } set: { d in
-            let c = Calendar.current.dateComponents([.hour, .minute], from: d)
-            store.weeklyResetMinutes = (c.hour ?? 0) * 60 + (c.minute ?? 0)
+        UsageLimitsView(tools: store.limits) { l in
+            store.usage(for: l).map { "\(Fmt.compact($0.tokens)) tokens · \($0.requests.formatted()) requests" }
         }
     }
 }
 
-/// Tokens: large totals, then a chart by day, then projects or models.
-struct ClaudeUsageView: View {
+/// Tokens: large totals, then a chart by day, then projects, models or tools.
+struct AIUsageView: View {
     @EnvironmentObject var store: UsageStore
     @EnvironmentObject var agents: AgentStore
-    private enum Rows { case projects, models }
+    private enum Rows { case projects, models, tools }
     @State private var list = Rows.projects
     @State private var showAllRows = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            BigNumbers(items: [item("Today", store.today), item(store.usingAPIKey ? "7 days" : "Week", store.week),
+            BigNumbers(items: [item("Today", store.today), item("7 days", store.week),
                                item("Month", store.month)])
             chart
             HStack {
-                TabPicker(options: [(.projects, "Projects"), (.models, "Models")], selection: $list)
+                // One tool needs no list of tools.
+                TabPicker(options: [(.projects, "Projects"), (.models, "Models")] + (store.byTool.count > 1 ? [(.tools, "Tools")] : []),
+                          selection: $list)
                 Spacer(minLength: 4)
                 TabPicker(options: [(7, "7d"), (30, "30d"), (90, "90d")], selection: $store.breakdownRange)
             }
             breakdown
-            if let err = store.error { ProblemLine(text: err) }
         }
     }
 
@@ -99,13 +66,17 @@ struct ClaudeUsageView: View {
     private var breakdown: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Most recent first, so the first few include every project an agent is working in.
-            let all = list == .models ? store.byModel : store.byProject
+            let all = switch list { case .projects: store.byProject; case .models: store.byModel; case .tools: store.byTool }
             let few = 5
             let rows = showAllRows ? all : all.enumerated().filter { $0.offset < few || $0.element.name == store.selectedProject }.map(\.element)
             let most = Double(rows.map(\.totals.tokens).max() ?? 1)   // projects aren't sorted by size
             LazyVStack(spacing: 0) {
                 ForEach(rows) { r in
-                    if list == .models { modelRow(r, most: most) } else { projectRow(r, most: most) }
+                    switch list {
+                    case .projects: projectRow(r, most: most)
+                    case .models: modelRow(r, most: most)
+                    case .tools: BarRow(parts: parts(r), total: most, value: Fmt.compact(r.totals.tokens)) { Text(r.name).lineLimit(1) }
+                    }
                 }
             }
             if rows.isEmpty { Text("No usage in this range").foregroundStyle(Theme.secondary) }
@@ -134,13 +105,17 @@ struct ClaudeUsageView: View {
         }
     }
 
+    /// A row's models, in their colors.
+    private func parts(_ r: Breakdown) -> [BarPart] {
+        r.children.map { BarPart(id: $0.name, value: Double($0.totals.tokens), color: color($0.name)) }
+    }
+
     /// Tapping a project counts only that one everywhere above. A dot marks those an agent is working in.
     private func projectRow(_ r: Breakdown, most: Double) -> some View {
         let selected = store.selectedProject == r.name
         let active = agents.activeByProject[r.name] ?? []
         return Button { store.selectedProject = selected ? nil : r.name } label: {
-            BarRow(parts: r.children.map { BarPart(id: $0.name, value: Double($0.totals.tokens), color: color($0.name)) },
-                   total: most, value: Fmt.compact(r.totals.tokens)) {
+            BarRow(parts: parts(r), total: most, value: Fmt.compact(r.totals.tokens)) {
                 HStack(spacing: 6) {
                     Text(r.name).lineLimit(1).truncationMode(.middle).fontWeight(selected ? .semibold : .regular)
                     if !active.isEmpty {

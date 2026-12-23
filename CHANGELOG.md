@@ -6,7 +6,7 @@ Each release gets a section here, newest first. The release workflow uses it as 
 
 First public release.
 
-- Displays: brightness and contrast with day and night levels, and optional switching of a monitor shared with a PC.
-- Agent Runtimes: your Claude Code sessions, and the Multica and Orca agents on every machine, in one list. The ones that need you are on top, in yellow.
-- Claude Usage: plan limits, with a warning when one will run out before it resets, and tokens by day, model and project.
-- Anthropic API: usage and cost of a Claude Console organization.
+- Displays: brightness and contrast with day and night levels, and optional switching of a monitor shared with a PC. Works with m1ddc or BetterDisplay.
+- Agent Runtimes: your AI coding sessions (Claude Code, Codex, Gemini CLI, Copilot CLI, OpenCode and more), and the Multica and Orca agents on every machine, in one list. The ones that need you are on top, in yellow.
+- AI Usage: plan limits of Claude, Codex, Gemini, Copilot, Cursor, Grok and Kimi, with a warning when one will run out before it resets, and tokens by day, model and project.
+- API Cost: usage and cost of Anthropic, OpenAI and OpenRouter accounts.
