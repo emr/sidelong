@@ -69,8 +69,9 @@ Conventions:
   rare facts and actions go in the header's `MoreMenu`, app settings behind the gear. Only problems and things that
   need the user get a line of their own. No endless animations (a pulsing symbol redraws the window all the time).
 - Window placement and full screen live in `App/MainWindowController.swift`: it opens full screen on the XENEON EDGE
-  the first time, then restores the window's frame and macOS (native) full screen at launch. SwiftUI disables native full screen for this window by default (the green
-  button then only zooms); `.allowsNativeFullScreen()` on DashboardView turns it back on. Keep that.
+  the first time, then restores the window's frame and macOS (native) full screen at launch. SwiftUI disables native
+  full screen for this window by default (the green button then only zooms); `.allowsNativeFullScreen()` on
+  DashboardView turns it back on. Keep that.
 - Secrets: the Claude module reads Claude Code's OAuth token from Keychain and sends it only to api.anthropic.com.
   Never refresh or log it.
   The Anthropic API module keeps an Admin API key (sk-ant-admin…) the user pastes in, in the login Keychain
