@@ -1,0 +1,51 @@
+<!doctype html>
+<!-- The main screen in the desk mockup: a made-up editor, drawn at 2560x1440. -->
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0 }
+  body { width: 2560px; height: 1440px; background: linear-gradient(135deg, #24344d, #17233a 55%, #3a2f45); font: 26px/1.5 "DejaVu Sans Mono", Menlo, monospace; color: #c9d3e3 }
+  .win { position: absolute; border-radius: 18px; overflow: hidden; background: #171b24; box-shadow: 0 30px 80px #0008 }
+  .bar { height: 58px; background: #1f2430; display: flex; align-items: center; gap: 14px; padding: 0 24px; color: #8793a8; font-size: 22px }
+  .bar i { width: 18px; height: 18px; border-radius: 9px; background: #465066 }
+  .side { position: absolute; top: 58px; bottom: 0; left: 0; width: 760px; padding-left: 420px !important; background: #13161e; padding: 28px; color: #8793a8; font-size: 23px; line-height: 2 }
+  .side b { color: #e7edf7; font-weight: 400 }
+  pre { font: inherit; position: absolute; top: 86px; left: 800px }
+  .n { color: #465066 } .k { color: #c39af0 } .s { color: #9ed48c } .f { color: #72b7f7 } .c { color: #66728a } .t { color: #f0c274 }
+</style>
+<div class="win" style="left:90px;top:80px;right:90px;bottom:90px">
+  <div class="bar"><i></i><i></i><i></i><span style="margin-left:740px">map-cache.ts</span></div>
+  <div class="side">atlas-web<br>&nbsp; docs<br>&nbsp; src<br>&nbsp;&nbsp;&nbsp; map<br><b>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; map-cache.ts</b><br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; tiles.ts<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; viewport.ts<br>&nbsp;&nbsp;&nbsp; offline<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; queue.ts<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; sync.ts<br>&nbsp; tests<br>&nbsp; README.md</div>
+  <pre id="code"></pre>
+</div>
+<script>
+const code = `<c>// Keeps map tiles on the device, so maps work without a connection.</c>
+<k>import</k> { openStore } <k>from</k> <s>"./store"</s>
+<k>import</k> <k>type</k> { <t>Tile</t>, <t>TileKey</t> } <k>from</k> <s>"./tiles"</s>
+
+<k>const</k> maxTiles = <t>4000</t>
+
+<k>export class</k> <t>MapCache</t> {
+  <k>private</k> store = <f>openStore</f>(<s>"tiles"</s>)
+
+  <k>async</k> <f>get</f>(key: <t>TileKey</t>): <t>Promise</t>&lt;<t>Tile</t> | <k>undefined</k>&gt; {
+    <k>const</k> tile = <k>await</k> <k>this</k>.store.<f>read</f>(key)
+    <k>if</k> (tile) <k>await</k> <k>this</k>.store.<f>touch</f>(key)
+    <k>return</k> tile
+  }
+
+  <k>async</k> <f>put</f>(tile: <t>Tile</t>) {
+    <k>await</k> <k>this</k>.store.<f>write</f>(tile.key, tile)
+    <k>if</k> (<k>await</k> <k>this</k>.store.<f>count</f>() > maxTiles) {
+      <k>await</k> <k>this</k>.<f>trim</f>()
+    }
+  }
+
+  <c>/** Drops the tiles that were not looked at for the longest time. */</c>
+  <k>private async</k> <f>trim</f>() {
+    <k>const</k> oldest = <k>await</k> <k>this</k>.store.<f>oldest</f>(maxTiles / <t>10</t>)
+    <k>await</k> <t>Promise</t>.<f>all</f>(oldest.<f>map</f>((t) => <k>this</k>.store.<f>remove</f>(t.key)))
+  }
+}`
+document.getElementById("code").innerHTML = code.replace(/<(\/?)([a-z])>/g, (_, e, c) => e ? "</span>" : `<span class="${c}">`)
+  .split("\n").map((l, i) => `<span class="n">${String(i + 1).padStart(3)}</span>  ${l}`).join("\n")
+</script>
