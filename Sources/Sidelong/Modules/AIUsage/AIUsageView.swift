@@ -49,7 +49,7 @@ struct AIUsageView: View {
                 .foregroundStyle(by: .value("Model", b.model))
         }
         .chartForegroundStyleScale(domain: store.modelOrder, range: store.modelOrder.map(color))
-        .chartXAxis { DayAxis() }
+        .chartXAxis { dayAxis() }
         .chartYAxis { AxisMarks(values: .automatic(desiredCount: 3)) { v in
             AxisGridLine().foregroundStyle(Theme.rule)
             AxisValueLabel {

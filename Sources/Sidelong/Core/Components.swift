@@ -122,10 +122,9 @@ extension View {
 }
 
 /// A few dates under a chart by day, so its bars can be dated.
-struct DayAxis: AxisContent {
-    var body: some AxisContent {
-        AxisMarks(values: .automatic(desiredCount: 4)) { _ in
-            AxisValueLabel(format: .dateTime.month(.abbreviated).day()).foregroundStyle(Theme.secondary)
-        }
+@AxisContentBuilder
+func dayAxis() -> some AxisContent {
+    AxisMarks(values: .automatic(desiredCount: 4)) { _ in
+        AxisValueLabel(format: .dateTime.month(.abbreviated).day()).foregroundStyle(Theme.secondary)
     }
 }
