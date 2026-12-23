@@ -49,7 +49,7 @@ struct AIUsageView: View {
                 .foregroundStyle(by: .value("Model", b.model))
         }
         .chartForegroundStyleScale(domain: store.modelOrder, range: store.modelOrder.map(color))
-        .chartXAxis(.hidden)
+        .chartXAxis { DayAxis() }
         .chartYAxis { AxisMarks(values: .automatic(desiredCount: 3)) { v in
             AxisGridLine().foregroundStyle(Theme.rule)
             AxisValueLabel {
@@ -60,7 +60,7 @@ struct AIUsageView: View {
         } }
         // The Models list names the colors itself.
         .chartLegend(list == .models ? .hidden : .visible).chartLegend(position: .bottom, spacing: 6)
-        .frame(height: 130)
+        .frame(height: 146)
     }
 
     private var breakdown: some View {

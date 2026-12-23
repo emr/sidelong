@@ -60,6 +60,13 @@ final class LimitsStore: ObservableObject {
         }
     }
 
+    /// Whether one of the tool's limits has reset since the last try, so its numbers are from the window before.
+    func hasReset(_ tool: AITool) -> Bool {
+        let now = Date()
+        guard let s = states[tool.id] else { return false }
+        return s.limits.contains { $0.resetsAt.map { $0 <= now && s.lastFetch < $0 } ?? false }
+    }
+
     func forget(_ tool: AITool) {
         states[tool.id] = nil
         save()

@@ -36,8 +36,9 @@ final class ModuleRegistry: ObservableObject {
         let id: String
         let title: String
         var tabs: [DashboardSection]
-        /// The first tab's module, whose subtitle shows while it's collapsed.
-        let module: any MonitorModule
+        var modules: [any MonitorModule]
+        /// Shows while it's collapsed: the first its modules have to say.
+        @MainActor var subtitle: String? { modules.compactMap { $0.subtitle }.first }
     }
 
     var places: [Place] {
@@ -46,8 +47,9 @@ final class ModuleRegistry: ObservableObject {
             for s in m.sections {
                 if let i = places.firstIndex(where: { $0.id == s.id }) {
                     places[i].tabs.append(s)
+                    places[i].modules.append(m)
                 } else {
-                    places.append(Place(id: s.id, title: s.title, tabs: [s], module: m))
+                    places.append(Place(id: s.id, title: s.title, tabs: [s], modules: [m]))
                 }
             }
         }

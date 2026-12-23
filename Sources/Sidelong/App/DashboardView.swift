@@ -131,7 +131,7 @@ struct PlaceView: View {
                         if collapsed {
                             Image(systemName: "chevron.right").font(.caption.weight(.semibold))
                                 .foregroundStyle(Theme.secondary)
-                            if let s = place.module.subtitle { Text(s).foregroundStyle(Theme.secondary) }
+                            if let s = place.subtitle { Text(s).foregroundStyle(Theme.secondary) }
                         }
                     }
                     .lineLimit(1).frame(minHeight: 32).contentShape(Rectangle())

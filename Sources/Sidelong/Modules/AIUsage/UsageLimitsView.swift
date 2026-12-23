@@ -55,7 +55,9 @@ struct UsageLimitsView: View {
                 if isOpen {
                     VStack(alignment: .leading, spacing: 2) {
                         if let p = pace.projected { Text("On pace for ~\(Int(p.rounded()))%") }
-                        Text(l.resetsAt.map { "Resets \(pace.time($0))" } ?? "No reset time known")
+                        // A window opens with its first message, so an unused one has no reset time yet.
+                        Text(l.resetsAt.map { "Resets \(pace.time($0))" }
+                             ?? (l.usedPercent == 0 ? "Starts with your next message" : "No reset time known"))
                         if l.usedPercent != nil, let a = Self.amount(l) { Text(a) }
                         if let u = usage(l) { Text(u) }
                         if l.isEstimated { Text("Estimated from this Mac's logs") }
@@ -129,10 +131,16 @@ struct LimitPace {
     private(set) var projected: Double?
     private(set) var runsOut: Date?
     private var isUsedUp = false
+    /// Nearly used up, with no known window to tell whether it lasts.
+    private var isLow = false
     private var spansDays = true
 
     init(_ l: UsageLimit, now: Date) {
-        isUsedUp = (l.usedPercent ?? 0) >= 100
+        // Once the reset has passed, the percentage is from the window before.
+        let hasReset = l.resetsAt.map { $0 <= now } ?? false
+        let percent = l.usedPercent ?? 0
+        isUsedUp = percent >= 100 && !hasReset
+        isLow = (percent >= 90 || l.severity == .critical) && !hasReset && (l.windowStart == nil || l.resetsAt == nil)
         guard let start = l.windowStart, let end = l.resetsAt, end > start else { return }
         let total = end.timeIntervalSince(start)
         let passed = min(max(now.timeIntervalSince(start), 0), total)
@@ -147,6 +155,7 @@ struct LimitPace {
 
     var warning: String? {
         if isUsedUp { return "Used up" }
+        if isLow { return "Almost used up" }
         return runsOut.map { "Runs out ~\(time($0))" }
     }
 

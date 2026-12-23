@@ -80,6 +80,8 @@ final class UsageStore: ObservableObject {
             limitsStore.refresh(minAge: 300) { busy.contains($0) && !isHidden($0) }
             limitsStore.refresh(minAge: 60) { finished.contains($0) && !isHidden($0) }
         }
+        // A limit that has reset: get the new numbers once, even though the tool isn't running.
+        limitsStore.refresh(minAge: 300) { limitsStore.hasReset($0) && !isHidden($0) }
     }
 
     /// Reads every tool's logs, and its limits unless they were asked for less than `limitsMinAge` seconds ago: 5 min
@@ -206,6 +208,13 @@ final class UsageStore: ObservableObject {
         var allModels: [String: Int] = [:]   // unfiltered: keeps model colors stable when a project is selected
         var names: [String: String] = [:]
         let hidden = Set(tools.filter(isHidden))
+
+        // A selected project that isn't in the range has no row to deselect it with.
+        if let selected = selectedProject,
+           !entries.contains(where: { $0.project == selected && $0.timestamp >= rangeStart && !hidden.contains($0.tool) }) {
+            selectedProject = nil   // recomputes
+            return
+        }
 
         for e in entries where !hidden.contains(e.tool) {
             let name = names[e.model] ?? ModelName.display(e.model)

@@ -41,7 +41,7 @@ struct APICostView: View {
                 .foregroundStyle(by: .value("Model", r.model))
         }
         .chartForegroundStyleScale(domain: module.modelOrder, range: module.modelOrder.map(color))
-        .chartXAxis(.hidden)
+        .chartXAxis { DayAxis() }
         .chartYAxis { AxisMarks(values: .automatic(desiredCount: 3)) { v in
             AxisGridLine().foregroundStyle(Theme.rule)
             AxisValueLabel {
@@ -49,7 +49,7 @@ struct APICostView: View {
             }
         } }
         .chartLegend(named ? .hidden : .visible).chartLegend(position: .bottom, spacing: 6)
-        .frame(height: 130)
+        .frame(height: 146)
         .overlay {
             if module.daily.allSatisfy({ $0.usd == 0 }) {
                 Text(module.lastUpdated == nil ? "Loading…" : "No API spend").foregroundStyle(Theme.secondary)
