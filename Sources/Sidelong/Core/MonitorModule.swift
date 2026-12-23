@@ -22,6 +22,17 @@ struct DashboardSection: Identifiable {
     var accessory: AnyView? = nil
 }
 
+/// Something that needs the user now. The shell shows it as a notification, once, until the module no longer lists it.
+struct ModuleAlert: Equatable {
+    /// Everything it's known by. It stays the same alert as long as one of them does.
+    let ids: Set<String>
+    let title: String
+    var subtitle: String? = nil
+    let body: String
+    /// Since when it needs the user. A later time means that it needs the user again.
+    var since: Date? = nil
+}
+
 /// One self-contained feature of the monitor (Claude usage, and whatever comes next).
 ///
 /// A module owns its data, background work and views. For each enabled module the app shell shows
@@ -56,6 +67,10 @@ protocol MonitorModule: AnyObject {
     func makeStatus() -> AnyView?
     /// What needs the user right now. It goes above every section, so keep it nil unless something does.
     func makeBanner() -> AnyView?
+    /// What needs the user right now, for notifications: usually what `makeBanner()` shows.
+    var alerts: [ModuleAlert] { get }
+    /// The user clicked an alert's notification. Return false when there's nothing to open: then Sidelong itself comes up.
+    func openAlert(_ ids: Set<String>) async -> Bool
     /// The module's items in the menu-bar dropdown (Text, Button, Toggle…).
     func makeMenuItems() -> AnyView?
 
@@ -78,6 +93,8 @@ extension MonitorModule {
     func makeMenuItems() -> AnyView? { nil }
     func makeStatus() -> AnyView? { nil }
     func makeBanner() -> AnyView? { nil }
+    var alerts: [ModuleAlert] { [] }
+    func openAlert(_ ids: Set<String>) async -> Bool { false }
     var sections: [DashboardSection] {
         [DashboardSection(id: id, title: title, content: makeDashboard(), accessory: makeHeaderAccessory())]
     }

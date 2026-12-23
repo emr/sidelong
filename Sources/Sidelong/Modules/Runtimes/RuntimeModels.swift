@@ -67,6 +67,17 @@ struct RuntimeSession: Identifiable, Equatable, Sendable {
     }
 }
 
+extension RuntimeSession {
+    /// A session found by its tool first gets Orca's or Multica's id once their line for it is read, and stays the same one.
+    var alertIds: Set<String> { Set([id, local?.id].compactMap { $0 }) }
+
+    /// The tool itself knows best when it stopped. The time of a Claude Projects thread is that of its last reply.
+    func needsYouSince(projects: ClaudeCloud.Alerts) -> Date? {
+        if let local, local.status == .waiting, let since = local.since { return since }
+        return source == .claudeProjects ? projects.since[id] ?? since : since
+    }
+}
+
 extension RuntimeSession.State {
     /// Nil for a session that finished a while ago.
     init?(_ s: AgentSession, now: Date) {

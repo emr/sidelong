@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-A macOS dashboard for the **Corsair XENEON EDGE**, standing in portrait next to your main screen. It shows your running coding agents, their usage and plan limits, API cost, and display controls. It is made for this monitor only.
+A macOS dashboard for the **Corsair XENEON EDGE**, standing in portrait next to your main screen. It shows your running coding agents, their usage and plan limits, API cost, and display controls. Without that monitor, it slides in from the right edge of your screen as a side panel.
 
 <p align="center">
   <img src="docs/images/dashboard.png" alt="Sidelong on a XENEON EDGE, with made-up data" width="360">
@@ -18,6 +18,8 @@ You need a Mac with Apple silicon and macOS 14 or later.
 1. Download the zip from [Releases](https://github.com/emr/sidelong/releases), unzip it, and move Sidelong to Applications.
 2. Open it. The app isn't notarized by Apple, so macOS blocks it the first time: allow it in System Settings → Privacy & Security → Open Anyway.
 3. In System Settings → Displays, rotate the XENEON EDGE to portrait. On first launch Sidelong opens on it in full screen.
+
+No XENEON EDGE? Skip step 3: Sidelong opens as a [side panel](#side-panel).
 
 Or build it yourself with Xcode 16 or later: `./build.sh --install`
 
@@ -49,9 +51,15 @@ Only Claude Code tells when a session is waiting for your permission. The other 
 
 The threads of your [Claude Projects](https://code.claude.com/docs/en/claude-projects) run in Claude's cloud. To add them to the list, turn on Claude Projects in the menu next to Working. It's off by default, because it sends Claude Code's login to a service that Anthropic hasn't documented and that can stop working at any time, and [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) reserve that login for its own apps. The login runs out after a while and only Claude Code renews it, so use Claude Code now and then.
 
+## Side panel
+
+Rest the pointer at the right edge of the screen, or press ⌃⌥S. It closes when you click elsewhere, when you press Esc or ⌃⌥S, or when the pointer that opened it leaves (Esc works after a click in it). The pin keeps it open. When an agent needs you, you get a notification: click it to open the agent's window. Turn both on or off with the button at the top right.
+
+The panel doesn't replace macOS's Notification Center, which no app can. To open it with a trackpad gesture, let an app such as BetterTouchTool run `open -g sidelong://panel`.
+
 ## Privacy
 
-There is no tracking and no Sidelong server. Sessions and tokens are read from the tools' own files on your Mac. Plan limits use the login each tool already keeps, which is sent only to that tool's own service, mostly through undocumented endpoints that may change. So does the Claude Projects list, if you turn it on; its answers include what you wrote in the threads, but Sidelong keeps only titles, states and times, in memory. To turn a tool off, use the menu next to Usage. API keys you add stay in your Keychain and are sent only to their provider.
+There is no tracking and no Sidelong server. Sessions and tokens are read from the tools' own files on your Mac. Plan limits use the login each tool already keeps, which is sent only to that tool's own service, mostly through undocumented endpoints that may change. So does the Claude Projects list, if you turn it on; its answers include what you wrote in the threads, but Sidelong keeps only titles, states and times, in memory. With notifications on, macOS gets the title and what the agent asks, and shows them in Notification Center. To turn a tool off, use the menu next to Usage. API keys you add stay in your Keychain and are sent only to their provider.
 
 ## License
 

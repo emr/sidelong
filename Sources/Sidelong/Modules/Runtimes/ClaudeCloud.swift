@@ -11,6 +11,26 @@ enum ClaudeCloud {
         var isBreak = false
     }
 
+    /// When Sidelong saw each thread begin to need the user, which the service doesn't tell.
+    struct Alerts: Equatable {
+        private(set) var since: [String: Date] = [:]
+        private var replies: [String: Date?] = [:]
+        private var isFirst = true
+
+        /// Threads that a reading left out keep their time. What needed the user at the first reading did so before.
+        mutating func update(_ threads: [ClaudeProjectsClient.Thread], now: Date) {
+            for t in threads {
+                if t.state != .needsYou && t.state != .failed {
+                    since[t.id] = nil
+                } else if since[t.id] == nil || replies[t.id] != .some(t.since) {
+                    since[t.id] = isFirst ? .distantPast : now      // with a new reply it asks again
+                }
+                replies[t.id] = .some(t.since)
+            }
+            isFirst = false
+        }
+    }
+
     static let errorWait: TimeInterval = 5 * 60
     /// More idle threads than this per project aren't worth a line.
     static let maxIdle = 5

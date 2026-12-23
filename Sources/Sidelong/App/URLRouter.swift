@@ -6,6 +6,8 @@ import AppKit
 @MainActor
 enum URLRouter {
     static let scheme = "sidelong"
+    /// Opens and closes with `sidelong://panel`, e.g. for a trackpad gesture made in another app.
+    static weak var panel: SidePanel?
     private static weak var registry: ModuleRegistry?
     /// Links that arrived before the modules existed (the link launched the app).
     private static var pending: [URL] = []
@@ -14,12 +16,14 @@ enum URLRouter {
         registry = r
         let waiting = pending
         pending = []
-        for url in waiting { r.open(url) }
+        open(waiting)
     }
 
     static func open(_ urls: [URL]) {
         guard let registry else { pending += urls; return }
-        for url in urls { registry.open(url) }
+        for url in urls {
+            if url.scheme == scheme, url.host() == "panel" { panel?.toggle() } else { registry.open(url) }
+        }
     }
 }
 
