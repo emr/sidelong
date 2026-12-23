@@ -110,16 +110,17 @@ struct RuntimesView: View {
             .ruleAbove().contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .overlay(alignment: .bottomTrailing) { if open, let url = s.url { OpenLink(url: url) } }
+        .overlay(alignment: .bottomTrailing) { if open, module.canOpenWindow(of: s) { OpenButton(session: s, module: module) } }
     }
 }
 
-/// Opens a session that runs elsewhere. It lies over the session's own button, because a button can't hold another.
-private struct OpenLink: View {
-    let url: URL
+/// Opens the window a session runs in. It lies over the session's own button, because a button can't hold another.
+private struct OpenButton: View {
+    let session: RuntimeSession
+    let module: RuntimesModule
 
     var body: some View {
-        Button { NSWorkspace.shared.open(url) } label: {
+        Button { Task { _ = await module.openWindow(of: session) } } label: {
             Image(systemName: "arrow.up.forward.square").font(.system(size: 17)).frame(width: 36, height: 36)
                 .contentShape(Rectangle())
         }
@@ -141,7 +142,8 @@ private struct SessionDetails: View {
     }
 }
 
-/// The sessions that wait for the user, longest wait first: large and yellow, so they're seen from across the room.
+/// The sessions that wait for the user, longest wait first: large and yellow, so they're seen from across the room. Like a
+/// notification, a card opens the window its session runs in; the chevron shows the details.
 struct NeedsYouCards: View {
     @ObservedObject var module: RuntimesModule
     @State private var open: Set<String> = []
@@ -156,7 +158,7 @@ struct NeedsYouCards: View {
 
     private func card(_ s: RuntimeSession, on host: RuntimeHost, now: Date) -> some View {
         let isOpen = open.contains(s.id)
-        return Button { open.formSymmetricDifference([s.id]) } label: {
+        return Button { show(s) } label: {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(s.agent).font(.system(size: 19, weight: .bold)).lineLimit(1)
@@ -177,13 +179,32 @@ struct NeedsYouCards: View {
                 if isOpen { SessionDetails(session: s, now: now).padding(.top, 6) }
             }
             .foregroundStyle(Theme.attentionInk)
-            .padding(.horizontal, 15).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, 15).padding(.trailing, 44).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 12).fill(Theme.attention)).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .overlay(alignment: .bottomTrailing) {
-            if isOpen, let url = s.url { OpenLink(url: url).foregroundStyle(Theme.attentionInk).padding(6) }
+        .overlay(alignment: .trailing) {
+            Button { open.formSymmetricDifference([s.id]) } label: {
+                Image(systemName: isOpen ? "chevron.up" : "chevron.down").font(.system(size: 14, weight: .bold))
+                    .frame(width: 44).frame(maxHeight: .infinity).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).foregroundStyle(Theme.attentionInk).accessibilityLabel("Details")
+            .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
         }
+        .opensOnFirstClick()
+    }
+
+    /// Without a window to go to, the details are the next best.
+    private func show(_ s: RuntimeSession) {
+        guard module.canOpenWindow(of: s) else { open.formSymmetricDifference([s.id]); return }
+        Task { if await !module.openWindow(of: s) { open.insert(s.id) } }
+    }
+}
+
+private extension View {
+    /// Lets a click on the window do its work while another app is in front, instead of only activating the window.
+    @ViewBuilder func opensOnFirstClick() -> some View {
+        if #available(macOS 15.0, *) { allowsWindowActivationEvents(true) } else { self }
     }
 }
 

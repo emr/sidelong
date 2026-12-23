@@ -59,6 +59,8 @@ struct AgentSession: Identifiable, Equatable, Sendable {
     var kind: String? = nil
     /// What the tool says started it, e.g. "cli" or the name of the app that runs it.
     var entrypoint: String? = nil
+    /// The id the app that runs it gave it, e.g. the Claude desktop app.
+    var hostSessionId: String? = nil
     /// Executables of the processes it descends from, nearest first, up to launchd or the session that started it.
     /// Empty when it outlived them or its pid isn't known. Filled in by `AgentStore`.
     var ancestors: [String] = []

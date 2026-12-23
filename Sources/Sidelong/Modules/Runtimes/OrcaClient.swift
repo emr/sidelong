@@ -2,7 +2,8 @@ import AppKit
 import Network
 
 /// Reads open agents (chats, bots, terminal agents) from Orca with its CLI: from the Orca app on this Mac, and from
-/// the Orca servers paired with it (`orca environment list`), such as the one on the Linux PC. Read-only.
+/// the Orca servers paired with it (`orca environment list`), such as the one on the Linux PC. Read-only, except that `show`
+/// switches the tab in Orca's window.
 actor OrcaClient {
     struct Server: Equatable, Sendable { let id: String, name: String, host: String, port: UInt16 }
     struct Agent: Sendable {
@@ -11,6 +12,8 @@ actor OrcaClient {
         /// Orca's own: working, blocked, waiting or done.
         let state: String
         let since: Date?
+        /// The command that shows it in Orca's window; nil when there's none, or when it runs on a server.
+        var show: [String]? = nil
     }
 
     static let toolPath: String? = ["/Applications/Orca.app", NSHomeDirectory() + "/Applications/Orca.app"]
@@ -31,7 +34,7 @@ actor OrcaClient {
                 let orcaSessionId: String?, conversationName: String?, prompt: String?, lastAssistantMessage: String?
                 let toolName: String?, stateStartedAt: Double?, updatedAt: Double?
             }
-            let path: String?, displayName: String?, bot: String?, repo: String?, agents: [Agent]?
+            let path: String?, workspaceKind: String?, displayName: String?, bot: String?, repo: String?, agents: [Agent]?
         }
         let worktrees: [Worktree]
     }
@@ -62,9 +65,24 @@ actor OrcaClient {
                 return Agent(id: a.orcaSessionId ?? a.paneKey, name: name,
                              title: a.conversationName.flatMap { $0 == name || $0.isEmpty ? nil : $0 },
                              activity: activity, folder: w.path, state: a.state,
-                             since: (a.stateStartedAt ?? a.updatedAt).map { Date(timeIntervalSince1970: $0 / 1000) })
+                             since: (a.stateStartedAt ?? a.updatedAt).map { Date(timeIntervalSince1970: $0 / 1000) },
+                             show: server == nil ? Self.showCommand(bot: w.bot, session: a.orcaSessionId, path: w.path,
+                                                                    kind: w.workspaceKind) : nil)
             }
         }
+    }
+
+    /// A bot's chat has a tab of its own. Of other agents only the git worktree can be shown.
+    static func showCommand(bot: String?, session: String?, path: String?, kind: String?) -> [String]? {
+        if let bot, !bot.hasPrefix("-"), let session { return ["bot", "chats", "open", "chat:orca_session_id:\(session)", "--bot", bot, "--focus"] }
+        if let path, kind == "git" { return ["worktree", "activate", "--worktree", "path:\(path)"] }
+        return nil
+    }
+
+    /// Switches Orca's window to an agent. It doesn't bring Orca to the front.
+    func show(_ agent: Agent) async {
+        guard let tool = Self.toolPath, let command = agent.show else { return }
+        _ = try? await CommandLineTool.run(tool, command)
     }
 
     /// Whether a server answers at all. The CLI waits 12 s for one that's off, so ask this first.
