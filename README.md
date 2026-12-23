@@ -7,8 +7,6 @@
 
 A macOS dashboard for the **Corsair XENEON EDGE**, standing in portrait next to your main screen. It shows your running coding agents, Claude usage and limits, API cost, and display controls. It is made for this monitor only.
 
-<p align="center"><img src="docs/images/dashboard.png" alt="Sidelong on a XENEON EDGE, with made-up data" width="360"></p>
-
 ## Install
 
 You need a Mac with Apple silicon and macOS 14 or later.
