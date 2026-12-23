@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 /// One input of the shared monitor, i.e. one computer.
 struct MonitorInput: Identifiable, Equatable {
@@ -29,7 +29,8 @@ enum SharedMonitor {
     }
 }
 
-/// DDC/CI through the `m1ddc` command-line tool (`brew install m1ddc`). Blocking: call off the main actor.
+/// DDC/CI through a command-line tool: `m1ddc` (`brew install m1ddc`), or else BetterDisplay's `betterdisplaycli` for
+/// those who already use that app. Blocking: call off the main actor.
 ///
 /// Through a MacBook's HDMI port DDC can be lossy: `m1ddc set` reports "Writing N" even when the monitor never
 /// got it, and about half of reads get no reply. Reads that do answer are accurate, so a switch is a burst of
@@ -39,17 +40,23 @@ enum SharedMonitor {
 /// - One write per attempt with reads in between: most attempts are dropped.
 enum DDC {
     enum Failure: LocalizedError {
-        case toolMissing, displayNotFound(String)
+        case toolMissing, betterDisplayNotRunning, displayNotFound(String)
         var errorDescription: String? {
             switch self {
             case .toolMissing: "m1ddc isn't installed. Run: brew install m1ddc"
+            case .betterDisplayNotRunning: "BetterDisplay isn't running."
             case .displayNotFound(let n): "\(n) isn't connected to this Mac."
             }
         }
     }
 
-    static let tool = ["/opt/homebrew/bin/m1ddc", "/usr/local/bin/m1ddc"]
-        .first { FileManager.default.isExecutableFile(atPath: $0) }
+    private enum Tool { case m1ddc(String), betterDisplay(String) }
+
+    private static let tool: Tool? = installed("m1ddc").map(Tool.m1ddc) ?? installed("betterdisplaycli").map(Tool.betterDisplay)
+
+    private static func installed(_ name: String) -> String? {
+        ["/opt/homebrew/bin/", "/usr/local/bin/"].map { $0 + name }.first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
 
     /// Lets a switch stop a status read that's running, so the switch doesn't wait behind it (~1 s per read).
     final class ReadCancellation: @unchecked Sendable {
@@ -63,11 +70,9 @@ enum DDC {
 
     /// Current input code, or nil if the monitor didn't answer (or the read was cancelled).
     static func readInput(_ name: String, attempts: Int = 3, cancellation: ReadCancellation? = nil) throws -> Int? {
-        let n = try index(of: name)
         for i in 0..<attempts {
             if cancellation?.isCancelled == true { return nil }
-            if let out = try run(["--read-wait", "150", "display", n, "get", "input"], tracking: cancellation),
-               let v = Int(out) { return v }
+            if let v = try get(name, "input", tracking: cancellation) { return v }
             if i < attempts - 1 { Thread.sleep(forTimeInterval: 0.3) }
         }
         return nil
@@ -76,10 +81,9 @@ enum DDC {
     /// Switches until a read confirms it (up to about 15 s). Returns whether it took.
     /// The first burst usually works: the screen changes within ~0.3 s; the rest is confirmation.
     static func switchInput(_ name: String, to input: MonitorInput) throws -> Bool {
-        let n = try index(of: name)
         for _ in 0..<6 {
             for _ in 0..<3 {
-                _ = try run(["display", n, "set", "input", String(input.writeCode)])
+                try set(name, "input", input.writeCode)
                 Thread.sleep(forTimeInterval: 0.1)
             }
             Thread.sleep(forTimeInterval: 1.0)   // let the monitor settle before asking
@@ -90,9 +94,8 @@ enum DDC {
 
     /// A 0–100 control such as "luminance" or "contrast"; nil if the monitor didn't answer.
     static func readLevel(_ name: String, _ control: String, attempts: Int = 2) throws -> Int? {
-        let n = try index(of: name)
         for i in 0..<attempts {
-            if let out = try run(["--read-wait", "150", "display", n, "get", control]), let v = Int(out) { return v }
+            if let v = try get(name, control) { return v }
             if i < attempts - 1 { Thread.sleep(forTimeInterval: 0.2) }
         }
         return nil
@@ -101,19 +104,49 @@ enum DDC {
     /// Writes a control without confirming it. On the lossy HDMI link the write is repeated a few times
     /// (repeating a set is harmless); elsewhere once.
     static func writeLevel(_ name: String, _ control: String, _ value: Int) throws {
-        let n = try index(of: name)
         let repeats = name == SharedMonitor.name ? 3 : 1
         for i in 0..<repeats {
-            _ = try run(["display", n, "set", control, String(value)])
+            try set(name, control, value)
             if i < repeats - 1 { Thread.sleep(forTimeInterval: 0.05) }
         }
     }
 
+    /// Reads a control once, by m1ddc's name for it ("input", "luminance", "contrast"); nil without an answer.
+    private static func get(_ name: String, _ control: String, tracking: ReadCancellation? = nil) throws -> Int? {
+        switch tool {
+        case .m1ddc(let path):
+            try run(path, ["--read-wait", "150", "display", index(of: name, path), "get", control], tracking: tracking).flatMap { Int($0) }
+        case .betterDisplay(let path):
+            try runBetterDisplay(path, ["get", "-name=\(name)", "-ddc", "-vcp=\(vcp(control))", "-value"], tracking: tracking)
+                .flatMap { Int($0) }
+        case nil: throw Failure.toolMissing
+        }
+    }
+
+    private static func set(_ name: String, _ control: String, _ value: Int) throws {
+        switch tool {
+        case .m1ddc(let path): _ = try run(path, ["display", index(of: name, path), "set", control, String(value)])
+        case .betterDisplay(let path):
+            _ = try runBetterDisplay(path, ["set", "-name=\(name)", "-ddc=\(value)", "-vcp=\(vcp(control))"])
+        case nil: throw Failure.toolMissing
+        }
+    }
+
+    /// BetterDisplay's name for a control.
+    private static func vcp(_ control: String) -> String { control == "input" ? "inputSelect" : control }
+
+    /// The CLI only passes requests on to the app, and waits 15 s for one that isn't running.
+    private static func runBetterDisplay(_ path: String, _ args: [String], tracking: ReadCancellation? = nil) throws -> String? {
+        guard NSWorkspace.shared.runningApplications.contains(where: { $0.bundleURL?.lastPathComponent == "BetterDisplay.app" })
+        else { throw Failure.betterDisplayNotRunning }
+        return try run(path, args, tracking: tracking)
+    }
+
     /// The display's number in `m1ddc display list` ("[1] DELL U2723QE (…)"), remembered until the screens change
     /// (`forgetIndexes`): listing costs a whole m1ddc run, which polling the input every half second can't afford.
-    private static func index(of name: String) throws -> String {
+    private static func index(of name: String, _ m1ddc: String) throws -> String {
         if let known = indexes.withLock({ $0[name] }) { return known }
-        let list = try run(["display", "list"]) ?? ""
+        let list = try run(m1ddc, ["display", "list"]) ?? ""
         for line in list.split(separator: "\n") where line.contains(name) {
             if let open = line.firstIndex(of: "["), let close = line.firstIndex(of: "]"), open < close {
                 let n = String(line[line.index(after: open)..<close])
@@ -129,9 +162,8 @@ enum DDC {
     /// Displays were connected, disconnected or rearranged: their numbers may have changed.
     static func forgetIndexes() { indexes.withLock { $0.removeAll() } }
 
-    /// Runs m1ddc; its trimmed stdout when it exits 0, otherwise nil.
-    private static func run(_ args: [String], tracking: ReadCancellation? = nil) throws -> String? {
-        guard let tool else { throw Failure.toolMissing }
+    /// Runs a tool; its trimmed stdout when it exits 0, otherwise nil.
+    private static func run(_ tool: String, _ args: [String], tracking: ReadCancellation? = nil) throws -> String? {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: tool)
         p.arguments = args

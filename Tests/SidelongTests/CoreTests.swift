@@ -1,0 +1,52 @@
+import XCTest
+@testable import Sidelong
+
+final class CoreTests: XCTestCase {
+    func testTimestamps() {
+        let expected = utc("2026-02-28T22:30:00Z")
+        for text in ["2026-02-28T22:30:00Z", "2026-02-28 22:30:00", "2026-03-01T00:30:00+02:00", "2026-02-28T17:00:00.000000-0530", "1772317800", "1772317800000"] {
+            XCTAssertEqual(Timestamp.parse(text), expected, text)
+        }
+        XCTAssertEqual(Timestamp.parse("2024-02-29T00:00:00Z"), utc("2024-02-29T00:00:00Z"))
+        for text in ["", "yesterday", "2026-13-01T00:00:00Z", "2026-02-28"] { XCTAssertNil(Timestamp.parse(text), text) }
+    }
+
+    func testModelNames() {
+        for (model, name) in [
+            ("claude-opus-5-5", "Opus 5.5"), ("claude-haiku-4-5-20251001", "Haiku 4.5"), ("anthropic/claude-sonnet-5.6", "Sonnet 5.6"),
+            ("gpt-5.2-codex", "GPT-5.2 Codex"), ("gpt-4o-2024-08-06", "GPT-4o"), ("google/gemini-3-pro", "Gemini 3 Pro"), ("grok-5", "Grok 5"), ("", ""),
+        ] { XCTAssertEqual(ModelName.display(model), name) }
+    }
+
+    func testEndsOfAFileAreWholeLines() throws {
+        let home = try FakeHome()
+        let file = try home.write("a.jsonl", (0..<100).map { #"{"n":\#($0)}"# }.joined(separator: "\n"))
+        let ends = try XCTUnwrap(JSONFile.ends(file, head: 25, tail: 25))
+        var first: [Int] = [], last: [Int] = []
+        JSONFile.lines(ends.head) { first.append($0.count("n")) }
+        JSONFile.lines(ends.tail) { last.append($0.count("n")) }
+        XCTAssertEqual(first, [0, 1, 2])
+        XCTAssertEqual(last, [98, 99])
+    }
+
+    func testOpenAICost() {
+        let day = #""start_time":1767312000"#
+        let rows = OpenAICost.rows(
+            usage: [JSONFile.object(#"{\#(day),"results":[{"model":"gpt-6-2026-01-01","input_tokens":100,"input_cached_tokens":60,"output_tokens":5,"num_model_requests":2}]}"#)!],
+            cost: [JSONFile.object(#"{\#(day),"results":[{"line_item":"gpt-6-2026-01-01, input_tokens","amount":{"value":"0.25","currency":"usd"}},{"line_item":"gpt-6-2026-01-01, output_tokens","amount":{"value":0.5}}]}"#)!])
+        XCTAssertEqual(rows, [CostRow(day: utc("2026-01-02T00:00:00Z"), model: "GPT-6", usd: 0.75, tokens: 105, cacheRead: 60, output: 5, requests: 2)])
+    }
+
+    func testAnthropicCost() {
+        let start = #""starting_at":"2026-01-02T00:00:00Z","group":{"model":"claude-opus-5-5"}"#
+        let rows = AnthropicCost.rows(usage: [JSONFile.object(#"{\#(start),"usage":{"total_tokens":105,"cache_read_input_tokens":60,"output_tokens":5,"requests":2}}"#)!],
+                                      cost: [JSONFile.object(#"{\#(start),"cost":{"amount":"41280.000000"}}"#)!])
+        XCTAssertEqual(rows.first?.usd, 412.8)
+        XCTAssertEqual(rows.first?.model, "Opus 5.5")
+    }
+
+    func testOpenRouterCost() {
+        let rows = OpenRouterCost.rows([JSONFile.object(#"{"date":"2026-01-02","model":"openai/gpt-6","usage":1.5,"requests":3,"prompt_tokens":10,"completion_tokens":2,"cached_tokens":4}"#)!])
+        XCTAssertEqual(rows, [CostRow(day: utc("2026-01-02T00:00:00Z"), model: "GPT-6", usd: 1.5, tokens: 12, cacheRead: 4, output: 2, requests: 3)])
+    }
+}

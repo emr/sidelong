@@ -28,12 +28,13 @@ Sources/Sidelong/
   Core/      MonitorModule protocol, shared helpers (Fmt, AgentText), the look (Theme, Components) — no module-specific
              code
     Agents/         this account's AI coding sessions, shared by the modules through one AgentStore (made in
-                    ModuleCatalog). One AgentSessionSource per tool in Sources/; ClaudeCodeSource reads
-                    ~/.claude/sessions/<pid>.json, the transcript's tail and the session's child shell commands
+                    ModuleCatalog). AITool lists the tools; one AgentSessionSource per tool in Sources/. ClaudeCodeSource
+                    reads ~/.claude/sessions/<pid>.json, the transcript's tail and the session's child shell commands;
+                    the others have no such file, so TranscriptSource takes their newest logs while their process runs
   Modules/   one folder per module; modules never import each other's types
     Displays/       brightness and contrast of the screens, plus (only with a ~/.config/sidelong/displays.json, read by
-                    DisplaysSetup.swift) switching a monitor shared with a PC (DDC via m1ddc). The monitor follows the
-                    keyboards and a Logitech mouse follows the monitor (HID++ CHANGE_HOST); which OS the PC runs is
+                    DisplaysSetup.swift) switching a monitor shared with a PC (DDC via m1ddc or BetterDisplay). The
+                    monitor follows the keyboards and a Logitech mouse follows the monitor (HID++ CHANGE_HOST); which OS the PC runs is
                     told by ping TTL. Links: sidelong://<module id>/<path> (App/URLRouter.swift)
     Runtimes/       which agents work where: one row per user account per machine, with its live sessions: this
                     account's from AgentStore, the rest read-only through the CLIs inside Multica.app (its server
@@ -41,9 +42,9 @@ Sources/Sidelong/
                     `orca environment list`). Names: the runtime's custom name in Multica, else system + user learned
                     from the folders its runs used. A session that Multica or Orca started is merged into their line.
                     Plain terminal sessions of other accounts aren't visible
-    ClaudeUsage/    Claude Code subscription usage (local logs + plan limits); projects with a running agent are
-                    highlighted
-    AnthropicAPI/   Claude API (Console organization) usage and cost via the Usage and Cost Analytics API
+    AIUsage/        tokens and plan limits of the AI coding tools. Logs/: one UsageLog per tool, reading its own files;
+                    Limits/: one LimitsClient per tool with a plan. Projects with a running agent are highlighted
+    APICost/        usage and cost of API accounts: one CostService per provider (Anthropic, OpenAI, OpenRouter)
 companions/  what runs on the PC of a shared monitor: linux/kvm-follow.py (+ install.sh), and one-off switch-to-mac
              scripts for Linux and Windows
 examples/    templates for the user's own config files
@@ -53,7 +54,7 @@ examples/    templates for the user's own config files
 
 1. Create `Modules/<Name>/` with a class conforming to `MonitorModule` (`Core/MonitorModule.swift` documents every hook).
    Small modules can be the `ObservableObject` themselves (then `changes` comes for free); bigger ones wrap a store,
-   like `ClaudeUsageModule` wraps `UsageStore`.
+   like `AIUsageModule` wraps `UsageStore`.
 2. Add an instance to `ModuleCatalog.make()` in `App/ModuleRegistry.swift`. Order there = order on screen.
 3. That's it: the shell gives it a collapsible dashboard section, a menu-bar dropdown section, a slot in the
    menu-bar title (`menuBarText`), and an on/off toggle behind the settings button.
@@ -61,11 +62,19 @@ examples/    templates for the user's own config files
 A module can return several `sections`. Sections with the same id share one place with a tab for each: that's how
 "Usage" holds both the token count and the API cost.
 
-Conventions:
+## Adding an AI tool or an API provider
+
+Add the tool to `AITool`, then whichever of these it has: a `UsageLog` (`UsageLogs.all`), a `LimitsClient`
+(`LimitsClients.all`), a session source (`AgentSources.all()`). An API provider is a `CostService` (`CostServices.all`).
+Views and stores need no change. A tool that isn't installed must cost nothing and show nothing. Test each reader with a
+made-up file in `Tests/`: `swift test`.
+
+## Conventions
+
 - Settings keys are prefixed with the module id (`"<id>.something"`); app-wide keys use `"app."`.
 - Keep `init` cheap. Start timers/watchers in `start()`, tear them down in `stop()`.
-- Poll cheaply and back off. The Claude module only re-reads logs while an agent is running, and throttles its
-  network call. Run heavy work off the main actor.
+- Poll cheaply and back off. AI Usage only re-reads logs while an agent is running, and throttles its
+  network calls. Run heavy work off the main actor.
 - The window is one vertical column. It runs full screen on a portrait XENEON EDGE touchscreen
   (540×1920 pt, often at 130% UI scale), so lay modules out to fit ~380–540 pt wide and keep tap targets reasonable.
 - Most urgent first: what needs the user is a card above every section (`makeBanner()`), then agents, limits and usage.
@@ -81,7 +90,7 @@ Conventions:
   the first time, then restores the window's frame and macOS (native) full screen at launch. SwiftUI disables native
   full screen for this window by default (the green button then only zooms); `.allowsNativeFullScreen()` on
   DashboardView turns it back on. Keep that.
-- Secrets: the Claude module reads Claude Code's OAuth token from Keychain and sends it only to api.anthropic.com.
-  Never refresh or log it.
-  The Anthropic API module keeps an Admin API key (sk-ant-admin…) the user pastes in, in the login Keychain
-  (`AdminKey.swift`), and sends it only to api.anthropic.com. Never log it.
+- Secrets: `Limits/` reads the logins the AI tools keep (Keychain or their own files), and sends each one only to that
+  tool's own service, through `PrivateRequest` (no redirects, no cookies). Never refresh, write or log them.
+  API Cost keeps the keys the user pastes in in the login Keychain (`Core/Keychain.swift`), and sends each only to its
+  provider. Never log them.

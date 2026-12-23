@@ -1,0 +1,58 @@
+import Foundation
+import Darwin
+
+/// A running coding tool.
+struct ToolProcess: Equatable, Sendable {
+    let pid: Int32
+    let cwd: String
+    let started: Date
+}
+
+extension ProcessTable {
+    /// The processes of the tool whose command is called one of `names`. A launcher and the program it starts count once.
+    func tools(named names: Set<String>) -> [ToolProcess] {
+        let hits = all.filter { names.contains(ProcessNames.shared.name(of: $0)) }
+        let pids = Set(hits.map(\.pid))
+        return hits.filter { !pids.contains($0.ppid) }.compactMap { p in
+            Self.workingDirectory(p.pid).map { ToolProcess(pid: p.pid, cwd: $0, started: p.start) }
+        }
+    }
+
+    static func workingDirectory(_ pid: Int32) -> String? {
+        var info = proc_vnodepathinfo()
+        let size = Int32(MemoryLayout<proc_vnodepathinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, size) == size else { return nil }
+        let path = withUnsafeBytes(of: info.pvi_cdir.vip_path) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        return path.isEmpty ? nil : path
+    }
+}
+
+/// What a process is called: for a script, the script's name rather than that of node or python. Arguments cost a system
+/// call per process, so they're read once.
+private final class ProcessNames: @unchecked Sendable {
+    static let shared = ProcessNames()
+    private struct Known { let start: Date; let name: String }
+    private static let interpreters: Set<String> = ["node", "bun", "deno"]
+    private let lock = NSLock()
+    private var known: [Int32: Known] = [:]
+
+    func name(of p: ProcessTable.Process) -> String {
+        guard Self.interpreters.contains(p.comm) || p.comm.lowercased().hasPrefix("python") else { return p.comm }
+        lock.lock(); defer { lock.unlock() }
+        if let k = known[p.pid], k.start == p.start { return k.name }
+        let script = (ProcessTable.arguments(p.pid) ?? []).dropFirst().first { !$0.hasPrefix("-") } ?? p.comm
+        let name = Self.commandName(script)
+        if known.count > 2000 { known = [:] }
+        known[p.pid] = Known(start: p.start, name: name)
+        return name
+    }
+
+    /// "/opt/homebrew/bin/gemini" -> "gemini", "…/node_modules/@acme/tool/dist/index.js" -> "tool".
+    private static func commandName(_ script: String) -> String {
+        var url = URL(fileURLWithPath: script)
+        if ["js", "mjs", "cjs", "py", "ts"].contains(url.pathExtension) { url.deletePathExtension() }
+        let generic: Set<String> = ["index", "main", "cli", "dist", "bin", "bundle", "build", "lib", "npm-loader", "__main__"]
+        while generic.contains(url.lastPathComponent), url.pathComponents.count > 2 { url.deleteLastPathComponent() }
+        return url.lastPathComponent
+    }
+}

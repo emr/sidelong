@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-A macOS dashboard for the **Corsair XENEON EDGE**, standing in portrait next to your main screen. It shows your running coding agents, Claude usage and limits, API cost, and display controls. It is made for this monitor only.
+A macOS dashboard for the **Corsair XENEON EDGE**, standing in portrait next to your main screen. It shows your running coding agents, their usage and plan limits, API cost, and display controls. It is made for this monitor only.
 
 ## Install
 
@@ -23,15 +23,30 @@ Agents that need you come first, in yellow. Turn modules on or off with the butt
 
 | Module | Needs |
 |---|---|
-| Displays | [`m1ddc`](https://github.com/waydabber/m1ddc) for external screens. Can also [switch a monitor shared with a PC](docs/shared-monitor.md) |
-| Agent Runtimes | Claude Code. Multica and Orca are optional, and add their agents on all your machines |
-| Claude Usage | Claude Code |
-| Anthropic API | An Admin API key |
+| Agent Runtimes | Any AI tool below with sessions. Multica and Orca are optional, and add their agents on all your machines |
+| AI Usage | Any AI tool below |
+| API Cost | An Anthropic or OpenAI admin key, or an OpenRouter management key |
+| Displays | Nothing for the built-in screen and Apple monitors. [`m1ddc`](https://github.com/waydabber/m1ddc) or [`betterdisplaycli`](https://github.com/waydabber/betterdisplaycli) for others. Can also [switch a monitor shared with a PC](docs/shared-monitor.md) |
+
+Sidelong finds the AI tools you use by itself:
+
+| Tool | Sessions | Tokens | Plan limits |
+|---|:-:|:-:|:-:|
+| Claude Code | ✓ | ✓ | ✓ |
+| Codex | ✓ | ✓ | ✓ |
+| Gemini CLI | ✓ | ✓ | ✓ |
+| GitHub Copilot CLI | ✓ | ✓ | ✓ |
+| Grok Build | ✓ | ✓ | ✓ |
+| Kimi Code | ✓ | ✓ | ✓ |
+| Cursor | | | ✓ |
+| OpenCode, Qwen Code, Amp, Droid, Goose | ✓ | ✓ | |
+
+Only Claude Code tells when a session is waiting for your permission. The other tools show as working or done.
 
 ## Privacy
 
-There is no tracking and no Sidelong server. Claude usage is read from Claude Code's files on your Mac. Plan limits use Claude Code's login from your Keychain, which is sent only to api.anthropic.com, through an undocumented endpoint that may change. Your Admin API key stays in your Keychain and is sent only to api.anthropic.com.
+There is no tracking and no Sidelong server. Sessions and tokens are read from the tools' own files on your Mac. Plan limits use the login each tool already keeps, which is sent only to that tool's own service, mostly through undocumented endpoints that may change. To turn a tool off, use the menu next to Usage. API keys you add stay in your Keychain and are sent only to their provider.
 
 ## License
 
-[MIT](LICENSE). Not affiliated with Corsair or Anthropic.
+[MIT](LICENSE). Not affiliated with Corsair or any of the tools it reads.
