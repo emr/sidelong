@@ -11,6 +11,8 @@ README screenshots come from made-up data (scripts/screenshots).
 
 - `./build.sh`: release build, then wraps it into `build/Sidelong.app` and signs it (see below).
 - `./build.sh --install`: also replaces `~/Applications/Sidelong.app` and launches it.
+- `scripts/check.sh`: every check a pull request must pass (tests, build, companion scripts). Run it on a Mac on the
+  latest commit, with the target branch merged in, before merging: there is no CI build on GitHub.
 - `swift build` alone only checks that it compiles; the app needs the bundle (Info.plist, LSUIElement).
 - Signed ad-hoc by default. Set `SIGN_IDENTITY` in `build.local.env` (not in git) to a certificate of your own, so
   Input Monitoring survives rebuilds.
