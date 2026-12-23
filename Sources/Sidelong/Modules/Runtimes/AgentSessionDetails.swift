@@ -37,7 +37,10 @@ struct AgentSessionDetails: View {
             if let p = session.lastPrompt { detailLine("You", p) }
             if let r = session.lastReply, session.status != .idle { detailLine(session.tool.name, r) }
             if let b = session.background, session.commands.isEmpty { detailLine("Last background command", b) }
-            if let t = session.lastActivity { detailLine("Last activity", Fmt.ago(t, now: now) + " ago") }
+            if let t = session.lastActivity {
+                let ago = Fmt.ago(t, now: now)
+                detailLine("Last activity", ago == "now" ? ago : ago + " ago")
+            }
             HStack(spacing: 6) {
                 Text((session.cwd as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle)
                 Spacer()

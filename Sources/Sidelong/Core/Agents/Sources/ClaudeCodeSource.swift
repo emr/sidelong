@@ -61,7 +61,7 @@ final class ClaudeCodeSource: AgentSessionSource, @unchecked Sendable {
         let status: AgentSession.Status = str("tempo") == "blocked" && rawStatus == .idle ? .waiting : rawStatus
         return AgentSession(
             id: "\(tool.id):\(pid)", tool: tool, pid: pid, sessionId: sessionId, cwd: cwd, project: ProjectName.from(cwd: cwd),
-            name: str("name"), title: tail.title, kind: str("kind"),
+            name: str("name"), title: tail.title, kind: str("kind"), entrypoint: str("entrypoint"),
             status: status, since: date("statusUpdatedAt") ?? date("updatedAt") ?? date("startedAt"),
             waitingFor: str("waitingFor"), needs: str("needs"),
             pendingTool: tail.pendingTool, background: tail.background, lastEvent: tail.lastEvent,

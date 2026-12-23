@@ -57,7 +57,13 @@ final class AgentStore: ObservableObject {
         let sources = sources
         Task.detached(priority: .utility) {
             let processes = ProcessTable()
-            let result = sources.flatMap { $0.scan(processes) }.sorted {
+            var found = sources.flatMap { $0.scan(processes) }
+            let pids = Set(found.compactMap(\.pid))
+            for i in found.indices {
+                guard let pid = found[i].pid else { continue }
+                (found[i].ancestors, found[i].isNested) = processes.ancestors(of: pid, stoppingAt: pids)
+            }
+            let result = found.sorted {
                 if $0.status.rank != $1.status.rank { return $0.status.rank < $1.status.rank }
                 return ($0.since ?? .distantPast) > ($1.since ?? .distantPast)
             }

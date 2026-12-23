@@ -291,23 +291,47 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         row.idle += idle.values.filter { !busy.contains($0.name) }
     }
 
-    /// This account's AI coding sessions. Multica and Orca run the same tools: a session behind one of their lines adds
-    /// its details there instead of a line of its own.
+    /// Who started a session: Multica or Orca, or something else (a terminal, an IDE, another session).
+    /// Nil when that can't be told, because the processes that started it are gone.
+    private static func launcher(of s: AgentSession) -> RuntimeSession.Source? {
+        if s.isNested { return .local }
+        if s.entrypoint == "orca" { return .orca }
+        for path in s.ancestors {
+            if path.hasSuffix("/multica") { return .multica }
+            if path.contains("/Orca.app/") || path.contains("/Orca Agents.app/") { return .orca }
+        }
+        return s.ancestors.isEmpty ? nil : .local
+    }
+
+    /// This account's AI coding sessions. Multica and Orca run the same tools: a session they started adds its details
+    /// to their line instead of a line of its own. Neither gives the tool's session id or pid while it runs, so the
+    /// folder tells which of their lines it is; with an unknown launcher, the folder alone decides.
     private func add(_ sessions: [AgentSession], to row: inout RuntimeHost) {
         func isIn(_ folder: String?, _ s: AgentSession) -> Bool {
             folder.map { s.cwd == $0 || s.cwd.hasPrefix($0 + "/") } ?? false
         }
         let idleFolders = row.idle.compactMap(\.folder)
-        for s in sessions {
+        // Sessions whose launcher is known choose their line first.
+        let launched = sessions.map { (session: $0, launcher: Self.launcher(of: $0)) }
+        for (s, launcher) in launched.filter({ $0.launcher != nil }) + launched.filter({ $0.launcher == nil }) {
             let state: RuntimeSession.State? = switch s.status {
             case .waiting: .needsYou
             case .busy: .running
             case .shell: .background
             case .idle: s.recentlyDone(now: Date()) ? .done : nil
             }
-            if let i = row.sessions.firstIndex(where: {
-                $0.source != .local && $0.local == nil && $0.state != .queued && isIn($0.folder, s)
-            }) {
+            let lines = launcher == .local ? [] : row.sessions.indices.filter {
+                let line = row.sessions[$0]
+                return line.source != .local && launcher.map { $0 == line.source } ?? true
+                    && line.local == nil && line.state != .queued && isIn(line.folder, s)
+            }
+            // Several chats can share a folder: take the one in the same state, then the one that changed closest to it.
+            func distance(_ i: Int) -> (Int, TimeInterval) {
+                let line = row.sessions[i]
+                return (line.state == state ? 0 : 1,
+                        abs((line.since ?? .distantPast).timeIntervalSince(s.since ?? .distantPast)))
+            }
+            if let i = lines.min(by: { distance($0) < distance($1) }) {
                 row.sessions[i].local = s
                 // The tool's own status is newer, and the more urgent one counts: it must never hide that it needs you.
                 if let state, state.rawValue < row.sessions[i].state.rawValue {
@@ -317,11 +341,13 @@ final class RuntimesModule: ObservableObject, MonitorModule {
                 }
                 continue
             }
+            // Multica keeps a finished run's process for a while, and lists its agent as idle itself.
+            if launcher == .multica, s.status == .idle, snapshot != nil { continue }
             let title = s.title ?? s.name
             if let state {
                 row.sessions.append(RuntimeSession(id: s.id, source: .local, agent: s.project, title: title, state: state,
                                                    since: s.since, activity: s.headline, folder: s.cwd, local: s))
-            } else if !idleFolders.contains(where: { isIn($0, s) }) {
+            } else if launcher == .local || !idleFolders.contains(where: { isIn($0, s) }) {
                 row.idle.append(IdleAgent(id: s.id, name: s.project, title: title, origin: s.tool.name, folder: s.cwd,
                                           lastActive: s.since))
             }

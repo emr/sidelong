@@ -55,6 +55,13 @@ struct AgentSession: Identifiable, Equatable, Sendable {
     var title: String? = nil
     /// How it runs, e.g. "interactive" or "background".
     var kind: String? = nil
+    /// What the tool says started it, e.g. "cli" or the name of the app that runs it.
+    var entrypoint: String? = nil
+    /// Executables of the processes it descends from, nearest first, up to launchd or the session that started it.
+    /// Empty when it outlived them or its pid isn't known. Filled in by `AgentStore`.
+    var ancestors: [String] = []
+    /// Another session started it.
+    var isNested = false
     let status: Status
     /// When `status` last changed.
     var since: Date? = nil
