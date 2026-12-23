@@ -71,6 +71,7 @@ actor ClaudeProjectsClient {
         guard let login = self.login() else { throw Failure.notSignedIn }
         guard login.expires.map({ $0 > now }) ?? true else { throw Failure.expiredBefore }
         var headers = login.headers
+        headers["anthropic-version"] = "2023-06-01"         // without it, the service answers 400
         headers["x-organization-uuid"] = organization()
         guard let all = Self.projects(try await get("?scope=all", headers)) else { throw Failure.badResponse }
         let projects = Array(all.prefix(Self.maxProjects))
