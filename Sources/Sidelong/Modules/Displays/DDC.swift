@@ -1,0 +1,157 @@
+import Foundation
+
+/// One input of the shared monitor, i.e. one computer.
+struct MonitorInput: Identifiable, Equatable {
+    let id: String
+    let name: String
+    let symbol: String
+    /// What the monitor reports for this input when read (VCP 0x60).
+    let readCode: Int
+    /// What to write to select it. Not always the read code: some monitors report one code and are selected with another.
+    let writeCode: Int
+}
+
+/// The monitor shared between this Mac and a PC, from the user's setup file (DisplaysSetup.swift).
+/// Without one, `isConfigured` is false and nothing here is used.
+enum SharedMonitor {
+    static let isConfigured = DisplaysSetup.current != nil
+    /// Product name as `m1ddc display list` shows it.
+    static let name = DisplaysSetup.current?.monitor ?? ""
+    static let mac = input(id: "mac", name: "This Mac", symbol: "laptopcomputer",
+                           write: DisplaysSetup.current?.macInput, read: DisplaysSetup.current?.macInputReads)
+    static let pc = input(id: "pc", name: "PC", symbol: "pc",
+                          write: DisplaysSetup.current?.pcInput, read: DisplaysSetup.current?.pcInputReads)
+    static let inputs = [mac, pc]
+
+    private static func input(id: String, name: String, symbol: String, write: Int?, read: Int?) -> MonitorInput {
+        let write = write ?? -1
+        return MonitorInput(id: id, name: name, symbol: symbol, readCode: read ?? write, writeCode: write)
+    }
+}
+
+/// DDC/CI through the `m1ddc` command-line tool (`brew install m1ddc`). Blocking: call off the main actor.
+///
+/// Through a MacBook's HDMI port DDC can be lossy: `m1ddc set` reports "Writing N" even when the monitor never
+/// got it, and about half of reads get no reply. Reads that do answer are accurate, so a switch is a burst of
+/// identical writes, then a read to confirm, repeated. What didn't work in testing:
+/// - Selecting the monitor by serial (`display serial=…`) or UUID: reads work, writes are ignored.
+///   Only its index from `display list` (`display 1`) switches inputs, so the index is looked up (and kept until the screens change).
+/// - One write per attempt with reads in between: most attempts are dropped.
+enum DDC {
+    enum Failure: LocalizedError {
+        case toolMissing, displayNotFound(String)
+        var errorDescription: String? {
+            switch self {
+            case .toolMissing: "m1ddc isn't installed. Run: brew install m1ddc"
+            case .displayNotFound(let n): "\(n) isn't connected to this Mac."
+            }
+        }
+    }
+
+    static let tool = ["/opt/homebrew/bin/m1ddc", "/usr/local/bin/m1ddc"]
+        .first { FileManager.default.isExecutableFile(atPath: $0) }
+
+    /// Lets a switch stop a status read that's running, so the switch doesn't wait behind it (~1 s per read).
+    final class ReadCancellation: @unchecked Sendable {
+        private let lock = NSLock()
+        private var process: Process?
+        private var cancelled = false
+        func cancel() { lock.withLock { cancelled = true; process?.terminate() } }
+        fileprivate var isCancelled: Bool { lock.withLock { cancelled } }
+        fileprivate func track(_ p: Process?) { lock.withLock { process = p } }
+    }
+
+    /// Current input code, or nil if the monitor didn't answer (or the read was cancelled).
+    static func readInput(_ name: String, attempts: Int = 3, cancellation: ReadCancellation? = nil) throws -> Int? {
+        let n = try index(of: name)
+        for i in 0..<attempts {
+            if cancellation?.isCancelled == true { return nil }
+            if let out = try run(["--read-wait", "150", "display", n, "get", "input"], tracking: cancellation),
+               let v = Int(out) { return v }
+            if i < attempts - 1 { Thread.sleep(forTimeInterval: 0.3) }
+        }
+        return nil
+    }
+
+    /// Switches until a read confirms it (up to about 15 s). Returns whether it took.
+    /// The first burst usually works: the screen changes within ~0.3 s; the rest is confirmation.
+    static func switchInput(_ name: String, to input: MonitorInput) throws -> Bool {
+        let n = try index(of: name)
+        for _ in 0..<6 {
+            for _ in 0..<3 {
+                _ = try run(["display", n, "set", "input", String(input.writeCode)])
+                Thread.sleep(forTimeInterval: 0.1)
+            }
+            Thread.sleep(forTimeInterval: 1.0)   // let the monitor settle before asking
+            if try readInput(name, attempts: 2) == input.readCode { return true }
+        }
+        return false
+    }
+
+    /// A 0–100 control such as "luminance" or "contrast"; nil if the monitor didn't answer.
+    static func readLevel(_ name: String, _ control: String, attempts: Int = 2) throws -> Int? {
+        let n = try index(of: name)
+        for i in 0..<attempts {
+            if let out = try run(["--read-wait", "150", "display", n, "get", control]), let v = Int(out) { return v }
+            if i < attempts - 1 { Thread.sleep(forTimeInterval: 0.2) }
+        }
+        return nil
+    }
+
+    /// Writes a control without confirming it. On the lossy HDMI link the write is repeated a few times
+    /// (repeating a set is harmless); elsewhere once.
+    static func writeLevel(_ name: String, _ control: String, _ value: Int) throws {
+        let n = try index(of: name)
+        let repeats = name == SharedMonitor.name ? 3 : 1
+        for i in 0..<repeats {
+            _ = try run(["display", n, "set", control, String(value)])
+            if i < repeats - 1 { Thread.sleep(forTimeInterval: 0.05) }
+        }
+    }
+
+    /// The display's number in `m1ddc display list` ("[1] DELL U2723QE (…)"), remembered until the screens change
+    /// (`forgetIndexes`): listing costs a whole m1ddc run, which polling the input every half second can't afford.
+    private static func index(of name: String) throws -> String {
+        if let known = indexes.withLock({ $0[name] }) { return known }
+        let list = try run(["display", "list"]) ?? ""
+        for line in list.split(separator: "\n") where line.contains(name) {
+            if let open = line.firstIndex(of: "["), let close = line.firstIndex(of: "]"), open < close {
+                let n = String(line[line.index(after: open)..<close])
+                indexes.withLock { $0[name] = n }
+                return n
+            }
+        }
+        throw Failure.displayNotFound(name)
+    }
+
+    private static let indexes = LockedValue<[String: String]>([:])
+
+    /// Displays were connected, disconnected or rearranged: their numbers may have changed.
+    static func forgetIndexes() { indexes.withLock { $0.removeAll() } }
+
+    /// Runs m1ddc; its trimmed stdout when it exits 0, otherwise nil.
+    private static func run(_ args: [String], tracking: ReadCancellation? = nil) throws -> String? {
+        guard let tool else { throw Failure.toolMissing }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: tool)
+        p.arguments = args
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = Pipe()
+        try p.run()
+        tracking?.track(p)
+        defer { tracking?.track(nil) }
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        guard p.terminationStatus == 0 else { return nil }
+        return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+/// A value shared between the main actor and the DDC queues.
+final class LockedValue<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: T
+    init(_ v: T) { value = v }
+    func withLock<R>(_ body: (inout T) -> R) -> R { lock.lock(); defer { lock.unlock() }; return body(&value) }
+}

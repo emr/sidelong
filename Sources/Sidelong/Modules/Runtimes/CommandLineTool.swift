@@ -1,0 +1,45 @@
+import Foundation
+
+/// Runs another app's command-line tool and returns what it prints.
+enum CommandLineTool {
+    struct Failure: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    private static let queue = DispatchQueue(label: "runtimes.cli", qos: .utility, attributes: .concurrent)
+
+    /// Throws when the tool can't start, exits with an error or takes longer than `timeout` (it's then stopped).
+    static func run(_ path: String, _ arguments: [String], timeout: TimeInterval = 20) async throws -> Data {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async { continuation.resume(with: Result { try runBlocking(path, arguments, timeout) }) }
+        }
+    }
+
+    private static func runBlocking(_ path: String, _ arguments: [String], _ timeout: TimeInterval) throws -> Data {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: path)
+        p.arguments = arguments
+        let out = Pipe(), err = Pipe()
+        p.standardInput = FileHandle.nullDevice
+        p.standardOutput = out
+        p.standardError = err
+        try p.run()
+        let stop = DispatchWorkItem { p.terminate() }
+        queue.asyncAfter(deadline: .now() + timeout, execute: stop)
+        // Read both pipes at once: a full one would block the tool.
+        var errors = Data()
+        let group = DispatchGroup()
+        queue.async(group: group) { errors = err.fileHandleForReading.readDataToEndOfFile() }
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        group.wait()
+        p.waitUntilExit()
+        stop.cancel()
+        if p.terminationReason == .uncaughtSignal { throw Failure(message: "no answer") }
+        guard p.terminationStatus == 0 else {
+            let text = AgentText.clean(String(decoding: errors, as: UTF8.self), max: 160)
+            throw Failure(message: text.isEmpty ? "failed (exit code \(p.terminationStatus))" : text)
+        }
+        return data
+    }
+}

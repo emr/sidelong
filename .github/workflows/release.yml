@@ -1,0 +1,37 @@
+# Publishes a version when its tag is pushed. The steps for a new version are in docs/releasing.md.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check that the tag, VERSION and CHANGELOG.md agree
+        run: |
+          version=$(cat VERSION)
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match VERSION ($version)"; exit 1
+          fi
+          awk -v heading="## $version" '$0 == heading { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          if ! grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md"; then
+            echo "::error::CHANGELOG.md has no section \"## $version\""; exit 1
+          fi
+      - run: ./build.sh
+      - name: Package
+        run: |
+          cd build
+          ditto -c -k --keepParent Sidelong.app "Sidelong-$(cat ../VERSION).zip"
+          shasum -a 256 Sidelong-*.zip > SHA256SUMS.txt
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" build/Sidelong-*.zip build/SHA256SUMS.txt \
+            --title "Sidelong $(cat VERSION)" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag

@@ -1,0 +1,10 @@
+.build/
+build/
+__pycache__/
+.DS_Store
+# Your own settings: never commit these.
+build.local.env
+displays.json
+!examples/displays.json
+kvm-follow.json
+!examples/kvm-follow.json

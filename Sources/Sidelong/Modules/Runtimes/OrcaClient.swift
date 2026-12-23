@@ -1,0 +1,104 @@
+import AppKit
+import Network
+
+/// Reads open agents (chats, bots, terminal agents) from Orca with its CLI: from the Orca app on this Mac, and from
+/// the Orca servers paired with it (`orca environment list`), such as the one on the Linux PC. Read-only.
+actor OrcaClient {
+    struct Server: Equatable, Sendable { let id: String, name: String, host: String, port: UInt16 }
+    struct Agent: Sendable {
+        let id: String, name: String
+        let title: String?, activity: String?, folder: String?
+        /// Orca's own: working, blocked, waiting or done.
+        let state: String
+        let since: Date?
+    }
+
+    static let toolPath: String? = ["/Applications/Orca.app", NSHomeDirectory() + "/Applications/Orca.app"]
+        .map { $0 + "/Contents/Resources/bin/orca" }.first { FileManager.default.isExecutableFile(atPath: $0) }
+
+    private struct Reply<T: Decodable>: Decodable { let result: T? }
+    private struct Environments: Decodable {
+        struct Environment: Decodable {
+            struct Endpoint: Decodable { let id: String, endpoint: String }
+            let id: String, name: String, endpoints: [Endpoint], preferredEndpointId: String?
+        }
+        let environments: [Environment]
+    }
+    private struct Worktrees: Decodable {
+        struct Worktree: Decodable {
+            struct Agent: Decodable {
+                let paneKey: String, state: String
+                let orcaSessionId: String?, conversationName: String?, prompt: String?, lastAssistantMessage: String?
+                let toolName: String?, stateStartedAt: Double?, updatedAt: Double?
+            }
+            let path: String?, displayName: String?, bot: String?, repo: String?, agents: [Agent]?
+        }
+        let worktrees: [Worktree]
+    }
+
+    /// The CLI only answers while the app runs.
+    @MainActor static var isAppRunning: Bool {
+        NSWorkspace.shared.runningApplications.contains { $0.bundleURL?.lastPathComponent == "Orca.app" }
+    }
+
+    func servers() async throws -> [Server] {
+        let list: Environments = try await get(["environment", "list"])
+        return list.environments.compactMap { e in
+            let endpoint = e.endpoints.first { $0.id == e.preferredEndpointId } ?? e.endpoints.first
+            guard let url = endpoint.flatMap({ URL(string: $0.endpoint) }), let host = url.host() else { return nil }
+            return Server(id: e.id, name: e.name, host: host, port: UInt16(url.port ?? (url.scheme == "wss" ? 443 : 80)))
+        }
+    }
+
+    /// The agents open on this Mac, or on a paired server.
+    func agents(on server: Server? = nil) async throws -> [Agent] {
+        let target = server.map { ["--environment", $0.id] } ?? []
+        let list: Worktrees = try await get(["worktree", "ps", "--limit", "200"] + target)
+        return list.worktrees.flatMap { w in
+            (w.agents ?? []).map { a in
+                let name = w.bot ?? w.displayName ?? w.repo ?? "Agent"
+                let said = a.lastAssistantMessage.map { AgentText.plain($0) }, asked = a.prompt.map { AgentText.plain($0) }
+                let activity = a.state == "working" ? a.toolName.map { "Using \($0)" } ?? asked : said ?? asked
+                return Agent(id: a.orcaSessionId ?? a.paneKey, name: name,
+                             title: a.conversationName.flatMap { $0 == name || $0.isEmpty ? nil : $0 },
+                             activity: activity, folder: w.path, state: a.state,
+                             since: (a.stateStartedAt ?? a.updatedAt).map { Date(timeIntervalSince1970: $0 / 1000) })
+            }
+        }
+    }
+
+    /// Whether a server answers at all. The CLI waits 12 s for one that's off, so ask this first.
+    nonisolated func isReachable(_ server: Server, timeout: TimeInterval = 1.5) async -> Bool {
+        guard let port = NWEndpoint.Port(rawValue: server.port) else { return false }
+        let connection = NWConnection(host: NWEndpoint.Host(server.host), port: port, using: .tcp)
+        let queue = DispatchQueue(label: "runtimes.orca.probe")
+        defer { connection.cancel() }
+        return await withCheckedContinuation { continuation in
+            // Everything below runs on `queue`, so only the first answer counts.
+            var answered = false
+            let answer = { (reachable: Bool) in
+                guard !answered else { return }
+                answered = true
+                continuation.resume(returning: reachable)
+            }
+            connection.stateUpdateHandler = { state in
+                switch state {
+                case .ready: answer(true)
+                case .failed, .waiting, .cancelled: answer(false)
+                default: break
+                }
+            }
+            connection.start(queue: queue)
+            queue.asyncAfter(deadline: .now() + timeout) { answer(false) }
+        }
+    }
+
+    private func get<T: Decodable>(_ arguments: [String]) async throws -> T {
+        guard let tool = Self.toolPath else { throw CommandLineTool.Failure(message: "not installed") }
+        let data = try await CommandLineTool.run(tool, arguments + ["--json"])
+        guard let result = try JSONDecoder().decode(Reply<T>.self, from: data).result else {
+            throw CommandLineTool.Failure(message: "no answer")
+        }
+        return result
+    }
+}

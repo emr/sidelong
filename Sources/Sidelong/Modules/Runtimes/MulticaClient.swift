@@ -1,0 +1,171 @@
+import Foundation
+
+/// Reads runtimes, agents and their runs from Multica with the CLI inside Multica.app, which is signed in as the
+/// app's user. Its server knows every machine and account that runs a Multica daemon, so this one sign-in covers
+/// them all. Read-only; the CLI keeps the token, this never sees it.
+actor MulticaClient {
+    struct Runtime: Decodable, Sendable {
+        let id: String, name: String, status: String
+        let customName: String?, provider: String?, deviceInfo: String?, daemonId: String?, lastSeenAt: String?
+        /// The part of "my-mac · 2.1.356 (Claude Code)" that names the machine.
+        var device: String? { deviceInfo?.components(separatedBy: " · ").first }
+    }
+    struct Agent: Decodable, Sendable {
+        let id: String, name: String
+        let status: String?, runtimeId: String?, archivedAt: String?
+    }
+    struct Run: Decodable, Sendable {
+        let id: String, agentId: String, status: String
+        let runtimeId: String?, kind: String?, issueId: String?, triggerSummary: String?, workDir: String?
+        let createdAt: String?, startedAt: String?, completedAt: String?
+        var isActive: Bool { completedAt == nil && !["completed", "failed", "cancelled"].contains(status) }
+    }
+    struct ActiveRun: Sendable { let run: Run; let subject: Subject?; let activity: String? }
+    /// What a run is about: an issue, or what triggered it.
+    struct Subject: Sendable { var key: String?; let title: String }
+    struct Snapshot: Sendable {
+        var runtimes: [Runtime] = [], agents: [Agent] = [], active: [ActiveRun] = []
+        var lastActive: [String: Date] = [:]        // by agent id
+        var homes: [String: String] = [:]           // home folder by daemon id, from the runs' folders
+    }
+
+    private struct Workspace: Decodable { let id: String }
+    private struct Issue: Decodable { let identifier: String?, title: String }
+    /// Where reading a run's messages got to.
+    private struct Progress { var seq = 0; var text = ""; var activity: String? }
+
+    static let toolPath: String? = [
+        "/Applications/Multica.app/Contents/Resources/app.asar.unpacked/resources/bin/multica",
+        NSHomeDirectory() + "/Applications/Multica.app/Contents/Resources/app.asar.unpacked/resources/bin/multica",
+        "/opt/homebrew/bin/multica", "/usr/local/bin/multica",
+    ].first { FileManager.default.isExecutableFile(atPath: $0) }
+
+    /// This account's own daemon.
+    static var localDaemonId: String? {
+        (try? String(contentsOfFile: NSHomeDirectory() + "/.multica/daemon.id", encoding: .utf8))?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var workspaces: [Workspace] = []
+    private var runs: [String: [Run]] = [:]                             // by agent id
+    private var issues: [String: (subject: Subject, read: Date)] = [:]     // by issue id
+    private var progress: [String: Progress] = [:]                      // by run id
+
+    /// `full` reads every agent's runs (for "last active" and work queued for a machine that's off); otherwise only
+    /// those of agents that are, or just were, working.
+    func fetch(full: Bool) async throws -> Snapshot {
+        if full || workspaces.isEmpty { workspaces = try await get(["workspace", "list"]) }
+        var out = Snapshot()
+        for w in workspaces {
+            async let runtimes: [Runtime] = get(["runtime", "list"], workspace: w.id)
+            async let agents: [Agent] = get(["agent", "list"], workspace: w.id)
+            let current = try await agents.filter { $0.archivedAt == nil }
+            out.runtimes += try await runtimes
+            out.agents += current
+            let toRead = current.filter { a in
+                full || !["idle", "offline"].contains(a.status ?? "idle")
+                    || runs[a.id] == nil || runs[a.id]!.contains(where: \.isActive)
+            }
+            await withTaskGroup(of: (String, [Run]?).self) { group in
+                for a in toRead {
+                    group.addTask { (a.id, try? await self.get(["agent", "tasks", a.id, "--limit", "30"], workspace: w.id)) }
+                }
+                // An agent whose runs can't be read right now keeps the ones read before.
+                for await (id, list) in group { if let list { runs[id] = list } }
+            }
+            let active = current.flatMap { runs[$0.id] ?? [] }.filter(\.isActive)
+            out.active += await withTaskGroup(of: ActiveRun.self) { group in
+                for r in active {
+                    group.addTask {
+                        async let subject = self.subject(of: r, workspace: w.id)
+                        async let activity = self.activity(of: r, workspace: w.id)
+                        return await ActiveRun(run: r, subject: subject, activity: activity)
+                    }
+                }
+                return await group.reduce(into: []) { $0.append($1) }
+            }
+        }
+        let known = Set(out.agents.map(\.id)), activeIds = Set(out.active.map(\.run.id))
+        runs = runs.filter { known.contains($0.key) }
+        progress = progress.filter { activeIds.contains($0.key) }
+        let daemons = Dictionary(out.runtimes.map { ($0.id, $0.daemonId ?? $0.id) }) { a, _ in a }
+        for (agent, list) in runs {
+            out.lastActive[agent] = list.compactMap { Self.date($0.completedAt ?? $0.startedAt) }.max()
+            for r in list {
+                if let d = r.runtimeId.flatMap({ daemons[$0] }), let h = r.workDir.flatMap(HomeFolder.init(in:)) {
+                    out.homes[d] = h.path
+                }
+            }
+        }
+        return out
+    }
+
+    /// The issue a run works on; what triggered it for a chat.
+    private func subject(of run: Run, workspace: String) async -> Subject? {
+        guard let id = run.issueId, !id.isEmpty else {
+            return run.triggerSummary.map { AgentText.plain($0) }.flatMap { $0.isEmpty ? nil : Subject(title: $0) }
+        }
+        if let known = issues[id], Date().timeIntervalSince(known.read) < 600 { return known.subject }
+        guard let issue: Issue = try? await get(["issue", "get", id], workspace: workspace) else { return issues[id]?.subject }
+        let subject = Subject(key: issue.identifier, title: issue.title)
+        issues[id] = (subject, Date())
+        return subject
+    }
+
+    /// What a run is doing, from the messages added since the last look.
+    private func activity(of run: Run, workspace: String) async -> String? {
+        guard run.status == "running" else { return nil }
+        var p = progress[run.id] ?? Progress()
+        guard let data = try? await call(["issue", "run-messages", run.id, "--since", String(p.seq)], workspace: workspace),
+              let messages = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return p.activity }
+        for m in messages {
+            p.seq = max(p.seq, m["seq"] as? Int ?? 0)
+            let type = m["type"] as? String
+            if type != "text" { p.text = "" }
+            switch type {
+            case "tool_use":
+                p.activity = AgentText.toolSummary(m["tool"] as? String ?? "tool", m["input"] as? [String: Any] ?? [:])
+            case "thinking":
+                p.activity = "Thinking…"
+            case "text":
+                // Replies arrive in pieces.
+                p.text += m["content"] as? String ?? ""
+                if let last = p.text.components(separatedBy: "\n\n").map({ AgentText.plain($0) }).last(where: { !$0.isEmpty }) {
+                    p.activity = last
+                }
+            default: break
+            }
+        }
+        progress[run.id] = p
+        return p.activity
+    }
+
+    // MARK: CLI
+
+    private func get<T: Decodable>(_ arguments: [String], workspace: String? = nil) async throws -> T {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(T.self, from: await call(arguments, workspace: workspace))
+    }
+
+    private func call(_ arguments: [String], workspace: String?) async throws -> Data {
+        guard let tool = Self.toolPath else { throw CommandLineTool.Failure(message: "not installed") }
+        let profile = Self.profile.map { ["--profile", $0] } ?? []
+        let scope = workspace.map { ["--workspace-id", $0] } ?? []
+        return try await CommandLineTool.run(tool, profile + scope + arguments + ["--output", "json"])
+    }
+
+    /// The desktop app signs its CLI in under a profile of its own.
+    private static var profile: String? {
+        let dir = NSHomeDirectory() + "/.multica/profiles", fm = FileManager.default
+        let names = ((try? fm.contentsOfDirectory(atPath: dir)) ?? []).sorted()
+            .filter { fm.fileExists(atPath: "\(dir)/\($0)/config.json") }
+        return names.first { fm.fileExists(atPath: "\(dir)/\($0)/.desktop-user-id") } ?? names.first
+    }
+
+    static func date(_ s: String?) -> Date? {
+        guard let s else { return nil }
+        return (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(s))
+            ?? (try? Date.ISO8601FormatStyle().parse(s))
+    }
+}
