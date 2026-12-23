@@ -35,6 +35,7 @@ struct DashboardView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 topBar
+                UpdateRow()
                 ForEach(modules.enabled, id: \.id) { m in m.makeBanner() }
                 ForEach(modules.places) { PlaceView(place: $0) }
                 if modules.enabled.isEmpty { Text("All modules are off.").foregroundStyle(Theme.secondary) }
@@ -99,6 +100,7 @@ struct SettingsButton: View {
                     do { on ? try SMAppService.mainApp.register() : try SMAppService.mainApp.unregister() }
                     catch { launchAtLogin = SMAppService.mainApp.status == .enabled }
                 }
+            UpdateSettings()
             HStack {
                 Button("Refresh") { modules.refreshAll(.user) }
                 Spacer()

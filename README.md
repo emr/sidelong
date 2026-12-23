@@ -19,7 +19,9 @@ You need a Mac with Apple silicon and macOS 14 or later.
 2. Open it. The app isn't notarized by Apple, so macOS blocks it the first time: allow it in System Settings → Privacy & Security → Open Anyway.
 3. In System Settings → Displays, rotate the XENEON EDGE to portrait. On first launch Sidelong opens on it in full screen.
 
-Or build it yourself with Xcode 16 or later: `./build.sh --install`
+When there's a new version, Sidelong shows it at the top: click Update, and it installs and restarts. macOS may then ask you to allow Input Monitoring again, because the app isn't signed with an Apple certificate.
+
+Or build it yourself with Xcode 16 or later: `./build.sh --install`. That copy doesn't update itself.
 
 ## What it shows
 
@@ -51,8 +53,8 @@ The threads of your [Claude Projects](https://code.claude.com/docs/en/claude-pro
 
 ## Privacy
 
-There is no tracking and no Sidelong server. Sessions and tokens are read from the tools' own files on your Mac. Plan limits use the login each tool already keeps, which is sent only to that tool's own service, mostly through undocumented endpoints that may change. So does the Claude Projects list, if you turn it on; its answers include what you wrote in the threads, but Sidelong keeps only titles, states and times, in memory. To turn a tool off, use the menu next to Usage. API keys you add stay in your Keychain and are sent only to their provider.
+There is no tracking and no Sidelong server. Once a day and at launch, Sidelong asks GitHub whether there's a new version; you can turn that off in the settings. Sessions and tokens are read from the tools' own files on your Mac. Plan limits use the login each tool already keeps, which is sent only to that tool's own service, mostly through undocumented endpoints that may change. So does the Claude Projects list, if you turn it on; its answers include what you wrote in the threads, but Sidelong keeps only titles, states and times, in memory. To turn a tool off, use the menu next to Usage. API keys you add stay in your Keychain and are sent only to their provider.
 
 ## License
 
-[MIT](LICENSE). Not affiliated with Corsair or any of the tools it reads.
+[MIT](LICENSE). Updates are installed by [Sparkle](https://sparkle-project.org). Not affiliated with Corsair or any of the tools it reads.

@@ -1,5 +1,6 @@
 #!/bin/bash
 # Builds Sidelong.app into ./build. Pass --install to copy it to ~/Applications and launch it.
+# RELEASE=1 makes the build for the Releases page, the only one that updates itself (docs/releasing.md).
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -8,12 +9,28 @@ VERSION=$(cat VERSION)
 # Your own build settings, e.g. SIGN_IDENTITY="My Local Signing". Not in git.
 if [[ -f build.local.env ]]; then source build.local.env; fi
 
+UPDATES=
+if [[ -n "${RELEASE:-}" ]]; then
+  # The public half of the key that signs updates. The app refuses an update signed with any other.
+  KEY=$(cat Resources/update-key.txt 2>/dev/null) || { echo "No Resources/update-key.txt: run scripts/update-key.sh first" >&2; exit 1; }
+  UPDATES="<key>SUFeedURL</key><string>https://github.com/emr/sidelong/releases/latest/download/appcast.xml</string>
+  <key>SUPublicEDKey</key><string>$KEY</string>
+  <key>SUVerifyUpdateBeforeExtraction</key><true/>
+  <key>SUEnableAutomaticChecks</key><true/>
+  <key>SUAllowsAutomaticUpdates</key><false/>"
+fi
+
 swift build -c release
 APP=build/$NAME.app
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/"
 cp .build/release/$NAME "$APP/Contents/MacOS/"
+# Sparkle installs updates (App/Updater.swift). Its XPC services are only for sandboxed apps, its headers only for building.
+SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
+cp -R .build/release/Sparkle.framework "$SPARKLE"
+for part in XPCServices Headers PrivateHeaders Modules; do rm -rf "$SPARKLE/$part" "$SPARKLE/Versions/B/$part"; done
+cp .build/artifacts/sparkle/Sparkle/LICENSE "$APP/Contents/Resources/Sparkle-LICENSE.txt"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -29,6 +46,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
+  $UPDATES
   <key>CFBundleURLTypes</key>
   <array>
     <dict>
@@ -42,7 +60,11 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 # A stable identity (SIGN_IDENTITY, a code signing certificate in your Keychain) keeps macOS permissions such as Input
 # Monitoring across rebuilds; an ad-hoc signature changes with every build, so macOS treats each build as a new app.
-codesign --force --sign "${SIGN_IDENTITY:--}" "$APP"
+# From the inside out: each signature covers what's in it.
+for part in "$SPARKLE/Versions/B/Autoupdate" "$SPARKLE/Versions/B/Updater.app" "$SPARKLE" "$APP"; do
+  codesign --force --sign "${SIGN_IDENTITY:--}" "$part"
+done
+codesign --verify --deep --strict "$APP"
 echo "Built $APP"
 
 if [[ "${1:-}" == "--install" ]]; then

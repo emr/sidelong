@@ -24,14 +24,22 @@ jobs:
             echo "::error::CHANGELOG.md has no section \"## $version\""; exit 1
           fi
       - run: ./build.sh
+        env:
+          RELEASE: 1
       - name: Package
         run: |
           cd build
-          ditto -c -k --keepParent Sidelong.app "Sidelong-$(cat ../VERSION).zip"
+          ditto -c -k --sequesterRsrc --keepParent Sidelong.app "Sidelong-$(cat ../VERSION).zip"
           shasum -a 256 Sidelong-*.zip > SHA256SUMS.txt
+      - name: Sign the update
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          zip="Sidelong-$(cat VERSION).zip"
+          scripts/appcast.sh "$PWD/build/$zip" "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$zip"
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" build/Sidelong-*.zip build/SHA256SUMS.txt \
+          gh release create "$GITHUB_REF_NAME" build/Sidelong-*.zip build/SHA256SUMS.txt build/appcast.xml \
             --title "Sidelong $(cat VERSION)" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag
