@@ -14,7 +14,7 @@ final class ClaudeUsageModule: MonitorModule {
     init(agents: AgentStore) { store = UsageStore(agents: agents) }
 
     var changes: AnyPublisher<Void, Never> {
-        store.objectWillChange.merge(with: store.agents.objectWillChange).eraseToAnyPublisher()
+        store.objectWillChange.eraseToAnyPublisher()
     }
 
     var menuBarText: String? {
