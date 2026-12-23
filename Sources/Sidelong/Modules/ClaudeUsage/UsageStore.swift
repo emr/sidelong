@@ -169,8 +169,6 @@ final class UsageStore: ObservableObject {
     var weeklyLimitPercent: Double? { planLimits.first { $0.kind == "weekly_all" }?.percent }
     /// Length of a plan session window (the "5h" limit).
     static let sessionLength: TimeInterval = 5 * 3600
-    /// Days covered by the project list.
-    static let projectDays = 7
     /// Length of a weekly limit window.
     static let weekLength: TimeInterval = 7 * 86400
     var sessionLimitPercent: Double? { planLimits.first { $0.kind == "session" }?.percent }
@@ -208,8 +206,6 @@ final class UsageStore: ObservableObject {
         let (startWeek, nextReset, detected) = weeklyWindow(now: now, cal: cal)
         let startMonth = cal.dateInterval(of: .month, for: now)?.start ?? startToday
         let rangeStart = cal.date(byAdding: .day, value: -(breakdownRange - 1), to: startToday)!
-        /// The project list always covers the last 7 days (today included), whatever the chart's range.
-        let projectStart = cal.date(byAdding: .day, value: -(Self.projectDays - 1), to: startToday)!
 
         var t = Totals(), w = Totals(), m = Totals(), a = Totals(), wAll = Totals()
         var dayModel: [Date: [String: Int]] = [:]
@@ -222,8 +218,8 @@ final class UsageStore: ObservableObject {
             let name = ModelName.display(e.model)
             if e.timestamp >= startWeek { wAll.add(e) }
             if e.timestamp >= rangeStart { allModels[name, default: 0] += e.totalTokens }
-            if e.timestamp >= projectStart {
-                // The project list covers every recent project so you can switch between them. Subagent usage
+            if e.timestamp >= rangeStart {
+                // The project list covers every project in the range so you can switch between them. Subagent usage
                 // is included in its parent's project.
                 projects[e.project, default: Totals()].add(e)
                 projectLast[e.project] = max(projectLast[e.project] ?? e.timestamp, e.timestamp)
