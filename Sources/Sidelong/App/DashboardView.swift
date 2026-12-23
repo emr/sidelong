@@ -2,7 +2,8 @@ import SwiftUI
 import AppKit
 import ServiceManagement
 
-/// The main window: one scrolling column (suits a portrait monitor) of collapsible module sections.
+/// The main window: one scrolling column for a portrait monitor, most urgent first. What needs the user goes on top, then
+/// the modules' sections, each of which collapses.
 struct DashboardView: View {
     @EnvironmentObject var modules: ModuleRegistry
     @StateObject private var window = MainWindowController()
@@ -19,7 +20,9 @@ struct DashboardView: View {
         }
         // The unscaled layout reflows down to 380 pt wide; the window's minimum grows with the scale.
         .frame(minWidth: 380 * s, idealWidth: 540, minHeight: 500, idealHeight: 1400)
+        .background(Theme.background.ignoresSafeArea())
         .background(WindowAccessor { window.attach($0) })
+        .preferredColorScheme(.dark)
         .allowsNativeFullScreen()
         .onAppear { modules.refreshAll(.windowActivated) }
         // Refresh whenever the window comes to the front.
@@ -30,27 +33,30 @@ struct DashboardView: View {
 
     private var content: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                ForEach(modules.enabled, id: \.id) { m in
-                    // The gear shares the first section's header, so it takes no space of its own.
-                    ModuleSection(module: m, showsSettings: m.id == modules.enabled.first?.id)
-                }
-                if modules.enabled.isEmpty {
-                    HStack {
-                        Text("All modules are off.").foregroundStyle(.secondary)
-                        Spacer()
-                        SettingsButton()
-                    }
-                }
+            VStack(alignment: .leading, spacing: 20) {
+                topBar
+                ForEach(modules.enabled, id: \.id) { m in m.makeBanner() }
+                ForEach(modules.places) { PlaceView(place: $0) }
+                if modules.enabled.isEmpty { Text("All modules are off.").foregroundStyle(Theme.secondary) }
             }
-            .padding(12)
+            .padding(Theme.margin)
         }
         // Touchscreen: scrolling is by swipe, so the scroll bar only takes width.
         .scrollIndicators(.never)
+        .font(.board).foregroundStyle(Theme.ink).tint(Theme.data)
+    }
+
+    private var topBar: some View {
+        HStack(spacing: 10) {
+            Logo()
+            ForEach(modules.enabled, id: \.id) { m in m.makeStatus() }
+            Spacer(minLength: 4)
+            SettingsButton()
+        }
     }
 }
 
-/// App-wide settings: UI scale, which modules are on, launch at login, quit.
+/// App-wide settings: UI scale, which modules are on, launch at login, refresh, quit.
 struct SettingsButton: View {
     @EnvironmentObject var modules: ModuleRegistry
     @AppStorage("app.uiScale") private var uiScale = 1.0
@@ -60,8 +66,12 @@ struct SettingsButton: View {
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
 
     var body: some View {
-        Button { isOpen.toggle() } label: { Image(systemName: "gearshape") }
-            .buttonStyle(.borderless).help("Settings")
+        Button { isOpen.toggle() } label: {
+            Image(systemName: "slider.horizontal.3").font(.system(size: 15))
+                .frame(width: 34, height: 34)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Theme.surface)).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityLabel("Settings")
             .popover(isPresented: $isOpen, arrowEdge: .bottom) { settings }
     }
 
@@ -89,41 +99,54 @@ struct SettingsButton: View {
                     do { on ? try SMAppService.mainApp.register() : try SMAppService.mainApp.unregister() }
                     catch { launchAtLogin = SMAppService.mainApp.status == .enabled }
                 }
-            Button("Quit") { NSApp.terminate(nil) }
+            HStack {
+                Button("Refresh") { modules.refreshAll(.user) }
+                Spacer()
+                Button("Quit") { NSApp.terminate(nil) }
+            }
         }
         .controlSize(.large).padding(16)
     }
 }
 
-/// A module's section: a header that collapses it (plus the module's own status on the right), then its content.
-struct ModuleSection: View {
-    let module: any MonitorModule
-    var showsSettings = false
+/// A place on the dashboard: a title that collapses it, tabs when several sections share it, then the content.
+struct PlaceView: View {
+    let place: ModuleRegistry.Place
     @EnvironmentObject var modules: ModuleRegistry
+    @AppStorage private var tab: String
+
+    init(place: ModuleRegistry.Place) {
+        self.place = place
+        _tab = AppStorage(wrappedValue: "", "app.tab.\(place.id)")
+    }
 
     var body: some View {
-        let collapsed = modules.isCollapsed(module.id)
+        let collapsed = modules.isCollapsed(place.id)
+        let section = place.tabs.first { $0.tab == tab } ?? place.tabs[0]
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                Button { modules.toggleCollapsed(module.id) } label: {
+                Button { modules.toggleCollapsed(place.id) } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                            .rotationEffect(.degrees(collapsed ? 0 : 90))
-                            .frame(width: 10)
-                        Image(systemName: module.symbol).foregroundStyle(.secondary)
-                        Text(module.title).font(.headline)
-                        if collapsed, let s = module.subtitle { Text(s).font(.caption).foregroundStyle(.secondary) }
+                        Text(place.title).font(.boardTitle)
+                        if collapsed {
+                            Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                                .foregroundStyle(Theme.secondary)
+                            if let s = place.subtitle { Text(s).foregroundStyle(Theme.secondary) }
+                        }
                     }
-                    .frame(minHeight: 28).contentShape(Rectangle())
+                    .lineLimit(1).frame(minHeight: 32).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .help(collapsed ? "Expand" : "Collapse")
-                Spacer()
-                module.makeHeaderAccessory()
-                if showsSettings { SettingsButton() }
+                .buttonStyle(.plain).accessibilityHint(collapsed ? "Expand" : "Collapse")
+                Spacer(minLength: 4)
+                if !collapsed {
+                    if place.tabs.count > 1 {
+                        TabPicker(options: place.tabs.map { ($0.tab ?? $0.title, $0.tab ?? $0.title) },
+                                  selection: Binding(get: { section.tab ?? section.title }, set: { tab = $0 }))
+                    }
+                    section.accessory
+                }
             }
-            if !collapsed { module.makeDashboard() }
+            if !collapsed { section.content }
         }
     }
 }

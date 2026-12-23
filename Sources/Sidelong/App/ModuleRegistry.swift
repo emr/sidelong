@@ -8,10 +8,10 @@ enum ModuleCatalog {
         // This account's AI coding sessions, read once for the modules that need them. Add new tools here.
         let agents = AgentStore(sources: [ClaudeCodeSource()])
         return [
-            DisplaysModule(),
             RuntimesModule(agents: agents),
             ClaudeUsageModule(agents: agents),
             AnthropicAPIModule(),
+            DisplaysModule(),   // last: its buttons are easiest to reach at the bottom of the screen
         ]
     }
 }
@@ -30,6 +30,31 @@ final class ModuleRegistry: ObservableObject {
     }
 
     var enabled: [any MonitorModule] { all.filter { !disabled.contains($0.id) } }
+
+    /// A place on the dashboard: one section, or several that share it with tabs.
+    struct Place: Identifiable {
+        let id: String
+        let title: String
+        var tabs: [DashboardSection]
+        var modules: [any MonitorModule]
+        /// Shows while it's collapsed: the first its modules have to say.
+        @MainActor var subtitle: String? { modules.compactMap { $0.subtitle }.first }
+    }
+
+    var places: [Place] {
+        var places: [Place] = []
+        for m in enabled {
+            for s in m.sections {
+                if let i = places.firstIndex(where: { $0.id == s.id }) {
+                    places[i].tabs.append(s)
+                    places[i].modules.append(m)
+                } else {
+                    places.append(Place(id: s.id, title: s.title, tabs: [s], modules: [m]))
+                }
+            }
+        }
+        return places
+    }
 
     init(_ modules: [any MonitorModule]) {
         all = modules

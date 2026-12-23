@@ -105,12 +105,16 @@ final class UsageStore: ObservableObject {
             refresh()
         } else if wasActive {
             refresh(planMinAge: 60)
+        } else if planLimits.contains(where: { $0.resetsAt.map { $0 <= Date() && lastPlanFetch < $0 } ?? false }) {
+            // A limit has reset since the last fetch: get the new numbers once, even though nothing is running.
+            refreshPlanLimits(minAge: 300, quietly: true)
         }
     }
 
     /// Fetches plan limits (one GET to api.anthropic.com) unless the last fetch is newer than `minAge` seconds
     /// or we're backing off after a 429. On failure the last good values stay on screen.
-    func refreshPlanLimits(minAge: TimeInterval) {
+    /// `quietly`: an expired login isn't a problem while Claude Code isn't used, so it isn't shown.
+    func refreshPlanLimits(minAge: TimeInterval, quietly: Bool = false) {
         let now = Date()
         if let until = planBackoffUntil, now < until { return }
         guard now.timeIntervalSince(lastPlanFetch) >= minAge else { return }
@@ -132,6 +136,7 @@ final class UsageStore: ObservableObject {
                 // No subscription login (e.g. Claude Code is using an API key): plan limits don't apply.
                 planLimits = []; plan = "API key"; planError = nil; planUpdated = nil
                 savePlanState()
+            } catch PlanLimitsError.tokenExpired where quietly {
             } catch {
                 planError = error.localizedDescription
             }
@@ -139,11 +144,38 @@ final class UsageStore: ObservableObject {
         }
     }
 
+    /// The plan limits as the dashboard shows them. Without Claude's own numbers, the 5-hour window estimated from the logs.
+    var toolLimits: ToolLimits {
+        // The 5-hour session first.
+        let known = planLimits.filter { $0.kind == "session" } + planLimits.filter { $0.kind != "session" }
+        var limits = known.map { l in
+            let length: TimeInterval? = l.kind == "session" ? Self.sessionLength : l.kind.hasPrefix("weekly") ? Self.weekLength : nil
+            // "Weekly · all models" is "Week", "Weekly · Opus" is "Opus".
+            let label = switch l.kind {
+            case "session": "5h"
+            case "weekly_all": "Week"
+            default: l.label.components(separatedBy: " · ").last ?? l.label
+            }
+            return UsageLimit(id: l.id, tool: .claudeCode, label: label, usedPercent: l.percent,
+                              windowStart: length.flatMap { n in l.resetsAt.map { $0.addingTimeInterval(-n) } },
+                              resetsAt: l.resetsAt, severity: UsageLimit.Severity(rawValue: l.severity),
+                              updatedAt: planUpdated ?? Date())
+        }
+        if !planLimits.contains(where: { $0.kind == "session" }), !usingAPIKey, let b = currentBlock, b.end > Date() {
+            limits.insert(UsageLimit(id: "session", tool: .claudeCode, label: "5h", windowStart: b.start, resetsAt: b.end,
+                                     isEstimated: true), at: 0)
+        }
+        return ToolLimits(tool: .claudeCode, limits: limits, plan: plan, error: planError)
+    }
+
+    /// What this Mac used in a limit's window, from the logs.
+    func usage(for l: UsageLimit) -> Totals? {
+        switch l.label { case "5h": currentBlock?.totals; case "Week": weekAll; default: nil }
+    }
+
     var weeklyLimitPercent: Double? { planLimits.first { $0.kind == "weekly_all" }?.percent }
     /// Length of a plan session window (the "5h" limit).
     static let sessionLength: TimeInterval = 5 * 3600
-    /// Days covered by the project list.
-    static let projectDays = 7
     /// Length of a weekly limit window.
     static let weekLength: TimeInterval = 7 * 86400
     var sessionLimitPercent: Double? { planLimits.first { $0.kind == "session" }?.percent }
@@ -181,8 +213,12 @@ final class UsageStore: ObservableObject {
         let (startWeek, nextReset, detected) = weeklyWindow(now: now, cal: cal)
         let startMonth = cal.dateInterval(of: .month, for: now)?.start ?? startToday
         let rangeStart = cal.date(byAdding: .day, value: -(breakdownRange - 1), to: startToday)!
-        /// The project list always covers the last 7 days (today included), whatever the chart's range.
-        let projectStart = cal.date(byAdding: .day, value: -(Self.projectDays - 1), to: startToday)!
+
+        // A selected project that isn't in the range has no row to deselect it with.
+        if let sel = selectedProject, !entries.contains(where: { $0.project == sel && $0.timestamp >= rangeStart }) {
+            selectedProject = nil   // recomputes
+            return
+        }
 
         var t = Totals(), w = Totals(), m = Totals(), a = Totals(), wAll = Totals()
         var dayModel: [Date: [String: Int]] = [:]
@@ -194,9 +230,9 @@ final class UsageStore: ObservableObject {
         for e in entries {
             let name = ModelName.display(e.model)
             if e.timestamp >= startWeek { wAll.add(e) }
-            if e.timestamp >= rangeStart { allModels[name, default: 0] += e.totalTokens }
-            if e.timestamp >= projectStart {
-                // The project list covers every recent project so you can switch between them. Subagent usage
+            if e.timestamp >= rangeStart {
+                allModels[name, default: 0] += e.totalTokens
+                // The project list covers every project in the range so you can switch between them. Subagent usage
                 // is included in its parent's project.
                 projects[e.project, default: Totals()].add(e)
                 projectLast[e.project] = max(projectLast[e.project] ?? e.timestamp, e.timestamp)
@@ -216,10 +252,13 @@ final class UsageStore: ObservableObject {
 
         today = t; week = w; month = m; allTime = a; weekAll = wAll
         weekStart = startWeek; weekReset = nextReset; weekResetDetected = detected
-        daily = dayModel.flatMap { d, ms in ms.map { DayBucket(day: d, model: $0.key, tokens: $0.value) } }
-            .sorted { $0.day < $1.day }
+        let order = allModels.sorted { $0.value > $1.value }.map(\.key)
+        modelOrder = order
+        // The chart stacks a day's models in this order, so each color keeps its place.
+        daily = dayModel.sorted { $0.key < $1.key }.flatMap { d, ms in
+            order.compactMap { m in ms[m].map { DayBucket(day: d, model: m, tokens: $0) } }
+        }
         byModel = models.map { Breakdown(name: $0.key, totals: $0.value) }.sorted { $0.totals.tokens > $1.totals.tokens }
-        modelOrder = allModels.sorted { $0.value > $1.value }.map(\.key)
         byProject = projects.map { name, totals in
             let kids = (projectModels[name] ?? [:]).map { Breakdown(name: $0.key, totals: $0.value) }
                 .sorted { $0.totals.tokens > $1.totals.tokens }

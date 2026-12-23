@@ -11,6 +11,8 @@ README screenshots come from made-up data (scripts/screenshots).
 
 - `./build.sh`: release build, then wraps it into `build/Sidelong.app` and signs it (see below).
 - `./build.sh --install`: also replaces `~/Applications/Sidelong.app` and launches it.
+- `scripts/check.sh`: every check a pull request must pass (tests, build, companion scripts). Run it on a Mac on the
+  latest commit, with the target branch merged in, before merging: there is no CI build on GitHub.
 - `swift build` alone only checks that it compiles; the app needs the bundle (Info.plist, LSUIElement).
 - Signed ad-hoc by default. Set `SIGN_IDENTITY` in `build.local.env` (not in git) to a certificate of your own, so
   Input Monitoring survives rebuilds.
@@ -25,7 +27,8 @@ tag `vX.Y.Z`. `.github/workflows/release.yml` builds and publishes it. Never upl
 ```
 Sources/Sidelong/
   App/       shell: @main app, dashboard window, menu bar, ModuleRegistry + ModuleCatalog
-  Core/      MonitorModule protocol, shared helpers (Fmt, AgentText) — no module-specific code
+  Core/      MonitorModule protocol, shared helpers (Fmt, AgentText), the look (Theme, Components) — no module-specific
+             code
     Agents/         this account's AI coding sessions, shared by the modules through one AgentStore (made in
                     ModuleCatalog). One AgentSessionSource per tool in Sources/; ClaudeCodeSource reads
                     ~/.claude/sessions/<pid>.json, the transcript's tail and the session's child shell commands
@@ -55,7 +58,10 @@ examples/    templates for the user's own config files
    like `ClaudeUsageModule` wraps `UsageStore`.
 2. Add an instance to `ModuleCatalog.make()` in `App/ModuleRegistry.swift`. Order there = order on screen.
 3. That's it: the shell gives it a collapsible dashboard section, a menu-bar dropdown section, a slot in the
-   menu-bar title (`menuBarText`), and an on/off toggle (the "Modules" menu appears once there are 2+ modules).
+   menu-bar title (`menuBarText`), and an on/off toggle behind the settings button.
+
+A module can return several `sections`. Sections with the same id share one place with a tab for each: that's how
+"Usage" holds both the token count and the API cost.
 
 Conventions:
 - Settings keys are prefixed with the module id (`"<id>.something"`); app-wide keys use `"app."`.
@@ -64,9 +70,14 @@ Conventions:
   network call. Run heavy work off the main actor.
 - The window is one vertical column. It runs full screen on a portrait XENEON EDGE touchscreen
   (540×1920 pt, often at 130% UI scale), so lay modules out to fit ~380–540 pt wide and keep tap targets reasonable.
+- Most urgent first: what needs the user is a card above every section (`makeBanner()`), then agents, limits and usage.
+  The display buttons are last, because the bottom of the screen is the easiest to reach.
+- Colors, fonts and shared controls come from `Core/Theme.swift` and `Core/Components.swift`; the dashboard is always
+  dark. Yellow only means that an agent needs the user, coral only that something is wrong or about to run out, green
+  that an agent is running, and blue everything else that's on, selected or measured.
 - Little text: one line per item, with icons and colors (`CountBadge`) instead of words that repeat them. No captions,
   explanations or "updated at" lines on screen: details open with a tap (tooltips don't work on the touchscreen),
-  rare facts and actions go in the header's `MoreMenu`, app settings behind the gear. Only problems and things that
+  rare facts and actions go in the header's `MoreMenu`, app settings behind the top bar's button. Only problems and things that
   need the user get a line of their own. No endless animations (a pulsing symbol redraws the window all the time).
 - Window placement and full screen live in `App/MainWindowController.swift`: it opens full screen on the XENEON EDGE
   the first time, then restores the window's frame and macOS (native) full screen at launch. SwiftUI disables native

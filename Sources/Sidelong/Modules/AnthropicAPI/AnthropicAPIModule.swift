@@ -49,7 +49,11 @@ final class AnthropicAPIModule: MonitorModule, ObservableObject {
     }
 
     func makeDashboard() -> AnyView { AnyView(AnthropicAPIView(module: self)) }
-    func makeHeaderAccessory() -> AnyView? { AnyView(AnthropicAPIHeader(module: self)) }
+    /// Shares the Usage section with the token count.
+    var sections: [DashboardSection] {
+        [DashboardSection(id: "usage", title: "Usage", tab: "API cost", content: makeDashboard(),
+                          accessory: AnyView(AnthropicAPIHeader(module: self)))]
+    }
     func makeMenuItems() -> AnyView? { AnyView(AnthropicAPIMenuItems(module: self)) }
 
     func start() {

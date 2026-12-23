@@ -27,8 +27,13 @@ final class ClaudeUsageModule: MonitorModule {
     func makeDashboard() -> AnyView {
         AnyView(ClaudeUsageView().environmentObject(store).environmentObject(store.agents))
     }
-    func makeHeaderAccessory() -> AnyView? {
-        AnyView(ClaudeHeaderStatus().environmentObject(store).environmentObject(store.agents))
+    var sections: [DashboardSection] {
+        let limits = DashboardSection(id: "limits", title: "Limits",
+                                      content: AnyView(ClaudeLimitsView().environmentObject(store)),
+                                      accessory: AnyView(TimeMarkerKey()))
+        let usage = DashboardSection(id: "usage", title: "Usage", tab: "Tokens", content: makeDashboard(),
+                                     accessory: AnyView(ClaudeHeaderStatus().environmentObject(store)))
+        return store.usingAPIKey ? [usage] : [limits, usage]   // an API key has no plan limits
     }
     func makeMenuItems() -> AnyView? {
         AnyView(ClaudeMenuItems().environmentObject(store))
@@ -47,17 +52,13 @@ final class ClaudeUsageModule: MonitorModule {
     }
 }
 
-/// Header status: a loading spinner, refresh, and the rarely needed facts in a menu.
+/// Header status: a loading spinner, and the rarely needed facts in a menu.
 struct ClaudeHeaderStatus: View {
     @EnvironmentObject var store: UsageStore
-    @EnvironmentObject var agents: AgentStore
 
     var body: some View {
         HStack(spacing: 10) {
             if store.isLoading { ProgressView().controlSize(.small) }
-            Button { store.refresh(planMinAge: 0); agents.scan() } label: { Image(systemName: "arrow.clockwise") }
-                .buttonStyle(.borderless)
-                .help("Refresh. Updates by itself while an agent is working, and when this window comes to the front.")
             MoreMenu {
                 if let p = store.plan { Text("Plan: \(p == "API key" ? p : p.capitalized)") }
                 Text("All time: \(Fmt.compact(store.allTime.tokens)) tokens · \(store.allTime.requests.formatted()) requests")
@@ -78,7 +79,7 @@ struct ClaudeMenuItems: View {
             Text("\(l.label): \(Int(l.percent.rounded()))%")
         }
         if let end = store.currentBlock?.end, end > Date() {
-            Text("Session: \(LimitBar.duration(end.timeIntervalSinceNow)) left (ends \(end.formatted(date: .omitted, time: .shortened)))")
+            Text("Session: \(Fmt.duration(end.timeIntervalSinceNow)) left (ends \(end.formatted(date: .omitted, time: .shortened)))")
         }
         Text("Today: \(Fmt.compact(store.today.tokens)) tokens")
     }

@@ -14,7 +14,7 @@ struct CountBadge: View {
                 Image(systemName: symbol).imageScale(.small)
                 Text("\(count)").monospacedDigit().fontWeight(.semibold)
             }
-            .font(.callout).foregroundStyle(color).fixedSize()
+            .font(.board).foregroundStyle(color).fixedSize()
             .help("\(count) \(label)")
             .accessibilityElement(children: .ignore).accessibilityLabel("\(count) \(label)")
         }
@@ -26,7 +26,8 @@ struct MoreMenu<Items: View>: View {
     @ViewBuilder let items: Items
 
     var body: some View {
-        Menu { items } label: { Image(systemName: "ellipsis.circle") }
-            .menuStyle(.button).buttonStyle(.borderless).menuIndicator(.hidden).fixedSize().help("More")
+        Menu { items } label: { Image(systemName: "ellipsis").font(.system(size: 14)).frame(width: 30, height: 30).contentShape(Rectangle()) }
+            .menuStyle(.button).buttonStyle(.borderless).menuIndicator(.hidden).tint(Theme.secondary)
+            .fixedSize().help("More")
     }
 }

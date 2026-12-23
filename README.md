@@ -19,9 +19,9 @@ Or build it yourself with Xcode 16 or later: `./build.sh --install`
 
 ## What it shows
 
-Turn sections on or off behind the gear.
+Agents that need you come first, in yellow. Turn modules on or off with the button at the top right.
 
-| Section | Needs |
+| Module | Needs |
 |---|---|
 | Displays | [`m1ddc`](https://github.com/waydabber/m1ddc) for external screens. Can also [switch a monitor shared with a PC](docs/shared-monitor.md) |
 | Agent Runtimes | Claude Code. Multica and Orca are optional, and add their agents on all your machines |

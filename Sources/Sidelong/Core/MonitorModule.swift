@@ -10,6 +10,18 @@ enum RefreshReason {
     case user
 }
 
+/// A part of the dashboard with its own title. Sections with the same `id`, from one module or several, share one place
+/// on screen with a tab for each.
+struct DashboardSection: Identifiable {
+    let id: String
+    let title: String
+    /// What its tab says when it shares its place.
+    var tab: String? = nil
+    let content: AnyView
+    /// Trailing side of the header: spinner, menu.
+    var accessory: AnyView? = nil
+}
+
 /// One self-contained feature of the monitor (Claude usage, and whatever comes next).
 ///
 /// A module owns its data, background work and views. For each enabled module the app shell shows
@@ -36,8 +48,14 @@ protocol MonitorModule: AnyObject {
 
     /// The module's content in the dashboard window (below its section header).
     func makeDashboard() -> AnyView
-    /// Trailing side of the section header: status, spinner, refresh button.
+    /// Trailing side of the section header: spinner, menu. Refreshing is in the settings, for all modules at once.
     func makeHeaderAccessory() -> AnyView?
+    /// The module's sections, when `makeDashboard()` under the module's title isn't enough.
+    var sections: [DashboardSection] { get }
+    /// A few words for the bar at the top of the window, e.g. "2 need you".
+    func makeStatus() -> AnyView?
+    /// What needs the user right now. It goes above every section, so keep it nil unless something does.
+    func makeBanner() -> AnyView?
     /// The module's items in the menu-bar dropdown (Text, Button, Toggle…).
     func makeMenuItems() -> AnyView?
 
@@ -58,6 +76,11 @@ extension MonitorModule {
     var menuBarText: String? { nil }
     func makeHeaderAccessory() -> AnyView? { nil }
     func makeMenuItems() -> AnyView? { nil }
+    func makeStatus() -> AnyView? { nil }
+    func makeBanner() -> AnyView? { nil }
+    var sections: [DashboardSection] {
+        [DashboardSection(id: id, title: title, content: makeDashboard(), accessory: makeHeaderAccessory())]
+    }
     func start() {}
     func stop() {}
     func refresh(_ reason: RefreshReason) {}
