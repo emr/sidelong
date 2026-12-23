@@ -19,6 +19,4 @@ open build/Sidelong.app
 sleep 30
 system_profiler SPDisplaysDataType
 screencapture -x -D 2 docs/images/dashboard.png
-# Only the part with content: the rest of the screen is empty.
-sips -c 2000 1080 --cropOffset 0 0 docs/images/dashboard.png
 sips -g pixelWidth -g pixelHeight docs/images/dashboard.png

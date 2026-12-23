@@ -89,7 +89,7 @@ runtimes = [
     {"id": "r2", "name": "Claude", "status": "online", "custom_name": "Linux (Workstation)", "provider": "claude",
      "device_info": "workstation", "daemon_id": "d2"},
     {"id": "r3", "name": "Claude", "status": "offline", "custom_name": "Windows (Workstation)", "provider": "claude",
-     "device_info": "workstation-win", "daemon_id": "d3", "last_seen_at": iso(now - dt.timedelta(hours=20))},
+     "device_info": "workstation", "daemon_id": "d3", "last_seen_at": iso(now - dt.timedelta(hours=20))},
 ]
 agents = [
     {"id": "a1", "name": "Reviewer", "status": "working", "runtime_id": "r2"},
@@ -152,5 +152,5 @@ def limits(tool, plan, *rows):
 
 plans = {"claude-code": limits(CLAUDE, "Max", ("5h", 42, 2.2, 5), ("Week", 71, 72, 168), ("Opus", 38, 72, 168)),
          "codex": limits(CODEX, "Plus", ("5h", 18, 3.5, 5), ("Week", 55, 60, 168))}
-settings = {"app.uiScale": 1.3, "usage.limits": json.dumps(plans).encode(), "usage.breakdownRange": 30}
+settings = {"app.uiScale": 1.2, "usage.limits": json.dumps(plans).encode(), "usage.breakdownRange": 30}
 subprocess.run(["defaults", "import", "io.github.emr.sidelong", "-"], input=plistlib.dumps(settings), check=True)

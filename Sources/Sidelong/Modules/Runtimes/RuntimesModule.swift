@@ -258,7 +258,8 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         return daemons.map { daemon, runtimes in
             let device = runtimes.lazy.compactMap(\.device).first
             let custom = runtimes.lazy.compactMap(\.customName).first { !$0.isEmpty }
-            let os = home(daemon)?.os ?? device.flatMap { systems[$0] }
+            // A machine that starts either of two systems has one device name for both, so the account's own name goes first.
+            let os = home(daemon)?.os ?? custom.flatMap(HostOS.init(mentionedIn:)) ?? device.flatMap { systems[$0] }
             // An account that has neither a name in Multica nor any runs yet: most likely the one with your usual name.
             let user = home(daemon)?.user ?? (custom == nil ? NSUserName() : nil)
             let online = runtimes.contains { $0.status == "online" }

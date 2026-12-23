@@ -233,9 +233,12 @@ final class UsageStore: ObservableObject {
         }
 
         today = t; week = w; month = m; allTime = a
-        daily = dayModel.flatMap { day, tokens in tokens.map { DayBucket(day: day, model: $0.key, tokens: $0.value) } }
-            .sorted { $0.day < $1.day }
-        modelOrder = allModels.sorted { $0.value > $1.value }.map(\.key)
+        let order = allModels.sorted { $0.value > $1.value }.map(\.key)
+        modelOrder = order
+        // The chart stacks a day's models in this order, so each color keeps its place.
+        daily = dayModel.sorted { $0.key < $1.key }.flatMap { day, tokens in
+            order.compactMap { m in tokens[m].map { DayBucket(day: day, model: m, tokens: $0) } }
+        }
         byModel = Self.breakdowns(models)
         byTool = perTool.map { Self.group($0.key.name, $0.value) }.sorted { $0.totals.tokens > $1.totals.tokens }
         byProject = projects.map { Self.group($0.key, $0.value, lastUsed: projectLast[$0.key]) }
