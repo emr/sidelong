@@ -39,15 +39,18 @@ struct ProcessTable: Sendable {
     /// The processes `pid` started itself.
     func children(of pid: Int32) -> [Process] { childrenByParent[pid] ?? [] }
 
-    /// The executables `pid` descends from, nearest first, without launchd. Stops at the first process in `stop`.
-    func ancestors(of pid: Int32, stoppingAt stop: Set<Int32>) -> (paths: [String], stopped: Bool) {
-        var paths: [String] = [], current = pid
-        while paths.count < 32, let parent = parent(of: current), parent > 1 {
-            if stop.contains(parent) { return (paths, true) }
-            paths.append(Self.executable(parent) ?? byPid[parent]?.comm ?? "?")
+    struct Ancestor: Sendable { let pid: Int32; let path: String }
+
+    /// The processes `pid` descends from and their executables, nearest first, without launchd. Stops at the first process
+    /// in `stop`.
+    func ancestors(of pid: Int32, stoppingAt stop: Set<Int32> = []) -> (found: [Ancestor], stopped: Bool) {
+        var found: [Ancestor] = [], current = pid
+        while found.count < 32, let parent = parent(of: current), parent > 1 {
+            if stop.contains(parent) { return (found, true) }
+            found.append(Ancestor(pid: parent, path: Self.executable(parent) ?? byPid[parent]?.comm ?? "?"))
             current = parent
         }
-        return (paths, false)
+        return (found, false)
     }
 
     /// Some parents belong to another user (Terminal's `login` runs as root), so they aren't in the table.
@@ -65,24 +68,47 @@ struct ProcessTable: Sendable {
         return length > 0 ? String(decoding: buf.prefix(Int(length)), as: UTF8.self) : nil
     }
 
-    /// A process's arguments (KERN_PROCARGS2: argc, exec path, padding, then argv).
+    /// A process's arguments.
     static func arguments(_ pid: Int32) -> [String]? {
+        startInfo(pid).map { info in arguments(in: info).map { String(decoding: info[$0], as: UTF8.self) } }
+    }
+
+    /// One variable a process was started with. The others can hold keys, so they're not returned. Nil for programs whose
+    /// variables macOS hides, such as its own shells.
+    static func variable(_ name: String, of pid: Int32) -> String? { startInfo(pid).flatMap { variable(name, in: $0) } }
+
+    /// What a process was started with (KERN_PROCARGS2): argc, exec path, padding, argv, then the environment.
+    private static func startInfo(_ pid: Int32) -> [UInt8]? {
         var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
         var size = 0
         guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > MemoryLayout<Int32>.size else { return nil }
         var buf = [UInt8](repeating: 0, count: size)
         guard sysctl(&mib, 3, &buf, &size, nil, 0) == 0, size > MemoryLayout<Int32>.size else { return nil }
-        let argc = Int(buf.withUnsafeBytes { $0.load(as: Int32.self) })
+        return Array(buf.prefix(size))
+    }
+
+    private static func arguments(in info: [UInt8]) -> [Range<Int>] {
+        let argc = Int(info.withUnsafeBytes { $0.load(as: Int32.self) })
         var i = MemoryLayout<Int32>.size
-        while i < size, buf[i] != 0 { i += 1 }   // exec path
-        while i < size, buf[i] == 0 { i += 1 }   // padding
-        var args: [String] = []
-        while args.count < argc, i < size {
-            let start = i
-            while i < size, buf[i] != 0 { i += 1 }
-            args.append(String(decoding: buf[start..<i], as: UTF8.self))
-            i += 1
+        while i < info.count, info[i] != 0 { i += 1 }   // exec path
+        while i < info.count, info[i] == 0 { i += 1 }   // padding
+        var found: [Range<Int>] = []
+        while found.count < argc, i < info.count {
+            let end = info[i...].firstIndex(of: 0) ?? info.count
+            found.append(i..<end)
+            i = end + 1
         }
-        return args
+        return found
+    }
+
+    static func variable(_ name: String, in info: [UInt8]) -> String? {
+        guard var i = arguments(in: info).last.map({ $0.upperBound + 1 }) else { return nil }
+        let prefix = Array((name + "=").utf8)
+        while i < info.count {
+            let end = info[i...].firstIndex(of: 0) ?? info.count
+            if info[i..<end].starts(with: prefix) { return String(decoding: info[(i + prefix.count)..<end], as: UTF8.self) }
+            i = end + 1
+        }
+        return nil
     }
 }

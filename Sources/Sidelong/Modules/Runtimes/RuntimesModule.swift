@@ -16,6 +16,8 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     /// What couldn't be read, one line each. The rows then show what was read before.
     @Published private(set) var problems: [String] = []
     @Published private(set) var isLoading = false
+    /// Sessions for which no window was found, by id.
+    @Published private var windowless: Set<String> = []
     /// Off unless the user turns it on: it sends Claude Code's login to a service that isn't documented.
     @Published private(set) var showsClaudeProjects = UserDefaults.standard.bool(forKey: projectsKey)
 
@@ -77,6 +79,20 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     var needYou: [Waiting] {
         hosts.flatMap { h in h.sessions.filter { $0.state == .needsYou }.map { Waiting(host: h, session: $0) } }
             .sorted { ($0.session.since ?? .distantPast) < ($1.session.since ?? .distantPast) }
+    }
+
+    /// Whether a session has a window to open, as far as is known before trying.
+    func canOpenWindow(of s: RuntimeSession) -> Bool { SessionWindow.isKnown(for: s) && !windowless.contains(s.id) }
+
+    /// Brings the window a session runs in to the front. False when there's none to be found.
+    func openWindow(of s: RuntimeSession) async -> Bool {
+        guard await SessionWindow.open(s) else {
+            windowless.insert(s.id)
+            return false
+        }
+        // Orca is in front by now; its CLI takes a moment to switch to the agent.
+        if s.source == .orca, s.url == nil, let agent = orcaAgents.first(where: { $0.id == s.id }) { await orca.show(agent) }
+        return true
     }
 
     func count(_ state: RuntimeSession.State) -> Int { hosts.reduce(0) { $0 + $1.count(state) } }
@@ -287,6 +303,8 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         func rank(_ h: RuntimeHost) -> Int { h.isCurrent ? -1 : h.os.flatMap(HostOS.allCases.firstIndex(of:)) ?? 9 }
         rows.sort { rank($0) != rank($1) ? rank($0) < rank($1) : $0.name < $1.name }
         if rows != hosts { hosts = rows }
+        let stillWindowless = windowless.intersection(rows.flatMap(\.sessions).map(\.id))
+        if stillWindowless != windowless { windowless = stillWindowless }
         let lines = failures.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }
         if lines != problems { problems = lines }
     }

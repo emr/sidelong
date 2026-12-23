@@ -4,6 +4,7 @@ Each release gets a section here, newest first. The release workflow uses it as 
 
 ## Unreleased
 
+- Agent Runtimes: a tap on a yellow card opens the window its session runs in. The arrow on the card shows the details.
 - Agent Runtimes: the threads of your Claude Projects, which run in the cloud. Off by default: turn it on in the menu next to Working.
 
 ## 1.0.0

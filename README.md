@@ -23,7 +23,7 @@ Or build it yourself with Xcode 16 or later: `./build.sh --install`
 
 ## What it shows
 
-Agents that need you come first, in yellow. Turn modules on or off with the button at the top right.
+Agents that need you come first, in yellow: tap one to open the window it runs in. In the Claude app, Warp and Orca's bots that's the exact session, in other apps the window you used last. Turn modules on or off with the button at the top right.
 
 | Module | Needs |
 |---|---|

@@ -61,7 +61,9 @@ final class AgentStore: ObservableObject {
             let pids = Set(found.compactMap(\.pid))
             for i in found.indices {
                 guard let pid = found[i].pid else { continue }
-                (found[i].ancestors, found[i].isNested) = processes.ancestors(of: pid, stoppingAt: pids)
+                let (ancestors, stopped) = processes.ancestors(of: pid, stoppingAt: pids)
+                found[i].ancestors = ancestors.map(\.path)
+                found[i].isNested = stopped
             }
             let result = found.sorted {
                 if $0.status.rank != $1.status.rank { return $0.status.rank < $1.status.rank }
