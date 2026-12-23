@@ -35,8 +35,13 @@ struct HomeFolder: Equatable, Sendable {
 
 /// Something an agent is working on (or just finished) in a runtime.
 struct RuntimeSession: Identifiable, Equatable, Sendable {
-    enum Source: String, Sendable { case multica = "Multica", orca = "Orca" }
-    enum State: Int, Sendable { case needsYou, running, queued, done }
+    enum Source: String, Sendable { case multica = "Multica", orca = "Orca", local = "This account" }
+    enum State: Int, Sendable {
+        case needsYou, running
+        /// The turn is over, but a command it started (a dev server, a watcher) is still running.
+        case background
+        case queued, done
+    }
 
     let id: String
     let source: Source
@@ -44,18 +49,28 @@ struct RuntimeSession: Identifiable, Equatable, Sendable {
     /// The issue's key, e.g. "ABC-12".
     var key: String? = nil
     let title: String?
-    let state: State
-    let since: Date?
+    var state: State
+    var since: Date?
     /// What it's doing now, or the last thing it said.
-    let activity: String?
+    var activity: String?
     let folder: String?
+    /// The coding tool's session behind it, when it runs in this account.
+    var local: AgentSession? = nil
+
+    /// Where it comes from: "Claude Code", or "Multica · Claude Code" when Multica started it.
+    var origin: String {
+        [source == .local ? nil : source.rawValue, local?.tool.name].compactMap { $0 }.joined(separator: " · ")
+    }
 }
 
 /// An agent with nothing running.
 struct IdleAgent: Identifiable, Equatable, Sendable {
     let id: String
     let name: String
-    let source: RuntimeSession.Source
+    var title: String? = nil
+    /// "Multica", "Orca" or the coding tool.
+    let origin: String
+    var folder: String? = nil
     let lastActive: Date?
 }
 

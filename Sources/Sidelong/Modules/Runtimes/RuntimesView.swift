@@ -37,9 +37,7 @@ struct RuntimesView: View {
 
     @ViewBuilder private var placeholder: some View {
         if !module.isLoading {
-            Text(MulticaClient.toolPath == nil && OrcaClient.toolPath == nil ? "Neither Multica nor Orca is installed."
-                 : "No runtimes found.")
-                .font(.caption).foregroundStyle(.secondary)
+            Text("No agents running").font(.callout).foregroundStyle(.secondary)
         }
     }
 
@@ -104,11 +102,12 @@ struct RuntimesView: View {
             }
             ForEach(h.idle) { a in
                 HStack {
-                    Text(a.name)
+                    Text(a.name).lineLimit(1).layoutPriority(1)
+                    if let t = a.title { Text(t).foregroundStyle(.tertiary).lineLimit(1) }
                     Spacer(minLength: 4)
                     if let d = a.lastActive { Text(Fmt.ago(d, now: now)).monospacedDigit() }
                 }
-                .help(a.source.rawValue)
+                .help(a.origin)
             }
             if h.idle.isEmpty && h.sessions.isEmpty { Text("No agents") }
         }
@@ -117,13 +116,19 @@ struct RuntimesView: View {
 
     private func session(_ s: RuntimeSession, now: Date) -> some View {
         let open = openSessions.contains(s.id)
+        // A session that needs you says why without a tap.
+        let saysWhy = s.local != nil && s.state == .needsYou
         return Button { openSessions.formSymmetricDifference([s.id]) } label: {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     s.icon.foregroundStyle(s.tint).frame(width: 16)
+                    if s.source == .local, let tool = s.local?.tool {
+                        Image(systemName: tool.symbol).imageScale(.small).foregroundStyle(.secondary)
+                            .accessibilityLabel(tool.name)
+                    }
                     Text(s.agent).fontWeight(.semibold).lineLimit(1).layoutPriority(1)
                     // A chat has no title: what it's doing says more than "Chat".
-                    if let t = s.title ?? (open ? nil : s.activity) {
+                    if let t = s.title ?? (open || saysWhy ? nil : s.activity) {
                         Text(t).foregroundStyle(.secondary).lineLimit(open ? nil : 1)
                     }
                     Spacer(minLength: 4)
@@ -131,13 +136,16 @@ struct RuntimesView: View {
                         Text(Fmt.ago(d, now: now)).monospacedDigit().foregroundStyle(s.tint).fixedSize()
                     }
                 }
+                if open || saysWhy, let a = s.activity {
+                    Text(a).lineLimit(open ? nil : 2).fixedSize(horizontal: false, vertical: true).padding(.leading, 22)
+                }
                 if open {
-                    if let a = s.activity { Text(a).fixedSize(horizontal: false, vertical: true).padding(.leading, 22) }
-                    Text([s.source.rawValue, s.key].compactMap { $0 }.joined(separator: " · "))
+                    if let l = s.local { AgentSessionDetails(session: l, now: now).padding(.leading, 22) }
+                    Text([s.origin, s.key].compactMap { $0 }.joined(separator: " · "))
                         .foregroundStyle(.secondary).padding(.leading, 22)
                 }
             }
-            .font(.callout).padding(.horizontal, 8).padding(.vertical, open ? 7 : 0)
+            .font(.callout).padding(.horizontal, 8).padding(.vertical, open || saysWhy ? 7 : 0)
             .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 7).fill(s.tint.opacity(0.13)))
             .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(s.state == .needsYou ? s.tint.opacity(0.7) : .clear))
@@ -149,7 +157,7 @@ struct RuntimesView: View {
 
 extension RuntimeSession {
     var tint: Color {
-        switch state { case .needsYou: .orange; case .running: .green; case .queued: .secondary; case .done: .blue }
+        switch state { case .needsYou: .orange; case .running: .green; case .background: .teal; case .queued: .secondary; case .done: .blue }
     }
 
     @ViewBuilder var icon: some View {
@@ -157,6 +165,7 @@ extension RuntimeSession {
         case .needsYou: Image(systemName: "hand.raised.fill").symbolEffect(.pulse)
         // Not pulsing: a pulse redraws the window all the time, and runs here can take hours.
         case .running: Image(systemName: "circle.fill").font(.caption2)
+        case .background: Image(systemName: "terminal.fill")
         case .queued: Image(systemName: "clock")
         case .done: Image(systemName: "checkmark.circle.fill")
         }
@@ -164,7 +173,7 @@ extension RuntimeSession {
 
     /// Plain-text marker for the menu-bar dropdown, which shows only text.
     var symbolText: String {
-        switch state { case .needsYou: "✋"; case .running: "●"; case .queued: "○"; case .done: "✓" }
+        switch state { case .needsYou: "✋"; case .running: "●"; case .background: "⌨"; case .queued: "○"; case .done: "✓" }
     }
 }
 
@@ -189,7 +198,9 @@ struct RuntimesMenuItems: View {
     var body: some View {
         ForEach(module.hosts) { h in
             ForEach(h.sessions.filter { $0.state != .done }) { s in
-                Text(AgentText.clean("\(s.symbolText) \(h.name): \(s.agent)" + (s.title.map { " · \($0)" } ?? ""), max: 90))
+                // A session's title says little about why it needs you; its headline does.
+                let what = s.local != nil ? s.activity : s.title
+                Text(AgentText.clean("\(s.symbolText) \(h.name): \(s.agent)" + (what.map { " · \($0)" } ?? ""), max: 90))
             }
         }
         if let s = module.subtitle { Text("Runtimes: \(s)") }

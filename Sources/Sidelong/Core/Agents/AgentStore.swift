@@ -1,0 +1,78 @@
+import Foundation
+import SwiftUI
+
+/// Live list of the AI coding sessions running in this account and what each is doing, from every source.
+/// Polls every 3 s while any agent is active and every 10 s when all are idle.
+/// One store serves every module that needs the sessions; it runs while at least one of them does.
+@MainActor
+final class AgentStore: ObservableObject {
+    @Published private(set) var sessions: [AgentSession] = []
+
+    /// Called when a tool starts or stops being busy, so usage can refresh right away instead of on its next tick.
+    var onBusyChange: (() -> Void)?
+
+    private let sources: [any AgentSessionSource]
+    private var timer: Timer?
+    private var scanning = false
+    private var lastScan = Date.distantPast
+    private var users = 0
+
+    init(sources: [any AgentSessionSource]) { self.sources = sources }
+
+    /// The tools with a turn running.
+    var busyTools: Set<AITool> { Set(sessions.filter { $0.status == .busy }.map(\.tool)) }
+    var activeCount: Int { sessions.filter(\.isActive).count }
+
+    /// Active agents per project, most urgent status first.
+    var activeByProject: [String: [AgentSession]] {
+        Dictionary(grouping: sessions.filter(\.isActive), by: \.project)
+    }
+
+    /// Call `stop()` once for every `start()`.
+    func start() {
+        users += 1
+        guard timer == nil else { return }
+        scan()
+        timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.tickIfDue() }
+        }
+    }
+
+    func stop() {
+        users = max(0, users - 1)
+        guard users == 0 else { return }
+        timer?.invalidate()
+        timer = nil
+    }
+
+    private func tickIfDue() {
+        let interval: TimeInterval = activeCount > 0 ? 3 : 10
+        if Date().timeIntervalSince(lastScan) >= interval - 0.5 { scan() }
+    }
+
+    func scan() {
+        guard !scanning else { return }
+        scanning = true
+        lastScan = Date()
+        let sources = sources
+        Task.detached(priority: .utility) {
+            let processes = ProcessTable()
+            var found = sources.flatMap { $0.scan(processes) }
+            let pids = Set(found.compactMap(\.pid))
+            for i in found.indices {
+                guard let pid = found[i].pid else { continue }
+                (found[i].ancestors, found[i].isNested) = processes.ancestors(of: pid, stoppingAt: pids)
+            }
+            let result = found.sorted {
+                if $0.status.rank != $1.status.rank { return $0.status.rank < $1.status.rank }
+                return ($0.since ?? .distantPast) > ($1.since ?? .distantPast)
+            }
+            await MainActor.run {
+                self.scanning = false
+                let before = self.busyTools
+                if result != self.sessions { self.sessions = result }
+                if self.busyTools != before { self.onBusyChange?() }
+            }
+        }
+    }
+}

@@ -26,18 +26,22 @@ tag `vX.Y.Z`. `.github/workflows/release.yml` builds and publishes it. Never upl
 Sources/Sidelong/
   App/       shell: @main app, dashboard window, menu bar, ModuleRegistry + ModuleCatalog
   Core/      MonitorModule protocol, shared helpers (Fmt, AgentText) — no module-specific code
+    Agents/         this account's AI coding sessions, shared by the modules through one AgentStore (made in
+                    ModuleCatalog). One AgentSessionSource per tool in Sources/; ClaudeCodeSource reads
+                    ~/.claude/sessions/<pid>.json, the transcript's tail and the session's child shell commands
   Modules/   one folder per module; modules never import each other's types
     Displays/       brightness and contrast of the screens, plus (only with a ~/.config/sidelong/displays.json, read by
                     DisplaysSetup.swift) switching a monitor shared with a PC (DDC via m1ddc). The monitor follows the
                     keyboards and a Logitech mouse follows the monitor (HID++ CHANGE_HOST); which OS the PC runs is
                     told by ping TTL. Links: sidelong://<module id>/<path> (App/URLRouter.swift)
-    Runtimes/       which agents work where: one row per user account per machine, with its live sessions. Read-only,
-                    through the CLIs inside Multica.app (its server knows every machine's daemon) and Orca.app (this
-                    Mac, plus paired servers from `orca environment list`). Names: the runtime's custom name in Multica,
-                    else system + user learned from the folders its runs used. Plain terminal sessions of other
-                    accounts aren't visible
-    ClaudeUsage/    Claude Code subscription usage (local logs + plan limits) and running agents
-                    (~/.claude/sessions/<pid>.json status + transcript tail + their child shell commands)
+    Runtimes/       which agents work where: one row per user account per machine, with its live sessions: this
+                    account's from AgentStore, the rest read-only through the CLIs inside Multica.app (its server
+                    knows every machine's daemon) and Orca.app (this Mac, plus paired servers from
+                    `orca environment list`). Names: the runtime's custom name in Multica, else system + user learned
+                    from the folders its runs used. A session that Multica or Orca started is merged into their line.
+                    Plain terminal sessions of other accounts aren't visible
+    ClaudeUsage/    Claude Code subscription usage (local logs + plan limits); projects with a running agent are
+                    highlighted
     AnthropicAPI/   Claude API (Console organization) usage and cost via the Usage and Cost Analytics API
 companions/  what runs on the PC of a shared monitor: linux/kvm-follow.py (+ install.sh), and one-off switch-to-mac
              scripts for Linux and Windows

@@ -3,7 +3,8 @@ import Combine
 
 /// Which agents are working where: every user account on every machine that runs agents, with the sessions active in
 /// each. Multica's server lists the runtimes and their runs; Orca adds the agents open in it on this Mac and on its
-/// paired servers. An account on a machine is one row, whichever of the two (or both) runs agents there.
+/// paired servers; this account's other AI coding sessions (terminal, IDE, desktop app) come from the tools
+/// themselves (`AgentStore`). An account on a machine is one row, whichever of them runs agents there.
 @MainActor
 final class RuntimesModule: ObservableObject, MonitorModule {
     let id = "runtimes"
@@ -18,12 +19,15 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     private enum OrcaServerState { case unreachable, agents([OrcaClient.Agent]) }
     private struct Poll { var due = Date.distantPast; var isRunning = false; var last = Date.distantPast }
 
-    /// Finished Orca chats stay in the list this long (your turn), then count as idle.
+    /// Finished chats and sessions stay in the list this long (your turn), then count as idle.
     private static let recentlyDone: TimeInterval = 30 * 60
     private static let fullReadInterval: TimeInterval = 5 * 60
     private static let homesKey = "runtimes.homes"
 
     private let multica = MulticaClient(), orca = OrcaClient()
+    private let agents: AgentStore
+    private var localSessions: [AgentSession] = []
+    private var agentUpdates: AnyCancellable?
     private var timer: Timer?
     private var multicaPoll = Poll(), orcaPoll = Poll(), serverPoll = Poll()
     private var lastFullRead = Date.distantPast, lastServerList = Date.distantPast
@@ -36,9 +40,16 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     /// a machine that's off still has its name.
     private var homes = UserDefaults.standard.dictionary(forKey: homesKey) as? [String: String] ?? [:]
 
+    init(agents: AgentStore) { self.agents = agents }
+
     // MARK: Shell
 
     var subtitle: String? { hosts.isEmpty ? nil : "\(hosts.filter(\.isOnline).count) of \(hosts.count) online" }
+    /// Agents waiting for you, so they're seen from anywhere.
+    var menuBarText: String? {
+        let waiting = count(.needsYou)
+        return waiting > 0 ? "✋\(waiting)" : nil
+    }
     func makeDashboard() -> AnyView { AnyView(RuntimesView(module: self)) }
     func makeHeaderAccessory() -> AnyView? { AnyView(RuntimesHeaderStatus(module: self)) }
     func makeMenuItems() -> AnyView? { AnyView(RuntimesMenuItems(module: self)) }
@@ -50,10 +61,17 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.pollIfDue() }
         }
+        agentUpdates = agents.$sessions.sink { [weak self] in
+            self?.localSessions = $0
+            self?.rebuild()
+        }
+        agents.start()
         pollIfDue()
     }
 
     func stop() {
+        if timer != nil { agents.stop() }
+        agentUpdates = nil
         timer?.invalidate()
         timer = nil
     }
@@ -63,7 +81,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         let minAge: TimeInterval = reason == .user ? 0 : 5
         func hurry(_ p: inout Poll) { if Date().timeIntervalSince(p.last) >= minAge { p.due = .distantPast } }
         hurry(&multicaPoll); hurry(&orcaPoll); hurry(&serverPoll)
-        if timer != nil { pollIfDue() }
+        if timer != nil { pollIfDue(); agents.scan() }
     }
 
     // MARK: Polling
@@ -166,13 +184,17 @@ final class RuntimesModule: ObservableObject, MonitorModule {
 
     private func rebuild() {
         var rows = multicaRows()
-        if !orcaAgents.isEmpty {
+        if !orcaAgents.isEmpty || !localSessions.isEmpty {
             let i = rows.firstIndex(where: \.isCurrent) ?? {
                 rows.append(RuntimeHost(id: "local", name: "Mac (\(NSUserName()))", os: .mac, user: NSUserName(),
                                         isCurrent: true, isOnline: true))
                 return rows.count - 1
             }()
+            // It has live agents, so it's on, even when its Multica daemon isn't.
+            rows[i].isOnline = true
+            rows[i].lastSeen = nil
             add(orcaAgents, to: &rows[i])
+            add(localSessions, to: &rows[i])
         }
         for s in orcaServers {
             guard let state = orcaServerStates[s.id] else { continue }
@@ -245,7 +267,8 @@ final class RuntimesModule: ObservableObject, MonitorModule {
             let busy = Set(snapshot.active.map(\.run.agentId))
             row.idle = snapshot.agents
                 .filter { $0.runtimeId.flatMap { daemonOf[$0] } == daemon && !busy.contains($0.id) }
-                .map { IdleAgent(id: $0.id, name: $0.name, source: .multica, lastActive: snapshot.lastActive[$0.id]) }
+                .map { IdleAgent(id: $0.id, name: $0.name, origin: "Multica",
+                                 lastActive: snapshot.lastActive[$0.id]) }
             return row
         }
     }
@@ -262,11 +285,87 @@ final class RuntimesModule: ObservableObject, MonitorModule {
                 row.sessions.append(RuntimeSession(id: a.id, source: .orca, agent: a.name, title: a.title, state: state,
                                                    since: a.since, activity: a.activity, folder: a.folder))
             } else if (idle[a.name]?.lastActive ?? .distantPast) <= a.since ?? .distantPast {
-                idle[a.name] = IdleAgent(id: a.id, name: a.name, source: .orca, lastActive: a.since)
+                idle[a.name] = IdleAgent(id: a.id, name: a.name, origin: "Orca", folder: a.folder,
+                                         lastActive: a.since)
             }
         }
         // One bot can have several chats open: it's idle only when none of them is active.
         let busy = Set(row.sessions.filter { $0.source == .orca }.map(\.agent))
         row.idle += idle.values.filter { !busy.contains($0.name) }
+    }
+
+    /// Who started a session: Multica or Orca, or something else (a terminal, an IDE, another session).
+    /// Nil when that can't be told, because the processes that started it are gone.
+    private static func launcher(of s: AgentSession) -> RuntimeSession.Source? {
+        if s.isNested { return .local }
+        if s.entrypoint == "orca" { return .orca }
+        for path in s.ancestors {
+            if path.hasSuffix("/multica") { return .multica }
+            if path.contains("/Orca.app/") || path.contains("/Orca Agents.app/") { return .orca }
+        }
+        return s.ancestors.isEmpty ? nil : .local
+    }
+
+    /// This account's AI coding sessions. Multica and Orca run the same tools: a session they started adds its details
+    /// to their line instead of a line of its own. Neither gives the tool's session id or pid while it runs, so the
+    /// folder tells which of their lines it is; with an unknown launcher, the folder alone decides.
+    private func add(_ sessions: [AgentSession], to row: inout RuntimeHost) {
+        func isIn(_ folder: String?, _ s: AgentSession) -> Bool {
+            folder.map { s.cwd == $0 || s.cwd.hasPrefix($0 + "/") } ?? false
+        }
+        let idleFolders = row.idle.compactMap(\.folder)
+        // Sessions whose launcher is known choose their line first.
+        let launched = sessions.map { (session: $0, launcher: Self.launcher(of: $0)) }
+        for (s, launcher) in launched.filter({ $0.launcher != nil }) + launched.filter({ $0.launcher == nil }) {
+            let state: RuntimeSession.State? = switch s.status {
+            case .waiting: .needsYou
+            case .busy: .running
+            case .shell: .background
+            case .idle: s.recentlyDone(now: Date()) ? .done : nil
+            }
+            let lines = launcher == .local ? [] : row.sessions.indices.filter {
+                let line = row.sessions[$0]
+                return line.source != .local && launcher.map { $0 == line.source } ?? true
+                    && line.local == nil && line.state != .queued && isIn(line.folder, s)
+            }
+            // Several chats can share a folder: take the one in the same state, then the one that changed closest to it.
+            func distance(_ i: Int) -> (Int, TimeInterval) {
+                let line = row.sessions[i]
+                return (line.state == state ? 0 : 1,
+                        abs((line.since ?? .distantPast).timeIntervalSince(s.since ?? .distantPast)))
+            }
+            if let i = lines.min(by: { distance($0) < distance($1) }) {
+                row.sessions[i].local = s
+                // The tool's own status is newer, and the more urgent one counts: it must never hide that it needs you.
+                if let state, state.rawValue < row.sessions[i].state.rawValue {
+                    row.sessions[i].state = state
+                    row.sessions[i].since = s.since
+                    row.sessions[i].activity = s.headline
+                } else if state == .needsYou {
+                    // Both say it needs you, but only the tool says what for.
+                    row.sessions[i].activity = s.headline
+                }
+                continue
+            }
+            // An Orca agent whose last turn ended long ago counts as idle, but what it started can still be running.
+            if let state, launcher == .orca || launcher == nil,
+               let i = row.idle.firstIndex(where: { $0.origin == RuntimeSession.Source.orca.rawValue && isIn($0.folder, s) }) {
+                let agent = row.idle.remove(at: i)
+                row.sessions.append(RuntimeSession(id: agent.id, source: .orca, agent: agent.name, title: s.title ?? s.name,
+                                                   state: state, since: s.since, activity: s.headline,
+                                                   folder: agent.folder, local: s))
+                continue
+            }
+            // Multica keeps a finished run's process for a while, and lists its agent as idle itself.
+            if launcher == .multica, s.status == .idle, snapshot != nil { continue }
+            let title = s.title ?? s.name
+            if let state {
+                row.sessions.append(RuntimeSession(id: s.id, source: .local, agent: s.project, title: title, state: state,
+                                                   since: s.since, activity: s.headline, folder: s.cwd, local: s))
+            } else if launcher == .local || !idleFolders.contains(where: { isIn($0, s) }) {
+                row.idle.append(IdleAgent(id: s.id, name: s.project, title: title, origin: s.tool.name, folder: s.cwd,
+                                          lastActive: s.since))
+            }
+        }
     }
 }
