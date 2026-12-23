@@ -4,7 +4,8 @@ import Combine
 /// Which agents are working where: every user account on every machine that runs agents, with the sessions active in
 /// each. Multica's server lists the runtimes and their runs; Orca adds the agents open in it on this Mac and on its
 /// paired servers; this account's other AI coding sessions (terminal, IDE, desktop app) come from the tools
-/// themselves (`AgentStore`). An account on a machine is one row, whichever of them runs agents there.
+/// themselves (`AgentStore`). An account on a machine is one row, whichever of them runs agents there. The threads of the
+/// user's Claude Projects, which run in the cloud, are a row of their own, once turned on.
 @MainActor
 final class RuntimesModule: ObservableObject, MonitorModule {
     let id = "runtimes"
@@ -15,6 +16,8 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     /// What couldn't be read, one line each. The rows then show what was read before.
     @Published private(set) var problems: [String] = []
     @Published private(set) var isLoading = false
+    /// Off unless the user turns it on: it sends Claude Code's login to a service that isn't documented.
+    @Published private(set) var showsClaudeProjects = UserDefaults.standard.bool(forKey: projectsKey)
 
     private enum OrcaServerState { case unreachable, agents([OrcaClient.Agent]) }
     private struct Poll { var due = Date.distantPast; var isRunning = false; var last = Date.distantPast }
@@ -22,19 +25,24 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     /// Finished chats and sessions stay in the list this long (your turn), then count as idle.
     private static let recentlyDone: TimeInterval = 30 * 60
     private static let fullReadInterval: TimeInterval = 5 * 60
-    private static let homesKey = "runtimes.homes"
+    private static let homesKey = "runtimes.homes", projectsKey = "runtimes.claudeProjects"
+    private static let projectsName = RuntimeSession.Source.claudeProjects.rawValue
 
-    private let multica = MulticaClient(), orca = OrcaClient()
+    private let multica = MulticaClient(), orca = OrcaClient(), claudeProjects = ClaudeProjectsClient()
     private let agents: AgentStore
     private var localSessions: [AgentSession] = []
     private var agentUpdates: AnyCancellable?
     private var timer: Timer?
-    private var multicaPoll = Poll(), orcaPoll = Poll(), serverPoll = Poll()
+    private var multicaPoll = Poll(), orcaPoll = Poll(), serverPoll = Poll(), projectsPoll = Poll()
     private var lastFullRead = Date.distantPast, lastServerList = Date.distantPast
     private var snapshot: MulticaClient.Snapshot?
     private var orcaAgents: [OrcaClient.Agent] = []
     private var orcaServers: [OrcaClient.Server] = []
     private var orcaServerStates: [String: OrcaServerState] = [:]
+    private var projectThreads: [ClaudeProjectsClient.Thread] = []
+    /// Set after Claude's service asked to wait: no calls until then, not even for the refresh button.
+    private var projectsBreak = Date.distantPast
+    private var projectsTask: Task<ClaudeProjectsClient.Reading, Error>?
     private var failures: [String: String] = [:]
     /// Home folder by Multica daemon or Orca server id, learned from the folders their agents worked in. Kept, so
     /// a machine that's off still has its name.
@@ -44,7 +52,8 @@ final class RuntimesModule: ObservableObject, MonitorModule {
 
     // MARK: Shell
 
-    var subtitle: String? { hosts.isEmpty ? nil : "\(hosts.filter(\.isOnline).count) of \(hosts.count) online" }
+    private var machines: [RuntimeHost] { hosts.filter { !$0.isCloud } }
+    var subtitle: String? { machines.isEmpty ? nil : "\(machines.filter(\.isOnline).count) of \(machines.count) online" }
     /// Agents waiting for you, so they're seen from anywhere.
     var menuBarText: String? {
         let waiting = count(.needsYou)
@@ -53,7 +62,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     func makeDashboard() -> AnyView { AnyView(RuntimesView(module: self)) }
     var sections: [DashboardSection] {
         [DashboardSection(id: id, title: "Working", content: makeDashboard(),
-                          accessory: isLoading ? AnyView(ProgressView().controlSize(.small)) : nil)]
+                          accessory: AnyView(RuntimesHeader(module: self)))]
     }
     func makeStatus() -> AnyView? { AnyView(RuntimesStatus(module: self)) }
     func makeBanner() -> AnyView? { needYou.isEmpty ? nil : AnyView(NeedsYouCards(module: self)) }
@@ -87,6 +96,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
 
     func stop() {
         if timer != nil { agents.stop() }
+        projectsTask?.cancel()
         agentUpdates = nil
         timer?.invalidate()
         timer = nil
@@ -97,7 +107,26 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         let minAge: TimeInterval = reason == .user ? 0 : 5
         func hurry(_ p: inout Poll) { if Date().timeIntervalSince(p.last) >= minAge { p.due = .distantPast } }
         hurry(&multicaPoll); hurry(&orcaPoll); hurry(&serverPoll)
+        // Claude's service is asked less often: a window that comes to the front doesn't shorten the wait after an error.
+        if reason == .user || failures[Self.projectsName] == nil && Date().timeIntervalSince(projectsPoll.last) >= 60 {
+            projectsPoll.due = .distantPast
+        }
         if timer != nil { pollIfDue(); agents.scan() }
+    }
+
+    func setShowsClaudeProjects(_ on: Bool) {
+        guard on != showsClaudeProjects else { return }
+        showsClaudeProjects = on
+        UserDefaults.standard.set(on, forKey: Self.projectsKey)
+        if !on {
+            projectsTask?.cancel()
+            projectThreads = []
+            failures[Self.projectsName] = nil
+            Task { await claudeProjects.forget() }
+        }
+        projectsPoll.due = .distantPast
+        if timer != nil { pollIfDue() }
+        rebuild()
     }
 
     // MARK: Polling
@@ -107,6 +136,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         run(\.multicaPoll) { await $0.readMultica() }
         run(\.orcaPoll) { await $0.readOrca() }
         run(\.serverPoll) { await $0.readOrcaServers() }
+        run(\.projectsPoll) { await $0.readProjects() }
     }
 
     /// `read` returns how long to wait before the next one.
@@ -189,6 +219,23 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         return orcaServers.isEmpty ? 60 : 15
     }
 
+    private func readProjects() async -> TimeInterval {
+        guard showsClaudeProjects, timer != nil else { return 300 }
+        let pause = projectsBreak.timeIntervalSinceNow
+        guard pause <= 0 else { return pause }
+        let task = Task { [claudeProjects] in try await claudeProjects.read() }
+        projectsTask = task
+        let result = await task.result
+        // Turned off, or the module stopped: what it read doesn't count.
+        guard !task.isCancelled else { return 0 }
+        projectsTask = nil
+        let step = ClaudeCloud.next(projectThreads, result)
+        projectThreads = step.threads
+        failures[Self.projectsName] = step.problem
+        if step.isBreak { projectsBreak = Date().addingTimeInterval(step.wait) }
+        return step.wait
+    }
+
     private func learn(_ new: [String: String]) {
         let merged = homes.merging(new) { _, new in new }
         guard merged != homes else { return }
@@ -200,6 +247,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
 
     private func rebuild() {
         var rows = multicaRows()
+        let cloud = ClaudeCloud.row(projectThreads, sessions: localSessions, now: Date())
         if !orcaAgents.isEmpty || !localSessions.isEmpty {
             let i = rows.firstIndex(where: \.isCurrent) ?? {
                 rows.append(RuntimeHost(id: "local", name: "Mac (\(NSUserName()))", os: .mac, user: NSUserName(),
@@ -210,7 +258,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
             rows[i].isOnline = true
             rows[i].lastSeen = nil
             add(orcaAgents, to: &rows[i])
-            add(localSessions, to: &rows[i])
+            add(localSessions.filter { !cloud.merged.contains($0.id) }, to: &rows[i])
         }
         for s in orcaServers {
             guard let state = orcaServerStates[s.id] else { continue }
@@ -227,6 +275,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
                 add(agents, to: &rows[i])
             }
         }
+        if let host = cloud.host { rows.append(host) }
         for i in rows.indices {
             rows[i].sessions.sort {
                 $0.state != $1.state ? $0.state.rawValue < $1.state.rawValue
@@ -334,12 +383,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         // Sessions whose launcher is known choose their line first.
         let launched = sessions.map { (session: $0, launcher: Self.launcher(of: $0)) }
         for (s, launcher) in launched.filter({ $0.launcher != nil }) + launched.filter({ $0.launcher == nil }) {
-            let state: RuntimeSession.State? = switch s.status {
-            case .waiting: .needsYou
-            case .busy: .running
-            case .shell: .background
-            case .idle: s.recentlyDone(now: Date()) ? .done : nil
-            }
+            let state = RuntimeSession.State(s, now: Date())
             let lines = launcher == .local ? [] : row.sessions.indices.filter {
                 let line = row.sessions[$0]
                 return line.source != .local && launcher.map { $0 == line.source } ?? true

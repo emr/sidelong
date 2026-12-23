@@ -1,0 +1,204 @@
+import XCTest
+@testable import Sidelong
+
+/// Reading Claude Projects from a made-up service, and what's shown of it.
+final class ClaudeCloudTests: XCTestCase {
+    private typealias Client = ClaudeProjectsClient
+    private typealias Response = PrivateRequest.Response
+
+    /// Answers by path, and what was asked.
+    private final class Service: @unchecked Sendable {
+        private let lock = NSLock()
+        private var answers: [String: Response] = [:]
+        private var log: [String] = []
+        /// Runs before each answer.
+        var onAsk: (@Sendable (String) -> Void)?
+
+        /// What was asked since the last call.
+        func asked() -> [String] { lock.withLock { defer { log = [] }; return log } }
+        func set(_ path: String, status: Int = 200, retryAfter: TimeInterval? = nil, _ json: String = "{}") {
+            lock.withLock { answers[path] = Response(status: status, json: JSONFile.object(json), retryAfter: retryAfter) }
+        }
+        func answer(_ url: URL) -> Response {
+            let path = String(url.absoluteString.dropFirst("https://api.anthropic.com/v1/code/channels".count))
+            onAsk?(path)
+            return lock.withLock {
+                log.append(path)
+                return answers[path] ?? Response(status: 404, json: nil, retryAfter: nil)
+            }
+        }
+        func setProjects(_ ids: [String], activity: String = "2026-01-02T09:00:00Z") {
+            let rows = ids.map { #"{"id":"\#($0)","name":"\#($0)","last_activity_at":"\#(activity)","membership":{}}"# }
+            set("?scope=all", #"{"data":[\#(rows.joined(separator: ","))]}"#)
+        }
+        func setThreads(_ project: String, _ status: String) {
+            set("/\(project)/threads", #"{"sections":[{"status":"\#(status)","data":[{"id":"\#(project)-t"}]}]}"#)
+        }
+    }
+
+    private let now = utc("2026-01-02T10:00:00Z")
+
+    private func makeClient(_ service: Service, expires: Date? = nil) -> Client {
+        Client(login: { ClaudeLogin(token: "made-up", plan: nil, expires: expires) }, organization: { nil },
+               fetch: { url, _ in service.answer(url) })
+    }
+
+    private func readFailure(_ client: Client) async -> Client.Failure? {
+        do { _ = try await client.read(now: now); return nil } catch { return error as? Client.Failure }
+    }
+
+    // MARK: Reading
+
+    func testStatusCodes() async {
+        let service = Service(), client = makeClient(service)
+        for (status, expected) in [(401, Client.Failure.expired), (403, .refused), (500, .http(500)), (200, .badResponse)] {
+            service.set("?scope=all", status: status)
+            let failure = await readFailure(client)
+            XCTAssertEqual(failure, expected)
+        }
+        service.set("?scope=all", status: 429, retryAfter: 900)
+        let limited = await readFailure(client)
+        XCTAssertEqual(limited, .rateLimited(900))
+    }
+
+    func testAnExpiredLoginIsNotSent() async {
+        let service = Service()
+        let expired = await readFailure(makeClient(service, expires: now.addingTimeInterval(-1)))
+        XCTAssertEqual(expired, .expiredBefore)
+        XCTAssertEqual(service.asked(), [])
+        let missing = await readFailure(Client(login: { nil }, organization: { nil }, fetch: { url, _ in service.answer(url) }))
+        XCTAssertEqual(missing, .notSignedIn)
+    }
+
+    func testOneFailingProjectKeepsItsThreadsAndTheOthers() async throws {
+        let service = Service(), client = makeClient(service)
+        service.setProjects(["a", "b"])
+        service.setThreads("a", "needs_input")
+        service.setThreads("b", "idle")
+        var reading = try await client.read(now: now)
+        XCTAssertEqual(reading.threads.map(\.id), ["a-t", "b-t"])
+        XCTAssertNil(reading.problem)
+
+        for (status, problem) in [(500, Client.Failure.http(500)), (403, .refused)] {
+            service.setProjects(["a", "b"], activity: "2026-01-02T09:\(status == 500 ? 10 : 20):00Z")
+            service.set("/a/threads", status: status)
+            reading = try await client.read(now: now.addingTimeInterval(status == 500 ? 60 : 1000))
+            XCTAssertEqual(reading.threads.map(\.id), ["a-t", "b-t"])
+            XCTAssertEqual(reading.problem, problem)
+        }
+    }
+
+    func testAskedToWaitPartway() async throws {
+        let service = Service(), client = makeClient(service)
+        service.setProjects(["a", "b", "c"])
+        service.setThreads("a", "working")
+        service.set("/b/threads", status: 429)
+        var reading = try await client.read(now: now)
+        XCTAssertEqual(reading.threads.map(\.id), ["a-t"])
+        XCTAssertEqual(reading.problem, .rateLimited(nil))
+        XCTAssertEqual(service.asked(), ["?scope=all", "/a/threads", "/b/threads"])
+        // The ones that had no turn go first.
+        service.setThreads("b", "idle")
+        service.setThreads("c", "idle")
+        reading = try await client.read(now: now.addingTimeInterval(300))
+        XCTAssertEqual(service.asked(), ["?scope=all", "/b/threads", "/c/threads", "/a/threads"])
+        XCTAssertEqual(reading.threads.count, 3)
+        XCTAssertNil(reading.problem)
+    }
+
+    func testReadsOnlyWhatMayHaveChanged() async throws {
+        let service = Service(), client = makeClient(service)
+        service.setProjects(["quiet", "waiting", "working"])
+        service.setThreads("quiet", "idle")
+        service.setThreads("waiting", "needs_input")
+        service.setThreads("working", "working")
+        func asked(after seconds: TimeInterval) async throws -> Set<String> {
+            _ = try await client.read(now: now.addingTimeInterval(seconds))
+            return Set(service.asked().dropFirst())
+        }
+        var paths = try await asked(after: 0)
+        XCTAssertEqual(paths.count, 3)
+        paths = try await asked(after: 20)
+        XCTAssertEqual(paths, ["/working/threads"])
+        paths = try await asked(after: 60)
+        XCTAssertEqual(paths, ["/working/threads", "/waiting/threads"])
+        paths = try await asked(after: 300)
+        XCTAssertEqual(paths.count, 3)
+        service.setProjects(["quiet"], activity: "2026-01-02T10:05:00Z")
+        paths = try await asked(after: 301)
+        XCTAssertEqual(paths, ["/quiet/threads"])
+    }
+
+    func testCancellingStopsTheRequests() async {
+        let service = Service(), client = makeClient(service), now = self.now
+        service.setProjects(["a", "b", "c"])
+        for p in ["a", "b", "c"] { service.setThreads(p, "idle") }
+        service.onAsk = { path in if path == "/a/threads" { withUnsafeCurrentTask { $0?.cancel() } } }
+        let task = Task { try await client.read(now: now) }
+        let result = await task.result
+        XCTAssertThrowsError(try result.get()) { XCTAssertTrue($0 is CancellationError) }
+        XCTAssertEqual(service.asked(), ["?scope=all", "/a/threads"])
+    }
+
+    // MARK: What next
+
+    private func thread(_ state: Client.Thread.State, _ id: String = "t", since: Date? = nil, sessions: Set<String> = []) -> Client.Thread {
+        Client.Thread(id: id, project: "Garden", title: "Water the plants", state: state, since: since, url: nil, sessions: sessions)
+    }
+
+    func testNext() {
+        let old = [thread(.quiet)], new = [thread(.working)]
+        func next(_ failure: Error) -> ClaudeCloud.Step { ClaudeCloud.next(old, .failure(failure)) }
+        XCTAssertEqual(ClaudeCloud.next(old, .success(.init(threads: new))), .init(threads: new, wait: 20))
+        XCTAssertEqual(ClaudeCloud.next(new, .success(.init(threads: old))), .init(threads: old, wait: 60))
+        XCTAssertEqual(next(URLError(.notConnectedToInternet)), .init(threads: old, wait: 60))
+
+        let partial = ClaudeCloud.next(old, .success(.init(threads: new, problem: .http(500))))
+        XCTAssertEqual(partial.threads, new)
+        XCTAssertNotNil(partial.problem)
+        let limited = ClaudeCloud.next(old, .success(.init(threads: new, problem: .rateLimited(900))))
+        XCTAssertEqual(limited.threads, new)
+        XCTAssertEqual(limited.wait, 900)
+        XCTAssertTrue(limited.isBreak)
+        XCTAssertEqual(next(Client.Failure.rateLimited(nil)).wait, ClaudeCloud.errorWait)
+        XCTAssertEqual(next(Client.Failure.rateLimited(nil)).threads, old)
+
+        XCTAssertEqual(next(Client.Failure.http(500)).threads, old)
+        for failure in [Client.Failure.expired, .refused, .notSignedIn, .expiredBefore] {
+            XCTAssertEqual(next(failure).threads, [])
+            XCTAssertNotNil(next(failure).problem)
+            XCTAssertFalse(next(failure).isBreak)
+        }
+        XCTAssertEqual(next(Client.Failure.expired).wait, ClaudeCloud.errorWait)
+        XCTAssertEqual(next(Client.Failure.expiredBefore).wait, 30)
+    }
+
+    // MARK: The row
+
+    func testRow() {
+        XCTAssertNil(ClaudeCloud.row([], sessions: [], now: now).host)
+        let recent = now.addingTimeInterval(-60), old = now.addingTimeInterval(-86400)
+        let threads = [thread(.needsYou, "a", since: old), thread(.failed, "b", since: recent), thread(.working, "c", since: old),
+                       thread(.quiet, "d", since: recent)] + (0..<9).map { thread(.quiet, "old\($0)", since: old) }
+        let host = ClaudeCloud.row(threads, sessions: [], now: now).host
+        XCTAssertEqual(host?.sessions.map(\.id).sorted(), ["a", "b", "c", "d"])
+        func state(_ id: String) -> RuntimeSession.State? { host?.sessions.first { $0.id == id }?.state }
+        XCTAssertEqual(["a", "b", "c", "d"].map(state), [.needsYou, .needsYou, .running, .done])
+        XCTAssertEqual(host?.sessions.first { $0.id == "b" }?.activity, "Stopped with an error")
+        XCTAssertEqual(host?.idle.count, ClaudeCloud.maxIdle)
+    }
+
+    func testAThreadOnThisMacShowsOnce() {
+        func session(_ id: String, _ bridge: String?, _ status: AgentSession.Status) -> AgentSession {
+            AgentSession(id: id, tool: .claudeCode, bridgeSessionId: bridge, cwd: "/tmp/garden", project: "garden", status: status, since: now)
+        }
+        let sessions = [session("other", "session_01other", .busy), session("same", "session_01abc", .busy), session("plain", nil, .busy)]
+        let quiet = ClaudeCloud.row([thread(.quiet, since: now, sessions: [Client.bareId("cse_01abc")])], sessions: sessions, now: now)
+        XCTAssertEqual(quiet.merged, ["same"])
+        XCTAssertEqual(quiet.host?.sessions.map(\.state), [.running])
+        XCTAssertEqual(quiet.host?.sessions.first?.local?.id, "same")
+        // What needs the user in the thread isn't hidden by a session that runs.
+        let waiting = ClaudeCloud.row([thread(.needsYou, sessions: ["01abc"])], sessions: sessions, now: now)
+        XCTAssertEqual(waiting.host?.sessions.map(\.state), [.needsYou])
+    }
+}

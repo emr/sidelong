@@ -47,9 +47,11 @@ Sidelong finds the AI tools you use by itself:
 
 Only Claude Code tells when a session is waiting for your permission. The other tools show as working or done.
 
+The threads of your [Claude Projects](https://code.claude.com/docs/en/claude-projects) run in Claude's cloud. To add them to the list, turn on Claude Projects in the menu next to Working. It's off by default, because it sends Claude Code's login to a service that Anthropic hasn't documented and that can stop working at any time, and [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) reserve that login for its own apps. The login runs out after a while and only Claude Code renews it, so use Claude Code now and then.
+
 ## Privacy
 
-There is no tracking and no Sidelong server. Sessions and tokens are read from the tools' own files on your Mac. Plan limits use the login each tool already keeps, which is sent only to that tool's own service, mostly through undocumented endpoints that may change. To turn a tool off, use the menu next to Usage. API keys you add stay in your Keychain and are sent only to their provider.
+There is no tracking and no Sidelong server. Sessions and tokens are read from the tools' own files on your Mac. Plan limits use the login each tool already keeps, which is sent only to that tool's own service, mostly through undocumented endpoints that may change. So does the Claude Projects list, if you turn it on; its answers include what you wrote in the threads, but Sidelong keeps only titles, states and times, in memory. To turn a tool off, use the menu next to Usage. API keys you add stay in your Keychain and are sent only to their provider.
 
 ## License
 

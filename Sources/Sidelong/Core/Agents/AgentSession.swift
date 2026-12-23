@@ -47,6 +47,8 @@ struct AgentSession: Identifiable, Equatable, Sendable {
     let tool: AITool
     var pid: Int32? = nil
     var sessionId: String? = nil
+    /// The id claude.ai knows it by, when it's connected there (Remote Control).
+    var bridgeSessionId: String? = nil
     let cwd: String
     let project: String
     /// The session's name, given by the user or the tool.

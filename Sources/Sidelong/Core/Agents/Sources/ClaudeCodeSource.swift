@@ -60,7 +60,8 @@ final class ClaudeCodeSource: AgentSessionSource, @unchecked Sendable {
         let rawStatus = str("status").flatMap(AgentSession.Status.init(rawValue:)) ?? .idle
         let status: AgentSession.Status = str("tempo") == "blocked" && rawStatus == .idle ? .waiting : rawStatus
         return AgentSession(
-            id: "\(tool.id):\(pid)", tool: tool, pid: pid, sessionId: sessionId, cwd: cwd, project: ProjectName.from(cwd: cwd),
+            id: "\(tool.id):\(pid)", tool: tool, pid: pid, sessionId: sessionId,
+            bridgeSessionId: str("bridgeSessionId"), cwd: cwd, project: ProjectName.from(cwd: cwd),
             name: str("name"), title: tail.title, kind: str("kind"), entrypoint: str("entrypoint"),
             status: status, since: date("statusUpdatedAt") ?? date("updatedAt") ?? date("startedAt"),
             waitingFor: str("waitingFor"), needs: str("needs"),

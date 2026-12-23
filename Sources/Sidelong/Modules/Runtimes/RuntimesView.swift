@@ -1,5 +1,20 @@
 import SwiftUI
 
+/// Header: a loading spinner, and what's rarely changed in a menu.
+struct RuntimesHeader: View {
+    @ObservedObject var module: RuntimesModule
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if module.isLoading { ProgressView().controlSize(.small) }
+            MoreMenu {
+                Toggle("Claude Projects (sends your Claude login to Anthropic)",
+                       isOn: Binding { module.showsClaudeProjects } set: { module.setShowsClaudeProjects($0) })
+            }
+        }
+    }
+}
+
 /// Which agents work where, one line per session, grouped by the account and machine they run in. Sessions that need you
 /// aren't here: they're the cards at the top of the window (`NeedsYouCards`). Everything else (activity, queue, idle
 /// agents) opens with a tap.
@@ -53,7 +68,7 @@ struct RuntimesView: View {
         case .mac: Image(systemName: "laptopcomputer")
         case .windows: Image(systemName: "square.grid.2x2.fill")
         case .linux: Text(verbatim: "🐧").grayscale(1)
-        case nil: Image(systemName: "desktopcomputer")
+        case nil: Image(systemName: h.isCloud ? "cloud" : "desktopcomputer")
         }
     }
 
@@ -95,6 +110,20 @@ struct RuntimesView: View {
             .ruleAbove().contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .overlay(alignment: .bottomTrailing) { if open, let url = s.url { OpenLink(url: url) } }
+    }
+}
+
+/// Opens a session that runs elsewhere. It lies over the session's own button, because a button can't hold another.
+private struct OpenLink: View {
+    let url: URL
+
+    var body: some View {
+        Button { NSWorkspace.shared.open(url) } label: {
+            Image(systemName: "arrow.up.forward.square").font(.system(size: 17)).frame(width: 36, height: 36)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityLabel("Open")
     }
 }
 
@@ -152,6 +181,9 @@ struct NeedsYouCards: View {
             .background(RoundedRectangle(cornerRadius: 12).fill(Theme.attention)).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .overlay(alignment: .bottomTrailing) {
+            if isOpen, let url = s.url { OpenLink(url: url).foregroundStyle(Theme.attentionInk).padding(6) }
+        }
     }
 }
 

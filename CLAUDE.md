@@ -55,7 +55,8 @@ Sources/Sidelong/
                     knows every machine's daemon) and Orca.app (this Mac, plus paired servers from
                     `orca environment list`). Names: the runtime's custom name in Multica, else system + user learned
                     from the folders its runs used. A session that Multica or Orca started is merged into their line.
-                    Plain terminal sessions of other accounts aren't visible
+                    Plain terminal sessions of other accounts aren't visible. ClaudeProjectsClient adds the threads of
+                    the user's Claude Projects (cloud) from an undocumented service; off until the user turns it on
     AIUsage/        tokens and plan limits of the AI coding tools. Logs/: one UsageLog per tool, reading its own files;
                     Limits/: one LimitsClient per tool with a plan. Projects with a running agent are highlighted
     APICost/        usage and cost of API accounts: one CostService per provider (Anthropic, OpenAI, OpenRouter)
@@ -104,7 +105,8 @@ made-up file in `Tests/`: `swift test`.
   the first time, then restores the window's frame and macOS (native) full screen at launch. SwiftUI disables native
   full screen for this window by default (the green button then only zooms); `.allowsNativeFullScreen()` on
   DashboardView turns it back on. Keep that.
-- Secrets: `Limits/` reads the logins the AI tools keep (Keychain or their own files), and sends each one only to that
-  tool's own service, through `PrivateRequest` (no redirects, no cookies). Never refresh, write or log them.
+- Secrets: `Limits/` and `ClaudeProjectsClient` read the logins the AI tools keep (Keychain or their own files), and
+  send each one only to that tool's own service, through `PrivateRequest` (no redirects, no cookies). Never refresh,
+  write or log them.
   API Cost keeps the keys the user pastes in in the login Keychain (`Core/Keychain.swift`), and sends each only to its
   provider. Never log them.

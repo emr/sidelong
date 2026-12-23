@@ -35,7 +35,9 @@ struct HomeFolder: Equatable, Sendable {
 
 /// Something an agent is working on (or just finished) in a runtime.
 struct RuntimeSession: Identifiable, Equatable, Sendable {
-    enum Source: String, Sendable { case multica = "Multica", orca = "Orca", local = "This account" }
+    enum Source: String, Sendable {
+        case multica = "Multica", orca = "Orca", local = "This account", claudeProjects = "Claude Projects"
+    }
     enum State: Int, Sendable {
         case needsYou, running
         /// The turn is over, but a command it started (a dev server, a watcher) is still running.
@@ -56,10 +58,26 @@ struct RuntimeSession: Identifiable, Equatable, Sendable {
     let folder: String?
     /// The coding tool's session behind it, when it runs in this account.
     var local: AgentSession? = nil
+    /// Where it can be opened, for one that runs in the cloud.
+    var url: URL? = nil
 
     /// Where it comes from: "Claude Code", or "Multica · Claude Code" when Multica started it.
     var origin: String {
         [source == .local ? nil : source.rawValue, local?.tool.name].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
+extension RuntimeSession.State {
+    /// Nil for a session that finished a while ago.
+    init?(_ s: AgentSession, now: Date) {
+        switch s.status {
+        case .waiting: self = .needsYou
+        case .busy: self = .running
+        case .shell: self = .background
+        case .idle:
+            guard s.recentlyDone(now: now) else { return nil }
+            self = .done
+        }
     }
 }
 
@@ -83,6 +101,8 @@ struct RuntimeHost: Identifiable, Equatable, Sendable {
     var device: String?
     /// The account this app runs in.
     var isCurrent = false
+    /// Not a machine of the user's: Claude's cloud.
+    var isCloud = false
     var isOnline: Bool
     /// When it was last online; nil while it is.
     var lastSeen: Date?

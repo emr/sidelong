@@ -6,19 +6,10 @@ struct ClaudeLimits: LimitsClient {
     private static let endpoint = URL(string: "https://api.anthropic.com/api/oauth/usage")!
 
     func fetch() async throws -> LimitsReading {
-        let (token, plan) = try await Task.detached { try Self.readLogin() }.value
-        let json = try await PrivateRequest.get(Self.endpoint, headers: [
-            "Authorization": "Bearer \(token)", "anthropic-beta": "oauth-2025-04-20",
-        ]).limitsJSON()
-        return LimitsReading(limits: parse(json), plan: planName(plan))
-    }
-
-    private static func readLogin() throws -> (token: String, plan: String?) {
-        guard let text = Keychain.read(service: "Claude Code-credentials"),
-              let oauth = JSONFile.object(text)?.object("claudeAiOauth"), let token = oauth.string("accessToken")
-        else { throw LimitsError.notSignedIn }
-        if let expires = oauth.date("expiresAt"), expires < Date() { throw LimitsError.expiredBefore }
-        return (token, oauth.string("subscriptionType"))
+        guard let login = await Task.detached(operation: { ClaudeLogin.read() }).value else { throw LimitsError.notSignedIn }
+        guard !login.isExpired else { throw LimitsError.expiredBefore }
+        let json = try await PrivateRequest.get(Self.endpoint, headers: login.headers).limitsJSON()
+        return LimitsReading(limits: parse(json), plan: planName(login.plan))
     }
 
     func parse(_ json: JSONObject) -> [UsageLimit] {
