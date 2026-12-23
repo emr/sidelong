@@ -190,6 +190,9 @@ final class RuntimesModule: ObservableObject, MonitorModule {
                                         isCurrent: true, isOnline: true))
                 return rows.count - 1
             }()
+            // It has live agents, so it's on, even when its Multica daemon isn't.
+            rows[i].isOnline = true
+            rows[i].lastSeen = nil
             add(orcaAgents, to: &rows[i])
             add(localSessions, to: &rows[i])
         }
@@ -338,7 +341,19 @@ final class RuntimesModule: ObservableObject, MonitorModule {
                     row.sessions[i].state = state
                     row.sessions[i].since = s.since
                     row.sessions[i].activity = s.headline
+                } else if state == .needsYou {
+                    // Both say it needs you, but only the tool says what for.
+                    row.sessions[i].activity = s.headline
                 }
+                continue
+            }
+            // An Orca agent whose last turn ended long ago counts as idle, but what it started can still be running.
+            if let state, launcher == .orca || launcher == nil,
+               let i = row.idle.firstIndex(where: { $0.origin == RuntimeSession.Source.orca.rawValue && isIn($0.folder, s) }) {
+                let agent = row.idle.remove(at: i)
+                row.sessions.append(RuntimeSession(id: agent.id, source: .orca, agent: agent.name, title: s.title ?? s.name,
+                                                   state: state, since: s.since, activity: s.headline,
+                                                   folder: agent.folder, local: s))
                 continue
             }
             // Multica keeps a finished run's process for a while, and lists its agent as idle itself.

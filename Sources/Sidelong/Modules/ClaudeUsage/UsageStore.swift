@@ -50,12 +50,12 @@ final class UsageStore: ObservableObject {
     init(agents: AgentStore) {
         self.agents = agents
         loadPlanState()
-        // Re-read logs as soon as an agent starts or finishes, not only on the next 30 s tick.
-        agents.onBusyChange = { [weak self] in self?.tick() }
     }
 
     func start() {
         guard timer == nil else { return }
+        // Re-read logs as soon as an agent starts or finishes, not only on the next 30 s tick.
+        agents.onBusyChange = { [weak self] in self?.tick() }
         agents.start()
         refresh(planMinAge: 300)
         // Every 30 s, check (cheaply) whether any Claude Code agent is working. Only then re-read logs
@@ -68,6 +68,8 @@ final class UsageStore: ObservableObject {
     func stop() {
         timer?.invalidate()
         timer = nil
+        // The store is shared and may keep running for another module.
+        agents.onBusyChange = nil
         agents.stop()
     }
 
