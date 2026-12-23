@@ -243,10 +243,13 @@ final class UsageStore: ObservableObject {
 
         today = t; week = w; month = m; allTime = a; weekAll = wAll
         weekStart = startWeek; weekReset = nextReset; weekResetDetected = detected
-        daily = dayModel.flatMap { d, ms in ms.map { DayBucket(day: d, model: $0.key, tokens: $0.value) } }
-            .sorted { $0.day < $1.day }
+        let order = allModels.sorted { $0.value > $1.value }.map(\.key)
+        modelOrder = order
+        // The chart stacks a day's models in this order, so each color keeps its place.
+        daily = dayModel.sorted { $0.key < $1.key }.flatMap { d, ms in
+            order.compactMap { m in ms[m].map { DayBucket(day: d, model: m, tokens: $0) } }
+        }
         byModel = models.map { Breakdown(name: $0.key, totals: $0.value) }.sorted { $0.totals.tokens > $1.totals.tokens }
-        modelOrder = allModels.sorted { $0.value > $1.value }.map(\.key)
         byProject = projects.map { name, totals in
             let kids = (projectModels[name] ?? [:]).map { Breakdown(name: $0.key, totals: $0.value) }
                 .sorted { $0.totals.tokens > $1.totals.tokens }

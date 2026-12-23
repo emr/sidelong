@@ -93,7 +93,7 @@ struct RuntimeHost: Identifiable, Equatable, Sendable {
 
     /// The name without what the system's icon already says: "Windows (Work account)" is "Work".
     var shortName: String {
-        guard let os else { return name }
+        guard let os, name.localizedCaseInsensitiveContains(os.name) else { return name }
         let short = name.replacingOccurrences(of: os.name, with: "", options: .caseInsensitive)
             .replacingOccurrences(of: "account", with: "", options: .caseInsensitive)
             .trimmingCharacters(in: CharacterSet(charactersIn: " ()-·"))
