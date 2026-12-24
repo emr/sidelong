@@ -24,9 +24,6 @@ import bpy
 from bpy_extras.object_utils import world_to_camera_view
 from mathutils import Euler, Matrix, Vector
 
-sys.path.insert(0, str(pathlib.Path(__file__).parent))
-from compose import place
-
 here = pathlib.Path(__file__).resolve().parent
 root = here.parent.parent
 mac = here / "screen.jpg"
@@ -123,10 +120,10 @@ def empty(at, rot=(0, 0, 0)):
     return o
 
 
-def screen(w, h, frame, parent, image, glow):
-    """A sheet of glass over the whole front, `frame` wider than the picture, and a copy of the picture that only lights
-    the room: compose.py draws the visible one. From behind that copy is clear, so the glass mirrors the room but never
-    today's picture, which would stay in it under the later ones."""
+def screen(w, h, frame, parent, image, glow, visible):
+    """A sheet of glass over the whole front, `frame` wider than the picture, and the picture as light in front of it. The
+    EDGE's only lights the room and isn't `visible`: compose.py draws that one. The light is clear and shines forward
+    only, so the glass mirrors the room but never today's picture, which would stay in it under the later ones."""
     slab(w + 2 * frame, h + 2 * frame, 0.03, 0.06, (0, 0.012, 0), glass, 0.008, parent, (math.pi / 2, 0, 0))
     bpy.ops.mesh.primitive_plane_add(size=1, location=(0, -0.02, 0), rotation=(math.pi / 2, 0, 0))
     o = bpy.context.object
@@ -135,17 +132,19 @@ def screen(w, h, frame, parent, image, glow):
     m = bpy.data.materials.new("glow")
     t = m.node_tree
     t.nodes.clear()
-    tex, em, clear, side, mix, out = (t.nodes.new(f"ShaderNode{n}") for n in (
-        "TexImage", "Emission", "BsdfTransparent", "NewGeometry", "MixShader", "OutputMaterial"))
+    tex, em, clear, both, side, mix, out = (t.nodes.new(f"ShaderNode{n}") for n in (
+        "TexImage", "Emission", "BsdfTransparent", "AddShader", "NewGeometry", "MixShader", "OutputMaterial"))
     tex.image = bpy.data.images.load(str(image))
     em.inputs["Strength"].default_value = glow
     t.links.new(tex.outputs["Color"], em.inputs["Color"])
     t.links.new(side.outputs["Backfacing"], mix.inputs[0])
-    t.links.new(em.outputs[0], mix.inputs[1])
+    t.links.new(em.outputs[0], both.inputs[0])
+    t.links.new(clear.outputs[0], both.inputs[1])
+    t.links.new(both.outputs[0], mix.inputs[1])
     t.links.new(clear.outputs[0], mix.inputs[2])
     t.links.new(mix.outputs[0], out.inputs["Surface"])
     o.data.materials.append(m)
-    o.visible_camera = False
+    o.visible_camera = visible
     o.visible_shadow = False
     return [Vector((x * w / 2, -0.004, z * h / 2)) for x, z in ((-1, 1), (1, 1), (1, -1), (-1, -1))]
 
@@ -310,14 +309,14 @@ model("models-nature-5/potted_plant_04/2k", (5.6, 3.5, 5.16), 1.0, 40)
 main = empty((-2.45, 1.0, 2.85), (math.radians(-2), 0, math.radians(5)))
 slab(6.14, 3.55, 0.16, 0.07, (0, 0.09, -0.02), black_plastic, 0.02, main, (math.pi / 2, 0, 0))
 slab(3.4, 2.2, 0.35, 0.3, (0, 0.3, 0), graphite, 0.08, main, (math.pi / 2, 0, 0))
-main_corners = screen(5.97, 3.36, 0.07, main, mac, 0.9)
+screen(5.97, 3.36, 0.07, main, mac, 0.9, True)
 box((0.62, 0.14, 2.6), (-2.5, 1.62, 1.35), graphite, 0.04, rot=(0, 0, math.radians(5)))
 slab(2.5, 1.9, 0.09, 0.14, (-2.5, 1.3, 0.045), graphite, 0.025, rot=(0, 0, math.radians(5)))
 
 # XENEON EDGE: 14.5 inch, 32:9, standing on its short side on a small foot. Screen 95.6 x 340 mm.
 edge = empty((1.72, 0.45, 2.12), (math.radians(-4), 0, math.radians(-7)))
 slab(1.2, 3.72, 0.2, 0.09, (0, 0.11, 0), black_plastic, 0.03, edge, (math.pi / 2, 0, 0))
-edge_corners = screen(0.956, 3.4, 0.11, edge, root / "docs/images/dashboard.png", 0.9)
+edge_corners = screen(0.956, 3.4, 0.11, edge, root / "docs/images/dashboard.png", 0.9, False)
 box((0.5, 0.08, 1.7), (1.78, 0.85, 0.86), graphite, 0.03, rot=(math.radians(4), 0, math.radians(-7)))
 slab(1.35, 1.15, 0.08, 0.12, (1.74, 0.6, 0.04), graphite, 0.025, rot=(0, 0, math.radians(-7)))
 
@@ -480,14 +479,16 @@ o.rotation_euler = (Vector((0, 0, 1)) - o.location).to_track_quat("-Z", "Y").to_
 cam = bpy.data.objects.new("camera", bpy.data.cameras.new("camera"))
 scene.collection.objects.link(cam)
 scene.camera = cam
-# Level, so upright edges stay upright; the shift looks down at the desk instead of a tilt.
-cam.location = (0.62, -9.6, 3.6)
-cam.rotation_euler = (math.pi / 2, 0, 0)
-cam.data.lens = 35
-cam.data.shift_x, cam.data.shift_y = -0.104, -0.135
+# Someone who sits at the desk and looks over to the EDGE: held by hand, so not quite level, and only the EDGE is sharp.
+cam.location = (-1.35, -8.6, 4.15)
+target = Vector((1.25, 0.45, 1.86))
+cam.rotation_euler = ((target - cam.location).to_track_quat("-Z", "Y").to_matrix()
+                      @ Matrix.Rotation(math.radians(-0.7), 3, "Z")).to_euler()
+cam.data.lens = 44
 cam.data.dof.use_dof = True
-cam.data.dof.focus_distance = (Vector((1.72, 0.45, 2.1)) - cam.location).length
-cam.data.dof.aperture_fstop = 0.7
+cam.data.dof.focus_distance = (edge.location - cam.location).dot((target - cam.location).normalized())
+cam.data.dof.aperture_fstop = 0.38
+cam.data.dof.aperture_blades = 9
 
 r = scene.render
 r.engine = "CYCLES"
@@ -521,10 +522,8 @@ photo = np.asarray(Image.open(raw).convert("RGB"), dtype=np.float32)
 rows, columns = np.ogrid[-1:1:photo.shape[0] * 1j, -1:1:photo.shape[1] * 1j]
 photo = photo * (1 - 0.09 * (rows ** 2 + columns ** 2))[..., None]   # a lens is a little darker in the corners
 photo += np.random.default_rng(4).normal(0, 1.6, photo.shape[:2])[..., None]   # and a sensor has some grain
-picture = place(Image.fromarray(photo.clip(0, 255).astype(np.uint8)),
-                Image.open(mac).convert("RGB"), corners(main, main_corners))
+picture = Image.fromarray(np.rint(photo).clip(0, 255).astype(np.uint8))
 folder = pathlib.Path(tempfile.gettempdir()) if draft else here
 picture.save(folder / "desk.jpg", quality=93, subsampling=0)
-if not draft:
-    (here / "desk.json").write_text(json.dumps({"screen": corners(edge, edge_corners)}) + "\n")
+(folder / "desk.json").write_text(json.dumps({"screen": corners(edge, edge_corners)}) + "\n")
 print(folder / "desk.jpg")
