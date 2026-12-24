@@ -4,7 +4,7 @@ Each release gets a section here, newest first. The release workflow uses it as 
 
 ## Unreleased
 
-- Workspace: if you have several computers at your desk, Sidelong finds them and guides you through adding them. Then a keyboard, a mouse, a shared monitor or a button in Sidelong moves everything to another computer. It needs Sidelong's agent on the other computers, for Linux and Windows. An existing `displays.json` keeps working until you add a computer.
+- Workspace: if you have several computers at your desk, Sidelong finds them and guides you through adding them. Then a keyboard, a mouse, a shared monitor or a button in Sidelong moves everything to another computer. It needs Sidelong's agent on the other computers, for Linux and Windows. For LG monitors that ignore the standard command, it uses LG's own. An existing `displays.json` keeps working until you add a computer.
 - Agent Runtimes: the AI sessions on the other computers of your workspace.
 - Updates inside the app: Sidelong looks for a new version once a day, and one click installs it and restarts.
 - Side panel: without a XENEON EDGE, Sidelong slides in from the right edge of your screen. Click the menu-bar icon while the window is closed (a right-click shows the menu), rest the pointer at the edge, press ⌃⌥S, or open `sidelong://panel`. The pin keeps it open. It's on for new users without the monitor; everyone else can turn it on in the settings.

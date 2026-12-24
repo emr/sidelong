@@ -2,18 +2,24 @@ package monitor
 
 import "errors"
 
-// The DDC/CI packets, for systems where the agent talks to the I²C bus itself.
+// The DDC/CI packets, for where the agent talks to the I²C bus itself.
 
 var errNoAnswer = errors.New("the monitor didn't answer")
 
-func packet(payload ...byte) []byte {
-	body := append([]byte{0x51, 0x80 | byte(len(payload))}, payload...)
+func packet(payload ...byte) []byte { return packetFrom(0x51, payload...) }
+
+func packetFrom(sender byte, payload ...byte) []byte {
+	body := append([]byte{sender, 0x80 | byte(len(payload))}, payload...)
 	sum := byte(0x6E)
 	for _, b := range body {
 		sum ^= b
 	}
 	return append(body, sum)
 }
+
+// lgPacket selects an input the way some LG monitors want it, which ignore the standard command: with a feature of LG's own,
+// from another sender. The codes are LG's own too (Sidelong knows them).
+func lgPacket(code int) []byte { return packetFrom(0x50, 0x03, 0xF4, byte(code>>8), byte(code)) }
 
 // parseReply reads "6E 88 02 <result> <code> <type> <max, 2> <current, 2> <checksum>". It's checksummed, so a reply that
 // comes back valid can be trusted.

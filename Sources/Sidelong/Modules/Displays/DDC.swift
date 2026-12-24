@@ -101,13 +101,16 @@ enum DDC {
         return false
     }
 
-    /// Asks for an input without confirming it: the writes are repeated, because some get lost.
-    static func selectInput(_ name: String, _ code: Int) throws {
+    /// Asks for an input without confirming it: the writes are repeated, because some get lost. `lg`: LG's own command.
+    static func selectInput(_ name: String, _ code: Int, lg: Bool = false) throws {
         for i in 0..<3 {
             if i > 0 { Thread.sleep(forTimeInterval: 0.1) }
-            try set(name, "input", code)
+            try set(name, lg ? lgInput : "input", code)
         }
     }
+
+    /// m1ddc's name for it.
+    private static let lgInput = "input-alt"
 
     static var isInstalled: Bool { tool != nil }
 
@@ -146,7 +149,8 @@ enum DDC {
         switch tool {
         case .m1ddc(let path): _ = try run(path, ["display", index(of: name, path), "set", control, String(value)])
         case .betterDisplay(let path):
-            _ = try runBetterDisplay(path, ["set", betterDisplayName(name), "-ddc=\(value)", "-vcp=\(vcp(control))"])
+            let what = control == lgInput ? ["-ddcAlt=\(value)", "-vcp=inputSelectAlt"] : ["-ddc=\(value)", "-vcp=\(vcp(control))"]
+            _ = try runBetterDisplay(path, ["set", betterDisplayName(name)] + what)
         case nil: throw Failure.toolMissing
         }
     }

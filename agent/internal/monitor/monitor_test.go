@@ -1,6 +1,9 @@
 package monitor
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 func edid(serial byte, texts map[byte]string) []byte {
 	b := make([]byte, 128)
@@ -28,9 +31,32 @@ func TestEDID(t *testing.T) {
 	}
 }
 
+func TestRepeat(t *testing.T) {
+	refused := errors.New("refused")
+	for _, c := range []struct {
+		refuses, calls int
+		err            error
+	}{{0, 3, nil}, {3, 6, nil}, {5, 6, nil}, {9, 6, refused}} {
+		calls := 0
+		err := repeat(func() error {
+			if calls++; calls <= c.refuses {
+				return refused
+			}
+			return nil
+		})
+		if calls != c.calls || err != c.err {
+			t.Fatal(c, calls, err)
+		}
+	}
+}
+
 func TestPackets(t *testing.T) {
 	// "Get input select", as in the DDC/CI standard's examples.
 	if got := string(packet(0x01, 0x60)); got != string([]byte{0x51, 0x82, 0x01, 0x60, 0xDC}) {
+		t.Fatalf("% x", got)
+	}
+	// "DisplayPort", as `ddcutil --i2c-source-addr=0x50 setvcp 0xF4 0xD0` sends it.
+	if got := string(lgPacket(0xD0)); got != string([]byte{0x50, 0x84, 0x03, 0xF4, 0x00, 0xD0, 0x9D}) {
 		t.Fatalf("% x", got)
 	}
 	reply := []byte{0x6E, 0x88, 0x02, 0, 0x60, 0, 0, 0x12, 0, 0x11, 0}

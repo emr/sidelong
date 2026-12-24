@@ -69,9 +69,38 @@ struct MonitorIdentity: Codable, Hashable, Sendable {
     /// Some makers give every monitor the same number.
     private var hasSerial: Bool { ![0, 1, 0x0101_0101, .max].contains(serial) }
 
+    static let lg = "GSM"
+
     /// The maker's letters from the number macOS and EDID pack them in.
     static func maker(_ packed: UInt32) -> String {
         String(String.UnicodeScalarView([10, 5, 0].compactMap { UnicodeScalar(64 + (packed >> $0) & 31) }))
+    }
+}
+
+/// The sockets of a monitor, by the code that selects each on most monitors.
+enum MonitorPort: Int, CaseIterable, Identifiable {
+    case displayPort1 = 15, displayPort2 = 16, hdmi1 = 17, hdmi2 = 18, usbC = 27
+    var id: Int { rawValue }
+
+    var title: String {
+        switch self {
+        case .displayPort1: "DisplayPort 1"
+        case .displayPort2: "DisplayPort 2"
+        case .hdmi1: "HDMI 1"
+        case .hdmi2: "HDMI 2"
+        case .usbC: "USB-C"
+        }
+    }
+
+    /// What LG's own command calls it. USB-C counts as another DisplayPort, so its number depends on how many there are.
+    var lgCodes: [Int] {
+        switch self {
+        case .displayPort1: [0xD0]
+        case .displayPort2: [0xD1]
+        case .hdmi1: [0x90]
+        case .hdmi2: [0x91]
+        case .usbC: [0xD1, 0xD2]
+        }
     }
 }
 
@@ -92,7 +121,15 @@ struct WorkspaceConfig: Codable, Equatable, Sendable {
     struct Input: Codable, Equatable, Sendable {
         var write: Int
         var read: Int
-        init(write: Int, read: Int? = nil) { self.write = write; self.read = read ?? write }
+        /// The code for LG's own command, when that's the one that works. Then the standard one does nothing.
+        var lg: Int?
+        init(write: Int, read: Int? = nil, lg: Int? = nil) { self.write = write; self.read = read ?? write; self.lg = lg }
+
+        /// Other ways to select it, for when this one didn't work.
+        func others(maker: String) -> [Input] {
+            guard maker == MonitorIdentity.lg else { return [] }
+            return ((MonitorPort(rawValue: write)?.lgCodes ?? []) + [nil]).filter { $0 != lg }.map { .init(write: write, read: read, lg: $0) }
+        }
     }
 
     /// A monitor that several computers share.
@@ -107,7 +144,51 @@ struct WorkspaceConfig: Codable, Equatable, Sendable {
         var isReady: Bool { inputs[.mac] != nil && keys.keys.allSatisfy { inputs[$0] != nil } }
         /// Several when a PC starts one of two systems, each with an agent of its own.
         func computers(showing code: Int) -> [ComputerID] {
-            inputs.filter { $0.value.read == code || $0.value.write == code }.keys.sorted { $0.raw < $1.raw }
+            let read = inputs.filter { $0.value.read == code }
+            return (read.isEmpty ? inputs.filter { $0.value.write == code } : read).keys.sorted { $0.raw < $1.raw }
+        }
+
+        enum Outcome: Equatable {
+            /// It shows the computer, selected this way.
+            case arrived(Input)
+            case tryNext(Input)
+            /// Nothing worked.
+            case stuck
+            /// Nobody can tell, or it shows something that isn't in the workspace.
+            case unknown
+        }
+
+        /// How a switch to a computer went, from what the monitor tells now. `attempt` counts from 0, the usual way. Others
+        /// follow if there are any, then the usual one again: a command can get lost. `isOn`: the computer is.
+        /// `tells`: it has told what this monitor shows before, so it would tell now.
+        func outcome(of attempt: Int, to computer: ComputerID, codes: [Int], isOn: Bool, tells: Bool) -> Outcome {
+            guard let usual = inputs[computer] else { return .unknown }
+            let ways = [usual] + usual.others(maker: identity.maker) + [usual]
+            let shown = codes.map(computers)
+            if shown.contains(where: { $0.contains(computer) }) { return .arrived(ways[min(attempt, ways.count - 1)]) }
+            // Another way can lead to an input that isn't in the workspace, or where the monitor answers nobody. So can LG's code
+            // for USB-C, which is a guess at first.
+            let lgCodes = MonitorPort(rawValue: usual.write)?.lgCodes ?? []
+            let isGuess = lgCodes.count > 1 && usual.lg == lgCodes.first
+            let isKnown = lgCodes.dropFirst().contains(usual.lg ?? 0)       // only one that worked, or that the user chose
+            let isLost = codes.isEmpty ? isOn && ways.count > 2 && (attempt > 0 || isGuess && tells) : attempt > 0 || isGuess
+            guard isLost || shown.contains(where: { !$0.isEmpty }) else { return .unknown }
+            // Without an answer, one of the ways may have worked. The usual one again would undo that, unless it's right for sure.
+            if codes.isEmpty, !tells, attempt + (isKnown ? 1 : 2) >= ways.count { return .unknown }
+            return attempt + 1 < ways.count ? .tryNext(ways[attempt + 1]) : .stuck
+        }
+
+        /// Changes how a computer's input is selected: also for the PC's other system, which has the same one. A monitor that
+        /// takes LG's command for one input takes it for all.
+        mutating func use(_ input: Input, for computer: ComputerID) {
+            let before = inputs[computer]
+            for (id, other) in inputs {
+                if other == before { inputs[id] = input }
+                else if (other.lg == nil) != (input.lg == nil) {
+                    inputs[id]?.lg = input.lg == nil ? nil : MonitorPort(rawValue: other.write)?.lgCodes.first
+                }
+            }
+            inputs[computer] = input
         }
     }
 

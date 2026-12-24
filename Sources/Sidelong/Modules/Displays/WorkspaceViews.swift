@@ -12,6 +12,8 @@ struct WorkspaceButtons: View {
                 ForEach(computers, id: \.raw) { button($0) }
             }
             if let p = workspace.problem ?? store.problem { ProblemLine(text: p) }
+            // It may tell another code than the one that switches it. The setup asks for its input.
+            if workspace.failed?.wasThere ?? false, !store.isSettingUp { SetupButton("Choose its input") { store.beginSetup(looks: false) } }
             ForEach(workspace.leftBehind) { d in
                 HStack(spacing: 8) {
                     Image(systemName: d.kind.symbol).foregroundStyle(Theme.secondary).frame(width: 18)
@@ -197,7 +199,16 @@ struct WorkspaceSetup: View {
             if missing.isEmpty { done }
             MoreMenu { Button("Learn Its Inputs Again") { workspace.forgetInputs(m) } }
         }
-        if !missing.isEmpty, DDC.isInstalled || workspace.shows[m.id] != nil {
+        let toChoose = workspace.toChoose(m)
+        ForEach(toChoose, id: \.raw) { id in
+            question("Which input is \(store.name(of: id)) plugged into?") {
+                Menu {
+                    ForEach(workspace.choices(m, for: id)) { c in Button(c.title) { workspace.choose(c, for: id, on: m) } }
+                } label: { SetupLabel(title: "Choose", isMain: true) }
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+            }
+        }
+        if toChoose.isEmpty, !missing.isEmpty, DDC.isInstalled || workspace.shows[m.id] != nil {
             if workspace.shows[m.id] == nil {
                 // Most monitors have this setting on; some call it "DDC/CI" in their own menu.
                 ProblemLine(text: "It doesn't answer. Turn on DDC/CI in the monitor's own menu.")
@@ -365,12 +376,18 @@ private struct SetupButton: View {
     }
 
     var body: some View {
-        Button(action: action) {
-            Text(title).fontWeight(.semibold).lineLimit(1).foregroundStyle(isMain ? Color.white : Theme.ink)
-                .padding(.horizontal, 14).frame(minHeight: 34)
-                .background(RoundedRectangle(cornerRadius: 8).fill(isMain ? Theme.data : Theme.surfaceRaised))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
+        Button(action: action) { SetupLabel(title: title, isMain: isMain) }.buttonStyle(.plain)
+    }
+}
+
+private struct SetupLabel: View {
+    let title: String
+    let isMain: Bool
+
+    var body: some View {
+        Text(title).fontWeight(.semibold).lineLimit(1).foregroundStyle(isMain ? Color.white : Theme.ink)
+            .padding(.horizontal, 14).frame(minHeight: 34)
+            .background(RoundedRectangle(cornerRadius: 8).fill(isMain ? Theme.data : Theme.surfaceRaised))
+            .contentShape(Rectangle())
     }
 }

@@ -4,6 +4,7 @@ package monitor
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -61,20 +62,33 @@ const inputSelect = 0x60
 // Input is what the monitor reports as its current input. Monitors drop some requests, so this can fail now and then.
 func (m Monitor) Input() (int, error) { return getVCP(m.Handle, inputSelect) }
 
-// Switch selects an input. Writes get lost too, and repeating one is harmless.
-func (m Monitor) Switch(code int) (err error) {
-	ok := false
-	for i := range 3 {
-		if i > 0 {
+// Switch selects an input: with LG's own command if `lg` isn't 0, else with the standard one. Writes get lost too, and
+// repeating one is harmless.
+func (m Monitor) Switch(code, lg int) (err error) {
+	if lg == 0 {
+		return repeat(func() error { return setVCP(m.Handle, inputSelect, code) })
+	}
+	if err = repeat(func() error { return sendPacket(m.Handle, lgPacket(lg)) }); err != nil {
+		// Not every graphics card can send that, and maybe the monitor takes the standard command after all.
+		return errors.Join(err, repeat(func() error { return setVCP(m.Handle, inputSelect, code) }))
+	}
+	return nil
+}
+
+// repeat sends a command until it went out three times. AMD's driver refuses some, a few in a row at times.
+func repeat(send func() error) (err error) {
+	sent := 0
+	for try := 0; try < 6 && sent < 3; try++ {
+		if try > 0 {
 			time.Sleep(60 * time.Millisecond)
 		}
-		if e := setVCP(m.Handle, inputSelect, code); e == nil {
-			ok = true
+		if e := send(); e == nil {
+			sent++
 		} else {
 			err = e
 		}
 	}
-	if ok {
+	if sent > 0 {
 		return nil
 	}
 	return err

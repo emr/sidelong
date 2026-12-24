@@ -24,7 +24,7 @@ The agent connects to Sidelong on TCP port 24811, which it finds as `_sidelong._
 | agent | `key` | A key was pressed on a keyboard in `rules` |
 | agent | `stayed` | A device couldn't be sent away |
 | Mac | `rules` | This computer's input on each shared monitor, and the keyboards whose key presses count |
-| Mac | `switch` | Select a monitor's input |
+| Mac | `switch` | Select a monitor's input, with LG's own command if `lg` is set |
 | Mac | `send` | Send a Logitech device to another of its computers |
 
 While the Mac is asleep, the agent brings the shared monitors here by itself when a device arrives. Once the Mac is back, `devices` also names those that came and left meanwhile (`visited`), because the one that woke the Mac up takes the workspace there.

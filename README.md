@@ -59,7 +59,7 @@ The threads of your [Claude Projects](https://code.claude.com/docs/en/claude-pro
 On first launch, Sidelong asks whether there are other computers at your desk and looks for them on your network. Later, use the menu next to Displays → Set Up Workspace. It guides you through the rest:
 
 1. For each computer you add, Sidelong shows one command to run there. It installs Sidelong's agent, for Linux and Windows. Check that both screens show the same code. If your Mac's firewall blocks all incoming connections, Sidelong connects to that computer instead, and the command opens a port for it in that computer's firewall (TCP 24812).
-2. Sidelong finds out which monitors are connected to both computers, and learns their inputs.
+2. Sidelong finds out which monitors are connected to both computers, and learns their inputs. If a monitor doesn't tell its input, or doesn't switch, Sidelong asks which input the computer is plugged into. For LG monitors that ignore the standard command, it uses LG's own. A Windows PC can only send that with an NVIDIA or AMD graphics card.
 3. It lists the keyboards and mice of every computer.
 
 From then on, everything moves together. When you switch a keyboard or mouse to another computer, switch a shared monitor, or press a computer's button in Sidelong, the shared monitors and every Logitech Easy-Switch device go to that computer. Other keyboards and mice can start a switch, but software can't move them, so Sidelong lists the ones that stayed behind. If a keyboard always stays with one computer, you can let typing on it switch the desk: use the menu next to it in the setup. Connect Easy-Switch devices over Bluetooth, not through a Logi Bolt or Unifying receiver: a receiver doesn't tell that its mouse has left.

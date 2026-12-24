@@ -53,8 +53,8 @@ var (
 	})
 )
 
-// screens calls `body` with each screen in use and the interface path of the monitor that shows it.
-func screens(body func(hmonitor uintptr, path string)) {
+// screens calls `body` with each screen in use, its name (\\.\DISPLAY1) and the interface path of the monitor that shows it.
+func screens(body func(hmonitor uintptr, name, path string)) {
 	enumMu.Lock()
 	enumFound = nil
 	enumDisplayMonitors.Call(0, 0, enumBack, 0)
@@ -70,14 +70,14 @@ func screens(body func(hmonitor uintptr, path string)) {
 		device.size = uint32(unsafe.Sizeof(device))
 		const interfaceName = 1
 		if ok, _, _ := enumDisplayDevices.Call(uintptr(unsafe.Pointer(&info.device)), 0, uintptr(unsafe.Pointer(&device)), interfaceName); ok != 0 {
-			body(h, windows.UTF16ToString(device.id[:]))
+			body(h, windows.UTF16ToString(info.device[:]), windows.UTF16ToString(device.id[:]))
 		}
 	}
 }
 
 // List returns the monitors in use.
 func List() (found []Monitor) {
-	screens(func(_ uintptr, path string) {
+	screens(func(_ uintptr, _, path string) {
 		// \\?\DISPLAY#DEL41A8#5&1a2b3c&0&UID4352#{…} keeps its EDID under Enum\DISPLAY\DEL41A8\5&1a2b3c&0&UID4352.
 		parts := strings.Split(path, "#")
 		if len(parts) < 3 {
@@ -104,7 +104,7 @@ func List() (found []Monitor) {
 // with opens the monitor for one request.
 func with(path string, body func(windows.Handle) error) error {
 	err := errNoAnswer
-	screens(func(h uintptr, p string) {
+	screens(func(h uintptr, _, p string) {
 		var n uint32
 		if p != path || err == nil {
 			return

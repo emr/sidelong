@@ -89,6 +89,10 @@ func getVCP(path string, code byte) (int, error) {
 }
 
 func setVCP(path string, code byte, value int) error {
-	_, err := transfer(path, 0x37, packet(0x03, code, byte(value>>8), byte(value)), 0, 0)
+	return sendPacket(path, packet(0x03, code, byte(value>>8), byte(value)))
+}
+
+func sendPacket(path string, packet []byte) error {
+	_, err := transfer(path, 0x37, packet, 0, 0)
 	return err
 }

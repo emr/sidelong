@@ -29,6 +29,8 @@ type inputCode struct {
 	// Write selects it. Some monitors report another code than the one that selects an input.
 	Write int `json:"write"`
 	Read  int `json:"read"`
+	// LG selects it on an LG monitor that ignores the standard command. 0: the standard one works.
+	LG int `json:"lg,omitempty"`
 }
 
 type monitorState struct {
@@ -277,11 +279,11 @@ func (a *agent) serve(conn *link.Conn) {
 			}
 		case "switch":
 			var body struct {
-				Monitor string
-				Code    int
+				Monitor  string
+				Code, LG int
 			}
 			if m.Decode(&body) == nil {
-				go a.switchMonitor(body.Monitor, body.Code)
+				go a.switchMonitor(body.Monitor, body.Code, body.LG)
 			}
 		case "send":
 			var body struct {
@@ -379,18 +381,18 @@ func (a *agent) take() {
 	a.mu.Unlock()
 	for key, in := range inputs {
 		isHere := slices.ContainsFunc(monitors, func(m monitorState) bool {
-			return m.Key == key && m.Input != nil && (*m.Input == in.Read || *m.Input == in.Write)
+			return m.Key == key && m.Input != nil && *m.Input == in.Read
 		})
 		if !isHere {
-			a.switchMonitor(key, in.Write)
+			a.switchMonitor(key, in.Write, in.LG)
 		}
 	}
 }
 
-func (a *agent) switchMonitor(key string, code int) {
+func (a *agent) switchMonitor(key string, code, lg int) {
 	for _, m := range monitor.List() {
 		if m.Key() == key {
-			if err := m.Switch(code); err != nil {
+			if err := m.Switch(code, lg); err != nil {
 				log.Println(m.Name, err)
 			}
 		}
