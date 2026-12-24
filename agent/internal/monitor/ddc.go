@@ -1,0 +1,32 @@
+package monitor
+
+import "errors"
+
+// The DDC/CI packets, for systems where the agent talks to the I²C bus itself.
+
+var errNoAnswer = errors.New("the monitor didn't answer")
+
+func packet(payload ...byte) []byte {
+	body := append([]byte{0x51, 0x80 | byte(len(payload))}, payload...)
+	sum := byte(0x6E)
+	for _, b := range body {
+		sum ^= b
+	}
+	return append(body, sum)
+}
+
+// parseReply reads "6E 88 02 <result> <code> <type> <max, 2> <current, 2> <checksum>". It's checksummed, so a reply that
+// comes back valid can be trusted.
+func parseReply(r []byte, code byte) (int, error) {
+	if len(r) < 11 {
+		return 0, errNoAnswer
+	}
+	sum := byte(0x50)
+	for _, b := range r[:10] {
+		sum ^= b
+	}
+	if r[1] != 0x88 || r[2] != 0x02 || r[3] != 0 || r[4] != code || sum != r[10] {
+		return 0, errNoAnswer
+	}
+	return int(r[8])<<8 | int(r[9]), nil
+}

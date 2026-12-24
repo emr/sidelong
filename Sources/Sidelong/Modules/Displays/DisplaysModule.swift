@@ -10,6 +10,14 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     let title = "Displays"
     let symbol = "display.2"
 
+    /// The computers of this desk, when the user has set them up. It then takes the place of a shared monitor from the
+    /// older setup file.
+    let workspace: WorkspaceSwitcher
+    var store: WorkspaceStore { workspace.store }
+    /// The user hasn't said yet whether there are other computers.
+    @Published private(set) var asksForComputers = !UserDefaults.standard.bool(forKey: "displays.askedForComputers")
+    private var workspaceChanges: [AnyCancellable] = []
+
     @Published private(set) var screens: [ScreenInfo] = []
     /// What the shared monitor last reported; nil when unknown.
     @Published private(set) var current: MonitorInput?
@@ -83,7 +91,8 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     private var pcTimer: Timer?
     private let pcQueue = DispatchQueue(label: "displays.pc", qos: .utility)
 
-    init() {
+    init(workspace store: WorkspaceStore) {
+        workspace = WorkspaceSwitcher(store: store)
         let d = UserDefaults.standard
         // Levels saved before day/night profiles existed become the day profile.
         if d.object(forKey: Self.profileKey(night: false)) == nil, let old = d.dictionary(forKey: "displays.levels") {
@@ -99,17 +108,59 @@ final class DisplaysModule: MonitorModule, ObservableObject {
             }
         }
         levels = profiles[false] ?? [:]
+        for change in [workspace.objectWillChange.eraseToAnyPublisher(), store.$config.removeDuplicates().map { _ in }.eraseToAnyPublisher(),
+                       store.$isUnreadable.removeDuplicates().map { _ in }.eraseToAnyPublisher(),
+                       store.$isSettingUp.removeDuplicates().map { _ in }.eraseToAnyPublisher()] {
+            change.sink { [weak self] in self?.objectWillChange.send() }.store(in: &workspaceChanges)
+        }
+        store.$config.map { !$0.computers.isEmpty }.removeDuplicates().dropFirst().receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.workspaceTurned() }.store(in: &workspaceChanges)
     }
 
-    /// Devices to follow are set up.
-    var canFollow: Bool { DisplaysSetup.current?.follows ?? false }
+    /// The shared monitor of the older setup file is in use.
+    var usesSetupFile: Bool { SharedMonitor.isConfigured && !workspace.isActive }
 
-    var subtitle: String? { current?.name }
+    /// Devices to follow are set up.
+    var canFollow: Bool { usesSetupFile && DisplaysSetup.current?.follows ?? false }
+
+    var subtitle: String? { workspace.isActive ? workspace.current.map(store.name) : current?.name }
+
+    func makeBanner() -> AnyView? {
+        store.isSettingUp ? AnyView(WorkspaceSetup(workspace: workspace, store: store))
+            : asksForComputers && !workspace.isActive && !store.isUnreadable ? AnyView(WorkspaceIntro(module: self)) : nil
+    }
+
+    func makeHeaderAccessory() -> AnyView? {
+        AnyView(MoreMenu {
+            Button(workspace.isActive ? "Change Workspace…" : "Set Up Workspace…") { self.setUpWorkspace(true) }
+                .disabled(self.store.isUnreadable)
+        })
+    }
+
+    /// The answer to whether there are other computers at this desk.
+    func setUpWorkspace(_ yes: Bool) {
+        UserDefaults.standard.set(true, forKey: "displays.askedForComputers")
+        asksForComputers = false
+        if yes { store.beginSetup() }
+    }
+
+    /// The first computer was added, or the last one removed.
+    private func workspaceTurned() {
+        guard timer != nil else { return }
+        if workspace.isActive {
+            stopFollowing()
+            readCancellation?.cancel()
+            readCancellation = nil
+        } else if followKeyboard {
+            startFollowing()
+        }
+    }
 
     func makeDashboard() -> AnyView { AnyView(DisplaysView(module: self)) }
     func makeMenuItems() -> AnyView? { AnyView(DisplaysMenuItems(module: self)) }
 
     func start() {
+        workspace.start()
         message = DisplaysSetup.problem
         refresh(.windowActivated)
         checkNightShift(apply: true)   // bring every screen to the current period's levels
@@ -128,6 +179,7 @@ final class DisplaysModule: MonitorModule, ObservableObject {
 
     func stop() {
         timer?.invalidate(); timer = nil
+        workspace.stop()
         screenChanges = nil
         pcTimer?.invalidate(); pcTimer = nil
         stopFollowing()
@@ -241,13 +293,14 @@ final class DisplaysModule: MonitorModule, ObservableObject {
         UserDefaults.standard.set(d, forKey: Self.profileKey(night: night))
     }
 
-    /// `sidelong://displays/switch/<pc|mac>`. Deskflow (the keyboard/mouse share with the PC) runs
+    /// `sidelong://displays/switch/<pc|mac>`, or with the name of a computer of the workspace. Deskflow (the keyboard/mouse share with the PC) runs
     /// `open -g sidelong://displays/switch/pc` when control leaves this Mac and …/mac when it comes back,
     /// so the shared monitor follows the keyboard. The PC's own exit command switches it back too, since the
     /// monitor may not take a switch from this Mac while it's showing the PC.
     func handleURL(_ path: [String]) -> Bool {
-        guard SharedMonitor.isConfigured, path.count == 2, path[0] == "switch",
-              let input = SharedMonitor.inputs.first(where: { $0.id == path[1] }) else { return false }
+        guard path.count == 2, path[0] == "switch" else { return false }
+        if workspace.isActive { return workspace.handle(path[1]) }
+        guard usesSetupFile, let input = SharedMonitor.inputs.first(where: { $0.id == path[1] }) else { return false }
         requestSwitch(input)
         return true
     }
@@ -389,7 +442,7 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     // MARK: The PC's system
 
     private func checkPC() {
-        guard PCSystem.host != nil else { return }
+        guard usesSetupFile, PCSystem.host != nil else { return }
         pcQueue.async {
             let system = PCSystem.detect()
             DispatchQueue.main.async { self.pcDetected(system) }
@@ -406,7 +459,7 @@ final class DisplaysModule: MonitorModule, ObservableObject {
 
     /// Shows the target at once and writes right away; confirmation happens in the background.
     func switchTo(_ input: MonitorInput) {
-        guard SharedMonitor.isConfigured, switching == nil else { return }
+        guard usesSetupFile, switching == nil else { return }
         let previous = current
         readCancellation?.cancel()
         readCancellation = nil
@@ -442,7 +495,7 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     }
 
     private func readInput(attempts: Int = 3) {
-        guard SharedMonitor.isConfigured, switching == nil, readCancellation == nil else { return }
+        guard usesSetupFile, switching == nil, readCancellation == nil else { return }
         let cancellation = DDC.ReadCancellation()
         readCancellation = cancellation
         lastRead = Date()

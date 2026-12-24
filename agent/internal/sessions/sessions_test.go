@@ -1,0 +1,220 @@
+package sessions
+
+import (
+	"database/sql"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// The same made-up sessions as in Sidelong's Tests/SidelongTests/TranscriptTests.swift.
+
+func write(t *testing.T, root, path string, text ...string) string {
+	t.Helper()
+	file := filepath.Join(root, filepath.FromSlash(path))
+	os.MkdirAll(filepath.Dir(file), 0o755)
+	if err := os.WriteFile(file, []byte(strings.Join(text, "\n")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
+func one(t *testing.T, r reader) transcript {
+	t.Helper()
+	files := r.files()
+	if len(files) == 0 {
+		t.Fatal("no files")
+	}
+	found, ok := r.read(files[0])
+	if !ok || len(found) == 0 {
+		t.Fatal("no sessions")
+	}
+	return found[0]
+}
+
+func expect(t *testing.T, got transcript, cwd, title, pending string, over *bool) {
+	t.Helper()
+	call := ""
+	if n := len(got.pending); n > 0 {
+		call = got.pending[n-1].summary
+	}
+	sameEnd := got.turnOver == nil && over == nil || got.turnOver != nil && over != nil && *got.turnOver == *over
+	if got.cwd != cwd || got.title != title || call != pending || !sameEnd {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestCodex(t *testing.T) {
+	root := t.TempDir()
+	running := []string{
+		`{"timestamp":"2026-01-02T10:00:00Z","type":"session_meta","payload":{"id":"a","cwd":"/home/me/atlas-web","source":"cli"}}`,
+		`{"timestamp":"2026-01-02T10:00:01Z","type":"event_msg","payload":{"type":"task_started"}}`,
+		`{"timestamp":"2026-01-02T10:00:01Z","type":"event_msg","payload":{"type":"user_message","message":"Fix the map"}}`,
+		`{"timestamp":"2026-01-02T10:00:05Z","type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"c1","arguments":"{\"cmd\":\"npm test\"}"}}`,
+	}
+	path := "sessions/2026/01/02/rollout-a.jsonl"
+	write(t, root, path, running...)
+	expect(t, one(t, codex(root)), "/home/me/atlas-web", "", "Bash: npm test", &no)
+	write(t, root, path, append(running,
+		`{"timestamp":"2026-01-02T10:00:09Z","type":"response_item","payload":{"type":"function_call_output","call_id":"c1","output":"ok"}}`,
+		`{"timestamp":"2026-01-02T10:00:10Z","type":"event_msg","payload":{"type":"agent_message","message":"Changed it.\n\nThe **map** works."}}`,
+		`{"timestamp":"2026-01-02T10:00:11Z","type":"event_msg","payload":{"type":"task_complete"}}`)...)
+	got := one(t, codex(root))
+	expect(t, got, "/home/me/atlas-web", "", "", &yes)
+	if got.lastReply != "The map works." || !got.lastActivity.Equal(time.Date(2026, 1, 2, 10, 0, 11, 0, time.UTC)) {
+		t.Fatalf("%+v", got)
+	}
+	write(t, root, path, `{"type":"session_meta","payload":{"id":"b","cwd":"/x","source":{"subagent":"review"}}}`)
+	if found, _ := codex(root).read(codex(root).files()[0]); len(found) != 0 {
+		t.Fatal("a subagent is a session")
+	}
+}
+
+func TestOtherLogs(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "gemini/p/.project_root", "/home/me/tide-tables\n")
+	write(t, root, "gemini/p/chats/session-1.jsonl", `{"sessionId":"s1"}`,
+		`{"id":"1","timestamp":"2026-01-02T10:00:00Z","type":"user","content":[{"text":"Hi"}]}`,
+		`{"id":"2","timestamp":"2026-01-02T10:00:01Z","type":"gemini","content":"","toolCalls":[{"id":"c","name":"read_file","args":{"absolute_path":"/home/me/tide-tables/a.txt"},"status":"executing"}]}`)
+	expect(t, one(t, gemini(filepath.Join(root, "gemini"))), "/home/me/tide-tables", "", "read_file: a.txt", &no)
+
+	write(t, root, "copilot/session-state/s1/workspace.yaml", "id: s1", "cwd: /home/me/birdwatch", "name: Add a bird")
+	write(t, root, "copilot/session-state/s1/events.jsonl", `{"type":"user.message","timestamp":"2026-01-02T10:00:00Z","data":{"content":"Add a bird"}}`,
+		`{"type":"tool.execution_start","timestamp":"2026-01-02T10:00:02Z","data":{"toolCallId":"c","toolName":"bash","arguments":{"command":"make"}}}`)
+	expect(t, one(t, copilot(filepath.Join(root, "copilot"))), "/home/me/birdwatch", "Add a bird", "Bash: make", &no)
+
+	write(t, root, "grok/sessions/x/s1/summary.json", `{"info":{"id":"s1","cwd":"/home/me/atlas-web"},"generated_title":"Maps"}`)
+	write(t, root, "grok/sessions/x/s1/updates.jsonl",
+		`{"timestamp":1767348000,"params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"All "}}}}`,
+		`{"timestamp":1767348000,"params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"good"}}}}`,
+		`{"timestamp":1767348000,"params":{"update":{"sessionUpdate":"turn_completed"}}}`)
+	got := one(t, grok(filepath.Join(root, "grok")))
+	expect(t, got, "/home/me/atlas-web", "Maps", "", &yes)
+	if got.lastReply != "All good" {
+		t.Fatal(got.lastReply)
+	}
+
+	wire := "kimi/sessions/wd/s1/agents/main/wire.jsonl"
+	write(t, root, wire, `{"type":"turn.prompt","time":1767348000000,"turnId":1,"input":[{"type":"text","text":"Go"}]}`)
+	expect(t, one(t, kimi(filepath.Join(root, "kimi"))), "", "", "", &no)
+	write(t, root, wire, `{"type":"turn.prompt","time":1767348000000,"input":[{"type":"text","text":"Go"}]}`)
+	expect(t, one(t, kimi(filepath.Join(root, "kimi"))), "", "", "", nil)
+
+	write(t, root, "droid/x/s1.jsonl", `{"type":"session_start","title":"Fix","cwd":"/home/me/a"}`,
+		`{"type":"message","timestamp":"2026-01-02T10:00:00Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"c","name":"Execute","input":{"command":"ls"}}]}}`)
+	expect(t, one(t, droid(filepath.Join(root, "droid"))), "/home/me/a", "Fix", "Bash: ls", &no)
+
+	write(t, root, "amp/T-1.json", `{"id":"T-1","title":"Boats","env":{"initial":{"trees":[{"uri":"file:///home/me/boats"}]}},"messages":[{"role":"user","content":[{"type":"text","text":"Hi"}]},{"role":"assistant","content":[{"type":"text","text":"Yes"}],"state":{"stopReason":"end_turn"}}]}`)
+	expect(t, one(t, amp(filepath.Join(root, "amp"))), "/home/me/boats", "Boats", "", &yes)
+
+	write(t, root, "qwen/p/chats/1.jsonl", `{"type":"assistant","cwd":"/home/me/q","timestamp":"2026-01-02T10:00:00Z","message":{"parts":[{"text":"Done"}]}}`)
+	expect(t, one(t, qwen(filepath.Join(root, "qwen"))), "/home/me/q", "", "", &yes)
+}
+
+func database(t *testing.T, file, text string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", file)
+	if err == nil {
+		_, err = db.Exec(text)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+}
+
+func TestDatabases(t *testing.T) {
+	root := t.TempDir()
+	database(t, filepath.Join(root, "opencode.db"), `
+		CREATE TABLE session (id TEXT, parent_id TEXT, title TEXT, directory TEXT, time_updated INTEGER);
+		CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT);
+		INSERT INTO session VALUES ('s1', NULL, 'Paint it', '/home/me/paper-lantern', 2), ('sub', 's1', 'x', '/home/me/paper-lantern', 3);
+		INSERT INTO message VALUES ('m1', 's1', 1767348000000, '{"role":"user"}');
+		INSERT INTO message VALUES ('m2', 's1', 1767348001000, '{"role":"assistant","finish":"tool-calls","time":{"completed":1767348002000}}');`)
+	got := one(t, openCode(root))
+	expect(t, got, "/home/me/paper-lantern", "Paint it", "", &no)
+	if got.lastActivity.Unix() != 1767348002 {
+		t.Fatal(got.lastActivity)
+	}
+	database(t, filepath.Join(root, "sessions.db"), `
+		CREATE TABLE sessions (id TEXT, name TEXT, working_dir TEXT, updated_at TEXT);
+		CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content_json TEXT, created_timestamp INTEGER);
+		INSERT INTO sessions VALUES ('s1', 'Cook', '/home/me/recipe-box', '2026-01-02 10:00:00');
+		INSERT INTO messages VALUES (1, 's1', 'user', '[{"type":"text","text":"Cook"}]', 1767348000);
+		INSERT INTO messages VALUES (2, 's1', 'assistant', '[{"type":"toolRequest","id":"c","toolCall":{"value":{"name":"developer__shell","arguments":{"command":"ls"}}}}]', 1767348001);`)
+	expect(t, one(t, goose(root)), "/home/me/recipe-box", "Cook", "Bash: ls", &no)
+}
+
+func TestClaudeCode(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "sessions/7.json", `{"sessionId":"s","cwd":"/home/me/atlas.web","status":"waiting","waitingFor":"permission prompt","startedAt":1767348000000,"statusUpdatedAt":1767348005000}`)
+	write(t, root, "sessions/8.json", `{"sessionId":"old","cwd":"/home/me","status":"busy","startedAt":1767348000000}`)
+	write(t, root, "projects/-home-me-atlas-web/s.jsonl", `{"type":"ai-title","aiTitle":"Maps"}`,
+		`{"type":"user","timestamp":"2026-01-02T10:00:00Z","message":{"content":"Fix the map"}}`,
+		`{"type":"assistant","timestamp":"2026-01-02T10:00:01Z","message":{"content":[{"type":"tool_use","id":"c","name":"Bash","input":{"command":"npm test","description":"Run the tests"}}]}}`)
+	procs := newProcesses()
+	procs.byPID[7] = process{pid: 7, started: time.UnixMilli(1767347999000)}
+	found := newClaude(root).scan(procs, time.Now())
+	if len(found) != 1 {
+		t.Fatalf("%+v", found)
+	}
+	s := found[0]
+	if s.Title != "Maps" || s.Status != "waiting" || s.PendingTool != "Bash: Run the tests" || s.Since != 1767348005000 || s.LastEvent != "tool" {
+		t.Fatalf("%+v", s)
+	}
+}
+
+func TestWhichTranscriptsAreOpen(t *testing.T) {
+	now := time.Now()
+	made := func(id, cwd string, ago time.Duration) transcript {
+		x := transcript{id: id}
+		x.prompt("Go", now.Add(-ago))
+		x.cwd = cwd
+		return x
+	}
+	all := []transcript{made("new", "/home/me/a", 5*time.Second), made("other", "/home/me/b", 60*time.Second), made("old", "/home/me/a", 900*time.Second)}
+	found := open("codex", all, []process{{pid: 7, cwd: "/home/me/a", started: now.Add(-time.Hour)}}, now, "/home/me")
+	if len(found) != 1 || found[0].ID != "codex:new" || found[0].PID != 7 || found[0].Status != "busy" {
+		t.Fatalf("%+v", found)
+	}
+	if found = open("codex", all, []process{{pid: 7, cwd: "/home/me/a", started: now.Add(time.Minute)}}, now.Add(time.Minute), "/home/me"); len(found) != 0 {
+		t.Fatalf("an old transcript is a new process's: %+v", found)
+	}
+	if found = open("codex", all, []process{{pid: 7, cwd: "/home/me", started: now}}, now, "/home/me"); len(found) != 3 {
+		t.Fatalf("%+v", found)
+	}
+	if !samePath(`C:\Work\App`, "c:/work/app") || samePath("/a", "/A") {
+		t.Fatal("paths")
+	}
+}
+
+func TestNames(t *testing.T) {
+	for want, arguments := range map[string][]string{
+		"gemini":    {"node", "/usr/bin/gemini"},
+		"tool":      {"node", "--flag", "/x/node_modules/@acme/tool/dist/index.js"},
+		"kimi-code": {"kimi-code"},
+		"qwen":      {`C:\node.exe`, `C:\npm\node_modules\qwen\cli.js`},
+	} {
+		if got := scriptName("node", arguments); got != want {
+			t.Errorf("%v is %q", arguments, got)
+		}
+	}
+	if got := evalCommand(`source /x/shell-snapshots/a.sh && eval 'echo '"'"'hi'"'"' there' < /dev/null`); got != "echo 'hi' there" {
+		t.Error(got)
+	}
+}
+
+func TestLiveScan(t *testing.T) {
+	procs := newProcesses()
+	procs.refresh()
+	if len(procs.byPID) == 0 || !procs.alive(int32(os.Getpid()), time.Now()) {
+		t.Fatal("this process isn't running")
+	}
+	var sources []source
+	for _, r := range readers() {
+		sources = append(sources, &logSource{reader: r})
+	}
+	scan(append(sources, newClaude(filepath.Join(home(), ".claude"))), procs, time.Now())
+}

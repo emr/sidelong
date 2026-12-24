@@ -46,6 +46,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
+  <key>NSLocalNetworkUsageDescription</key><string>Sidelong looks for the other computers of your desk and talks to its agent on them.</string>
+  <key>NSBonjourServices</key><array><string>_sidelong._tcp</string></array>
   $UPDATES
   <key>CFBundleURLTypes</key>
   <array>

@@ -1,0 +1,208 @@
+import Foundation
+
+/// When the workspace moves to another computer, and what moves with it. Nothing here talks to a device.
+///
+/// Three things move it: a keyboard or mouse that's switched to another computer, a monitor that's switched to another
+/// input (with its own buttons too), and a computer's button in Sidelong. Each moves everything: the shared monitors, and
+/// every keyboard and mouse that software can switch. The last one wins.
+struct WorkspaceRules: Equatable {
+    /// What has to happen for the workspace to be at `to`.
+    struct Move: Equatable {
+        struct Send: Equatable { let computer: ComputerID, device: String, host: Int }
+        let to: ComputerID
+        var send: [Send] = []
+    }
+
+    /// Where the workspace is; nil until a monitor tells, or while it shows something else.
+    private(set) var current: ComputerID?
+    /// Every keyboard and mouse ever seen, which the config keeps.
+    var known: [WorkspaceConfig.Device]
+    /// What's connected where right now.
+    private(set) var here: [ComputerID: [InputDevice]] = [:]
+    /// Computers that answer. A device sent to one that's off would be lost until its button is pressed.
+    var online: Set<ComputerID> = [.mac]
+    private var movedAt = Date.distantPast
+    /// The monitors that have shown the computer that the workspace moved to.
+    private var arrived: Set<String> = []
+    /// This Mac slept, and an agent may have moved the workspace meanwhile: the next report of a monitor only tells where.
+    private var isUnsure = false
+    /// Devices on their way, by their id in `known`: their arrival isn't the user's doing.
+    private var sent: [UUID: (to: ComputerID, at: Date)] = [:]
+    /// Devices that arrived while the computer they came from still lists them: Bluetooth takes seconds to notice that one
+    /// left. Either it was switched, or there are two of the same model. The new one's id, and the one it may be.
+    private var doubles: [UUID: (original: UUID, at: Date)] = [:]
+
+    /// Arrivals that didn't count yet, because the old computer still lists the device and the new one only just woke up.
+    private var late: [UUID: (to: ComputerID, at: Date)] = [:]
+
+    /// A monitor takes this long to switch and to report it. A device takes as long to arrive.
+    static let settling: TimeInterval = 5
+
+    init(known: [WorkspaceConfig.Device] = []) { self.known = known }
+
+    static func == (a: Self, b: Self) -> Bool { a.current == b.current && a.known == b.known && a.here == b.here && a.online == b.online }
+
+    /// This Mac woke up.
+    mutating func wokeUp() { isUnsure = true }
+
+    /// A computer's list of keyboards and mice changed. `settling`: it just started, woke up or connected, so what's new
+    /// in the list may have been there all along. A device that was on another computer did move, though: switching a mouse to
+    /// a computer is a way to wake it up. Unless that one went offline: then it can be one PC that started its other system.
+    /// `visited`: devices that came to that computer and left again while this Mac was asleep or out of reach.
+    mutating func devices(_ list: [InputDevice], on computer: ComputerID, settling: Bool, visited: [InputDevice] = [], now: Date) -> Move? {
+        for v in visited {
+            // One that stays there only woke up.
+            guard !known.contains(where: { $0.device.isSame(as: v) && $0.place == computer }),
+                  let i = known.firstIndex(where: { $0.device.isSame(as: v) }) else { continue }
+            let back = known[i].place
+            // It came back: that's what woke this Mac up, or it's about to be seen.
+            guard here[back]?.contains(where: { $0.isSame(as: v) }) ?? false else {
+                known[i].place = computer
+                continue
+            }
+            _ = devices(list, on: computer, settling: true, now: now)
+            return move(to: back, now: now, again: true)
+        }
+        let before = here[computer] ?? []
+        here[computer] = list
+        var followed: ComputerID?
+        for gone in before where !list.contains(where: { $0.id == gone.id }) { followed = left(gone, computer, now: now) ?? followed }
+        var arrived = false
+        var taken = Set<UUID>()
+        for d in list {
+            let isNew = !before.contains { $0.id == d.id }
+            let i: Int
+            if let found = match(d, on: computer, except: taken) {
+                i = found
+                // It only moved when it was elsewhere before: one that reconnects to the same computer just woke up.
+                let old = known[i].place
+                // What a computer lists when it wakes up can be from before.
+                let isStale = settling && here[old]?.contains { $0.isSame(as: d) } ?? false
+                if isNew, old != computer, isStale { late[known[i].id] = (computer, now) }
+                if isNew, old != computer, !isStale {
+                    let way = sent[known[i].id]
+                    // One that couldn't get through comes back to where it was.
+                    let isExpected = way.map { now.timeIntervalSince($0.at) < ($0.to == computer ? 30 : Self.settling) } ?? false
+                    arrived = arrived || !isExpected && (!settling || current != nil && (computer == .mac || online.contains(old)))
+                    known[i].place = computer
+                }
+                if isNew { sent[known[i].id] = nil }
+            } else {
+                i = known.count
+                known.append(.init(device: d, place: computer))
+                if let original = known.dropLast().first(where: { $0.device.isSame(as: d) }) { doubles[known[i].id] = (original.id, now) }
+                arrived = arrived || isNew && !settling
+            }
+            taken.insert(known[i].id)
+            if known[i].device.unit == nil || d.unit != nil { known[i].device = d }
+            if d.canMove || known[i].channels[computer] == nil { known[i].channels[computer] = .some(d.canMove ? d.host : nil) }
+        }
+        if !arrived, let followed, current != nil { return move(to: followed, now: now) }
+        return arrived ? move(to: computer, now: now) : nil
+    }
+
+    /// Which of the known devices this is: the one with its number, else one that was on this computer, else one that isn't
+    /// connected anywhere now.
+    private func match(_ d: InputDevice, on computer: ComputerID, except taken: Set<UUID>) -> Int? {
+        let all = known.indices.filter { !taken.contains(known[$0].id) && known[$0].device.isSame(as: d) }
+        return all.first { d.unit != nil && known[$0].device.unit == d.unit } ?? all.first { known[$0].place == computer }
+            ?? all.first { i in !(here[known[i].place] ?? []).contains { known[i].device.isSame(as: $0) } }
+    }
+
+    /// If it's on another computer already, that's where it went: the answer, when that's news. If its double arrived
+    /// elsewhere just before, it was one device that moved.
+    private mutating func left(_ d: InputDevice, _ computer: ComputerID, now: Date) -> ComputerID? {
+        if let i = known.firstIndex(where: { $0.place == computer && late[$0.id] != nil && $0.device.isSame(as: d) }),
+           let arrival = late.removeValue(forKey: known[i].id), now.timeIntervalSince(arrival.at) < 30,
+           here[arrival.to]?.contains(where: { $0.isSame(as: d) }) ?? false {
+            known[i].place = arrival.to
+            return arrival.to
+        }
+        guard let double = doubles.first(where: { _, x in
+            now.timeIntervalSince(x.at) < 30 && known.contains { $0.id == x.original && $0.place == computer && $0.device.isSame(as: d) }
+        }), let new = known.firstIndex(where: { $0.id == double.key }) else { return nil }
+        doubles[double.key] = nil
+        let moved = known.remove(at: new)
+        guard let i = known.firstIndex(where: { $0.id == double.value.original }) else { return nil }
+        known[i].place = moved.place
+        known[i].channels.merge(moved.channels) { _, new in new }
+        if moved.device.unit != nil { known[i].device = moved.device }
+        // Its arrival didn't count if that computer had just woken up. Unless the workspace moved since.
+        return double.value.at >= movedAt ? moved.place : nil
+    }
+
+    /// A shared monitor now shows this computer (nil: none of them).
+    mutating func monitorShows(_ computer: ComputerID?, now: Date) -> Move? {
+        // It still tells the old input for a moment after a switch.
+        if computer != current, now.timeIntervalSince(movedAt) < Self.settling { return nil }
+        guard let computer else { return nil }
+        // The first report only tells where the workspace is.
+        guard current != nil, !isUnsure else {
+            current = computer
+            isUnsure = false
+            return nil
+        }
+        return move(to: computer, now: now)
+    }
+
+    /// Any computer read this from a monitor, whether it's news or not.
+    mutating func saw(_ computer: ComputerID, on monitor: String) { if computer == current { arrived.insert(monitor) } }
+
+    /// Whether a computer's first answer after it was away only shows that it missed the last move. A Mac that can't switch
+    /// the monitor by itself needs it for that, so it has to be asked now. Not when the move is long ago: then the user has
+    /// chosen that computer with the monitor's own buttons.
+    func missedMove(_ computer: ComputerID?, on monitor: String, awaySince: Date, now: Date) -> Bool {
+        guard let current, computer != nil, computer != current, !isUnsure, !arrived.contains(monitor) else { return false }
+        // An agent that went to sleep is only noticed after a while.
+        return movedAt > awaySince.addingTimeInterval(-20) && now.timeIntervalSince(movedAt) < 60
+    }
+
+    /// A key was pressed on a keyboard. Only counts when the user chose so.
+    mutating func key(on computer: ComputerID, device: String, now: Date) -> Move? {
+        guard current != computer, now.timeIntervalSince(movedAt) > 1, let d = here[computer]?.first(where: { $0.id == device }),
+              known.contains(where: { $0.keysCount && $0.device.isSame(as: d) }) else { return nil }
+        return move(to: computer, now: now)
+    }
+
+    /// The user pressed a computer's button, or something above decided it.
+    mutating func move(to computer: ComputerID, now: Date, again: Bool = false) -> Move? {
+        guard computer != current || again else { return nil }
+        current = computer
+        isUnsure = false
+        movedAt = now
+        arrived = []
+        var move = Move(to: computer)
+        guard online.contains(computer) else { return move }
+        for (place, list) in here.sorted(by: { $0.key.raw < $1.key.raw }) where place != computer && online.contains(place) {
+            for d in list where d.canMove {
+                guard let i = known.firstIndex(where: { $0.device.isSame(as: d) }), let host = known[i].channels[computer] ?? nil,
+                      host != d.host else { continue }
+                sent[known[i].id] = (computer, now)
+                move.send.append(.init(computer: place, device: d.id, host: host))
+            }
+        }
+        return move
+    }
+
+    /// A computer went away: what was connected to it isn't there to be sent.
+    mutating func offline(_ computer: ComputerID) {
+        online.remove(computer)
+        here[computer] = nil
+    }
+
+    /// Devices the user moves between computers that are still on another one than the workspace, once those that can
+    /// follow had time to.
+    func leftBehind(now: Date) -> [(device: InputDevice, place: ComputerID)] {
+        guard let current, now.timeIntervalSince(movedAt) > Self.settling else { return [] }
+        return known.filter { $0.place != current && $0.channels.keys.contains(current) }
+            .filter { k in here[k.place]?.contains { k.device.isSame(as: $0) } ?? false }
+            .map { ($0.device, $0.place) }
+    }
+
+    /// Easy-Switch devices that can't follow yet, because they've never been on one of the computers.
+    func toLearn(_ computers: [ComputerID]) -> [(device: InputDevice, missing: ComputerID)] {
+        known.filter(\.device.canMove).flatMap { k in
+            computers.filter { (k.channels[$0] ?? nil) == nil }.map { (k.device, $0) }
+        }
+    }
+}

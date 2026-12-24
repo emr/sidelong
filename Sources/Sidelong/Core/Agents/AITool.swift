@@ -17,4 +17,6 @@ struct AITool: Hashable, Sendable, Identifiable, Codable {
     static let droid = AITool(id: "droid", name: "Droid", symbol: "gearshape.2")
     static let goose = AITool(id: "goose", name: "Goose", symbol: "bird")
     static let kimi = AITool(id: "kimi-code", name: "Kimi Code", symbol: "moon")
+
+    static let all = [claudeCode, codex, gemini, copilot, cursor, openCode, grok, qwen, amp, droid, goose, kimi]
 }

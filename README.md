@@ -35,7 +35,7 @@ Agents that need you come first, in yellow: tap one to open the window it runs i
 | Agent Runtimes | Any AI tool below with sessions. Multica and Orca are optional, and add their agents on all your machines |
 | AI Usage | Any AI tool below |
 | API Cost | An Anthropic or OpenAI admin key, or an OpenRouter management key |
-| Displays | Nothing for the built-in screen and Apple monitors. [`m1ddc`](https://github.com/waydabber/m1ddc) or [`betterdisplaycli`](https://github.com/waydabber/betterdisplaycli) for others. Can also [switch a monitor shared with a PC](docs/shared-monitor.md) |
+| Displays | Nothing for the built-in screen and Apple monitors. [`m1ddc`](https://github.com/waydabber/m1ddc) or [`betterdisplaycli`](https://github.com/waydabber/betterdisplaycli) for others. Can also [switch your whole desk](#several-computers-at-one-desk) |
 
 Sidelong finds the AI tools you use by itself:
 
@@ -54,6 +54,18 @@ Only Claude Code tells when a session is waiting for your permission. The other 
 
 The threads of your [Claude Projects](https://code.claude.com/docs/en/claude-projects) run in Claude's cloud. To add them to the list, turn on Claude Projects in the menu next to Working. It's off by default, because it sends Claude Code's login to a service that Anthropic hasn't documented and that can stop working at any time, and [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) reserve that login for its own apps. The login runs out after a while and only Claude Code renews it, so use Claude Code now and then.
 
+## Several computers at one desk
+
+On first launch, Sidelong asks whether there are other computers at your desk and looks for them on your network. Later, use the menu next to Displays → Set Up Workspace. It guides you through the rest:
+
+1. For each computer you add, Sidelong shows one command to run there. It installs Sidelong's agent, for Linux and Windows. Check that both screens show the same code.
+2. Sidelong finds out which monitors are connected to both computers, and learns their inputs.
+3. It lists the keyboards and mice of every computer.
+
+From then on, everything moves together. When you switch a keyboard or mouse to another computer, switch a shared monitor, or press a computer's button in Sidelong, the shared monitors and every Logitech Easy-Switch device go to that computer. Other keyboards and mice can start a switch, but software can't move them, so Sidelong lists the ones that stayed behind. If a keyboard always stays with one computer, you can let typing on it switch the desk: use the menu next to it in the setup. Connect Easy-Switch devices over Bluetooth, not through a Logi Bolt or Unifying receiver: a receiver doesn't tell that its mouse has left.
+
+Working then also shows the AI sessions on those computers. A Mac can't be added as another computer yet.
+
 ## Side panel
 
 Rest the pointer at the right edge of the screen, or press ⌃⌥S. A click on Sidelong's icon in the menu bar shows the menu while its window is open. While the window is closed, the click opens the panel, and a right-click shows the menu. The panel closes when you click elsewhere, when you press Esc or ⌃⌥S, or when the pointer that opened it leaves (Esc works after a click in it). The pin keeps it open. When an agent needs you, you get a notification: click it to open the agent's window. Turn both on or off with the button at the top right.
@@ -62,7 +74,7 @@ The panel doesn't replace macOS's Notification Center, which no app can. To open
 
 ## Privacy
 
-There is no tracking and no Sidelong server. Once a day and at launch, Sidelong asks GitHub whether there's a new version; you can turn that off in the settings. Sessions and tokens are read from the tools' own files on your Mac. Plan limits use the login each tool already keeps, which is sent only to that tool's own service, mostly through undocumented endpoints that may change. So does the Claude Projects list, if you turn it on; its answers include what you wrote in the threads, but Sidelong keeps only titles, states and times, in memory. With notifications on, macOS gets the title and what the agent asks, and shows them in Notification Center. To turn a tool off, use the menu next to Usage. API keys you add stay in your Keychain and are sent only to their provider.
+There is no tracking and no Sidelong server. Once a day and at launch, Sidelong asks GitHub whether there's a new version; you can turn that off in the settings. Sessions and tokens are read from the tools' own files on your Mac. Plan limits use the login each tool already keeps, which is sent only to that tool's own service, mostly through undocumented endpoints that may change. So does the Claude Projects list, if you turn it on; its answers include what you wrote in the threads, but Sidelong keeps only titles, states and times, in memory. With notifications on, macOS gets the title and what the agent asks, and shows them in Notification Center. In a [workspace](#several-computers-at-one-desk), the agents on your other computers connect directly to your Mac over your own network, encrypted. They send the names of monitors, keyboards and mice, and titles, folders and one-line summaries of AI sessions, but never whole conversations or which keys you press. To turn a tool off, use the menu next to Usage. API keys you add stay in your Keychain and are sent only to their provider.
 
 ## License
 

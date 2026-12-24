@@ -1,6 +1,8 @@
-# Sharing a monitor with a PC (optional)
+# Sharing a monitor with a PC by hand
 
-Sidelong can switch another monitor, one connected to both your Mac and a PC, from the XENEON EDGE. The monitor can also follow your keyboard, and a Logitech Easy-Switch mouse can follow the monitor. Without this setup, the Displays section only shows brightness and contrast.
+You don't need this any more: Sidelong [sets up the computers of your desk](../README.md#several-computers-at-one-desk) by itself. This older way, with a file of your own, keeps working until you add a computer there, and is for a PC that can't run Sidelong's agent.
+
+Sidelong can switch another monitor, one connected to both your Mac and a PC, from the XENEON EDGE. The monitor can also follow your keyboard, and a Logitech Easy-Switch mouse can follow the monitor.
 
 ## On the Mac
 

@@ -1,0 +1,187 @@
+import CryptoKit
+import Network
+import XCTest
+@testable import Sidelong
+
+/// The other end of `AgentConnection`: does what agent/internal/link does.
+@MainActor
+private final class FakeAgent {
+    let key = AgentConnection.Key(), nonce = Data(repeating: 9, count: 16)
+    private(set) var received: [(type: String, body: [String: Any])] = []
+    private(set) var isClosed = false
+    private(set) var hash = Data()
+    private var connection: NWConnection?
+    private var stream: MessageStream?
+
+    /// Connects and says hello, in one packet with the end of the handshake. `pairing`: like an agent the Mac doesn't know.
+    func connect(to port: UInt16, pairing: Bool = false) async throws {
+        // The listener may only just have been started.
+        for attempt in 1... {
+            do { return try await shakeHands(port, pairing) } catch {
+                guard attempt < 20 else { throw error }
+                connection?.cancel()
+                try await Task.sleep(for: .milliseconds(100))
+            }
+        }
+    }
+
+    private func shakeHands(_ port: UInt16, _ pairing: Bool) async throws {
+        let c = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
+        connection = c
+        (received, isClosed, stream) = ([], false, nil)
+        c.start(queue: .main)
+        var handshake = Noise.Handshake(isInitiator: true, key: key)
+        write(MessageStream.frame(try handshake.write()))
+        try handshake.read(try await frame())
+        let last = MessageStream.frame(try handshake.write())
+        hash = handshake.hash
+        stream = MessageStream(handshake)
+        var hello: [String: Any] = ["type": "hello", "name": "PC", "os": "linux", "user": "sam", "home": "/home/sam", "version": "1"]
+        if pairing { hello["commit"] = Noise.Pairing.commitment(nonce, handshake: hash).base64EncodedString() }
+        write(last + (try stream!.frames(for: JSONSerialization.data(withJSONObject: hello))))
+        Task {
+            while let f = try? await frame(), let message = try? stream?.message(from: f) {
+                let body = (try? JSONSerialization.jsonObject(with: message)) as? [String: Any] ?? [:]
+                if let type = body["type"] as? String, type != "ping" { received.append((type, body)) }
+            }
+            isClosed = true
+        }
+    }
+
+    func send(_ type: String, _ body: [String: Any] = [:]) throws {
+        let data = try JSONSerialization.data(withJSONObject: body.merging(["type": type]) { a, _ in a })
+        if let frames = try stream?.frames(for: data) { write(frames) }
+    }
+
+    func close() { connection?.cancel() }
+
+    private func write(_ data: Data) { connection?.send(content: data, completion: .idempotent) }
+
+    private func frame() async throws -> Data {
+        let head = try await read(2)
+        return try await read(Int(head[0]) << 8 | Int(head[1]))
+    }
+
+    private func read(_ count: Int) async throws -> Data {
+        guard let connection else { throw Noise.Failure.badMessage }
+        return try await withCheckedThrowingContinuation { done in
+            connection.receive(minimumIncompleteLength: count, maximumLength: count) { data, _, _, _ in
+                if let data, data.count == count { done.resume(returning: data) } else { done.resume(throwing: Noise.Failure.badMessage) }
+            }
+        }
+    }
+}
+
+/// Pairing and everything after it, over a real connection on this computer.
+@MainActor
+final class WorkspaceStoreTests: XCTestCase {
+    private let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    private let port = UInt16.random(in: 20_000...40_000)      // below those that connections get
+
+    override func tearDown() async throws { try? FileManager.default.removeItem(at: folder) }
+
+    private func wait(_ what: String, _ isTrue: () -> Bool) async throws {
+        for _ in 0..<1000 where !isTrue() { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(isTrue(), what)
+    }
+
+    private func paired() async throws -> (WorkspaceStore, FakeAgent, ComputerID) {
+        let store = WorkspaceStore(folder: folder, port: port), agent = FakeAgent()
+        store.start()
+        store.beginSetup(looks: false)
+        try await agent.connect(to: port, pairing: true)
+        try await wait("the Mac answers") { agent.received.contains { $0.type == "pair" } }
+        let theirs = try XCTUnwrap((agent.received[0].body["nonce"] as? String).flatMap { Data(base64Encoded: $0) })
+        try agent.send("reveal", ["nonce": agent.nonce.base64EncodedString()])
+        try await wait("the request shows") { store.requests.count == 1 }
+        XCTAssertEqual(store.requests[0].code, Noise.Pairing.code(agent: agent.nonce, mac: theirs, handshake: agent.hash))
+        XCTAssertFalse(store.requests[0].isConfirmed)
+        try agent.send("confirm")
+        try await wait("the other side said yes") { store.requests[0].isConfirmed }
+        store.answer(store.requests[0], true)
+        try await wait("paired") { agent.received.contains { $0.type == "welcome" } && agent.isClosed }
+        store.endSetup()
+        try await agent.connect(to: port)
+        let id = try XCTUnwrap(store.config.computers.first?.id)
+        try await wait("connected") { store.isConnected(id) }
+        return (store, agent, id)
+    }
+
+    func testPairsAndRemembers() async throws {
+        let (store, agent, id) = try await paired()
+        XCTAssertEqual(store.name(of: id), "PC")
+        try agent.send("devices", ["settling": false, "list": [["id": "usb:1", "kind": "mouse", "name": "Mouse", "bus": "usb", "vendor": 1, "product": 2]]])
+        try await wait("devices") { store.agents[id]?.devices.map(\.name) == ["Mouse"] }
+        store.send("switch", ["monitor": "m", "code": 17], to: id)
+        try await wait("told to switch") { agent.received.contains { $0.type == "switch" && $0.body["code"] as? Int == 17 } }
+        agent.close()
+        try await wait("gone") { !store.isConnected(id) }
+        store.stop()
+
+        let again = WorkspaceStore(folder: folder, port: port)
+        again.start()
+        defer { again.stop() }
+        XCTAssertEqual(again.config, store.config)
+        let mode = try FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent("workspace.key").path)[.posixPermissions] as? Int
+        XCTAssertEqual(mode, 0o600)
+    }
+
+    func testNobodyJoinsUnasked() async throws {
+        let (store, agent, id) = try await paired()
+        defer { store.stop() }
+        let stranger = FakeAgent()
+        try await stranger.connect(to: port, pairing: true)
+        try await wait("turned away") { stranger.isClosed }
+        XCTAssertEqual(stranger.received.map(\.type), ["closed"])
+        XCTAssertTrue(store.requests.isEmpty)
+
+        // A random number that isn't the one it committed to.
+        store.beginSetup(looks: false)
+        let cheater = FakeAgent()
+        try await cheater.connect(to: port, pairing: true)
+        try cheater.send("reveal", ["nonce": Data(repeating: 1, count: 16).base64EncodedString()])
+        try await wait("turned away") { cheater.isClosed }
+        XCTAssertTrue(store.requests.isEmpty)
+        XCTAssertEqual(store.config.computers.map(\.id), [id])
+
+        store.remove(id)
+        try await wait("removed") { agent.isClosed }
+        XCTAssertEqual(agent.received.last?.type, "closed")
+        XCTAssertFalse(store.isActive)
+        // Also while the setup is on screen.
+        try await agent.connect(to: port)
+        try await wait("told") { agent.isClosed }
+        XCTAssertEqual(agent.received.map(\.type), ["closed"])
+    }
+
+    func testAComputerRemovedWhileItsOffHearsItLater() async throws {
+        let (store, agent, id) = try await paired()
+        defer { store.stop() }
+        agent.close()
+        try await wait("gone") { !store.isConnected(id) }
+        store.remove(id)
+        XCTAssertEqual(Array(store.config.leaving.keys), [id])
+        try await agent.connect(to: port)
+        try await wait("told") { agent.isClosed }
+        XCTAssertEqual(agent.received.map(\.type), ["closed"])
+        try await wait("forgotten") { store.config.leaving.isEmpty }
+    }
+
+    func testADamagedFileIsKept() throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("workspace.json")
+        try Data("{".utf8).write(to: file)
+        let store = WorkspaceStore(folder: folder, port: port)
+        store.start()
+        defer { store.stop() }
+        XCTAssertTrue(store.isUnreadable)
+        XCTAssertNotNil(store.problem)
+        store.config.notShared = ["a"]
+        XCTAssertEqual(try Data(contentsOf: file), Data("{".utf8))
+        store.startOver()
+        XCTAssertNil(store.problem)
+        XCTAssertEqual(try Data(contentsOf: file.appendingPathExtension("old")), Data("{".utf8))
+        store.beginSetup(looks: false)
+        XCTAssertTrue(store.isSettingUp)
+    }
+}

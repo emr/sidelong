@@ -30,11 +30,16 @@ jobs:
       - run: ./build.sh
         env:
           RELEASE: 1
+      - name: Build the agent for the other computers of a workspace
+        run: |
+          command -v go || brew install go
+          agent/build.sh
       - name: Package
         run: |
+          cp build/agent/* build/
           cd build
           ditto -c -k --sequesterRsrc --keepParent Sidelong.app "Sidelong-$(cat ../VERSION).zip"
-          shasum -a 256 Sidelong-*.zip > SHA256SUMS.txt
+          shasum -a 256 Sidelong-*.zip sidelong-agent* > SHA256SUMS.txt
       - name: Sign the update
         env:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
@@ -45,5 +50,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" build/Sidelong-*.zip build/SHA256SUMS.txt build/appcast.xml \
+          gh release create "$GITHUB_REF_NAME" build/Sidelong-*.zip build/sidelong-agent* build/SHA256SUMS.txt build/appcast.xml \
             --title "Sidelong $(cat VERSION)" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag

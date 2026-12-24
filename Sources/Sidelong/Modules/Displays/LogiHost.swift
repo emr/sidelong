@@ -2,7 +2,8 @@ import Foundation
 import IOKit.hid
 
 /// Sends a Logitech Easy-Switch mouse (such as an MX Master) to another of its paired computers, as its Easy-Switch
-/// button would, over HID++ 2.0 (the protocol Logi Options+ uses). Works over Bluetooth LE without any permission.
+/// button would, over HID++ 2.0 (the protocol Logi Options+ uses). Works over Bluetooth LE without any permission,
+/// unless the user has turned Input Monitoring off for Sidelong.
 ///
 /// Found by testing an MX Master 3S: the mouse has a vendor collection (usage page 0xFF43) that takes 20-byte
 /// "long" reports (ID 0x11, device index 0xFF). CHANGE_HOST (feature 0x1814) sat at index 0x0A, and reports
@@ -10,10 +11,11 @@ import IOKit.hid
 /// Blocking: call off the main actor.
 enum LogiHost {
     enum Failure: LocalizedError {
-        case notConnected, noReply, unsupported
+        case notConnected, notAllowed, noReply, unsupported
         var errorDescription: String? {
             switch self {
             case .notConnected: "The mouse isn't connected to this Mac."
+            case .notAllowed: "Sidelong needs Input Monitoring to switch the mouse."
             case .noReply: "The mouse didn't answer."
             case .unsupported: "The mouse can't be switched from here."
             }
@@ -21,58 +23,81 @@ enum LogiHost {
     }
 
     static let vendorID = 0x046D
-    /// Part of the mouse's name, from the user's setup; nil when no mouse follows the monitor.
+    /// Part of the mouse's name, from the user's setup file; nil when no mouse follows the monitor.
     static let productName = DisplaysSetup.current?.mouse
 
-    /// CHANGE_HOST's feature index, looked up once (it's fixed for the mouse's firmware).
-    private static let cachedIndex = Cache()
+    /// Feature indexes by device name and feature, looked up once (they're fixed for a device's firmware).
+    private static let known = LockedValue<[String: UInt8]>([:])
+    private static let deviceInfo: UInt16 = 0x0003, changeHost: UInt16 = 0x1814
 
-    /// Sends the mouse to `host` (0-based: slot 1 is host 0) at once: a single write once the feature index is
-    /// known. There's no point asking which host it's on first: if it's connected here, it's on this Mac's.
+    /// Sends the mouse of the setup file to `host` (0-based: slot 1 is host 0).
     static func switchTo(host: Int) throws {
-        let link = try Link()
+        guard let productName else { throw Failure.notConnected }
+        try send(productName, to: host)
+    }
+
+    /// Sends a device to `host` at once: a single write once the feature index is known. There's no point asking which host
+    /// it's on first: if it's connected here, it's on this Mac's.
+    static func send(_ name: String, serial: String? = nil, to host: Int) throws {
+        guard (0..<7).contains(host) else { throw Failure.unsupported }
+        let link = try Link(name, serial)
         defer { link.close() }
-        let index: UInt8
-        if let known = cachedIndex.value {
-            index = known
-        } else {
-            // IRoot.getFeature(0x1814) → index of CHANGE_HOST.
-            guard let root = link.request([0x00, 0x0A, 0x18, 0x14]) else { throw Failure.noReply }
-            guard root[4] != 0 else { throw Failure.unsupported }
-            index = root[4]
-            cachedIndex.value = index
-        }
-        // CHANGE_HOST.setCurrentHost(host): no reply, the mouse disconnects right away.
-        link.send([index, 0x1A, UInt8(host)])
+        // CHANGE_HOST.setCurrentHost(host): no reply, the device disconnects right away.
+        link.send([try index(of: changeHost, name, link), 0x1A, UInt8(host)])
     }
 
-    private final class Cache: @unchecked Sendable {
-        private let lock = NSLock()
-        private var stored: UInt8?
-        var value: UInt8? {
-            get { lock.withLock { stored } }
-            set { lock.withLock { stored = newValue } }
-        }
+    /// The device's own number, the same on every computer, and which of its computers this is. No hosts: it can't be sent
+    /// to another.
+    static func describe(_ name: String, serial: String? = nil) throws -> (unit: String, hosts: Int?, host: Int?) {
+        let link = try Link(name, serial)
+        defer { link.close() }
+        guard let info = link.request([try index(of: deviceInfo, name, link), 0x0A]), info.count >= 17 else { throw Failure.noReply }
+        func hex(_ bytes: ArraySlice<UInt8>) -> String { bytes.map { String(format: "%02x", $0) }.joined() }
+        // Unique among devices of one model, so together with the model. The agent makes the same (agent/internal/input).
+        let unit = hex(info[5..<9]) + "-" + hex(info[11..<17])
+        let i: UInt8
+        do { i = try index(of: changeHost, name, link) } catch Failure.unsupported { return (unit, nil, nil) }
+        guard let reply = link.request([i, 0x0A]) else { throw Failure.noReply }
+        let hosts = Int(reply[4]), host = Int(reply[5])
+        return (2...7).contains(hosts) && host < hosts ? (unit, hosts, host) : (unit, nil, nil)
     }
 
-    /// The mouse's HID++ collection, opened for one exchange. Replies arrive on this thread's run loop.
+    /// IRoot.getFeature(feature).
+    private static func index(of feature: UInt16, _ name: String, _ link: Link) throws -> UInt8 {
+        let key = "\(name)|\(feature)"
+        if let index = known.withLock({ $0[key] }) { return index }
+        guard let root = link.request([0x00, 0x0A, UInt8(feature >> 8), UInt8(feature & 0xFF)]) else { throw Failure.noReply }
+        guard root[4] != 0 else { throw Failure.unsupported }
+        known.withLock { $0[key] = root[4] }
+        return root[4]
+    }
+
+    /// A device's HID++ collection, opened for one exchange. Replies arrive on this thread's run loop.
     private final class Link {
         let device: IOHIDDevice
         private let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 64)
         private var reply: [UInt8]?
         private var waitingFor: (UInt8, UInt8)?
 
-        init() throws {
-            guard let productName = LogiHost.productName else { throw Failure.notConnected }
+        /// `productName`: part of its name. `serial`: its Bluetooth address, to tell two of the same model apart.
+        init(_ productName: String, _ serial: String? = nil) throws {
             let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
             IOHIDManagerSetDeviceMatching(manager, [kIOHIDVendorIDKey: LogiHost.vendorID] as CFDictionary)
             let devices = (IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice>) ?? []
-            guard let d = devices.first(where: { d in
-                let name = IOHIDDeviceGetProperty(d, kIOHIDProductKey as CFString) as? String ?? ""
+            let parts = devices.filter { d in
+                (IOHIDDeviceGetProperty(d, kIOHIDProductKey as CFString) as? String ?? "").contains(productName)
+                    && (serial == nil || IOHIDDeviceGetProperty(d, kIOHIDSerialNumberKey as CFString) as? String == serial)
+            }
+            guard !parts.isEmpty else { throw Failure.notConnected }
+            guard let d = parts.first(where: { d in
                 let pairs = IOHIDDeviceGetProperty(d, kIOHIDDeviceUsagePairsKey as CFString) as? [[String: Int]] ?? []
-                return name.contains(productName) && pairs.contains { $0[kIOHIDDeviceUsagePageKey] == 0xFF43 }
-            }) else { throw Failure.notConnected }
-            guard IOHIDDeviceOpen(d, IOOptionBits(kIOHIDOptionsTypeNone)) == kIOReturnSuccess else { throw Failure.notConnected }
+                return pairs.contains { $0[kIOHIDDeviceUsagePageKey] == 0xFF43 }
+            }) else { throw Failure.unsupported }
+            switch IOHIDDeviceOpen(d, IOOptionBits(kIOHIDOptionsTypeNone)) {
+            case kIOReturnSuccess: break
+            case kIOReturnNotPermitted: throw Failure.notAllowed
+            default: throw Failure.notConnected
+            }
             device = d
             IOHIDDeviceRegisterInputReportCallback(d, buffer, 64, { context, _, _, _, _, report, length in
                 guard let context else { return }

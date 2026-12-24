@@ -1,0 +1,30 @@
+# The agent
+
+Runs on the other computers of a desk, on Linux or Windows, so Sidelong on the Mac can include them. You don't need to read this to use it: Sidelong shows the command to run.
+
+It tells Sidelong about this computer's monitors, keyboards, mice and AI agents, and switches a monitor's input or a Logitech Easy-Switch device when Sidelong asks. It sends one-line summaries of the AI sessions, never transcripts. It never tells which key was pressed, and only watches a keyboard that you chose in Sidelong.
+
+- `./build.sh` builds it for every system. `go test ./...` tests it.
+- `internal/link` is the connection, `internal/monitor`, `internal/input` and `internal/sessions` are what it reads.
+- `install.sh` and `install.ps1` install it. To try your own build: `SIDELONG_AGENT=../build/agent/sidelong-agent-linux-amd64 ./install.sh`.
+
+## Protocol
+
+The agent connects to Sidelong on TCP port 24811, which it finds as `_sidelong._tcp` over Bonjour, unless `join` gets the Mac's address. The connection is `Noise_XX_25519_AESGCM_SHA256` with the prologue `sidelong-agent/1`. Each frame is a two-byte length and a Noise message, whose first byte is 1 when the JSON message goes on in the next frame. A message is an object with a `type`. Both sides send a `ping` every few seconds, and give up after 20 seconds of silence.
+
+| From | Message | Meaning |
+|---|---|---|
+| agent | `hello` | Name, system, user and version. When pairing, also a commitment to a random number |
+| Mac | `pair` | An unknown agent: the Mac's name and random number |
+| agent | `reveal` | The agent's random number. Both screens now show the same six digits, unless someone is in between |
+| agent | `confirm` | The person said yes on this side |
+| Mac | `welcome` | Paired. Both sides keep the other's key |
+| Mac | `closed`, `refuse` | Sidelong isn't adding computers now, or the person said no |
+| agent | `monitors`, `devices`, `sessions` | What this computer has, each time it changes |
+| agent | `key` | A key was pressed on a keyboard in `rules` |
+| agent | `stayed` | A device couldn't be sent away |
+| Mac | `rules` | This computer's input on each shared monitor, and the keyboards whose key presses count |
+| Mac | `switch` | Select a monitor's input |
+| Mac | `send` | Send a Logitech device to another of its computers |
+
+While the Mac is asleep, the agent brings the shared monitors here by itself when a device arrives. Once the Mac is back, `devices` also names those that came and left meanwhile (`visited`), because the one that woke the Mac up takes the workspace there.

@@ -7,10 +7,17 @@ cd "$(dirname "$0")/.."
 swift test
 ./build.sh
 
+# The agent for Linux and Windows. It doesn't need a Mac, but a branch that changes it does need Go.
+if command -v go > /dev/null; then
+  (cd agent && go vet ./... && GOOS=linux go vet ./... && GOOS=windows go vet ./... && go test ./... && ./build.sh)
+elif ! git diff --quiet origin/main -- agent; then
+  echo "This branch changes the agent. Install Go to check it: brew install go" >&2; exit 1
+fi
+
 # The companions run on the PC, and the picture scripts need extra packages, so here they're only checked for syntax.
 PYTHONPYCACHEPREFIX=$(mktemp -d) python3 -m py_compile companions/linux/kvm-follow.py scripts/screenshots/demo_data.py \
   scripts/mockup/compose.py scripts/mockup/desk.py
-for f in companions/linux/*.sh; do sh -n "$f"; done
+for f in companions/linux/*.sh agent/*.sh; do sh -n "$f"; done
 for f in build.sh scripts/*.sh scripts/screenshots/*.sh; do bash -n "$f"; done
 
 echo "All checks passed for $(git rev-parse --short HEAD)$([[ -z "$(git status --porcelain)" ]] || echo " plus uncommitted changes")"

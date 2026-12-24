@@ -8,3 +8,5 @@ displays.json
 !examples/displays.json
 kvm-follow.json
 !examples/kvm-follow.json
+workspace.json
+workspace.key
