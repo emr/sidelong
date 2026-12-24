@@ -12,4 +12,18 @@ Every version goes through these steps. Versions are `major.minor.patch`: patch 
    git tag "v$(cat VERSION)" && git push origin "v$(cat VERSION)"
    ```
 
-The **Release** workflow checks that the tag, `VERSION` and `CHANGELOG.md` agree, builds the app, and publishes it with a checksum on the Releases page. If it fails, nothing is published: fix the cause, then delete the tag and push it again.
+Then approve the run: GitHub sends you a mail, or open it under Actions. The **Release** workflow checks that the tag, `VERSION` and `CHANGELOG.md` agree, builds the app, signs it as an update, and publishes it with a checksum on the Releases page. If it fails, nothing is published: fix the cause, then delete the tag and push it again.
+
+## Updates inside the app
+
+Installed copies look at `appcast.xml` of the latest release once a day and offer that version. A click installs it, with [Sparkle](https://sparkle-project.org). So a published release reaches everyone: to take a bad one back, publish a fixed version with a higher number, because copies never go back to a lower one. A release marked as a pre-release isn't offered.
+
+Only the workflow's builds update themselves (`RELEASE=1 ./build.sh`). One you built yourself never does, so it isn't replaced by an older release.
+
+Before the first release, run `scripts/update-key.sh` once and commit the `Resources/update-key.txt` it makes. It creates the key that signs updates, in your Keychain, and puts it in the GitHub environment `release`, which only tags `v*` can use and only after you approve the run.
+
+Keep the Keychain item "Private key for signing Sparkle updates" (account `sidelong`). GitHub never shows the secret again, and installed copies refuse updates signed with another key, so without it everyone has to download the app again by hand. To move it to another Mac, use Sparkle's tool, which `swift package resolve` puts in `.build/artifacts/sparkle/Sparkle/bin`:
+
+1. On the old Mac: `generate_keys --account sidelong -x key-file`
+2. Bring the file over in a safe way, then on the new Mac: `generate_keys --account sidelong -f key-file`
+3. Delete the file on both.

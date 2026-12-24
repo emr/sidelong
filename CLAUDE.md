@@ -40,7 +40,8 @@ push the tag `vX.Y.Z`. `.github/workflows/release.yml` builds and publishes it. 
 ```
 Sources/Sidelong/
   App/       shell: @main app, dashboard window, menu bar, ModuleRegistry + ModuleCatalog. SidePanel shows the same
-             DashboardView at the screen's edge; AlertCenter shows the modules' `alerts` as notifications
+             DashboardView at the screen's edge; AlertCenter shows the modules' `alerts` as notifications. Updater
+             installs new releases with Sparkle, only in release builds (docs/releasing.md); UpdateFlow is its logic
   Core/      MonitorModule protocol, shared helpers (Fmt, AgentText), the look (Theme, Components) — no module-specific
              code
     Agents/         this account's AI coding sessions, shared by the modules through one AgentStore (made in
@@ -108,6 +109,8 @@ made-up file in `Tests/`: `swift test`.
   the first time (or, without one, the side panel is on and the window stays closed), then restores the window's frame
   and macOS (native) full screen at launch. SwiftUI disables native full screen for this window by default (the green
   button then only zooms); `.allowsNativeFullScreen()` on DashboardWindow turns it back on. Keep that.
+- Updates: the private key that signs them is only in the secret `SPARKLE_PRIVATE_KEY` of the GitHub environment `release`
+  and in its owner's Keychain. Never print it. Changing `Resources/update-key.txt` cuts every installed copy off from updates.
 - Secrets: `Limits/` and `ClaudeProjectsClient` read the logins the AI tools keep (Keychain or their own files), and
   send each one only to that tool's own service, through `PrivateRequest` (no redirects, no cookies). Never refresh,
   write or log them.

@@ -75,6 +75,7 @@ struct MenuBarMenu: View {
             Button("Refresh") { modules.refreshAll(.user) }.keyboardShortcut("r")
         }
         Section {
+            UpdateMenuItem()
             Button("Quit") { NSApp.terminate(nil) }.keyboardShortcut("q")
         }
     }
