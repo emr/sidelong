@@ -28,7 +28,8 @@ final class MainWindowController: ObservableObject {
         open()
         NSApp.activate(ignoringOtherApps: true)
     }
-    static var isVisible: Bool { NSApp.windows.contains { $0.canBecomeMain && $0.isVisible } }
+    /// Also when it's on another space or minimized, which is when `canBecomeMain` is false.
+    static var isOpen: Bool { NSApp.windows.contains { $0.isMiniaturized || $0.canBecomeMain && $0.isVisible } }
 
     func attach(_ w: NSWindow) {
         guard window !== w else { return }

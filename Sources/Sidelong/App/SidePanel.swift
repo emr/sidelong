@@ -6,8 +6,9 @@ import Combine
 /// The dashboard as a panel that slides in from the right edge of the screen, for desks without a XENEON EDGE. It lies
 /// over the other windows and doesn't take the keyboard from the app in front until it's needed.
 ///
-/// It opens when the pointer rests at the edge, with ⌃⌥S, from the menu bar, and with the link `sidelong://panel`. It closes
-/// with a click elsewhere, Esc or the shortcut, or when the pointer that opened it leaves. Pinned, it stays.
+/// It opens when the pointer rests at the edge, with ⌃⌥S, with the link `sidelong://panel`, and, while the main window is
+/// closed, with a click on the menu-bar icon. It closes with a click elsewhere or on the icon, Esc or the shortcut, or when
+/// the pointer that opened it leaves. Pinned, it stays.
 @MainActor
 final class SidePanel: ObservableObject {
     static let enabledKey = "app.sidePanel"
@@ -75,7 +76,7 @@ final class SidePanel: ObservableObject {
         } else {
             stop()
             // The menu-bar icon shouldn't be all that's left.
-            if !MainWindowController.isVisible { MainWindowController.show() }
+            if !MainWindowController.isOpen { MainWindowController.show() }
         }
     }
 
@@ -250,7 +251,25 @@ final class SidePanel: ObservableObject {
     }
 
     private func handle(_ event: NSEvent) {
-        if event.type == .mouseMoved { pointerMoved() } else if !isPinned { close() }
+        if event.type == .mouseMoved { return pointerMoved() }
+        // macOS may report a click on the menu-bar icon here too, but that one is up to the icon.
+        let isOnIcon = event.window == nil && Self.contains(event.locationInWindow, Self.iconFrames)
+        if !isPinned, !isOnIcon { close() }
+    }
+
+    /// Every screen's menu bar has a copy of the icon, in a window of its own. One that isn't shown, for example without
+    /// room next to the notch, can have a place that isn't in any menu bar.
+    private static var iconFrames: [NSRect] {
+        inMenuBar(NSApp.windows.filter { $0.level == .statusBar }.map(\.frame), screens: NSScreen.screens.map(\.frame))
+    }
+
+    nonisolated static func inMenuBar(_ frames: [NSRect], screens: [NSRect]) -> [NSRect] {
+        frames.filter { f in screens.contains { $0.intersects(f) && abs($0.maxY - f.maxY) < 10 } }
+    }
+
+    /// Also up to the very top of the screen, where the pointer stops.
+    nonisolated static func contains(_ p: NSPoint, _ frames: [NSRect]) -> Bool {
+        frames.contains { p.x >= $0.minX && p.x <= $0.maxX && p.y >= $0.minY && p.y <= $0.maxY + 1 }
     }
 
     private func pointerMoved() {
