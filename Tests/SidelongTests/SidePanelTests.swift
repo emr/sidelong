@@ -47,6 +47,9 @@ final class SidePanelTests: XCTestCase {
         XCTAssertTrue(SidePanel.contains(NSPoint(x: 1220, y: 1060), [icon]))
         XCTAssertTrue(SidePanel.contains(NSPoint(x: 1220, y: 1080), [icon]))
         XCTAssertFalse(SidePanel.contains(NSPoint(x: 1100, y: 1060), [icon]))
+        // A copy that isn't shown says it's somewhere below the menu bar.
+        let screen = NSRect(x: 0, y: 0, width: 1920, height: 1080), stray = NSRect(x: 1629, y: 963, width: 32, height: 30)
+        XCTAssertEqual(SidePanel.inMenuBar([icon, stray], screens: [screen]), [icon])
     }
 
     @MainActor func testMenuHasNoExtraSeparators() throws {

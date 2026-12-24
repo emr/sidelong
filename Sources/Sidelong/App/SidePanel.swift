@@ -257,8 +257,15 @@ final class SidePanel: ObservableObject {
         if !isPinned, !isOnIcon { close() }
     }
 
-    /// Every screen's menu bar has a copy of the icon, in a window of its own.
-    private static var iconFrames: [NSRect] { NSApp.windows.filter { $0.level == .statusBar }.map(\.frame) }
+    /// Every screen's menu bar has a copy of the icon, in a window of its own. One that isn't shown, for example without
+    /// room next to the notch, can have a place that isn't in any menu bar.
+    private static var iconFrames: [NSRect] {
+        inMenuBar(NSApp.windows.filter { $0.level == .statusBar }.map(\.frame), screens: NSScreen.screens.map(\.frame))
+    }
+
+    nonisolated static func inMenuBar(_ frames: [NSRect], screens: [NSRect]) -> [NSRect] {
+        frames.filter { f in screens.contains { $0.intersects(f) && abs($0.maxY - f.maxY) < 10 } }
+    }
 
     /// Also up to the very top of the screen, where the pointer stops.
     nonisolated static func contains(_ p: NSPoint, _ frames: [NSRect]) -> Bool {
