@@ -129,15 +129,17 @@ final class ClaudeCloudTests: XCTestCase {
         service.setThreads("quiet", "idle")
         service.setThreads("waiting", "needs_input")
         service.setThreads("working", "working")
-        func asked(after seconds: TimeInterval) async throws -> Set<String> {
-            _ = try await client.read(now: now.addingTimeInterval(seconds))
+        func asked(after seconds: TimeInterval, isUrgent: Bool = false) async throws -> Set<String> {
+            _ = try await client.read(now: now.addingTimeInterval(seconds), isUrgent: isUrgent)
             return Set(service.asked().dropFirst())
         }
         var paths = try await asked(after: 0)
         XCTAssertEqual(paths.count, 3)
         paths = try await asked(after: 20)
         XCTAssertEqual(paths, ["/working/threads"])
-        paths = try await asked(after: 60)
+        paths = try await asked(after: 40, isUrgent: true)
+        XCTAssertEqual(paths, ["/working/threads", "/waiting/threads"])
+        paths = try await asked(after: 100)
         XCTAssertEqual(paths, ["/working/threads", "/waiting/threads"])
         paths = try await asked(after: 300)
         XCTAssertEqual(paths.count, 3)
@@ -217,6 +219,16 @@ final class ClaudeCloudTests: XCTestCase {
         // What needs the user in the thread isn't hidden by a session that runs.
         let waiting = ClaudeCloud.row([thread(.needsYou, sessions: ["01abc"])], sessions: sessions, now: now)
         XCTAssertEqual(waiting.host?.sessions.map(\.state), [.needsYou])
+    }
+
+    func testAReadThreadStillShowsAPromptOnThisMac() {
+        var read = thread(.needsYou, sessions: ["01abc"])
+        read.isRead = true
+        for (status, isRead) in [(AgentSession.Status.busy, true), (.waiting, false)] {
+            let session = AgentSession(id: "same", tool: .claudeCode, bridgeSessionId: "session_01abc", cwd: "/tmp/garden",
+                                       project: "garden", status: status, since: now)
+            XCTAssertEqual(ClaudeCloud.row([read], sessions: [session], now: now).host?.sessions.map(\.isRead), [isRead])
+        }
     }
 
     // MARK: Notifications

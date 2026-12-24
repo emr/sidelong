@@ -60,6 +60,8 @@ struct RuntimeSession: Identifiable, Equatable, Sendable {
     var local: AgentSession? = nil
     /// Where it can be opened, for one that runs in the cloud.
     var url: URL? = nil
+    /// It needs the user, who has already read what it asks.
+    var isRead = false
 
     /// Where it comes from: "Claude Code", or "Multica · Claude Code" when Multica started it.
     var origin: String {
@@ -95,9 +97,20 @@ struct SeenSessions: Equatable {
         return !known.isEmpty && !known.contains(false)
     }
 
-    /// Call it with what a session needs now. A source that tells of a seen question later than the others gets its mark
-    /// too. Marks that exist stay as they are: raising one could hide the next question.
-    mutating func follow(_ question: Question) {
+    /// Call it for every session whenever the rows are made.
+    mutating func update(_ s: RuntimeSession, projects: ClaudeCloud.Alerts) {
+        guard s.state == .needsYou else { return remove(s.alertIds) }
+        let question = s.question(projects: projects)
+        follow(question)
+        // The tool itself has gone on, so whatever it asks from here on is new.
+        if let local = s.local, local.status != .waiting, let since = local.since, contains(question) {
+            insert([Source(kind: .local, id: local.id): since])
+        }
+    }
+
+    /// A source that tells of a seen question later than the others gets its mark too. Marks that exist stay as they are:
+    /// raising one could hide the next question.
+    private mutating func follow(_ question: Question) {
         if contains(question) { marks.merge(question) { old, _ in old } }
     }
 

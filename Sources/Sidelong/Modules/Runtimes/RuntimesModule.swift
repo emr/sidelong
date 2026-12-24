@@ -97,9 +97,9 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         var id: String { session.id }
     }
 
-    /// Whether the user has opened a session that needs them. It's then a line in its runtime instead of a card.
+    /// Whether the user has opened or read a session that needs them. It's then a line in its runtime instead of a card.
     func isSeen(_ s: RuntimeSession) -> Bool {
-        s.state == .needsYou && seen.contains(s.question(projects: projectAlerts))
+        s.state == .needsYou && (s.isRead || seen.contains(s.question(projects: projectAlerts)))
     }
 
     /// Sessions that need the user and that they haven't opened yet, longest wait first.
@@ -117,13 +117,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
             windowless.insert(s.id)
             return false
         }
-        if s.state == .needsYou {
-            seen.insert(s.question(projects: projectAlerts))
-            // Soon to see it go on: its next question can only be told from this one when it was seen working in between.
-            if s.source == .claudeProjects, failures[Self.projectsName] == nil {
-                projectsPoll.due = min(projectsPoll.due, Date().addingTimeInterval(ClaudeCloud.workingWait))
-            }
-        }
+        if s.state == .needsYou { seen.insert(s.question(projects: projectAlerts)) }
         // Orca is in front by now; its CLI takes a moment to switch to the agent.
         if s.source == .orca, s.url == nil, let agent = orcaAgents.first(where: { $0.id == s.id }) { await orca.show(agent) }
         return true
@@ -280,7 +274,8 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         guard showsClaudeProjects, timer != nil else { return 300 }
         let pause = projectsBreak.timeIntervalSinceNow
         guard pause <= 0 else { return pause }
-        let task = Task { [claudeProjects] in try await claudeProjects.read() }
+        let isUrgent = hasNewCloudQuestion
+        let task = Task { [claudeProjects] in try await claudeProjects.read(isUrgent: isUrgent) }
         projectsTask = task
         let result = await task.result
         // Turned off, or the module stopped: what it read doesn't count.
@@ -291,8 +286,18 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         if case .success = result { projectAlerts.update(step.threads, now: Date()) }
         failures[Self.projectsName] = step.problem
         if step.isBreak { projectsBreak = Date().addingTimeInterval(step.wait) }
-        let isOpened = hosts.contains { h in h.sessions.contains { $0.source == .claudeProjects && isSeen($0) } }
-        return step.problem == nil && isOpened ? min(step.wait, ClaudeCloud.workingWait) : step.wait
+        return step.problem == nil && hasNewCloudQuestion ? min(step.wait, ClaudeCloud.activeWait) : step.wait
+    }
+
+    /// A thread asked something in the last minutes that the user hasn't seen. Not for an hour after the service asked for a
+    /// break.
+    private var hasNewCloudQuestion: Bool {
+        guard Date().timeIntervalSince(projectsBreak) > 3600 else { return false }
+        return projectThreads.contains { t in
+            guard t.state == .needsYou, !t.isRead, let since = projectAlerts.since[t.id] else { return false }
+            return Date().timeIntervalSince(since) < ClaudeCloud.urgentFor
+                && !seen.contains([.init(kind: .claudeProjects, id: t.id): since])
+        }
     }
 
     private func learn(_ new: [String: String]) {
@@ -365,9 +370,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         let stillWindowless = windowless.intersection(rows.flatMap(\.sessions).map(\.id))
         if stillWindowless != windowless { windowless = stillWindowless }
         var stillSeen = seen
-        for s in rows.flatMap(\.sessions) {
-            if s.state == .needsYou { stillSeen.follow(s.question(projects: projectAlerts)) } else { stillSeen.remove(s.alertIds) }
-        }
+        for s in rows.flatMap(\.sessions) { stillSeen.update(s, projects: projectAlerts) }
         if stillSeen != seen { seen = stillSeen }
         let lines = failures.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }
         if lines != problems { problems = lines }
