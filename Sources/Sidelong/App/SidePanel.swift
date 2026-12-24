@@ -25,7 +25,7 @@ final class SidePanel: ObservableObject {
     private var screenNumber: NSNumber?
     private var screen: NSScreen? { NSScreen.screens.first { $0.number == screenNumber } }
     private var isOpen = false
-    private var opened = Date.distantPast, closedByClick = Date.distantPast
+    private var opened = Date.distantPast
     /// Opened by the pointer and not clicked yet, so it also closes when the pointer leaves.
     private var followsPointer = false
     private var hotKey: HotKey?
@@ -89,12 +89,6 @@ final class SidePanel: ObservableObject {
     // MARK: Opening and closing
 
     func toggle() { isOpen ? close() : open() }
-
-    /// macOS can also report a click on the icon as one outside the panel, before or after this.
-    func menuBarClicked() {
-        if isOpen || Date().timeIntervalSince(closedByClick) > Self.sameClick { toggle() }
-    }
-    private static let sameClick: TimeInterval = 0.3
 
     /// Opens it on the screen with the pointer. `takesKeyboard`: so that Esc closes it.
     func open(takesKeyboard: Bool = true) {
@@ -258,9 +252,17 @@ final class SidePanel: ObservableObject {
 
     private func handle(_ event: NSEvent) {
         if event.type == .mouseMoved { return pointerMoved() }
-        guard isOpen, !isPinned, Date().timeIntervalSince(opened) > Self.sameClick else { return }
-        closedByClick = Date()
-        close()
+        // macOS may report a click on the menu-bar icon here too, but that one is up to the icon.
+        let isOnIcon = event.window == nil && Self.contains(event.locationInWindow, Self.iconFrames)
+        if !isPinned, !isOnIcon { close() }
+    }
+
+    /// Every screen's menu bar has a copy of the icon, in a window of its own.
+    private static var iconFrames: [NSRect] { NSApp.windows.filter { $0.level == .statusBar }.map(\.frame) }
+
+    /// Also up to the very top of the screen, where the pointer stops.
+    nonisolated static func contains(_ p: NSPoint, _ frames: [NSRect]) -> Bool {
+        frames.contains { p.x >= $0.minX && p.x <= $0.maxX && p.y >= $0.minY && p.y <= $0.maxY + 1 }
     }
 
     private func pointerMoved() {

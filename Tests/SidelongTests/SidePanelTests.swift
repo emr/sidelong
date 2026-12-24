@@ -28,7 +28,26 @@ final class SidePanelTests: XCTestCase {
         XCTAssertEqual(SidePanel.frame(in: NSRect(x: 0, y: 0, width: 700, height: 900), scale: 2).width, 684)
     }
 
-    // MARK: Menu
+    // MARK: Menu-bar icon
+
+    func testWhatAClickOnTheIconDoes() {
+        XCTAssertTrue(StatusItem.clickOpensPanel(isPanelOn: true, isWindowOpen: false))
+        XCTAssertFalse(StatusItem.clickOpensPanel(isPanelOn: true, isWindowOpen: true))
+        XCTAssertFalse(StatusItem.clickOpensPanel(isPanelOn: false, isWindowOpen: false))
+
+        XCTAssertFalse(StatusItem.wantsMenu(.leftMouseUp, [], keys: []))
+        XCTAssertTrue(StatusItem.wantsMenu(.rightMouseUp, [], keys: []))
+        XCTAssertTrue(StatusItem.wantsMenu(.leftMouseUp, .control, keys: []))
+        XCTAssertTrue(StatusItem.wantsMenu(.leftMouseUp, [], keys: .control), "the event came without its keys")
+        XCTAssertFalse(StatusItem.wantsMenu(nil, [], keys: [.control, .option]), "VoiceOver")
+    }
+
+    func testClickOnTheIconIsNotOutside() {
+        let icon = NSRect(x: 1200, y: 1050, width: 40, height: 30)
+        XCTAssertTrue(SidePanel.contains(NSPoint(x: 1220, y: 1060), [icon]))
+        XCTAssertTrue(SidePanel.contains(NSPoint(x: 1220, y: 1080), [icon]))
+        XCTAssertFalse(SidePanel.contains(NSPoint(x: 1100, y: 1060), [icon]))
+    }
 
     @MainActor func testMenuHasNoExtraSeparators() throws {
         guard #available(macOS 14.4, *) else { throw XCTSkip("needs NSHostingMenu") }
