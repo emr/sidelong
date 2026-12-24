@@ -18,6 +18,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     @Published private(set) var isLoading = false
     /// Sessions for which no window was found, by id.
     @Published private var windowless: Set<String> = []
+    @Published private var seen = SeenSessions()
     /// Off unless the user turns it on: it sends Claude Code's login to a service that isn't documented.
     @Published private(set) var showsClaudeProjects = UserDefaults.standard.bool(forKey: projectsKey)
 
@@ -59,7 +60,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     var subtitle: String? { machines.isEmpty ? nil : "\(machines.filter(\.isOnline).count) of \(machines.count) online" }
     /// Agents waiting for you, so they're seen from anywhere.
     var menuBarText: String? {
-        let waiting = count(.needsYou)
+        let waiting = needYou.count
         return waiting > 0 ? "✋\(waiting)" : nil
     }
     func makeDashboard() -> AnyView { AnyView(RuntimesView(module: self)) }
@@ -88,9 +89,14 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         var id: String { session.id }
     }
 
-    /// Sessions that need the user, longest wait first.
+    /// Whether the user has opened a session that needs them. It's then a line in its runtime instead of a card.
+    func isSeen(_ s: RuntimeSession) -> Bool {
+        s.state == .needsYou && seen.contains(s.question(projects: projectAlerts))
+    }
+
+    /// Sessions that need the user and that they haven't opened yet, longest wait first.
     var needYou: [Waiting] {
-        hosts.flatMap { h in h.sessions.filter { $0.state == .needsYou }.map { Waiting(host: h, session: $0) } }
+        hosts.flatMap { h in h.sessions.filter { $0.state == .needsYou && !isSeen($0) }.map { Waiting(host: h, session: $0) } }
             .sorted { ($0.session.since ?? .distantPast) < ($1.session.since ?? .distantPast) }
     }
 
@@ -102,6 +108,13 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         guard await SessionWindow.open(s) else {
             windowless.insert(s.id)
             return false
+        }
+        if s.state == .needsYou {
+            seen.insert(s.question(projects: projectAlerts))
+            // Soon to see it go on: its next question can only be told from this one when it was seen working in between.
+            if s.source == .claudeProjects, failures[Self.projectsName] == nil {
+                projectsPoll.due = min(projectsPoll.due, Date().addingTimeInterval(ClaudeCloud.workingWait))
+            }
         }
         // Orca is in front by now; its CLI takes a moment to switch to the agent.
         if s.source == .orca, s.url == nil, let agent = orcaAgents.first(where: { $0.id == s.id }) { await orca.show(agent) }
@@ -149,6 +162,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         UserDefaults.standard.set(on, forKey: Self.projectsKey)
         if !on {
             projectsTask?.cancel()
+            seen.remove(Set(projectThreads.map(\.id)))
             projectThreads = []
             projectAlerts = ClaudeCloud.Alerts()
             failures[Self.projectsName] = nil
@@ -264,7 +278,8 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         if case .success = result { projectAlerts.update(step.threads, now: Date()) }
         failures[Self.projectsName] = step.problem
         if step.isBreak { projectsBreak = Date().addingTimeInterval(step.wait) }
-        return step.wait
+        let isOpened = hosts.contains { h in h.sessions.contains { $0.source == .claudeProjects && isSeen($0) } }
+        return step.problem == nil && isOpened ? min(step.wait, ClaudeCloud.workingWait) : step.wait
     }
 
     private func learn(_ new: [String: String]) {
@@ -320,6 +335,11 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         if rows != hosts { hosts = rows }
         let stillWindowless = windowless.intersection(rows.flatMap(\.sessions).map(\.id))
         if stillWindowless != windowless { windowless = stillWindowless }
+        var stillSeen = seen
+        for s in rows.flatMap(\.sessions) {
+            if s.state == .needsYou { stillSeen.follow(s.question(projects: projectAlerts)) } else { stillSeen.remove(s.alertIds) }
+        }
+        if stillSeen != seen { seen = stillSeen }
         let lines = failures.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }
         if lines != problems { problems = lines }
     }

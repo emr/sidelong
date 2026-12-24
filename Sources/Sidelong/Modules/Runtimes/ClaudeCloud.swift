@@ -32,6 +32,8 @@ enum ClaudeCloud {
     }
 
     static let errorWait: TimeInterval = 5 * 60
+    /// While a thread works, or was opened and still needs the user.
+    static let workingWait: TimeInterval = 20
     /// More idle threads than this per project aren't worth a line.
     static let maxIdle = 5
 
@@ -44,7 +46,7 @@ enum ClaudeCloud {
                 return Step(threads: reading.threads, problem: problem, wait: pause(retryAfter), isBreak: true)
             }
             return Step(threads: reading.threads, problem: problem,
-                        wait: reading.threads.contains { $0.state == .working } ? 20 : 60)
+                        wait: reading.threads.contains { $0.state == .working } ? workingWait : 60)
         case .failure(is URLError):
             return Step(threads: threads, problem: nil, wait: 60)      // offline
         case .failure(let error):

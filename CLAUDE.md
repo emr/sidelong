@@ -63,7 +63,8 @@ Sources/Sidelong/
                     from the folders its runs used. A session that Multica or Orca started is merged into their line.
                     Plain terminal sessions of other accounts aren't visible. ClaudeProjectsClient adds the threads of
                     the user's Claude Projects (cloud) from an undocumented service; off until the user turns it on.
-                    SessionWindow opens the window a session runs in: a tap on a card that needs you
+                    SessionWindow opens the window a session runs in: a tap on a card that needs you, which
+                    then moves to the list (SeenSessions)
     AIUsage/        tokens and plan limits of the AI coding tools. Logs/: one UsageLog per tool, reading its own files;
                     Limits/: one LimitsClient per tool with a plan. Projects with a running agent are highlighted
     APICost/        usage and cost of API accounts: one CostService per provider (Anthropic, OpenAI, OpenRouter)

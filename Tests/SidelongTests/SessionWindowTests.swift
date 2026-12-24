@@ -18,7 +18,9 @@ final class SessionWindowTests: XCTestCase {
     func testClaudeAppLink() {
         XCTAssertEqual(SessionWindow.claudeAppLink(URL(string: "https://claude.ai/code/project/chan_1?thread=cmsg_2")!)?.absoluteString,
                        "claude://claude.ai/code/project/chan_1?thread=cmsg_2")
-        XCTAssertNil(SessionWindow.claudeAppLink(URL(string: "https://example.com/code/project/chan_1")!))
+        for url in ["https://example.com/code/project/chan_1", "http://claude.ai/code", "https://www.claude.ai/code", "https://claude.ai.example.com/code"] {
+            XCTAssertNil(SessionWindow.claudeAppLink(URL(string: url)!), url)
+        }
     }
 
     func testWarpLink() {

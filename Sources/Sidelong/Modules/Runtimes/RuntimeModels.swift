@@ -78,6 +78,48 @@ extension RuntimeSession {
     }
 }
 
+/// The sessions whose window the user opened since they began to need something: they've seen it, so it's no longer news.
+/// Several sources can tell of the same question, each with a date of its own, so each date is only compared with an earlier
+/// one of the same source.
+struct SeenSessions: Equatable {
+    struct Source: Hashable { let kind: RuntimeSession.Source, id: String }
+    typealias Question = [Source: Date]
+
+    private var marks: Question = [:]
+
+    mutating func insert(_ question: Question) { marks.merge(question) { _, new in new } }
+
+    /// False again once any source tells of a later question.
+    func contains(_ question: Question) -> Bool {
+        let known = question.compactMap { source, date in marks[source].map { date <= $0 } }
+        return !known.isEmpty && !known.contains(false)
+    }
+
+    /// Call it with what a session needs now. A source that tells of a seen question later than the others gets its mark
+    /// too. Marks that exist stay as they are: raising one could hide the next question.
+    mutating func follow(_ question: Question) {
+        if contains(question) { marks.merge(question) { old, _ in old } }
+    }
+
+    /// For a session that went on: whatever it needs next is new.
+    mutating func remove(_ ids: Set<String>) { marks = marks.filter { !ids.contains($0.key.id) } }
+}
+
+extension RuntimeSession {
+    /// What it needs the user for, as told by each source that knows of it.
+    func question(projects: ClaudeCloud.Alerts) -> SeenSessions.Question {
+        var question: SeenSessions.Question = [:]
+        let waiting = local.flatMap { $0.status == .waiting ? $0 : nil }
+        if let waiting { question[.init(kind: .local, id: waiting.id)] = waiting.since ?? .distantPast }
+        if source == .claudeProjects {
+            question[.init(kind: source, id: id)] = projects.since[id]
+        } else if waiting == nil || since != waiting?.since {
+            question[.init(kind: source, id: id)] = since ?? .distantPast      // not a date it took over from the tool
+        }
+        return question
+    }
+}
+
 extension RuntimeSession.State {
     /// Nil for a session that finished a while ago.
     init?(_ s: AgentSession, now: Date) {

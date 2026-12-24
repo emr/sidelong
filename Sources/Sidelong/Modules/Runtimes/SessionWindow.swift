@@ -11,8 +11,9 @@ enum SessionWindow {
     /// False when no window was found, e.g. for a session inside tmux. For an agent on a paired server, Orca itself comes up.
     @MainActor static func open(_ s: RuntimeSession) async -> Bool {
         if let url = s.url {
-            let link = claudeAppLink(url).flatMap { NSWorkspace.shared.urlForApplication(toOpen: $0) == nil ? nil : $0 }
-            return NSWorkspace.shared.open(link ?? url)
+            if let link = claudeAppLink(url), NSWorkspace.shared.urlForApplication(toOpen: link) != nil,
+               NSWorkspace.shared.open(link) { return true }
+            return NSWorkspace.shared.open(url)
         }
         if let link = s.local?.hostSessionId.flatMap(claudeLink) { return NSWorkspace.shared.open(link) }
         let origin: Origin = if let pid = s.local?.pid { await Task.detached { Origin(of: pid) }.value } else { Origin() }

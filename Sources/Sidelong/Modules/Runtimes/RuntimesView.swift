@@ -16,7 +16,7 @@ struct RuntimesHeader: View {
 }
 
 /// Which agents work where, one line per session, grouped by the account and machine they run in. Sessions that need you
-/// aren't here: they're the cards at the top of the window (`NeedsYouCards`). Everything else (activity, queue, idle
+/// aren't here until you open them: they're the cards at the top of the window (`NeedsYouCards`). Everything else (activity, queue, idle
 /// agents) opens with a tap.
 struct RuntimesView: View {
     @ObservedObject var module: RuntimesModule
@@ -47,7 +47,7 @@ struct RuntimesView: View {
                     icon(h).frame(width: 18)
                     Text(h.shortName).lineLimit(1)
                     Spacer(minLength: 4)
-                    CountBadge(symbol: "hand.raised.fill", count: h.count(.needsYou), color: Theme.attention, label: "need you")
+                    CountBadge(symbol: "hand.raised.fill", count: h.sessions.filter { $0.state == .needsYou && !module.isSeen($0) }.count, color: Theme.attention, label: "need you")
                     CountBadge(symbol: "clock", count: h.count(.queued), color: Theme.secondary, label: "queued")
                     if !h.isOnline {
                         Text("Offline" + (h.lastSeen.map { " \(Fmt.ago($0, now: now))" } ?? ""))
@@ -58,7 +58,9 @@ struct RuntimesView: View {
                 .foregroundStyle(Theme.secondary).frame(minHeight: 30).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            ForEach(h.sessions.filter { $0.state != .needsYou && (open || $0.state != .queued) }) { session($0, now: now) }
+            ForEach(h.sessions.filter { ($0.state != .needsYou || module.isSeen($0)) && (open || $0.state != .queued) }) {
+                session($0, now: now)
+            }
             if open { idleAgents(h, now: now).padding(.leading, 25).padding(.vertical, 4) }
         }
     }
@@ -132,10 +134,12 @@ private struct OpenButton: View {
 private struct SessionDetails: View {
     let session: RuntimeSession
     let now: Date
+    /// A card already says what it's doing.
+    var isCard = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            if session.state != .needsYou, let a = session.activity { Text(a).fixedSize(horizontal: false, vertical: true) }
+            if !isCard, let a = session.activity { Text(a).fixedSize(horizontal: false, vertical: true) }
             if let l = session.local { AgentSessionDetails(session: l, now: now) }
             Text([session.origin, session.key].compactMap { $0 }.joined(separator: " · ")).font(.boardSmall).opacity(0.7)
         }
@@ -143,7 +147,7 @@ private struct SessionDetails: View {
 }
 
 /// The sessions that wait for the user, longest wait first: large and yellow, so they're seen from across the room. Like a
-/// notification, a card opens the window its session runs in; the chevron shows the details.
+/// notification, a card opens the window its session runs in and is then gone; the chevron shows the details.
 struct NeedsYouCards: View {
     @ObservedObject var module: RuntimesModule
     @State private var open: Set<String> = []
@@ -176,7 +180,7 @@ struct NeedsYouCards: View {
                     Text(host.isCurrent ? s.origin : host.name).lineLimit(1).layoutPriority(1)
                 }
                 .font(.boardSmall).opacity(0.75)
-                if isOpen { SessionDetails(session: s, now: now).padding(.top, 6) }
+                if isOpen { SessionDetails(session: s, now: now, isCard: true).padding(.top, 6) }
             }
             .foregroundStyle(Theme.attentionInk)
             .padding(.leading, 15).padding(.trailing, 44).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading)
@@ -231,7 +235,7 @@ struct RuntimesStatus: View {
     @ObservedObject var module: RuntimesModule
 
     var body: some View {
-        let waiting = module.count(.needsYou), running = module.count(.running)
+        let waiting = module.needYou.count, running = module.count(.running)
         HStack(spacing: 10) {
             if waiting > 0 { Text("\(waiting) need\(waiting == 1 ? "s" : "") you").fontWeight(.bold) }
             if running > 0 || waiting == 0 {
