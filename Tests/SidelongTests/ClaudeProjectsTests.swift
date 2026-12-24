@@ -34,6 +34,15 @@ final class ClaudeProjectsTests: XCTestCase {
         XCTAssertNil(ClaudeProjectsClient.threads(json(#"{"data":[]}"#), of: project))
     }
 
+    func testReadThreads() {
+        let threads = ClaudeProjectsClient.threads(json(#"""
+            {"sections":[{"status":"needs_input","data":[{"id":"a","has_unread":false},{"id":"b","has_unread":true},{"id":"c"},
+                                                         {"id":"d","has_unread":false,"thread_waits_on_live_prompt":true}]},
+                         {"status":"failed","data":[{"id":"e","has_unread":false}]}]}
+            """#), of: project)
+        XCTAssertEqual(threads?.map(\.isRead), [true, false, false, false, false])
+    }
+
     func testThreadDetails() {
         let threads = ClaudeProjectsClient.threads(json(#"""
             {"sections":[{"status":"idle","data":[

@@ -136,7 +136,7 @@ final class ClaudeCloudTests: XCTestCase {
         var paths = try await asked(after: 0)
         XCTAssertEqual(paths.count, 3)
         paths = try await asked(after: 20)
-        XCTAssertEqual(paths, ["/working/threads"])
+        XCTAssertEqual(paths, ["/working/threads", "/waiting/threads"])
         paths = try await asked(after: 60)
         XCTAssertEqual(paths, ["/working/threads", "/waiting/threads"])
         paths = try await asked(after: 300)

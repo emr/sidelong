@@ -17,6 +17,9 @@ actor ClaudeProjectsClient {
         let url: URL?
         /// The Claude Code sessions behind it, without the kind of id in front.
         var sessions: Set<String> = []
+        /// It needs the user, who has read all of it. A permission prompt or an error isn't a message, so a thread that stopped
+        /// for one never counts.
+        var isRead = false
     }
     struct Reading: Sendable {
         let threads: [Thread]
@@ -49,7 +52,7 @@ actor ClaudeProjectsClient {
     private static let maxProjects = 20
     /// How long a project isn't read again: a quiet one, in case its own date doesn't tell about every change; one that
     /// waits for the user; and one that couldn't be read.
-    private static let quietAge: TimeInterval = 5 * 60, waitingAge: TimeInterval = 60, failedAge: TimeInterval = 5 * 60
+    private static let quietAge: TimeInterval = 5 * 60, waitingAge: TimeInterval = 20, failedAge: TimeInterval = 5 * 60
 
     private let login: @Sendable () -> ClaudeLogin?
     private let organization: @Sendable () -> String?
@@ -165,7 +168,9 @@ actor ClaudeProjectsClient {
                               title: sessions.lazy.compactMap { $0.string("title") }.first,
                               state: state, since: t.date("last_reply_at") ?? t.date("created_at"),
                               url: t.string("thread_url").flatMap(link),
-                              sessions: Set(sessions.compactMap { $0.string("id").map(bareId) }))
+                              sessions: Set(sessions.compactMap { $0.string("id").map(bareId) }),
+                              isRead: state == .needsYou && t.bool("has_unread") == false
+                                  && t.bool("thread_waits_on_live_prompt") != true)
             }
         }
     }

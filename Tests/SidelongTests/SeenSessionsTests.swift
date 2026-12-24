@@ -24,8 +24,8 @@ final class SeenSessionsTests: XCTestCase {
     private func open(_ s: RuntimeSession) { seen.insert(s.question(projects: alerts)) }
 
     /// What happens to the marks whenever the rows are made.
-    private func isSeen(_ s: RuntimeSession) -> Bool {
-        seen.follow(s.question(projects: alerts))
+    private func isSeen(_ s: RuntimeSession, isRead: Bool = false) -> Bool {
+        seen.update(s, projects: alerts, isRead: isRead)
         return seen.contains(s.question(projects: alerts))
     }
 
@@ -64,6 +64,27 @@ final class SeenSessionsTests: XCTestCase {
         read(.working, at: start + 60)
         read(.needsYou, at: start + 80)
         XCTAssertFalse(isSeen(session(.claudeProjects)), "it asks again without a new reply")
+    }
+
+    /// The user looked at the thread itself instead of tapping its card.
+    func testReadThread() {
+        read(.working, at: start)
+        read(.needsYou, at: start + 20)
+        XCTAssertFalse(isSeen(session(.claudeProjects)))
+        XCTAssertTrue(isSeen(session(.claudeProjects), isRead: true))
+        XCTAssertTrue(isSeen(session(.claudeProjects)), "marked as unread again, without a new reply")
+        read(.working, at: start + 40)
+        read(.needsYou, at: start + 60)
+        XCTAssertFalse(isSeen(session(.claudeProjects)))
+    }
+
+    func testPromptOnThisMacInAReadThread() {
+        read(.working, at: start)
+        read(.needsYou, at: start + 20)
+        XCTAssertFalse(isSeen(session(.claudeProjects, local: .waiting, start + 10), isRead: true), "the thread doesn't show it")
+        seen = SeenSessions()
+        XCTAssertTrue(isSeen(session(.claudeProjects, local: .busy, start + 25), isRead: true))
+        XCTAssertFalse(isSeen(session(.claudeProjects, local: .waiting, start + 30), isRead: true), "asked after it went on")
     }
 
     /// Turned off and on: what waits at the first reading has no real date.

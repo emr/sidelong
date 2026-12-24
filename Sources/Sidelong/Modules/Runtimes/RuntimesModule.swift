@@ -89,7 +89,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         var id: String { session.id }
     }
 
-    /// Whether the user has opened a session that needs them. It's then a line in its runtime instead of a card.
+    /// Whether the user has opened or read a session that needs them. It's then a line in its runtime instead of a card.
     func isSeen(_ s: RuntimeSession) -> Bool {
         s.state == .needsYou && seen.contains(s.question(projects: projectAlerts))
     }
@@ -109,13 +109,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
             windowless.insert(s.id)
             return false
         }
-        if s.state == .needsYou {
-            seen.insert(s.question(projects: projectAlerts))
-            // Soon to see it go on: its next question can only be told from this one when it was seen working in between.
-            if s.source == .claudeProjects, failures[Self.projectsName] == nil {
-                projectsPoll.due = min(projectsPoll.due, Date().addingTimeInterval(ClaudeCloud.workingWait))
-            }
-        }
+        if s.state == .needsYou { seen.insert(s.question(projects: projectAlerts)) }
         // Orca is in front by now; its CLI takes a moment to switch to the agent.
         if s.source == .orca, s.url == nil, let agent = orcaAgents.first(where: { $0.id == s.id }) { await orca.show(agent) }
         return true
@@ -278,8 +272,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         if case .success = result { projectAlerts.update(step.threads, now: Date()) }
         failures[Self.projectsName] = step.problem
         if step.isBreak { projectsBreak = Date().addingTimeInterval(step.wait) }
-        let isOpened = hosts.contains { h in h.sessions.contains { $0.source == .claudeProjects && isSeen($0) } }
-        return step.problem == nil && isOpened ? min(step.wait, ClaudeCloud.workingWait) : step.wait
+        return step.wait
     }
 
     private func learn(_ new: [String: String]) {
@@ -336,8 +329,9 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         let stillWindowless = windowless.intersection(rows.flatMap(\.sessions).map(\.id))
         if stillWindowless != windowless { windowless = stillWindowless }
         var stillSeen = seen
+        let read = Set(projectThreads.filter(\.isRead).map(\.id))
         for s in rows.flatMap(\.sessions) {
-            if s.state == .needsYou { stillSeen.follow(s.question(projects: projectAlerts)) } else { stillSeen.remove(s.alertIds) }
+            stillSeen.update(s, projects: projectAlerts, isRead: s.source == .claudeProjects && read.contains(s.id))
         }
         if stillSeen != seen { seen = stillSeen }
         let lines = failures.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }

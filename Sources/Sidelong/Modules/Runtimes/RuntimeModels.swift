@@ -78,7 +78,8 @@ extension RuntimeSession {
     }
 }
 
-/// The sessions whose window the user opened since they began to need something: they've seen it, so it's no longer news.
+/// The sessions whose window the user opened, or that they read, since they began to need something: they've seen it, so it's
+/// no longer news.
 /// Several sources can tell of the same question, each with a date of its own, so each date is only compared with an earlier
 /// one of the same source.
 struct SeenSessions: Equatable {
@@ -95,9 +96,21 @@ struct SeenSessions: Equatable {
         return !known.isEmpty && !known.contains(false)
     }
 
-    /// Call it with what a session needs now. A source that tells of a seen question later than the others gets its mark
-    /// too. Marks that exist stay as they are: raising one could hide the next question.
-    mutating func follow(_ question: Question) {
+    /// Call it for every session whenever they're read. `isRead`: its thread says that the user has read it.
+    mutating func update(_ s: RuntimeSession, projects: ClaudeCloud.Alerts, isRead: Bool) {
+        guard s.state == .needsYou else { return remove(s.alertIds) }
+        let question = s.question(projects: projects)
+        let isAsking = s.local?.status == .waiting       // a prompt on this Mac isn't in the thread
+        if isRead, !isAsking { insert(question) } else { follow(question) }
+        // The tool itself has gone on, so whatever it asks from here on is new.
+        if let local = s.local, !isAsking, let since = local.since, contains(question) {
+            insert([Source(kind: .local, id: local.id): since])
+        }
+    }
+
+    /// A source that tells of a seen question later than the others gets its mark too. Marks that exist stay as they are:
+    /// raising one could hide the next question.
+    private mutating func follow(_ question: Question) {
         if contains(question) { marks.merge(question) { old, _ in old } }
     }
 
