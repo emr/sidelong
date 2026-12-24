@@ -6,7 +6,9 @@ dashboard slides in from the right edge of the screen as a side panel.
 
 This repository is public. Never commit personal data: names, home folders, IP addresses, device serials, keys, project
 names or real screenshots. A user's own desk goes in `~/.config/sidelong/`, never in code (docs/shared-monitor.md), and
-README screenshots come from made-up data (scripts/screenshots). scripts/mockup puts them on the desk picture.
+README screenshots come from made-up data (scripts/screenshots). scripts/mockup puts them on the desk picture. One
+exception: scripts/mockup/screen.jpg, a screenshot the owner gave for that picture, with everything personal replaced.
+Never commit an unedited one.
 
 ## Build & run
 

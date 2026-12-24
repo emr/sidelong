@@ -3,11 +3,13 @@
 it with its screen dark. The screens, the keyboard, the mouse and the mug are modelled here. The wood, the felt, the
 plants, the vase, the notebook, the pens and the light of the room are scans from Poly Haven (polyhaven.com), all CC0:
 public domain, free to use without credit. They are downloaded once, into build/mockup.
+screen.jpg, on the main screen, is a screenshot of a Mac in which every name, project and avatar was replaced by a
+made-up one.
 
 Only needed to change the desk itself. A new screenshot of the app is put on it by compose.py.
 
     pip install bpy==5.3.1 pillow==13.0.0                   (this bpy needs Python 3.13)
-    python3 scripts/mockup/desk.py screen.png [--draft]     (screen.png: screen.html at 2560x1440)
+    python3 scripts/mockup/desk.py [--draft]
 
 Writes desk.jpg, and desk.json with the corners of the EDGE's screen in it; --draft writes a quick small desk.jpg to the
 temporary folder instead. 1 unit is 10 cm."""
@@ -27,7 +29,7 @@ from compose import place
 
 here = pathlib.Path(__file__).resolve().parent
 root = here.parent.parent
-mac = pathlib.Path(sys.argv[1]).resolve()
+mac = here / "screen.jpg"
 draft = "--draft" in sys.argv
 W, H = 2000, 1250
 
@@ -421,8 +423,8 @@ scene.collection.objects.link(o)
 o.location, o.rotation_euler = mug_at, (0, 0, -0.45)
 
 model("models-nature-5/potted_plant_02/2k", (4.35, 2.3, 0), 0.46, 150)
-model("models-office-and-stationery/binder_notebook/2k", (3.75, -1.75, 0), 1.0, 254, "closed")
-model("models-office-and-stationery/stationery_supplies/2k", (3.7, -1.7, 0.25), 1.0, 55, "pen_fancy")
+model("models-office-and-stationery/binder_notebook/2k", (3.75, -2.15, 0), 1.0, 254, "closed")
+model("models-office-and-stationery/stationery_supplies/2k", (3.7, -2.0, 0.25), 1.0, 55, "pen_fancy")
 cup = (3.05, 1.55, 0)
 model("models-office-and-stationery/stationery_supplies/2k", cup, 1.0, 0, "pencilcup")
 for name, lean, turn in [("pencil_new_a", 12, 20), ("pencil_used", -10, 130), ("pen_blue", 9, 250),
@@ -479,8 +481,8 @@ scene.camera = cam
 # Level, so upright edges stay upright; the shift looks down at the desk instead of a tilt.
 cam.location = (0.62, -9.6, 3.6)
 cam.rotation_euler = (math.pi / 2, 0, 0)
-cam.data.lens = 37
-cam.data.shift_x, cam.data.shift_y = -0.02, -0.135
+cam.data.lens = 35
+cam.data.shift_x, cam.data.shift_y = -0.104, -0.135
 cam.data.dof.use_dof = True
 cam.data.dof.focus_distance = (Vector((1.72, 0.45, 2.1)) - cam.location).length
 cam.data.dof.aperture_fstop = 0.7
