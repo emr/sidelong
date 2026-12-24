@@ -27,7 +27,7 @@ type Device struct {
 	Hosts int `json:"hosts,omitempty"`
 	Host  int `json:"host"`
 
-	// The Bluetooth address, where the system tells it. Only used to tell two of the same model apart.
+	// The Bluetooth address, where the system tells it. It never leaves the agent.
 	address string
 	// How this system reaches it: its key presses and its HID++ channel. They never leave the agent.
 	keys  []string

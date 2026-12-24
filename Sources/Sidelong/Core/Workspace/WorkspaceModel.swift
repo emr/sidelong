@@ -30,7 +30,7 @@ struct InputDevice: Codable, Equatable, Sendable {
     var canMove: Bool { (2...7).contains(hosts ?? 0) }
 
     /// Whether another computer may mean the same device. Names differ a little between systems, and the numbers between a
-    /// cable and Bluetooth.
+    /// cable and Bluetooth. Windows calls some keyboards after their Bluetooth chip.
     func isSame(as other: InputDevice) -> Bool {
         if let unit, let theirs = other.unit { return unit == theirs }
         let a = Self.plain(name), b = Self.plain(other.name)
@@ -43,7 +43,7 @@ struct InputDevice: Codable, Equatable, Sendable {
 
     private static func plain(_ name: String) -> String {
         name.lowercased().split { !$0.isLetter && !$0.isNumber }
-            .filter { !["logitech", "wireless", "bluetooth", "keyboard", "mouse", "mice"].contains($0) }.joined(separator: " ")
+            .filter { !["logitech", "wireless", "bluetooth", "broadcom", "hid", "device", "keyboard", "mouse", "mice"].contains($0) }.joined(separator: " ")
     }
 }
 

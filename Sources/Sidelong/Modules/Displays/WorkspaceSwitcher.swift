@@ -176,7 +176,7 @@ final class WorkspaceSwitcher: ObservableObject {
             let away = answers.contains { $0.1 != nil } ? awaySince.removeValue(forKey: id) : nil
             for (monitor, code) in answers { heard(monitor, code, from: id, awaySince: away) }
         case .key(let id, let device): key(device, on: id)
-        case .stayed: break     // it's still in that computer's list, so `leftBehind` tells
+        case .stayed(let id, let device): rules.stayed(device, on: id)      // `leftBehind` tells the user
         case .removed(let id):
             rules.offline(id)
             rules.known = store.config.devices
@@ -217,7 +217,7 @@ final class WorkspaceSwitcher: ObservableObject {
         showMonitors(move.to)
         for s in move.send {
             if s.computer == .mac {
-                inputs.send(s.device, to: s.host) { _ in }      // then it's in `leftBehind`
+                inputs.send(s.device, to: s.host) { [weak self] _ in self?.rules.stayed(s.device, on: .mac) }
             } else {
                 store.send("send", ["device": s.device, "host": s.host], to: s.computer)
             }

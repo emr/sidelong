@@ -72,6 +72,47 @@ final class WorkspaceRulesTests: XCTestCase {
         XCTAssertEqual(devices([keychron, master(0)], on: .mac)?.to, .mac)
     }
 
+    /// Bluetooth takes seconds to bring the mouse, and the user can be faster.
+    func testAMouseThatArrivesAfterTheUserSwitchedBackIsSentOn() {
+        XCTAssertNil(devices([master(0)], on: .mac))
+        XCTAssertEqual(devices([keychron], on: pc)?.send.count, 1)
+        later(1)
+        XCTAssertNil(devices([], on: .mac))
+        XCTAssertNil(devices([], on: pc))
+        later(2)
+        XCTAssertEqual(devices([keychron], on: .mac), .init(to: .mac))
+        later(2)
+        XCTAssertEqual(devices([master(1)], on: pc), .init(to: .mac, send: [.init(computer: pc, device: "m", host: 0)]))
+        later(1)
+        XCTAssertNil(devices([], on: pc))
+        XCTAssertNil(devices([keychron, master(0)], on: .mac))
+        XCTAssertEqual(rules.current, .mac)
+    }
+
+    /// An agent that just started lists a mouse before the mouse has told its number and channel.
+    func testAMouseThatArrivesLateAndTellsItsChannelLater() {
+        XCTAssertEqual(rules.move(to: pc, now: now)?.send.count, 1)
+        later(1)
+        XCTAssertNil(devices([keychron], on: .mac))
+        XCTAssertEqual(rules.move(to: .mac, now: now)?.send, [])
+        later(1)
+        var plain = master(1)
+        (plain.unit, plain.hosts, plain.host) = (nil, nil, nil)
+        XCTAssertNil(devices([plain], on: pc))
+        XCTAssertEqual(devices([master(1)], on: pc), .init(to: .mac, send: [.init(computer: pc, device: "m", host: 0)]))
+        XCTAssertNil(devices([master(1)], on: pc))
+    }
+
+    func testAMouseThatCouldntBeSentAndIsSwitchedByHand() {
+        XCTAssertEqual(rules.move(to: pc, now: now)?.send.count, 1)
+        rules.stayed("m", on: .mac)
+        later(1)
+        XCTAssertEqual(rules.move(to: .mac, now: now)?.send, [])
+        later(8)
+        XCTAssertNil(devices([keychron], on: .mac))
+        XCTAssertEqual(devices([master(1)], on: pc)?.to, pc)
+    }
+
     func testAMouseThatDoesntGetThroughDoesntTurnTheWorkspaceBack() {
         _ = rules.move(to: pc, now: now)
         XCTAssertNil(devices([keychron], on: .mac))
@@ -283,6 +324,8 @@ final class WorkspaceModelTests: XCTestCase {
         }
         XCTAssertTrue(d("Logitech MX Master 3S", 2).isSame(as: d("MX Master 3S")))
         XCTAssertTrue(d("").isSame(as: d("MX Master 3S")))
+        XCTAssertTrue(d("Broadcom Bluetooth Wireless  Keyboard").isSame(as: d("Keychron K2")))
+        XCTAssertFalse(d("Broadcom Bluetooth Wireless  Keyboard", 2).isSame(as: d("Keychron K2")))
         XCTAssertFalse(d("Keychron K2").isSame(as: d("Keychron K8")))
         XCTAssertFalse(d("MX Master 3S", unit: "a").isSame(as: d("MX Master 3S", unit: "b")))
         XCTAssertTrue(d("", unit: "a").isSame(as: d("Other", 9, unit: "a")))

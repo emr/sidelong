@@ -28,6 +28,8 @@ struct WorkspaceRules: Equatable {
     private var isUnsure = false
     /// Devices on their way, by their id in `known`: their arrival isn't the user's doing.
     private var sent: [UUID: (to: ComputerID, at: Date)] = [:]
+    /// Those that arrived where they were sent after the workspace had moved on, until they can be sent after it.
+    private var astray: [UUID: ComputerID] = [:]
     /// Devices that arrived while the computer they came from still lists them: Bluetooth takes seconds to notice that one
     /// left. Either it was switched, or there are two of the same model. The new one's id, and the one it may be.
     private var doubles: [UUID: (original: UUID, at: Date)] = [:]
@@ -69,6 +71,7 @@ struct WorkspaceRules: Equatable {
         for gone in before where !list.contains(where: { $0.id == gone.id }) { followed = left(gone, computer, now: now) ?? followed }
         var arrived = false
         var taken = Set<UUID>()
+        var after: [Move.Send] = []
         for d in list {
             let isNew = !before.contains { $0.id == d.id }
             let i: Int
@@ -83,6 +86,8 @@ struct WorkspaceRules: Equatable {
                     let way = sent[known[i].id]
                     // One that couldn't get through comes back to where it was.
                     let isExpected = way.map { now.timeIntervalSince($0.at) < ($0.to == computer ? 30 : Self.settling) } ?? false
+                    // The user switched back while it was on its way.
+                    astray[known[i].id] = isExpected && way?.to == computer && current != nil && current != computer ? computer : nil
                     arrived = arrived || !isExpected && (!settling || current != nil && (computer == .mac || online.contains(old)))
                     known[i].place = computer
                 }
@@ -96,9 +101,15 @@ struct WorkspaceRules: Equatable {
             taken.insert(known[i].id)
             if known[i].device.unit == nil || d.unit != nil { known[i].device = d }
             if d.canMove || known[i].channels[computer] == nil { known[i].channels[computer] = .some(d.canMove ? d.host : nil) }
+            // It may only tell its channel later.
+            if astray[known[i].id] == computer, let current, online.contains(current), let s = send(d, from: computer, to: current, now: now) {
+                astray[known[i].id] = nil
+                after.append(s)
+            }
         }
-        if !arrived, let followed, current != nil { return move(to: followed, now: now) }
-        return arrived ? move(to: computer, now: now) : nil
+        if arrived { return move(to: computer, now: now) }
+        if current != nil, let followed, let move = move(to: followed, now: now) { return move }
+        return after.isEmpty ? nil : current.map { Move(to: $0, send: after) }
     }
 
     /// Which of the known devices this is: the one with its number, else one that was on this computer, else one that isn't
@@ -171,17 +182,26 @@ struct WorkspaceRules: Equatable {
         isUnsure = false
         movedAt = now
         arrived = []
+        astray = [:]
         var move = Move(to: computer)
         guard online.contains(computer) else { return move }
         for (place, list) in here.sorted(by: { $0.key.raw < $1.key.raw }) where place != computer && online.contains(place) {
-            for d in list where d.canMove {
-                guard let i = known.firstIndex(where: { $0.device.isSame(as: d) }), let host = known[i].channels[computer] ?? nil,
-                      host != d.host else { continue }
-                sent[known[i].id] = (computer, now)
-                move.send.append(.init(computer: place, device: d.id, host: host))
-            }
+            move.send += list.compactMap { send($0, from: place, to: computer, now: now) }
         }
         return move
+    }
+
+    private mutating func send(_ d: InputDevice, from place: ComputerID, to computer: ComputerID, now: Date) -> Move.Send? {
+        guard d.canMove, let i = known.firstIndex(where: { $0.device.isSame(as: d) }), let host = known[i].channels[computer] ?? nil,
+              host != d.host else { return nil }
+        sent[known[i].id] = (computer, now)
+        return .init(computer: place, device: d.id, host: host)
+    }
+
+    /// A device couldn't be sent. If it turns up there later, the user switched it.
+    mutating func stayed(_ device: String, on computer: ComputerID) {
+        guard let d = here[computer]?.first(where: { $0.id == device }) else { return }
+        for k in known where k.device.isSame(as: d) { sent[k.id] = nil }
     }
 
     /// A computer went away: what was connected to it isn't there to be sent.
