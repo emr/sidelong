@@ -40,11 +40,12 @@ final class ClaudeProjectsTests: XCTestCase {
                            {"id":"a","has_unread":false,"thread_waits_on_live_prompt":false},
                            {"id":"b","has_unread":true,"thread_waits_on_live_prompt":false},
                            {"id":"c","has_unread":false},
-                           {"id":"d","has_unread":false,"thread_waits_on_live_prompt":true}]},
+                           {"id":"d","has_unread":false,"thread_waits_on_live_prompt":true},
+                           {"id":"f","has_unread":false,"thread_waits_on_live_prompt":false,"open_decisions":[{"id":"x"}]}]},
                          {"status":"failed","data":[{"id":"e","has_unread":false,"thread_waits_on_live_prompt":false}]}]}
             """#), of: project)
-        XCTAssertEqual(threads?.map(\.isRead), [true, false, false, false, false])
-        XCTAssertEqual(threads?.map(\.isPrompt), [false, false, false, true, false])
+        XCTAssertEqual(threads?.map(\.isRead), [true, false, false, false, false, false])
+        XCTAssertEqual(threads?.map(\.isPrompt), [false, false, false, true, false, false])
     }
 
     func testThreadDetails() {

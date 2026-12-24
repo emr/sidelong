@@ -19,7 +19,8 @@ actor ClaudeProjectsClient {
         var sessions: Set<String> = []
         /// It waits for a permission, which isn't a message in the thread.
         var isPrompt = false
-        /// It asks something in a message, and the user has read them all.
+        /// It asks something in a message, and the user has read them all. Not for a question with choices: whether that counts
+        /// as unread isn't known, and a card too many is better than a question nobody saw.
         var isRead = false
     }
     struct Reading: Sendable {
@@ -174,7 +175,7 @@ actor ClaudeProjectsClient {
                               sessions: Set(sessions.compactMap { $0.string("id").map(bareId) }),
                               isPrompt: t.bool("thread_waits_on_live_prompt") == true,
                               isRead: state == .needsYou && t.bool("has_unread") == false
-                                  && t.bool("thread_waits_on_live_prompt") == false)
+                                  && t.bool("thread_waits_on_live_prompt") == false && t.objects("open_decisions").isEmpty)
             }
         }
     }
