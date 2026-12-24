@@ -53,7 +53,10 @@ final class StatusItem: NSObject {
 
     private func showMenu() {
         // The item only has a menu while it's open: with one, every click would show it.
-        item?.menu = makeMenu()
+        let menu = makeMenu()
+        menu.update()
+        Self.hideExtraSeparators(in: menu)
+        item?.menu = menu
         item?.button?.performClick(nil)
         item?.menu = nil
     }
@@ -69,6 +72,22 @@ final class StatusItem: NSObject {
             menu.addItem(withTitle: title, action: action, keyEquivalent: key).target = self
         }
         return menu
+    }
+
+    /// SwiftUI puts a separator before and after each section, also at the ends and twice between two of them.
+    static func hideExtraSeparators(in menu: NSMenu) {
+        var last: NSMenuItem?   // the separator to keep if an item follows
+        var hasItems = false
+        for item in menu.items where item.isSeparatorItem || !item.isHidden {
+            if item.isSeparatorItem {
+                item.isHidden = !hasItems || last != nil
+                if !item.isHidden { last = item }
+            } else {
+                hasItems = true
+                last = nil
+            }
+        }
+        last?.isHidden = true
     }
 
     @objc private func openWindow() { MainWindowController.show() }

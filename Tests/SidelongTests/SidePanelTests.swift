@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Sidelong
 
@@ -25,6 +26,19 @@ final class SidePanelTests: XCTestCase {
         XCTAssertEqual(SidePanel.frame(in: area, scale: 1), NSRect(x: 3032, y: 68, width: 400, height: 1334))
         XCTAssertEqual(SidePanel.frame(in: area, scale: 1.5).width, 600)
         XCTAssertEqual(SidePanel.frame(in: NSRect(x: 0, y: 0, width: 700, height: 900), scale: 2).width, 684)
+    }
+
+    // MARK: Menu
+
+    @MainActor func testMenuHasNoExtraSeparators() throws {
+        guard #available(macOS 14.4, *) else { throw XCTSkip("needs NSHostingMenu") }
+        let menu = NSHostingMenu(rootView: Group {
+            Section { Button("A") {}; Button("B") {} }
+            Section { Button("Quit") {} }
+        })
+        menu.update()
+        StatusItem.hideExtraSeparators(in: menu)
+        XCTAssertEqual(menu.items.filter { !$0.isHidden }.map { $0.isSeparatorItem ? "-" : $0.title }, ["A", "B", "-", "Quit"])
     }
 
     // MARK: Alerts
