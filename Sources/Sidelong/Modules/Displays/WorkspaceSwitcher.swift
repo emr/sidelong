@@ -1,0 +1,476 @@
+import AppKit
+import Combine
+
+/// Moves the workspace: it feeds `WorkspaceRules` with what this Mac and the agents see, and does what they say. It also
+/// finds the shared monitors and learns their inputs while the user sets the workspace up.
+@MainActor
+final class WorkspaceSwitcher: ObservableObject {
+    let store: WorkspaceStore
+    @Published private(set) var current: ComputerID?
+    /// Devices that stayed on another computer, because software can't switch them.
+    @Published private(set) var leftBehind: [LeftBehind] = []
+    @Published private(set) var problem: String?
+    /// What each shared monitor last said it shows, by monitor id. Nil when it doesn't answer.
+    @Published private(set) var shows: [String: Int] = [:]
+    /// macOS doesn't let Sidelong switch the Logitech devices.
+    @Published private(set) var needsPermission = false
+    /// Monitors that may be shared, but have no serial number to tell.
+    @Published private(set) var maybes: [Maybe] = []
+
+    struct LeftBehind: Equatable, Identifiable { let name: String, kind: InputDevice.Kind, place: ComputerID; var id: String { name } }
+    struct Maybe: Equatable, Identifiable {
+        let monitor: MonitorIdentity, computer: ComputerID, key: String
+        var id: String { "\(monitor.maker)-\(monitor.name) \(computer.raw) \(key)" }
+    }
+
+    private var rules = WorkspaceRules()
+    private let inputs = MacInputs()
+    private var isRunning = false
+    private var timer: Timer?
+    private var subscriptions: [AnyCancellable] = []
+    /// This Mac's external screens, also those that show another computer now if the monitor lets go of the Mac.
+    private var screens: [MonitorIdentity] = []
+    /// What macOS calls each of them, for when two have the same name.
+    private var uuids: [MonitorIdentity: String] = [:]
+    /// A new input that a monitor shows during the setup, and since when.
+    private var candidates: [String: (code: Int, since: Date)] = [:]
+    /// What each computer last read from each monitor. An agent only tells when that changes.
+    private var readings: [String: [ComputerID: (code: Int, at: Date)]] = [:]
+    private var sentRules: [ComputerID: Data] = [:]
+    private var reading = false
+    private var lastRead = Date.distantPast
+    /// Since when a computer couldn't tell what the monitors show, or do anything about it. Until its first answer.
+    private var awaySince: [ComputerID: Date] = [:]
+    private var check: DispatchWorkItem?
+    /// The switch that `problem` is about.
+    private var failed: (monitor: String, target: ComputerID)?
+    private let readQueue = DispatchQueue(label: "workspace.read", qos: .utility)
+    private let writeQueue = DispatchQueue(label: "workspace.write", qos: .userInteractive)
+
+    init(store: WorkspaceStore) { self.store = store }
+
+    /// There's another computer, so this replaces the setup file's shared monitor.
+    var isActive: Bool { store.isActive }
+    var monitors: [WorkspaceConfig.Monitor] { store.config.monitors }
+
+    /// The computers to show a button for. Of two systems on one PC, only the one that runs.
+    var computers: [ComputerID] {
+        let all = store.config.computers.map(\.id)
+        return [.mac] + all.filter { id in
+            store.isConnected(id) || !all.contains { other in
+                other != id && store.isConnected(other) && monitors.contains { $0.inputs[id] != nil && $0.inputs[id] == $0.inputs[other] }
+            }
+        }
+    }
+
+    func start() {
+        guard !isRunning else { return }
+        isRunning = true
+        store.onChange = { [weak self] in self?.changed($0) }
+        store.start()
+        rules = WorkspaceRules(known: store.config.devices)
+        (readings, sentRules) = ([:], [:])
+        // Those that connected while only another module used the store.
+        for (id, agent) in store.agents where agent.isConnected {
+            changed(.connection(id, isConnected: true))
+            changed(.devices(id, agent.devices, settling: true, visited: []))
+            changed(.monitors(id))
+        }
+        inputs.onChange = { [weak self] in self?.devices($0, on: .mac, settling: $1) }
+        inputs.onKey = { [weak self] in self?.key($0, on: .mac) }
+        let center = NSWorkspace.shared.notificationCenter
+        center.publisher(for: NSWorkspace.didWakeNotification).sink { [weak self] _ in
+            guard let self else { return }
+            // The first answers after this tell where the workspace is.
+            rules.wokeUp()
+            readings = [:]
+            awaySince[.mac] = Date()
+            lastRead = .distantPast
+            inputs.wokeUp()
+        }.store(in: &subscriptions)
+        NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
+            .sink { [weak self] _ in self?.findMonitors() }.store(in: &subscriptions)
+        store.$isSettingUp.combineLatest(store.$config.map { !$0.computers.isEmpty }).map { $0 || $1 }.removeDuplicates()
+            .receive(on: DispatchQueue.main)        // after the change, not during it
+            .sink { [weak self] in self?.watch($0) }.store(in: &subscriptions)
+    }
+
+    func stop() {
+        guard isRunning else { return }
+        isRunning = false
+        store.onChange = nil
+        subscriptions = []
+        watch(false)
+        store.stop()
+    }
+
+    /// Follows the devices while there's a workspace, or one is being made.
+    private func watch(_ on: Bool) {
+        guard on != (timer != nil) else { return }
+        guard on else {
+            timer?.invalidate()
+            timer = nil
+            check?.cancel()
+            check = nil
+            inputs.stop()
+            return
+        }
+        inputs.watched = keyboards(on: .mac)
+        inputs.start()
+        findMonitors()
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+    }
+
+    private func tick() {
+        // The agents read the monitors every second. This Mac takes over while they get no answer: each time runs a program.
+        let answered = monitors.allSatisfy { m in readings[m.id]?.contains { $0.key != .mac } ?? false }
+        let someoneIsThere = store.config.computers.contains { store.isConnected($0.id) }
+        let pause: TimeInterval = check != nil || store.isSettingUp ? 1 : answered || !someoneIsThere ? 10 : 2
+        if Date().timeIntervalSince(lastRead) >= pause - 0.1 { readInputs() }
+        if store.isSettingUp { learn() }
+        if needsPermission != inputs.isBlocked { needsPermission = inputs.isBlocked }
+        showLeftBehind()
+    }
+
+    /// The user pressed a computer's button.
+    func switchTo(_ computer: ComputerID) {
+        // Again, when the last try didn't get everything there, or a monitor shows something that isn't in the workspace.
+        let isElsewhere = monitors.contains { m in
+            guard let input = m.inputs[computer], let code = shows[m.id] else { return false }
+            return code != input.read && code != input.write
+        }
+        perform(rules.move(to: computer, now: Date(), again: isElsewhere || problem != nil || !leftBehind.isEmpty))
+    }
+
+    /// `sidelong://displays/switch/<mac|pc|name>`.
+    func handle(_ name: String) -> Bool {
+        let name = name.lowercased()
+        let others = store.config.computers
+        guard let id = name == "mac" ? .mac : others.first(where: { $0.name.lowercased() == name })?.id
+            ?? (name == "pc" ? (others.first { store.isConnected($0.id) } ?? others.first)?.id : nil) else { return false }
+        switchTo(id)
+        return true
+    }
+
+    // MARK: What the computers see
+
+    private func changed(_ change: WorkspaceStore.Change) {
+        switch change {
+        case .connection(let id, let isConnected):
+            sentRules[id] = nil
+            if isConnected { rules.online.insert(id) } else {
+                awaySince[id] = Date()
+                rules.offline(id)
+                for m in readings.keys { readings[m]?[id] = nil }
+            }
+            // The welcome goes out first.
+            DispatchQueue.main.async { [weak self] in self?.sendRules() }
+        case .devices(let id, let list, let settling, let visited): devices(list, on: id, settling: settling, visited: visited)
+        case .monitors(let id):
+            findMonitors()
+            let answers = monitors.compactMap { m in
+                m.keys[id].map { key in (m.id, store.agents[id]?.monitors.first { $0.key == key }?.input) }
+            }
+            let away = answers.contains { $0.1 != nil } ? awaySince.removeValue(forKey: id) : nil
+            for (monitor, code) in answers { heard(monitor, code, from: id, awaySince: away) }
+        case .key(let id, let device): key(device, on: id)
+        case .stayed: break     // it's still in that computer's list, so `leftBehind` tells
+        case .removed(let id):
+            rules.offline(id)
+            rules.known = store.config.devices
+        }
+        update()
+    }
+
+    private func devices(_ list: [InputDevice], on computer: ComputerID, settling: Bool, visited: [InputDevice] = []) {
+        let before = rules.known.count
+        perform(rules.devices(list, on: computer, settling: settling, visited: visited, now: Date()))
+        // The keyboard whose key presses counted in the older setup file keeps doing so.
+        if computer == .mac, rules.known.count > before, let name = DisplaysSetup.current?.macKeyboard {
+            for i in before..<rules.known.count where rules.known[i].device.name.contains(name) { rules.known[i].keysCount = true }
+        }
+        update()
+    }
+
+    private func key(_ device: String, on computer: ComputerID) { perform(rules.key(on: computer, device: device, now: Date())) }
+
+    /// Copies what the rules learned to the config and the screen. Cheap: it only assigns what changed.
+    private func update() {
+        if rules.known != store.config.devices { store.config.devices = rules.known }
+        if current != rules.current { current = rules.current }
+        showLeftBehind()
+        sendRules()
+    }
+
+    private func showLeftBehind() {
+        let left = rules.leftBehind(now: Date()).map { LeftBehind(name: $0.device.title, kind: $0.device.kind, place: $0.place) }
+        if left != leftBehind { leftBehind = left }
+    }
+
+    // MARK: Moving
+
+    private func perform(_ move: WorkspaceRules.Move?) {
+        guard let move else { return }
+        problem = nil
+        showMonitors(move.to)
+        for s in move.send {
+            if s.computer == .mac {
+                inputs.send(s.device, to: s.host) { _ in }      // then it's in `leftBehind`
+            } else {
+                store.send("send", ["device": s.device, "host": s.host], to: s.computer)
+            }
+        }
+        confirmLater(move.to, since: Date())
+        update()
+    }
+
+    private func showMonitors(_ computer: ComputerID) {
+        for m in monitors {
+            guard let input = m.inputs[computer] else { continue }
+            // Some monitors only listen to the computer they show, so every computer that has it asks for the same input.
+            for (id, key) in m.keys { store.send("switch", ["monitor": key, "code": input.write], to: id) }
+            guard let name = ddcName(m) else { continue }
+            writeQueue.async { try? DDC.selectInput(name, input.write) }
+        }
+    }
+
+    private func confirmLater(_ target: ComputerID, since: Date, isLast: Bool = false) {
+        check?.cancel()
+        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.confirm(target, since: since, isLast: isLast) } }
+        check = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + WorkspaceRules.settling + 1, execute: work)
+    }
+
+    /// A monitor that still shows another computer didn't get the switch: it's asked once more. Then the workspace is where
+    /// the monitor is.
+    private func confirm(_ target: ComputerID, since: Date, isLast: Bool) {
+        check = nil
+        guard rules.current == target else { return }
+        for m in monitors {
+            guard let wanted = m.inputs[target] else { continue }
+            // The Mac's answer may be from before the switch. An agent's holds until it says otherwise.
+            let codes = (readings[m.id] ?? [:]).filter { $0.key != .mac || $0.value.at > since }.map(\.value.code)
+            guard !codes.isEmpty, !codes.contains(where: { $0 == wanted.read || $0 == wanted.write }),
+                  let actual = codes.lazy.compactMap({ self.computer(on: m, showing: $0) }).first else { continue }
+            guard isLast else {
+                showMonitors(target)
+                return confirmLater(target, since: Date(), isLast: true)
+            }
+            // Some monitors only listen to the computer they show. If that one is away, it's asked once it's back.
+            if store.isConnected(actual) {
+                perform(rules.monitorShows(actual, now: Date()))
+                check?.cancel()
+                check = nil
+            }
+            failed = (m.id, target)
+            problem = "\(m.identity.name) didn't switch to \(store.name(of: target)). Try again."
+            return
+        }
+        problem = nil
+    }
+
+    private func sendRules() {
+        for c in store.config.computers where store.isConnected(c.id) {
+            var codes: [String: [String: Int]] = [:]
+            for m in monitors { if let key = m.keys[c.id], let i = m.inputs[c.id] { codes[key] = ["write": i.write, "read": i.read] } }
+            let body: [String: Any] = ["inputs": codes, "keys": keyboards(on: c.id).sorted()]
+            guard let data = try? JSONSerialization.data(withJSONObject: body, options: .sortedKeys), sentRules[c.id] != data else { continue }
+            sentRules[c.id] = data
+            store.send("rules", body, to: c.id)
+        }
+        let mine = keyboards(on: .mac)
+        if inputs.watched != mine { inputs.watched = mine }
+    }
+
+    /// The keyboards on a computer whose key presses count.
+    private func keyboards(on computer: ComputerID) -> Set<String> {
+        Set(rules.known.filter { $0.keysCount && $0.place == computer }.map(\.device.id))
+    }
+
+    // MARK: Monitors
+
+    /// Finds which of this Mac's monitors the agents have too.
+    private func findMonitors() {
+        // While the displays sleep, macOS lists stand-ins for them: "(AirPlay) (1)".
+        for s in ScreenInfo.all() where !s.isBuiltIn && !s.name.contains("(AirPlay)") {
+            let m = s.identity
+            if !screens.contains(m) { screens.append(m) }
+            uuids[m] = CGDisplayCreateUUIDFromDisplayID(s.id).map { CFUUIDCreateString(nil, $0.takeRetainedValue()) as String }
+        }
+        var config = store.config, maybes: [Maybe] = []
+        for (id, agent) in store.agents.sorted(by: { $0.key.raw < $1.key.raw }) {
+            for theirs in agent.monitors {
+                guard !config.monitors.contains(where: { $0.keys[id] == theirs.key }) else { continue }
+                let mine = config.monitors.map(\.identity) + screens.filter { s in !config.monitors.contains { $0.identity == s } }
+                if let same = mine.first(where: { $0.match(theirs.identity) == .same }) {
+                    Self.share(same, with: id, theirs.key, &config)
+                } else if let like = mine.first(where: { $0.match(theirs.identity) == .maybe }) {
+                    let maybe = Maybe(monitor: like, computer: id, key: theirs.key)
+                    if !config.notShared.contains(maybe.id) { maybes.append(maybe) }
+                }
+            }
+        }
+        if config != store.config { store.config = config }
+        if maybes != self.maybes { self.maybes = maybes }
+    }
+
+    private static func share(_ monitor: MonitorIdentity, with id: ComputerID, _ key: String, _ config: inout WorkspaceConfig) {
+        if let i = config.monitors.firstIndex(where: { $0.identity == monitor }) { config.monitors[i].keys[id] = key; return }
+        var new = WorkspaceConfig.Monitor(identity: monitor, keys: [id: key])
+        // The older setup file knows its inputs.
+        if let old = DisplaysSetup.current, monitor.name.contains(old.monitor) || old.monitor.contains(monitor.name) {
+            new.inputs = [.mac: .init(write: old.macInput, read: old.macInputReads), id: .init(write: old.pcInput, read: old.pcInputReads)]
+        }
+        config.monitors.append(new)
+    }
+
+    /// The user's answer about a monitor without a serial number.
+    func answer(_ maybe: Maybe, isSame: Bool) {
+        if isSame { Self.share(maybe.monitor, with: maybe.computer, maybe.key, &store.config) } else { store.config.notShared.append(maybe.id) }
+        findMonitors()
+    }
+
+    private func readInputs() {
+        guard !reading, !monitors.isEmpty, DDC.isInstalled else { return }
+        reading = true
+        lastRead = Date()
+        let names = monitors.compactMap { m in ddcName(m).map { (m.id, $0) } }
+        readQueue.async {
+            let found = names.map { ($0.0, try? DDC.readInput($0.1, attempts: 2)) }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.reading = false
+                    guard self.timer != nil else { return }
+                    // A read without an answer says nothing: through a MacBook's HDMI port that's half of them.
+                    let answers = found.compactMap { id, code in code.map { (id, $0) } }
+                    guard !answers.isEmpty else { return }
+                    let away = self.awaySince.removeValue(forKey: .mac)
+                    for (id, code) in answers { self.heard(id, code, from: .mac, awaySince: away) }
+                    self.update()
+                }
+            }
+        }
+    }
+
+    /// What a computer read from a shared monitor; nil when its agent gets no answer any more.
+    private func heard(_ monitor: String, _ code: Int?, from computer: ComputerID, awaySince: Date?) {
+        guard let code else {
+            readings[monitor]?[computer] = nil
+            return
+        }
+        let before = readings[monitor]?[computer]?.code
+        readings[monitor, default: [:]][computer] = (code, Date())
+        if shows[monitor] != code { shows[monitor] = code }
+        guard let m = monitors.first(where: { $0.id == monitor }), let shown = self.computer(on: m, showing: code) else { return }
+        rules.saw(shown, on: monitor)
+        if problem != nil, let failed, failed.monitor == monitor, failed.target == shown { problem = nil }
+        // One computer's old answer can come after another's new one: only a change counts. Except on a monitor that only
+        // answers the computer it shows. Then the Mac's answer is the only one, and tells that the monitor is back. Unless it
+        // never left, because it has no input for the computer that the workspace is on.
+        let hasLeft = rules.current.flatMap { m.inputs[$0] }.map { $0 != m.inputs[.mac] } ?? false
+        let isBack = computer == .mac && shown == .mac && check == nil && readings[monitor]?.count == 1 && hasLeft
+        guard before != code || rules.current == nil || isBack else { return }
+        if let awaySince, let current = rules.current, m.inputs[current] != m.inputs[shown],
+           rules.missedMove(shown, on: monitor, awaySince: awaySince, now: Date()) {
+            showMonitors(current)
+            return confirmLater(current, since: Date())
+        }
+        perform(rules.monitorShows(shown, now: Date()))
+    }
+
+    private func computer(on m: WorkspaceConfig.Monitor, showing code: Int) -> ComputerID? {
+        let all = m.computers(showing: code)
+        return all.first { $0 == rules.current && store.isConnected($0) } ?? all.first(where: store.isConnected)
+            ?? all.first { $0 == rules.current } ?? all.first
+    }
+
+    /// What `DDC` finds a monitor by. Nil when only another one of the same model is connected to this Mac.
+    private func ddcName(_ m: WorkspaceConfig.Monitor) -> String? {
+        let alike = screens.filter { $0.name == m.identity.name }
+        guard let it = alike.first(where: { $0 == m.identity || $0.match(m.identity) == .same }) else {
+            return alike.allSatisfy { $0.match(m.identity) == .maybe } ? m.identity.name : nil
+        }
+        return alike.count > 1 ? uuids[it] : m.identity.name
+    }
+
+    // MARK: Learning the inputs
+
+    /// Computers whose input on a monitor isn't known yet.
+    func missing(_ m: WorkspaceConfig.Monitor) -> [ComputerID] {
+        ([.mac] + store.config.computers.map(\.id).filter { m.keys[$0] != nil }).filter { m.inputs[$0] == nil }
+    }
+
+    /// Whether the user has to tell which computer the monitor shows now: nobody else can.
+    func asks(_ m: WorkspaceConfig.Monitor) -> Bool {
+        guard let code = shows[m.id], !missing(m).isEmpty else { return false }
+        return !m.computers(showing: code).contains(where: store.isConnected)
+    }
+
+    /// The user's answer.
+    func shows(_ computer: ComputerID, on m: WorkspaceConfig.Monitor) {
+        guard let code = shows[m.id], let i = monitors.firstIndex(where: { $0.id == m.id }) else { return }
+        store.config.monitors[i].inputs[computer] = input(m, code)
+        if rules.current == nil { _ = rules.monitorShows(computer, now: Date()) }
+        update()
+    }
+
+    /// Once the others are known, a new input can only be the last one's. It has to stay for a moment: the monitor's own
+    /// buttons can pass others on the way.
+    private func learn() {
+        for (i, m) in monitors.enumerated() {
+            let missing = missing(m)
+            guard !m.inputs.isEmpty, missing.count == 1, store.isConnected(missing[0]), let code = shows[m.id],
+                  !m.computers(showing: code).contains(where: store.isConnected) else {
+                candidates[m.id] = nil
+                continue
+            }
+            if candidates[m.id]?.code != code { candidates[m.id] = (code, Date()) }
+            guard let since = candidates[m.id]?.since, Date().timeIntervalSince(since) >= 4 else { continue }
+            candidates[m.id] = nil
+            store.config.monitors[i].inputs[missing[0]] = input(m, code)
+            perform(rules.monitorShows(missing[0], now: Date()))
+        }
+    }
+
+    /// The other system of a PC has the same input, whose code to select it may be known to differ.
+    private func input(_ m: WorkspaceConfig.Monitor, _ code: Int) -> WorkspaceConfig.Input {
+        m.inputs.values.first { $0.read == code || $0.write == code } ?? .init(write: code)
+    }
+
+    /// Learns a monitor's inputs again.
+    func forgetInputs(_ m: WorkspaceConfig.Monitor) {
+        guard let i = monitors.firstIndex(where: { $0.id == m.id }) else { return }
+        store.config.monitors[i].inputs = [:]
+    }
+
+    // MARK: Devices
+
+    /// Easy-Switch devices that have never been on one of the computers, so they can't be sent there yet.
+    var toLearn: [(device: InputDevice, missing: ComputerID)] {
+        rules.toLearn([.mac] + store.config.computers.map(\.id).filter(store.isConnected))
+    }
+
+    func setKeysCount(_ id: UUID, _ on: Bool) {
+        guard let i = rules.known.firstIndex(where: { $0.id == id }) else { return }
+        rules.known[i].keysCount = on
+        if on, rules.known[i].place == .mac, !MacInputs.hasPermission { MacInputs.requestPermission() }
+        update()
+    }
+
+    func forget(_ id: UUID) {
+        rules.known.removeAll { $0.id == id }
+        update()
+    }
+}
+
+extension ScreenInfo {
+    /// What the monitor says about itself, for telling whether another computer has the same one.
+    var identity: MonitorIdentity {
+        .init(maker: MonitorIdentity.maker(CGDisplayVendorNumber(id)), product: Int(CGDisplayModelNumber(id)),
+              serial: CGDisplaySerialNumber(id),
+              // macOS numbers two of the same model.
+              name: name.replacingOccurrences(of: #" \(\d+\)$"#, with: "", options: .regularExpression))
+    }
+}

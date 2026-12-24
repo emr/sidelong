@@ -7,11 +7,13 @@ enum ModuleCatalog {
     static func make() -> [any MonitorModule] {
         // This account's AI coding sessions, read once for the modules that need them. New tools go in `AgentSources`.
         let agents = AgentStore(sources: AgentSources.all())
+        // The other computers of this desk, once the user adds them.
+        let workspace = WorkspaceStore()
         return [
-            RuntimesModule(agents: agents),
+            RuntimesModule(agents: agents, workspace: workspace),
             AIUsageModule(agents: agents),
             APICostModule(),
-            DisplaysModule(),   // last: its buttons are easiest to reach at the bottom of the screen
+            DisplaysModule(workspace: workspace),   // last: its buttons are easiest to reach at the bottom of the screen
         ]
     }
 }

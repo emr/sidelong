@@ -8,7 +8,18 @@ struct DisplaysView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if SharedMonitor.isConfigured { sharedMonitorCard } else { problem }
+            if module.workspace.isActive {
+                WorkspaceButtons(workspace: module.workspace, store: module.store)
+                problem
+            } else if module.usesSetupFile {
+                sharedMonitorCard
+            } else {
+                problem
+            }
+            if module.store.isUnreadable, let p = module.store.problem {
+                ProblemLine(text: p)
+                Button("Start Over") { module.store.startOver() }.controlSize(.large)
+            }
             periodLabel
             if showLevels {
                 ForEach(module.screens) { s in
@@ -189,7 +200,12 @@ struct DisplaysMenuItems: View {
     @ObservedObject var module: DisplaysModule
 
     var body: some View {
-        if SharedMonitor.isConfigured { shared } else { Text("Screens: \(module.screens.count)") }
+        if module.workspace.isActive {
+            ForEach(module.workspace.computers, id: \.raw) { id in
+                Button("Switch to \(module.store.name(of: id))") { module.workspace.switchTo(id) }
+                    .disabled(module.workspace.current == id)
+            }
+        } else if module.usesSetupFile { shared } else { Text("Screens: \(module.screens.count)") }
     }
 
     @ViewBuilder private var shared: some View {

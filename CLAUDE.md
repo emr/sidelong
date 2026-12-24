@@ -47,13 +47,19 @@ Sources/Sidelong/
              (docs/releasing.md); UpdateFlow is its logic
   Core/      MonitorModule protocol, shared helpers (Fmt, AgentText), the look (Theme, Components) — no module-specific
              code
+    Workspace/      the other computers of the desk, shared by the modules through one WorkspaceStore (made in
+                    ModuleCatalog): it finds them, pairs with Sidelong's agent on them (AgentConnection, encrypted with
+                    NoiseLink) and keeps ~/.config/sidelong/workspace.json. WorkspaceRules decides when the workspace
+                    moves and what goes along: one device, monitor or button moves everything
     Agents/         this account's AI coding sessions, shared by the modules through one AgentStore (made in
                     ModuleCatalog). AITool lists the tools; one AgentSessionSource per tool in Sources/. ClaudeCodeSource
                     reads ~/.claude/sessions/<pid>.json, the transcript's tail and the session's child shell commands;
                     the others have no such file, so TranscriptSource takes their newest logs while their process runs
   Modules/   one folder per module; modules never import each other's types
-    Displays/       brightness and contrast of the screens, plus (only with a ~/.config/sidelong/displays.json, read by
-                    DisplaysSetup.swift) switching a monitor shared with a PC (DDC via m1ddc or BetterDisplay). The
+    Displays/       brightness and contrast of the screens, plus the workspace: WorkspaceSwitcher feeds the rules with what
+                    this Mac (MacInputs, DDC) and the agents see, and does what they say; WorkspaceViews has the setup.
+                    The older way, until a computer is added (only with a ~/.config/sidelong/displays.json, read by
+                    DisplaysSetup.swift): switching a monitor shared with a PC (DDC via m1ddc or BetterDisplay). The
                     monitor follows the keyboards and a Logitech mouse follows the monitor (HID++ CHANGE_HOST); which OS the PC runs is
                     told by ping TTL. Links: sidelong://<module id>/<path> (App/URLRouter.swift)
     Runtimes/       which agents work where: one row per user account per machine, with its live sessions: this
@@ -68,7 +74,9 @@ Sources/Sidelong/
     AIUsage/        tokens and plan limits of the AI coding tools. Logs/: one UsageLog per tool, reading its own files;
                     Limits/: one LimitsClient per tool with a plan. Projects with a running agent are highlighted
     APICost/        usage and cost of API accounts: one CostService per provider (Anthropic, OpenAI, OpenRouter)
-companions/  what runs on the PC of a shared monitor: linux/kvm-follow.py (+ install.sh), and one-off switch-to-mac
+agent/       what runs on the other computers of a workspace: one Go program for Linux and Windows (README.md there has the
+             protocol, which Core/Workspace speaks too), and its installers
+companions/  the older setup: what runs on the PC of a shared monitor: linux/kvm-follow.py (+ install.sh), and one-off switch-to-mac
              scripts for Linux and Windows
 examples/    templates for the user's own config files
 ```

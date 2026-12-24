@@ -1,0 +1,229 @@
+package sessions
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+
+	ps "github.com/shirou/gopsutil/v4/process"
+)
+
+type process struct {
+	pid, parent int32
+	name        string // what it's called: for a script, the script's name rather than that of node or python
+	exe         string
+	started     time.Time
+	cwd         string // only filled in by tools()
+}
+
+// processes is a snapshot of the running programs. What's known of a process is kept while it runs.
+type processes struct {
+	byPID map[int32]process
+}
+
+func newProcesses() *processes { return &processes{byPID: map[int32]process{}} }
+
+func (p *processes) refresh() {
+	pids, err := ps.Pids()
+	if err != nil {
+		return
+	}
+	fresh := make(map[int32]process, len(pids))
+	for _, pid := range pids {
+		known, ok := p.byPID[pid]
+		if !ok {
+			known = look(pid)
+		} else if runtime.GOOS != "windows" && known.parent != 1 {
+			// An orphan gets another parent.
+			if parent, err := (&ps.Process{Pid: pid}).Ppid(); err == nil {
+				known.parent = parent
+			}
+		}
+		fresh[pid] = known
+	}
+	p.byPID = fresh
+}
+
+func look(pid int32) process {
+	h := &ps.Process{Pid: pid}
+	out := process{pid: pid}
+	out.parent, _ = h.Ppid()
+	out.exe, _ = h.Exe()
+	out.name, _ = h.Name()
+	if at, err := h.CreateTime(); err == nil {
+		out.started = time.UnixMilli(at)
+	}
+	name := strings.ToLower(strings.TrimSuffix(strings.ToLower(out.name), ".exe"))
+	if interpreter(name) {
+		if arguments, err := h.CmdlineSlice(); err == nil {
+			name = scriptName(name, arguments)
+		}
+	}
+	out.name = name
+	return out
+}
+
+func interpreter(name string) bool {
+	return name == "node" || name == "bun" || name == "deno" || strings.HasPrefix(name, "python")
+}
+
+// scriptName: "/usr/bin/gemini" is "gemini", ".../node_modules/@acme/tool/dist/index.js" is "tool".
+func scriptName(program string, arguments []string) string {
+	if len(arguments) == 0 {
+		return program
+	}
+	// A program that gives its process a title overwrites its arguments with it: "kimi-code" instead of "node …".
+	if title := strings.TrimSuffix(strings.ToLower(base(arguments[0])), ".exe"); !interpreter(title) {
+		return title
+	}
+	for _, a := range arguments[1:] {
+		if a == "" || strings.HasPrefix(a, "-") {
+			continue
+		}
+		parts := strings.FieldsFunc(a, func(r rune) bool { return r == '/' || r == '\\' })
+		generic := []string{"index", "main", "cli", "dist", "bin", "bundle", "build", "lib", "npm-loader", "__main__"}
+		for len(parts) > 0 {
+			last := parts[len(parts)-1]
+			switch ext := filepath.Ext(last); ext {
+			case ".js", ".mjs", ".cjs", ".py", ".ts":
+				last = strings.TrimSuffix(last, ext)
+			}
+			if !slices.Contains(generic, last) || len(parts) == 1 {
+				return strings.ToLower(last)
+			}
+			parts = parts[:len(parts)-1]
+		}
+	}
+	return program
+}
+
+// alive: the process exists and started no later than the session did, so a reused pid doesn't count.
+func (p *processes) alive(pid int32, started time.Time) bool {
+	found, ok := p.byPID[pid]
+	return ok && (started.IsZero() || found.started.IsZero() || !found.started.After(started.Add(5*time.Second)))
+}
+
+// tools returns the processes of the tool whose command is called one of `names`. A launcher and the program it starts
+// count once.
+func (p *processes) tools(names []string) (found []process) {
+	hits := map[int32]bool{}
+	for pid, x := range p.byPID {
+		if slices.Contains(names, x.name) {
+			hits[pid] = true
+		}
+	}
+	for pid := range hits {
+		x := p.byPID[pid]
+		if hits[x.parent] {
+			continue
+		}
+		// Other users' processes don't tell their folder.
+		if cwd, err := (&ps.Process{Pid: pid}).Cwd(); err == nil && cwd != "" {
+			x.cwd = trimFolder(cwd)
+			found = append(found, x)
+		}
+	}
+	slices.SortFunc(found, func(a, b process) int { return int(a.pid - b.pid) })
+	return found
+}
+
+// trimFolder drops the backslash that Windows adds: "C:\work\" is "C:\work".
+func trimFolder(path string) string {
+	if len(path) > 3 {
+		return strings.TrimRight(path, `\`)
+	}
+	return path
+}
+
+func (p *processes) ancestors(pid int32, stop map[int32]bool) (found []string, stopped bool) {
+	for at := p.byPID[pid].parent; at > 1 && len(found) < 32; {
+		if stop[at] {
+			return found, true
+		}
+		x, ok := p.byPID[at]
+		if !ok || x.parent == at {
+			break
+		}
+		found = append(found, first(x.exe, x.name))
+		at = x.parent
+	}
+	return found, false
+}
+
+var shells = []string{"bash", "zsh", "sh"}
+
+// claudeCommands: Claude Code runs each Bash call as a direct child `bash -c "source <shell snapshot> … eval '<command>' …"`.
+func (p *processes) claudeCommands(pid int32) (found []Command) {
+	for _, x := range p.byPID {
+		if x.parent != pid || !slices.Contains(shells, x.name) {
+			continue
+		}
+		arguments, _ := (&ps.Process{Pid: x.pid}).CmdlineSlice()
+		if len(arguments) == 0 || !strings.Contains(arguments[len(arguments)-1], "shell-snapshots") {
+			continue
+		}
+		command := first(clean(evalCommand(arguments[len(arguments)-1]), 160), "shell command")
+		found = append(found, Command{PID: x.pid, Command: command, Started: millis(x.started)})
+	}
+	slices.SortFunc(found, func(a, b Command) int {
+		if a.Started != b.Started {
+			return int(b.Started - a.Started)
+		}
+		return int(b.PID - a.PID)
+	})
+	return found
+}
+
+var evalPattern = regexp.MustCompile(`(?s)eval '((?:[^']|'"'"'|'\\'')*)'`)
+
+// evalCommand is the text inside `eval '…'`, with single quotes unescaped.
+func evalCommand(script string) string {
+	m := evalPattern.FindStringSubmatch(script)
+	if m == nil {
+		return ""
+	}
+	return strings.NewReplacer(`'"'"'`, "'", `'\''`, "'").Replace(m[1])
+}
+
+// Installed lists the AI tools of this user, by Sidelong's names for them.
+func Installed() []string {
+	local, roaming := os.Getenv("LOCALAPPDATA"), os.Getenv("APPDATA")
+	at := func(root string, path string) string {
+		if root == "" {
+			return ""
+		}
+		return filepath.Join(root, path)
+	}
+	h := home()
+	known := []struct {
+		name  string
+		paths []string
+	}{
+		{"Claude Code", []string{at(h, ".claude/projects")}},
+		{"Claude Desktop", []string{at(roaming, "Claude"), at(local, "AnthropicClaude"), at(h, ".config/Claude")}},
+		{"Codex", []string{at(h, ".codex/sessions")}},
+		{"Gemini CLI", []string{at(h, ".gemini/tmp")}},
+		{"Copilot CLI", []string{at(h, ".copilot/session-state")}},
+		{"Cursor", []string{at(roaming, "Cursor"), at(h, ".config/Cursor")}},
+		{"OpenCode", []string{dataFolder("opencode")}},
+		{"Grok Build", []string{at(h, ".grok/sessions")}},
+		{"Qwen Code", []string{at(h, ".qwen/projects")}},
+		{"Amp", []string{dataFolder("amp")}},
+		{"Droid", []string{at(h, ".factory/sessions")}},
+		{"Goose", []string{gooseFolder()}},
+		{"Kimi Code", []string{at(h, ".kimi-code")}},
+		{"Multica", []string{at(h, ".multica")}},
+		{"Orca", []string{at(roaming, "Orca"), at(roaming, "orca"), at(h, ".config/Orca"), at(h, ".config/orca"), at(h, ".orca")}},
+	}
+	found := []string{}
+	for _, k := range known {
+		if slices.ContainsFunc(k.paths, func(p string) bool { return p != "" && exists(p) }) {
+			found = append(found, k.name)
+		}
+	}
+	return found
+}

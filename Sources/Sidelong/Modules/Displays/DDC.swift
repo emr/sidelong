@@ -38,6 +38,8 @@ enum SharedMonitor {
 /// - Selecting the monitor by serial (`display serial=…`) or UUID: reads work, writes are ignored.
 ///   Only its index from `display list` (`display 1`) switches inputs, so the index is looked up (and kept until the screens change).
 /// - One write per attempt with reads in between: most attempts are dropped.
+///
+/// `name` can also be the display's UUID, for one of several of the same model: `display list` shows both.
 enum DDC {
     enum Failure: LocalizedError {
         case toolMissing, betterDisplayNotRunning, displayNotFound(String)
@@ -52,7 +54,14 @@ enum DDC {
 
     private enum Tool { case m1ddc(String), betterDisplay(String) }
 
-    private static let tool: Tool? = installed("m1ddc").map(Tool.m1ddc) ?? installed("betterdisplaycli").map(Tool.betterDisplay)
+    /// Looked up until there is one, so the user doesn't have to restart Sidelong after installing it.
+    private static var tool: Tool? {
+        foundTool.withLock { found in
+            if found == nil { found = installed("m1ddc").map(Tool.m1ddc) ?? installed("betterdisplaycli").map(Tool.betterDisplay) }
+            return found
+        }
+    }
+    private static let foundTool = LockedValue<Tool?>(nil)
 
     private static func installed(_ name: String) -> String? {
         ["/opt/homebrew/bin/", "/usr/local/bin/"].map { $0 + name }.first { FileManager.default.isExecutableFile(atPath: $0) }
@@ -92,6 +101,16 @@ enum DDC {
         return false
     }
 
+    /// Asks for an input without confirming it: the writes are repeated, because some get lost.
+    static func selectInput(_ name: String, _ code: Int) throws {
+        for i in 0..<3 {
+            if i > 0 { Thread.sleep(forTimeInterval: 0.1) }
+            try set(name, "input", code)
+        }
+    }
+
+    static var isInstalled: Bool { tool != nil }
+
     /// A 0–100 control such as "luminance" or "contrast"; nil if the monitor didn't answer.
     static func readLevel(_ name: String, _ control: String, attempts: Int = 2) throws -> Int? {
         for i in 0..<attempts {
@@ -117,7 +136,7 @@ enum DDC {
         case .m1ddc(let path):
             try run(path, ["--read-wait", "150", "display", index(of: name, path), "get", control], tracking: tracking).flatMap { Int($0) }
         case .betterDisplay(let path):
-            try runBetterDisplay(path, ["get", "-name=\(name)", "-ddc", "-vcp=\(vcp(control))", "-value"], tracking: tracking)
+            try runBetterDisplay(path, ["get", betterDisplayName(name), "-ddc", "-vcp=\(vcp(control))", "-value"], tracking: tracking)
                 .flatMap { Int($0) }
         case nil: throw Failure.toolMissing
         }
@@ -127,10 +146,12 @@ enum DDC {
         switch tool {
         case .m1ddc(let path): _ = try run(path, ["display", index(of: name, path), "set", control, String(value)])
         case .betterDisplay(let path):
-            _ = try runBetterDisplay(path, ["set", "-name=\(name)", "-ddc=\(value)", "-vcp=\(vcp(control))"])
+            _ = try runBetterDisplay(path, ["set", betterDisplayName(name), "-ddc=\(value)", "-vcp=\(vcp(control))"])
         case nil: throw Failure.toolMissing
         }
     }
+
+    private static func betterDisplayName(_ name: String) -> String { UUID(uuidString: name) == nil ? "-name=\(name)" : "-UUID=\(name)" }
 
     /// BetterDisplay's name for a control.
     private static func vcp(_ control: String) -> String { control == "input" ? "inputSelect" : control }

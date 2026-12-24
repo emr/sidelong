@@ -1,0 +1,566 @@
+package sessions
+
+import (
+	"database/sql"
+	"encoding/json"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+// The tools whose sessions can be read, as in Sidelong's Core/Agents/Sources/Transcripts.swift: when a tool's files
+// change shape, change both.
+func readers() []reader {
+	return []reader{
+		codex(folder("CODEX_HOME", ".codex")), gemini(folder("", ".gemini/tmp")), qwen(folder("", ".qwen/projects")),
+		copilot(folder("COPILOT_HOME", ".copilot")), grok(folder("GROK_HOME", ".grok")), droid(folder("", ".factory/sessions")),
+		amp(dataFolder("amp/threads")), kimi(folder("KIMI_CODE_HOME", ".kimi-code")),
+		openCode(dataFolder("opencode")), goose(gooseFolder()),
+	}
+}
+
+func hasExt(ext string) func(string) bool {
+	return func(p string) bool { return filepath.Ext(p) == ext }
+}
+func hasName(name string) func(string) bool {
+	return func(p string) bool { return filepath.Base(p) == name }
+}
+
+// codex: ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl.
+func codex(root string) reader {
+	return reader{tool: "codex", commands: []string{"codex"},
+		files: func() []string { return walk(filepath.Join(root, "sessions"), hasExt(".jsonl")) },
+		read: func(file string) ([]transcript, bool) {
+			head, tail, ok := ends(file, 256<<10, 256<<10)
+			if !ok {
+				return nil, true
+			}
+			var meta object
+			lines(head, func(o object) {
+				if meta == nil {
+					meta = o.obj("payload")
+				}
+			}, `"session_meta"`)
+			// Subagents and Codex's own helpers aren't sessions of the user.
+			if source := meta.obj("source"); meta == nil || source["subagent"] != nil || source["internal"] != nil {
+				return nil, true
+			}
+			t := transcript{id: first(meta.str("id"), filepath.Base(file)), cwd: meta.str("cwd")}
+			lines(tail, func(o object) {
+				p, at := o.obj("payload"), o.time("timestamp")
+				switch o.str("type") + "/" + p.str("type") {
+				case "event_msg/task_started":
+					t.prompt("", at)
+				case "event_msg/user_message":
+					t.prompt(p.str("message"), at)
+				case "event_msg/agent_message":
+					t.reply(p.str("message"), at)
+				case "event_msg/item_completed": // what newer versions write instead of the two above
+					item := p.obj("item")
+					switch item.str("type") {
+					case "UserMessage":
+						t.prompt(words(item["content"]), at)
+					case "AgentMessage":
+						t.reply(words(item["content"]), at)
+					}
+				case "event_msg/task_complete", "event_msg/turn_aborted":
+					t.endTurn(at)
+				case "response_item/function_call", "response_item/custom_tool_call", "response_item/local_shell_call":
+					input := parseObject([]byte(p.str("arguments")))
+					if input == nil {
+						input = p.obj("action")
+					}
+					t.toolStarted(p.str("call_id"), p.str("name"), input, at)
+				case "response_item/function_call_output", "response_item/custom_tool_call_output":
+					t.toolFinished(p.str("call_id"), at)
+				default:
+					if o.str("type") == "turn_context" {
+						t.cwd = first(p.str("cwd"), t.cwd)
+					}
+				}
+			})
+			return []transcript{t}, true
+		}}
+}
+
+// gemini: ~/.gemini/tmp/<project>/chats/session-*.jsonl. A message is written again when it changes.
+func gemini(root string) reader {
+	return reader{tool: "gemini-cli", commands: []string{"gemini"},
+		files: func() []string {
+			return walk(root, func(p string) bool {
+				return filepath.Ext(p) == ".jsonl" && filepath.Base(filepath.Dir(p)) == "chats"
+			})
+		},
+		read: func(file string) ([]transcript, bool) {
+			head, tail, ok := ends(file, 64<<10, 512<<10)
+			if !ok {
+				return nil, true
+			}
+			t := transcript{}
+			lines(head, func(o object) { t.id = first(t.id, o.str("sessionId")) }, `"sessionId"`)
+			t.id = first(t.id, filepath.Base(file))
+			project, _ := os.ReadFile(filepath.Join(filepath.Dir(filepath.Dir(file)), ".project_root"))
+			t.cwd = strings.TrimSpace(string(project))
+			lines(tail, func(o object) {
+				at, text := o.time("timestamp"), words(o["content"])
+				switch o.str("type") {
+				case "user":
+					t.prompt(text, at)
+				case "gemini":
+					t.reply(text, at)
+					calls := o.objs("toolCalls")
+					for _, c := range calls {
+						t.toolFinished(c.str("id"), at)
+						if s := c.str("status"); s != "success" && s != "error" && s != "cancelled" {
+							t.toolStarted(c.str("id"), c.str("name"), c.obj("args"), at)
+						}
+					}
+					// An answer without tool calls is the last one.
+					if len(calls) == 0 && text != "" {
+						t.endTurn(at)
+					}
+				}
+			})
+			return []transcript{t}, true
+		}}
+}
+
+// qwen: ~/.qwen/projects/<escaped folder>/chats/*.jsonl.
+func qwen(root string) reader {
+	return reader{tool: "qwen-code", commands: []string{"qwen", "qwen-code"},
+		files: func() []string {
+			return walk(root, func(p string) bool {
+				return filepath.Ext(p) == ".jsonl" && strings.Contains(filepath.ToSlash(p), "/chats/")
+			})
+		},
+		read: func(file string) ([]transcript, bool) {
+			_, tail, ok := ends(file, 0, 512<<10)
+			if !ok {
+				return nil, true
+			}
+			t := transcript{id: strings.TrimSuffix(filepath.Base(file), ".jsonl")}
+			lines(tail, func(o object) {
+				t.cwd = first(o.str("cwd"), t.cwd)
+				at, parts, text := o.time("timestamp"), o.obj("message").objs("parts"), ""
+				for _, p := range parts {
+					if !p.boolean("thought") {
+						text += p.str("text")
+					}
+				}
+				switch o.str("type") {
+				case "user":
+					if text != "" {
+						t.prompt(text, at)
+					}
+				case "tool_result":
+					for _, p := range parts {
+						t.toolFinished(p.obj("functionResponse").str("id"), at)
+					}
+				case "assistant":
+					t.reply(text, at)
+					calls := false
+					for _, p := range parts {
+						if c := p.obj("functionCall"); c != nil {
+							calls = true
+							t.toolStarted(c.str("id"), c.str("name"), c.obj("args"), at)
+						}
+					}
+					if !calls && text != "" {
+						t.endTurn(at)
+					}
+				}
+			})
+			return []transcript{t}, true
+		}}
+}
+
+// copilot: ~/.copilot/session-state/<session>/events.jsonl and workspace.yaml.
+func copilot(root string) reader {
+	workspace := func(file string) []string { return []string{filepath.Join(filepath.Dir(file), "workspace.yaml")} }
+	return reader{tool: "copilot-cli", commands: []string{"copilot"}, companions: workspace,
+		files: func() []string { return walk(filepath.Join(root, "session-state"), hasName("events.jsonl")) },
+		read: func(file string) ([]transcript, bool) {
+			head, tail, ok := ends(file, 64<<10, 256<<10)
+			if !ok {
+				return nil, true
+			}
+			t := transcript{id: filepath.Base(filepath.Dir(file))}
+			lines(head, func(o object) { t.cwd = first(o.obj("data").obj("context").str("cwd"), t.cwd) }, `"session.start"`)
+			yaml, _ := os.ReadFile(workspace(file)[0])
+			for _, line := range strings.Split(string(yaml), "\n") {
+				key, value, _ := strings.Cut(line, ":")
+				switch value = strings.Trim(value, " \"'\r"); {
+				case value == "":
+				case key == "cwd":
+					t.cwd = value
+				case key == "name":
+					t.title = value
+				}
+			}
+			lines(tail, func(o object) {
+				at, data := o.time("timestamp"), o.obj("data")
+				switch o.str("type") {
+				case "user.message":
+					t.prompt(data.str("content"), at)
+				case "assistant.turn_start":
+					t.turnOver = &no
+					t.touch(at)
+				case "assistant.message":
+					t.reply(data.str("content"), at)
+				case "tool.execution_start":
+					t.toolStarted(data.str("toolCallId"), data.str("toolName"), data.obj("arguments"), at)
+				case "tool.execution_complete":
+					t.toolFinished(data.str("toolCallId"), at)
+				case "assistant.turn_end":
+					if len(t.pending) == 0 {
+						t.endTurn(at)
+					}
+				case "abort", "session.shutdown":
+					t.endTurn(at)
+				}
+			})
+			return []transcript{t}, true
+		}}
+}
+
+// grok: ~/.grok/sessions/<escaped folder>/<session>/updates.jsonl and summary.json.
+func grok(root string) reader {
+	return reader{tool: "grok", commands: []string{"grok"},
+		files: func() []string { return walk(filepath.Join(root, "sessions"), hasName("updates.jsonl")) },
+		read: func(file string) ([]transcript, bool) {
+			dir := filepath.Dir(file)
+			summary := readObject(filepath.Join(dir, "summary.json"))
+			_, tail, ok := ends(file, 0, 256<<10)
+			if !ok {
+				return nil, true
+			}
+			escaped, _ := url.PathUnescape(filepath.Base(filepath.Dir(dir)))
+			t := transcript{id: first(summary.obj("info").str("id"), filepath.Base(dir)),
+				cwd: first(summary.obj("info").str("cwd"), escaped), title: first(summary.str("generated_title"), summary.str("session_summary"))}
+			text, speaker := "", "" // messages come in chunks
+			lines(tail, func(o object) {
+				u := o.obj("params").obj("update")
+				kind, at := u.str("sessionUpdate"), o.time("timestamp")
+				if kind == "" {
+					return
+				}
+				if kind != speaker {
+					text = ""
+				}
+				speaker = kind
+				text += u.obj("content").str("text")
+				switch kind {
+				case "user_message_chunk":
+					t.prompt(text, at)
+				case "agent_message_chunk":
+					t.reply(text, at)
+					t.turnOver = &no
+				case "agent_thought_chunk":
+					t.lastEvent, t.turnOver = "thinking", &no
+					t.touch(at)
+				case "tool_call":
+					t.toolStarted(u.str("toolCallId"), u.str("title"), u.obj("rawInput"), at)
+				case "tool_call_update":
+					if s := u.str("status"); s == "completed" || s == "failed" {
+						t.toolFinished(u.str("toolCallId"), at)
+					}
+				case "turn_completed":
+					t.endTurn(at)
+				}
+			})
+			return []transcript{t}, true
+		}}
+}
+
+// droid: ~/.factory/sessions/<escaped folder>/<session>.jsonl.
+func droid(root string) reader {
+	return reader{tool: "droid", commands: []string{"droid"},
+		files: func() []string { return walk(root, hasExt(".jsonl")) },
+		read: func(file string) ([]transcript, bool) {
+			head, tail, ok := ends(file, 64<<10, 256<<10)
+			if !ok {
+				return nil, true
+			}
+			t := transcript{id: strings.TrimSuffix(filepath.Base(file), ".jsonl")}
+			lines(head, func(o object) { t.cwd, t.title = first(o.str("cwd"), t.cwd), o.str("title") }, `"session_start"`)
+			lines(tail, func(o object) {
+				m, at := o.obj("message"), o.time("timestamp")
+				if m == nil {
+					return
+				}
+				text, calls := words(m["content"]), false
+				for _, b := range m.objs("content") {
+					switch b.str("type") {
+					case "tool_result":
+						if m.str("role") != "assistant" {
+							t.toolFinished(b.str("tool_use_id"), at)
+						}
+					case "tool_use":
+						calls = calls || m.str("role") == "assistant"
+					}
+				}
+				if m.str("role") != "assistant" {
+					if text != "" && !strings.HasPrefix(text, "<") {
+						t.prompt(text, at)
+					}
+					return
+				}
+				t.reply(text, at)
+				for _, b := range m.objs("content") {
+					if b.str("type") == "tool_use" {
+						t.toolStarted(b.str("id"), b.str("name"), b.obj("input"), at)
+					}
+				}
+				if !calls && text != "" {
+					t.endTurn(at)
+				}
+			}, `"message"`)
+			return []transcript{t}, true
+		}}
+}
+
+// amp: ~/.local/share/amp/threads/*.json.
+func amp(root string) reader {
+	return reader{tool: "amp", commands: []string{"amp"},
+		files: func() []string { return walk(root, hasExt(".json")) },
+		read: func(file string) ([]transcript, bool) {
+			thread := readObject(file)
+			if thread == nil {
+				return nil, true
+			}
+			t := transcript{id: first(thread.str("id"), filepath.Base(file)), title: thread.str("title")}
+			if trees := thread.obj("env").obj("initial").objs("trees"); len(trees) > 0 {
+				if u, err := url.Parse(trees[0].str("uri")); err == nil {
+					t.cwd = u.Path
+					if len(t.cwd) > 2 && t.cwd[2] == ':' { // file:///C:/…
+						t.cwd = filepath.FromSlash(t.cwd[1:])
+					}
+				}
+			}
+			all := thread.objs("messages")
+			for _, m := range all[max(0, len(all)-10):] {
+				text, at := words(m["content"]), m.time("timestamp")
+				if at.IsZero() {
+					at = m.obj("usage").time("timestamp")
+				}
+				if m.str("role") != "assistant" {
+					if text != "" {
+						t.prompt(text, at)
+					}
+					continue
+				}
+				t.reply(text, at)
+				switch m.obj("state").str("stopReason") {
+				case "tool_use":
+					t.turnOver = &no
+				case "":
+				default:
+					t.endTurn(at)
+				}
+			}
+			return []transcript{t}, true
+		}}
+}
+
+// kimi: ~/.kimi-code/sessions/<folder>/<session>/agents/main/wire.jsonl and state.json. Older versions don't log the end of
+// a turn; then a session counts as running while its log grows.
+func kimi(root string) reader {
+	return reader{tool: "kimi-code", commands: []string{"kimi", "kimi-code"},
+		files: func() []string {
+			return walk(filepath.Join(root, "sessions"), func(p string) bool {
+				return filepath.Base(p) == "wire.jsonl" && filepath.Base(filepath.Dir(p)) == "main"
+			})
+		},
+		read: func(file string) ([]transcript, bool) {
+			_, tail, ok := ends(file, 0, 256<<10)
+			if !ok {
+				return nil, true
+			}
+			session := filepath.Dir(filepath.Dir(filepath.Dir(file)))
+			state := readObject(filepath.Join(session, "state.json"))
+			t := transcript{id: filepath.Base(session), cwd: first(state.str("workDir"), state.str("cwd")), title: state.str("title")}
+			logsEnds := false
+			lines(tail, func(o object) {
+				at := o.time("time")
+				switch kind := o.str("type"); {
+				case kind == "turn.prompt" || kind == "turn.steer":
+					t.prompt(words(o["input"]), at)
+					logsEnds = logsEnds || o["turnId"] != nil
+				case kind == "turn.ended":
+					t.endTurn(at)
+					logsEnds = true
+				case kind == "turn.cancel" && o.str("target") != "queued":
+					t.endTurn(at)
+				default:
+					t.touch(at)
+				}
+			})
+			if !logsEnds {
+				t.turnOver = nil
+			}
+			return []transcript{t}, true
+		}}
+}
+
+func writeAheadLog(file string) []string { return []string{file + "-wal"} }
+
+// query returns a database's rows by column name; nil and false when it can't be read, e.g. because it's locked.
+func query(db *sql.DB, text string, values ...any) ([]object, bool) {
+	rows, err := db.Query(text, values...)
+	if err != nil {
+		return nil, false
+	}
+	defer rows.Close()
+	names, _ := rows.Columns()
+	var out []object
+	for rows.Next() {
+		cells, into := make([]any, len(names)), make([]any, len(names))
+		for i := range cells {
+			into[i] = &cells[i]
+		}
+		if rows.Scan(into...) != nil {
+			return nil, false
+		}
+		o := object{}
+		for i, name := range names {
+			if b, ok := cells[i].([]byte); ok { // some tools keep JSON text in blobs
+				cells[i] = string(b)
+			}
+			if at, ok := cells[i].(time.Time); ok {
+				cells[i] = at.Format(time.RFC3339Nano)
+			}
+			o[name] = cells[i]
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err() == nil
+}
+
+// openDatabase opens another program's database read-only. Without a write-ahead log nobody has it open, and reading it as
+// a plain file then keeps SQLite from wanting to create one.
+func openDatabase(file string) (*sql.DB, error) {
+	path := (&url.URL{Path: filepath.ToSlash(file)}).EscapedPath()
+	if filepath.VolumeName(file) != "" {
+		path = "/" + path
+	}
+	mode := "?mode=ro&_pragma=busy_timeout(500)"
+	if !exists(file + "-wal") {
+		mode += "&immutable=1"
+	}
+	return sql.Open("sqlite", "file://"+path+mode)
+}
+
+// openCode: ~/.local/share/opencode/opencode*.db.
+func openCode(root string) reader {
+	return reader{tool: "opencode", commands: []string{"opencode"}, companions: writeAheadLog,
+		files: func() []string { hits, _ := filepath.Glob(filepath.Join(root, "opencode*.db")); return hits },
+		read: func(file string) (found []transcript, ok bool) {
+			db, err := openDatabase(file)
+			if err != nil {
+				return nil, false
+			}
+			defer db.Close()
+			tables, ok := query(db, "SELECT name FROM sqlite_master WHERE name IN ('session_v2', 'session_message')")
+			if !ok {
+				return nil, false
+			}
+			sessionTable, messageTable, role := "session", "message", "json_extract(data, '$.role')"
+			if len(tables) == 2 {
+				sessionTable, messageTable, role = "session_v2", "session_message", "type"
+			}
+			all, ok := query(db, "SELECT id, title, directory FROM "+sessionTable+" WHERE parent_id IS NULL ORDER BY time_updated DESC LIMIT 10")
+			for _, s := range all {
+				t := transcript{id: s.str("id"), cwd: s.str("directory"), title: s.str("title")}
+				messages, read := query(db, "SELECT "+role+` AS role, time_created, json_extract(data, '$.time.completed') AS completed,
+					json_extract(data, '$.finish') AS finish FROM `+messageTable+" WHERE session_id = ? ORDER BY time_created DESC LIMIT 6", t.id)
+				ok = ok && read
+				for i := len(messages) - 1; i >= 0; i-- {
+					m := messages[i]
+					switch m.str("role") {
+					case "user":
+						t.prompt("", m.time("time_created"))
+					case "assistant":
+						done := m.time("completed")
+						t.lastEvent = "text"
+						t.touch(m.time("time_created"))
+						t.touch(done)
+						// Each step of a turn is a message of its own; "tool-calls" means another one follows.
+						if !done.IsZero() && m.str("finish") != "tool-calls" {
+							t.endTurn(time.Time{})
+						} else {
+							t.turnOver = &no
+						}
+					}
+				}
+				found = append(found, t)
+			}
+			return found, ok
+		}}
+}
+
+func gooseFolder() string {
+	if app := os.Getenv("APPDATA"); app != "" {
+		return filepath.Join(app, "Block", "goose", "data", "sessions")
+	}
+	return dataFolder("goose/sessions")
+}
+
+// goose: ~/.local/share/goose/sessions/sessions.db.
+func goose(root string) reader {
+	return reader{tool: "goose", commands: []string{"goose", "goosed"}, companions: writeAheadLog,
+		files: func() []string { hits, _ := filepath.Glob(filepath.Join(root, "sessions.db")); return hits },
+		read: func(file string) (found []transcript, ok bool) {
+			db, err := openDatabase(file)
+			if err != nil {
+				return nil, false
+			}
+			defer db.Close()
+			all, ok := query(db, "SELECT * FROM sessions ORDER BY updated_at DESC LIMIT 10")
+			for _, s := range all {
+				t := transcript{id: s.str("id"), cwd: s.str("working_dir"), title: first(s.str("description"), s.str("name"))}
+				messages, read := query(db, `SELECT role, content_json, created_timestamp FROM messages WHERE session_id = ?
+					ORDER BY created_timestamp DESC, id DESC LIMIT 10`, t.id)
+				ok = ok && read
+				for i := len(messages) - 1; i >= 0; i-- {
+					m := messages[i]
+					var content any
+					json.Unmarshal([]byte(m.str("content_json")), &content)
+					text, at := words(content), m.time("created_timestamp")
+					calls, results := false, false
+					if m.str("role") == "assistant" {
+						t.reply(text, at)
+					}
+					for _, b := range objects(content) {
+						switch b.str("type") {
+						case "toolRequest":
+							if m.str("role") == "assistant" {
+								value := b.obj("toolCall").obj("value")
+								name := value.str("name")
+								if i := strings.LastIndex(name, "__"); i >= 0 {
+									name = name[i+2:]
+								}
+								calls = true
+								t.toolStarted(b.str("id"), name, value.obj("arguments"), at)
+							}
+						case "toolResponse":
+							results = true
+							t.toolFinished(b.str("id"), at)
+						}
+					}
+					if m.str("role") == "assistant" {
+						if !calls && text != "" {
+							t.endTurn(at)
+						}
+					} else if !results {
+						t.prompt(text, at)
+					}
+				}
+				found = append(found, t)
+			}
+			return found, ok
+		}}
+}

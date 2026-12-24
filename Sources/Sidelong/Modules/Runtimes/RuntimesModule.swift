@@ -4,7 +4,8 @@ import Combine
 /// Which agents are working where: every user account on every machine that runs agents, with the sessions active in
 /// each. Multica's server lists the runtimes and their runs; Orca adds the agents open in it on this Mac and on its
 /// paired servers; this account's other AI coding sessions (terminal, IDE, desktop app) come from the tools
-/// themselves (`AgentStore`). An account on a machine is one row, whichever of them runs agents there. The threads of the
+/// themselves (`AgentStore`), and those on the other computers of the workspace from Sidelong's agent there
+/// (`WorkspaceStore`). An account on a machine is one row, whichever of them runs agents there. The threads of the
 /// user's Claude Projects, which run in the cloud, are a row of their own, once turned on.
 @MainActor
 final class RuntimesModule: ObservableObject, MonitorModule {
@@ -52,7 +53,14 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     /// a machine that's off still has its name.
     private var homes = UserDefaults.standard.dictionary(forKey: homesKey) as? [String: String] ?? [:]
 
-    init(agents: AgentStore) { self.agents = agents }
+    /// The other computers of the user's desk, whose agents tell what runs there.
+    private let workspace: WorkspaceStore
+    private var workspaceUpdates: AnyCancellable?
+
+    init(agents: AgentStore, workspace: WorkspaceStore) {
+        self.agents = agents
+        self.workspace = workspace
+    }
 
     // MARK: Shell
 
@@ -133,11 +141,16 @@ final class RuntimesModule: ObservableObject, MonitorModule {
             self?.rebuild()
         }
         agents.start()
+        workspace.start()
+        struct Work: Equatable { let isConnected: Bool, sessions: [AgentSession], tools: [String] }
+        workspaceUpdates = workspace.$agents.map { $0.mapValues { Work(isConnected: $0.isConnected, sessions: $0.sessions, tools: $0.tools) } }
+            .removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.rebuild() }
         pollIfDue()
     }
 
     func stop() {
-        if timer != nil { agents.stop() }
+        if timer != nil { agents.stop(); workspace.stop() }
+        workspaceUpdates = nil
         projectsTask?.cancel()
         agentUpdates = nil
         timer?.invalidate()
@@ -321,6 +334,22 @@ final class RuntimesModule: ObservableObject, MonitorModule {
                 add(agents, to: &rows[i])
             }
         }
+        var taken: Set<String> = []     // two computers can have the same system and account name
+        for c in workspace.config.computers {
+            guard let agent = workspace.agents[c.id], !agent.tools.isEmpty || !agent.sessions.isEmpty else { continue }
+            let os = HostOS(rawValue: c.os), user = HomeFolder(in: c.home)?.user ?? c.user
+            let i = rows.firstIndex { !$0.isCurrent && !taken.contains($0.id) && $0.os != nil && $0.os == os && $0.user == user } ?? {
+                rows.append(RuntimeHost(id: c.id.raw, name: "\(c.name) (\(user))", os: os, user: user, device: c.name, isOnline: false,
+                                        lastSeen: agent.lastSeen))
+                return rows.count - 1
+            }()
+            taken.insert(rows[i].id)
+            rows[i].tools = Set(rows[i].tools + agent.tools).sorted()
+            guard agent.isConnected else { continue }
+            rows[i].isOnline = true
+            rows[i].lastSeen = nil
+            add(agent.sessions, to: &rows[i])
+        }
         if let host = cloud.host { rows.append(host) }
         for i in rows.indices {
             rows[i].sessions.sort {
@@ -419,18 +448,21 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         if s.isNested { return .local }
         if s.entrypoint == "orca" { return .orca }
         for path in s.ancestors {
-            if path.hasSuffix("/multica") { return .multica }
+            // Also on the other computers: "…\\Orca.exe", or "orca" in an AppImage.
+            let name = path.split { $0 == "/" || $0 == "\\" }.last?.lowercased() ?? ""
+            if ["multica", "multica.exe"].contains(name) { return .multica }
+            if ["orca", "orca.exe"].contains(name) { return .orca }
             if path.contains("/Orca.app/") || path.contains("/Orca Agents.app/") { return .orca }
         }
         return s.ancestors.isEmpty ? nil : .local
     }
 
-    /// This account's AI coding sessions. Multica and Orca run the same tools: a session they started adds its details
+    /// The AI coding sessions of an account: this one's, or one on another computer of the workspace. Multica and Orca run the same tools: a session they started adds its details
     /// to their line instead of a line of its own. Neither gives the tool's session id or pid while it runs, so the
     /// folder tells which of their lines it is; with an unknown launcher, the folder alone decides.
     private func add(_ sessions: [AgentSession], to row: inout RuntimeHost) {
         func isIn(_ folder: String?, _ s: AgentSession) -> Bool {
-            folder.map { s.cwd == $0 || s.cwd.hasPrefix($0 + "/") } ?? false
+            folder.map { s.cwd == $0 || s.cwd.hasPrefix($0 + "/") || s.cwd.hasPrefix($0 + "\\") } ?? false
         }
         let idleFolders = row.idle.compactMap(\.folder)
         // Sessions whose launcher is known choose their line first.
