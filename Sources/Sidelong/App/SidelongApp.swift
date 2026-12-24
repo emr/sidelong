@@ -7,6 +7,7 @@ struct SidelongApp: App {
     @StateObject private var modules: ModuleRegistry
     @StateObject private var panel: SidePanel
     @StateObject private var alerts: AlertCenter
+    private let statusItem: StatusItem
     @AppStorage("app.uiScale") private var uiScale = 1.0
     @Environment(\.openWindow) private var openWindow
 
@@ -19,6 +20,7 @@ struct SidelongApp: App {
         panel.content = {
             AnyView(SidePanelView(panel: panel).environmentObject(modules).environmentObject(panel).environmentObject(alerts))
         }
+        statusItem = StatusItem(modules, panel)
         URLRouter.panel = panel
     }
 
@@ -41,22 +43,10 @@ struct SidelongApp: App {
                     .keyboardShortcut("0")
             }
         }
-
-        MenuBarExtra {
-            MenuBarMenu().environmentObject(modules).environmentObject(panel)
-        } label: {
-            // One Image + one Text: the menu-bar label renders only simple content.
-            let status = modules.enabled.compactMap { $0.menuBarText }
-            HStack(spacing: 3) {
-                Image(systemName: "gauge.with.dots.needle.33percent")
-                if !status.isEmpty { Text(status.joined(separator: " | ")) }
-            }
-        }
-        .menuBarExtraStyle(.menu)
     }
 }
 
-/// Menu-bar dropdown: each module's quick numbers, plus a way back to the window.
+/// The menu of the menu-bar icon: each module's quick numbers, plus a way back to the window.
 struct MenuBarMenu: View {
     @EnvironmentObject var modules: ModuleRegistry
     @EnvironmentObject var panel: SidePanel

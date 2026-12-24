@@ -42,8 +42,9 @@ push the tag `vX.Y.Z`. `.github/workflows/release.yml` builds and publishes it. 
 ```
 Sources/Sidelong/
   App/       shell: @main app, dashboard window, menu bar, ModuleRegistry + ModuleCatalog. SidePanel shows the same
-             DashboardView at the screen's edge; AlertCenter shows the modules' `alerts` as notifications. Updater
-             installs new releases with Sparkle, only in release builds (docs/releasing.md); UpdateFlow is its logic
+             DashboardView at the screen's edge; StatusItem is the menu-bar icon that opens it; AlertCenter shows the
+             modules' `alerts` as notifications. Updater installs new releases with Sparkle, only in release builds
+             (docs/releasing.md); UpdateFlow is its logic
   Core/      MonitorModule protocol, shared helpers (Fmt, AgentText), the look (Theme, Components) — no module-specific
              code
     Agents/         this account's AI coding sessions, shared by the modules through one AgentStore (made in

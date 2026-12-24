@@ -6,8 +6,8 @@ import Combine
 /// The dashboard as a panel that slides in from the right edge of the screen, for desks without a XENEON EDGE. It lies
 /// over the other windows and doesn't take the keyboard from the app in front until it's needed.
 ///
-/// It opens when the pointer rests at the edge, with ⌃⌥S, from the menu bar, and with the link `sidelong://panel`. It closes
-/// with a click elsewhere, Esc or the shortcut, or when the pointer that opened it leaves. Pinned, it stays.
+/// It opens with a click on the menu-bar icon, when the pointer rests at the edge, with ⌃⌥S, and with the link
+/// `sidelong://panel`. It closes with another click on the icon or anywhere else, Esc or the shortcut, or when the pointer that opened it leaves. Pinned, it stays.
 @MainActor
 final class SidePanel: ObservableObject {
     static let enabledKey = "app.sidePanel"
@@ -24,7 +24,7 @@ final class SidePanel: ObservableObject {
     private var screenNumber: NSNumber?
     private var screen: NSScreen? { NSScreen.screens.first { $0.number == screenNumber } }
     private var isOpen = false
-    private var opened = Date.distantPast
+    private var opened = Date.distantPast, closedByClick = Date.distantPast
     /// Opened by the pointer and not clicked yet, so it also closes when the pointer leaves.
     private var followsPointer = false
     private var hotKey: HotKey?
@@ -88,6 +88,12 @@ final class SidePanel: ObservableObject {
     // MARK: Opening and closing
 
     func toggle() { isOpen ? close() : open() }
+
+    /// macOS can also report a click on the icon as one outside the panel, before or after this.
+    func menuBarClicked() {
+        if isOpen || Date().timeIntervalSince(closedByClick) > Self.sameClick { toggle() }
+    }
+    private static let sameClick: TimeInterval = 0.3
 
     /// Opens it on the screen with the pointer. `takesKeyboard`: so that Esc closes it.
     func open(takesKeyboard: Bool = true) {
@@ -250,7 +256,10 @@ final class SidePanel: ObservableObject {
     }
 
     private func handle(_ event: NSEvent) {
-        if event.type == .mouseMoved { pointerMoved() } else if !isPinned { close() }
+        if event.type == .mouseMoved { return pointerMoved() }
+        guard isOpen, !isPinned, Date().timeIntervalSince(opened) > Self.sameClick else { return }
+        closedByClick = Date()
+        close()
     }
 
     private func pointerMoved() {
