@@ -17,7 +17,7 @@ enum SharedMonitor {
     static let isConfigured = DisplaysSetup.current != nil
     /// Product name as `m1ddc display list` shows it.
     static let name = DisplaysSetup.current?.monitor ?? ""
-    static let mac = input(id: "mac", name: "This Mac", symbol: "laptopcomputer",
+    static let mac = input(id: "mac", name: "This Mac", symbol: "apple.logo",
                            write: DisplaysSetup.current?.macInput, read: DisplaysSetup.current?.macInputReads)
     static let pc = input(id: "pc", name: "PC", symbol: "pc",
                           write: DisplaysSetup.current?.pcInput, read: DisplaysSetup.current?.pcInputReads)

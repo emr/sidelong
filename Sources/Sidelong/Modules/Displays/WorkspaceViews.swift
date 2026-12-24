@@ -345,11 +345,11 @@ private struct ComputerIcon: View {
 
     var body: some View {
         switch os {
-        case "linux": Text(verbatim: "🐧").font(.system(size: size)).grayscale(1).accessibilityLabel("Linux")
-        case "windows": Image(systemName: "pc").font(.system(size: size)).accessibilityLabel("Windows")
+        case "linux": SystemIcon(system: .linux, size: size)
+        case "windows": SystemIcon(system: .windows, size: size)
         case "+": Image(systemName: "plus").font(.system(size: size)).accessibilityHidden(true)
-        case "": Image(systemName: "desktopcomputer").font(.system(size: size)).accessibilityHidden(true)
-        default: Image(systemName: "laptopcomputer").font(.system(size: size)).accessibilityHidden(true)
+        case nil: SystemIcon(system: .mac, size: size).accessibilityHidden(true)
+        default: Image(systemName: "desktopcomputer").font(.system(size: size)).accessibilityHidden(true)
         }
     }
 }

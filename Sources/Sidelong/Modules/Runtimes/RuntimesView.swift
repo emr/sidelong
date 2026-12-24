@@ -67,9 +67,9 @@ struct RuntimesView: View {
 
     @ViewBuilder private func icon(_ h: RuntimeHost) -> some View {
         switch h.os {
-        case .mac: Image(systemName: "laptopcomputer")
-        case .windows: Image(systemName: "square.grid.2x2.fill")
-        case .linux: Text(verbatim: "🐧").grayscale(1)
+        case .mac: SystemIcon(system: .mac, size: 14)
+        case .windows: SystemIcon(system: .windows, size: 13)
+        case .linux: SystemIcon(system: .linux, size: 15)
         case nil: Image(systemName: h.isCloud ? "cloud" : "desktopcomputer")
         }
     }

@@ -92,12 +92,21 @@ struct DisplaysView: View {
     /// Large tap targets: the dashboard runs on a touchscreen.
     private func inputButton(_ input: MonitorInput) -> some View {
         let active = module.current == input
+        // Told by the ping: which system the PC runs now, if it's on.
+        let system = input == SharedMonitor.pc ? module.pcSystem : nil
         return Button { module.switchTo(input) } label: {
             HStack(spacing: 8) {
-                Image(systemName: input.symbol).font(.system(size: 20)).foregroundStyle(active ? Theme.ink : Theme.secondary)
+                Group {
+                    if let logo = system.flatMap({ SystemIcon.System(rawValue: $0.rawValue) }) {
+                        SystemIcon(system: logo, size: 20)
+                    } else {
+                        Image(systemName: input.symbol).font(.system(size: 20))
+                    }
+                }
+                .foregroundStyle(active ? Theme.ink : Theme.secondary).accessibilityHidden(true)
                 HStack(spacing: 5) {
                     Text(input.name).font(.system(size: 15, weight: active ? .semibold : .regular))
-                    if input == SharedMonitor.pc, let system = module.pcSystem { PCSystemBadge(system: system) }
+                    if let system { Text(system.name).font(.boardSmall).foregroundStyle(Theme.secondary) }
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 62)
@@ -175,24 +184,6 @@ struct DisplaysView: View {
     private func badge(_ text: String) -> some View {
         Text(text).font(.caption2).padding(.horizontal, 5).padding(.vertical, 1)
             .background(Capsule().fill(Color.secondary.opacity(0.2)))
-    }
-}
-
-/// Which system the PC is running: a Windows-like 2×2 grid, a penguin for Linux, or a power symbol when it's off.
-struct PCSystemBadge: View {
-    let system: PCSystem
-
-    var body: some View {
-        HStack(spacing: 3) {
-            switch system {
-            case .windows: Image(systemName: "square.grid.2x2.fill").foregroundStyle(Theme.secondary)
-            case .linux: Text(verbatim: "🐧").grayscale(1)
-            case .off: Image(systemName: "power").foregroundStyle(Theme.secondary)
-            }
-            Text(system.name).foregroundStyle(Theme.secondary)
-        }
-        .font(.boardSmall)
-        .accessibilityElement(children: .combine)
     }
 }
 
