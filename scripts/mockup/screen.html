@@ -1,0 +1,116 @@
+<!doctype html>
+<!-- The main screen in the desk mockup, drawn at 2560x1440: a Mac where agents work on made-up projects. It tells the same
+     story as the dashboard's made-up data (scripts/screenshots/demo_data.py): atlas-web waits for an answer, tide-tables
+     runs its tests. The picture cuts off the left 330 pixels. -->
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0 }
+  body { width: 2560px; height: 1440px; overflow: hidden; position: relative; font: 26px/1.4 Inter, -apple-system, sans-serif; color: #dfe5ee;
+    background: radial-gradient(1500px 1000px at 85% 105%, #d9825b, #0000 70%), radial-gradient(1500px 1100px at 30% 110%, #7a4a78, #0000 70%), linear-gradient(#1d2f55, #35507f 60%, #6d6f95) }
+  .menu { height: 46px; background: #10182ccc; display: flex; align-items: center; gap: 34px; padding: 0 34px 0 380px; font-size: 24px }
+  .menu b { font-weight: 650 } .menu .r { margin-left: auto; display: flex; gap: 30px; align-items: center }
+  .win { position: absolute; border-radius: 18px; overflow: hidden; box-shadow: 0 34px 90px #000a, 0 0 0 1px #ffffff1f }
+  .bar { height: 60px; display: flex; align-items: center; gap: 12px; padding: 0 24px; font-size: 23px; color: #97a1b2 }
+  .bar i { width: 18px; height: 18px; border-radius: 9px; background: #ff5f57 } .bar i + i { background: #febc2e } .bar i + i + i { background: #28c840 }
+  .bar span { margin-left: 18px }
+  .term { background: #14171d } .term .bar { background: #1d2129 }
+  pre { font: 25px/1.5 "JetBrains Mono", Menlo, monospace; padding: 22px 30px; color: #cfd6e1 }
+  .big pre { font-size: 27px }
+  .d { color: #7d8797 } .g { color: #5fd38a } .w { color: #fff; font-weight: 700 } .y { color: #ffcb1f } .b { color: #74b4ff } .o { color: #e88d67 }
+  .add, .del { display: inline-block; width: 100% } .add { background: #17402a; color: #b9efcb } .del { background: #4a1f25; color: #f3c0c4 }
+  .ask { margin: 4px 24px 0; border: 2px solid #ffcb1f; border-radius: 14px; padding: 16px 24px; background: #1d1c18 }
+  .ask pre { padding: 0 }
+  .web { background: #f4f2ec; color: #26313d } .web .bar { background: #e6e3db; color: #56606c }
+  .url { margin: 0 auto !important; background: #fff; border-radius: 10px; padding: 5px 0; width: 480px; text-align: center }
+  .web svg { position: absolute; top: 60px; left: 0 }
+  .card { position: absolute; background: #fffffff5; border-radius: 18px; box-shadow: 0 10px 30px #0003; padding: 22px 24px }
+  .row { display: flex; align-items: center; gap: 16px; padding: 12px 0; border-top: 1px solid #e6e4de } .row small { color: #6b7580; font-size: 21px; display: block }
+  .dot { width: 40px; height: 40px; border-radius: 12px; flex: none; display: grid; place-items: center; color: #fff; font-weight: 700 }
+  .row em { margin-left: auto; font-style: normal; color: #1f8a57; font-weight: 600; font-size: 22px }
+  .track { height: 10px; border-radius: 5px; background: #dfe5e2; margin-top: 8px; width: 210px } .track i { display: block; height: 10px; border-radius: 5px; width: 64%; background: #2f7bd6 }
+</style>
+
+<div class="menu"><b>Terminal</b><span>Shell</span><span>Edit</span><span>View</span><span>Window</span><span>Help</span>
+  <div class="r"><svg width="32" height="32" viewBox="0 0 512 512"><rect width="512" height="512" rx="115" fill="#ffcb1f"/><rect x="112" y="96" width="132" height="320" rx="66" fill="#fff"/><rect x="268" y="96" width="132" height="320" rx="66" fill="#fff"/><circle cx="196" cy="256" r="42" fill="#221a00"/><circle cx="352" cy="256" r="42" fill="#221a00"/></svg><span>10:42</span></div></div>
+
+<div class="win term big" style="left:352px;top:84px;width:1050px;height:1306px">
+  <div class="bar"><i></i><i></i><i></i><span>atlas-web — Add offline maps</span></div>
+  <pre><span class="d">&gt;</span> <span class="w">Add offline maps: a saved area has to work
+  without a connection</span>
+
+<span class="w">●</span> I'll keep the tiles of a saved area on the device
+  and read them from there first.
+
+<span class="g">●</span> <span class="w">Update</span>(src/map/map-cache.ts)
+  <span class="d">⎿  Added 3 lines, removed 1 line</span>
+<span class="del">   41 -  return fetchTile(key)</span>
+<span class="add">   41 +  const saved = await store.read(key)</span>
+<span class="add">   42 +  if (saved) return saved</span>
+<span class="add">   43 +  return store.keep(key, await fetchTile(key))</span>
+
+<span class="g">●</span> <span class="w">Bash</span>(npm test)
+  <span class="d">⎿ </span> <span class="g">48 passed</span> <span class="d">in 6.2s</span>
+
+  <span class="g">✔</span> <span class="d">Save the tiles of an area</span>
+  <span class="g">✔</span> <span class="d">Show how much space it takes</span>
+  <span class="b">◼</span> <span class="w">Test it with the connection off</span>
+</pre>
+  <div class="ask"><pre><span class="y">Bash command</span>
+  npx playwright test offline.spec.ts
+  <span class="d">Run the end-to-end tests</span>
+
+Do you want to proceed?
+<span class="b">❯ 1. Yes</span>
+  2. Yes, and don't ask again
+  3. No, and tell Claude what to do</pre></div>
+</div>
+
+<div class="win web" style="left:1442px;top:84px;width:1066px;height:838px">
+  <div class="bar"><i></i><i></i><i></i><span class="url">localhost:5173</span></div>
+  <svg id="map" width="1066" height="778" viewBox="0 0 1066 778"></svg>
+  <div class="card" style="left:28px;top:88px;width:440px">
+    <b style="font-size:30px">Saved areas</b>
+    <div class="row" style="margin-top:14px"><div class="dot" style="background:#2f7bd6">↓</div><div>Old harbor<div class="track"><i></i></div></div><em style="color:#2f7bd6">64%</em></div>
+    <div class="row"><div class="dot" style="background:#1f8a57">✓</div><div>City center<small>48 MB</small></div><em>Offline</em></div>
+    <div class="row" style="padding-bottom:0"><div class="dot" style="background:#1f8a57">✓</div><div>North beach<small>31 MB</small></div><em>Offline</em></div>
+  </div>
+</div>
+
+<div class="win term" style="left:1442px;top:960px;width:1066px;height:430px">
+  <div class="bar"><i></i><i></i><i></i><span>tide-tables — Fix the time zone bug</span></div>
+  <pre><span class="w">●</span> The tables used the server's time zone. Each harbor
+  now has its own.
+
+<span class="g">●</span> <span class="w">Bash</span>(npm test)
+  <span class="d">⎿ </span><span class="g">✓</span> tides.test.ts <span class="d">(22)</span>
+     <span class="g">✓</span> harbors.test.ts <span class="d">(9)</span>
+
+<span class="o">✻ Running the unit tests…</span> <span class="d">(6m · esc to interrupt)</span></pre>
+</div>
+
+<script>
+// A made-up harbor town.
+const land = "M-20 -20H1086V296C960 318 930 380 840 392C770 402 760 470 690 486C600 506 590 600 500 640C400 684 330 690 260 798H-20Z"
+const across = [-260, -170, -80, 10, 100, 190, 280, 370, 460, 550, 640, 730, 820, 910, 1000, 1090, 1180, 1270]
+const streets = across.map(d => `M${d} 0L${d + 330} 778`).concat(across.map(d => `M0 ${d + 60}L1066 ${d - 390}`)).join("")
+const main = "M0 470C220 420 330 330 520 270S860 150 1066 120M600 0C610 160 560 300 600 420S560 540 470 660"
+const label = (x, y, t, s = "") => `<text x="${x}" y="${y}" ${s}>${t}</text>`
+document.getElementById("map").innerHTML = `
+  <defs><clipPath id="land"><path d="${land}"/></clipPath></defs>
+  <rect width="1066" height="778" fill="#a9d3e6"/>
+  <path d="${land}" fill="#efeadf" stroke="#dcd3bf" stroke-width="8"/>
+  <g clip-path="url(#land)" fill="none" stroke-linecap="round">
+    <path d="M700 40L900 -20L960 120L770 190Z" fill="#c4e0b4"/><path d="M520 400L640 360L670 440L560 490Z" fill="#c4e0b4"/>
+    <path d="M1066 200C980 190 930 250 850 240S740 300 700 290" stroke="#a9d3e6" stroke-width="20"/>
+    <path d="${streets}" stroke="#fff" stroke-width="9"/>
+    <path d="${main}" stroke="#e9b45c" stroke-width="24"/><path d="${main}" stroke="#fbd98d" stroke-width="17"/>
+  </g>
+  <path d="M770 430L860 520M720 480L800 570" stroke="#efeadf" stroke-width="16"/>
+  <path d="M560 660C720 640 840 600 1066 610" fill="none" stroke="#fff" stroke-width="4" stroke-dasharray="4 14" stroke-linecap="round"/>
+  <rect x="560" y="330" width="350" height="270" rx="14" fill="#2f7bd626" stroke="#2f7bd6" stroke-width="5" stroke-dasharray="16 11"/>
+  <g font-family="Inter, sans-serif" font-size="23" font-weight="600" fill="#48545f" paint-order="stroke" stroke="#ffffffcc" stroke-width="6">
+    ${label(780, 95, "Hill Park", 'fill="#3f7a44"')}${label(655, 370, "Old harbor", 'fill="#1f5fae" font-size="27"')}
+    ${label(930, 170, "East side")}${label(800, 690, "Atlas Bay", 'fill="#3d7f9c" font-size="29" font-style="italic" stroke="none"')}</g>
+  <circle cx="735" cy="425" r="20" fill="#fff"/><circle cx="735" cy="425" r="13" fill="#2f7bd6"/>
+  <g transform="translate(990 640)"><rect width="52" height="104" rx="14" fill="#fff"/><path d="M14 27H38M26 15V39M14 78H38M8 52H44" stroke="#56606c" stroke-width="3"/></g>`
+</script>

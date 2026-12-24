@@ -7,7 +7,7 @@ public domain, free to use without credit. They are downloaded once, into build/
 Only needed to change the desk itself. A new screenshot of the app is put on it by compose.py.
 
     pip install bpy==5.3.1 pillow==13.0.0                   (this bpy needs Python 3.13)
-    python3 scripts/mockup/desk.py editor.png [--draft]     (editor.png: editor.html at 2560x1440)
+    python3 scripts/mockup/desk.py screen.png [--draft]     (screen.png: screen.html at 2560x1440)
 
 Writes desk.jpg, and desk.json with the corners of the EDGE's screen in it; --draft writes a quick small desk.jpg to the
 temporary folder instead. 1 unit is 10 cm."""
@@ -27,7 +27,7 @@ from compose import place
 
 here = pathlib.Path(__file__).resolve().parent
 root = here.parent.parent
-editor = pathlib.Path(sys.argv[1]).resolve()
+mac = pathlib.Path(sys.argv[1]).resolve()
 draft = "--draft" in sys.argv
 W, H = 2000, 1250
 
@@ -306,7 +306,7 @@ model("models-nature-5/potted_plant_04/2k", (5.6, 3.5, 5.16), 1.0, 40)
 main = empty((-2.45, 1.0, 2.85), (math.radians(-2), 0, math.radians(5)))
 slab(6.14, 3.55, 0.16, 0.07, (0, 0.09, -0.02), black_plastic, 0.02, main, (math.pi / 2, 0, 0))
 slab(3.4, 2.2, 0.35, 0.3, (0, 0.3, 0), graphite, 0.08, main, (math.pi / 2, 0, 0))
-main_corners = screen(5.97, 3.36, main, 0.0, editor, 0.9)
+main_corners = screen(5.97, 3.36, main, 0.0, mac, 0.9)
 box((0.62, 0.14, 2.6), (-2.5, 1.62, 1.35), graphite, 0.04, rot=(0, 0, math.radians(5)))
 slab(2.5, 1.9, 0.09, 0.14, (-2.5, 1.3, 0.045), graphite, 0.025, rot=(0, 0, math.radians(5)))
 
@@ -518,7 +518,7 @@ rows, columns = np.ogrid[-1:1:photo.shape[0] * 1j, -1:1:photo.shape[1] * 1j]
 photo = photo * (1 - 0.09 * (rows ** 2 + columns ** 2))[..., None]   # a lens is a little darker in the corners
 photo += np.random.default_rng(4).normal(0, 1.6, photo.shape[:2])[..., None]   # and a sensor has some grain
 picture = place(Image.fromarray(photo.clip(0, 255).astype(np.uint8)),
-                Image.open(editor).convert("RGB"), corners(main, main_corners))
+                Image.open(mac).convert("RGB"), corners(main, main_corners))
 folder = pathlib.Path(tempfile.gettempdir()) if draft else here
 picture.save(folder / "desk.jpg", quality=93, subsampling=0)
 if not draft:
