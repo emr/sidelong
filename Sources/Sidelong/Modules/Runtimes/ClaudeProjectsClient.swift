@@ -17,8 +17,9 @@ actor ClaudeProjectsClient {
         let url: URL?
         /// The Claude Code sessions behind it, without the kind of id in front.
         var sessions: Set<String> = []
-        /// It needs the user, who has read all of it. A permission prompt or an error isn't a message, so a thread that stopped
-        /// for one never counts.
+        /// It waits for a permission, which isn't a message in the thread.
+        var isPrompt = false
+        /// It asks something in a message, and the user has read them all.
         var isRead = false
     }
     struct Reading: Sendable {
@@ -51,8 +52,9 @@ actor ClaudeProjectsClient {
     private static let base = "https://api.anthropic.com/v1/code/channels"
     private static let maxProjects = 20
     /// How long a project isn't read again: a quiet one, in case its own date doesn't tell about every change; one that
-    /// waits for the user; and one that couldn't be read.
-    private static let quietAge: TimeInterval = 5 * 60, waitingAge: TimeInterval = 20, failedAge: TimeInterval = 5 * 60
+    /// waits for the user; one with a question that just came up, which they may be reading; and one that couldn't be read.
+    private static let quietAge: TimeInterval = 5 * 60, waitingAge: TimeInterval = 60, failedAge: TimeInterval = 5 * 60,
+                       urgentAge: TimeInterval = 20
 
     private let login: @Sendable () -> ClaudeLogin?
     private let organization: @Sendable () -> String?
@@ -69,8 +71,8 @@ actor ClaudeProjectsClient {
     }
 
     /// The threads of every project that aren't over. Reads one list, then only the projects that may have changed. Cancel
-    /// the task to stop it before its next request.
-    func read(now: Date = Date()) async throws -> Reading {
+    /// the task to stop it before its next request. `isUrgent`: a question just came up.
+    func read(now: Date = Date(), isUrgent: Bool = false) async throws -> Reading {
         guard let login = self.login() else { throw Failure.notSignedIn }
         guard login.expires.map({ $0 > now }) ?? true else { throw Failure.expiredBefore }
         var headers = login.headers
@@ -84,7 +86,7 @@ actor ClaudeProjectsClient {
 
         var limited: Failure?
         // Those read longest ago go first, so every project gets its turn even when the service asks for breaks.
-        let due = projects.enumerated().filter { isDue($0.element, now) }.sorted {
+        let due = projects.enumerated().filter { isDue($0.element, now, isUrgent) }.sorted {
             let a = cache[$0.element.id]?.read ?? .distantPast, b = cache[$1.element.id]?.read ?? .distantPast
             return a != b ? a < b : $0.offset < $1.offset
         }
@@ -110,11 +112,12 @@ actor ClaudeProjectsClient {
         failed = [:]
     }
 
-    private func isDue(_ p: Project, _ now: Date) -> Bool {
+    private func isDue(_ p: Project, _ now: Date, _ isUrgent: Bool) -> Bool {
         if let f = failed[p.id] { return now.timeIntervalSince(f.at) >= Self.failedAge }
         guard let c = cache[p.id], c.activity == p.lastActivity else { return true }
         let states = Set(c.threads.map(\.state)), age = now.timeIntervalSince(c.read)
         if states.contains(.working) { return true }
+        if isUrgent, states.contains(.needsYou) { return age >= Self.urgentAge }
         return age >= (states.isSubset(of: [.quiet]) ? Self.quietAge : Self.waitingAge)
     }
 
@@ -169,8 +172,9 @@ actor ClaudeProjectsClient {
                               state: state, since: t.date("last_reply_at") ?? t.date("created_at"),
                               url: t.string("thread_url").flatMap(link),
                               sessions: Set(sessions.compactMap { $0.string("id").map(bareId) }),
+                              isPrompt: t.bool("thread_waits_on_live_prompt") == true,
                               isRead: state == .needsYou && t.bool("has_unread") == false
-                                  && t.bool("thread_waits_on_live_prompt") != true)
+                                  && t.bool("thread_waits_on_live_prompt") == false)
             }
         }
     }

@@ -14,26 +14,30 @@ enum ClaudeCloud {
     /// When Sidelong saw each thread begin to need the user, which the service doesn't tell.
     struct Alerts: Equatable {
         private(set) var since: [String: Date] = [:]
-        private var replies: [String: Date?] = [:]
+        /// What each thread was like, to tell its next question from the last one.
+        private var known: [String: Known] = [:]
         private var isFirst = true
+        private struct Known: Equatable { let state: ClaudeProjectsClient.Thread.State, isPrompt: Bool, reply: Date? }
 
         /// Threads that a reading left out keep their time. What needed the user at the first reading did so before.
         mutating func update(_ threads: [ClaudeProjectsClient.Thread], now: Date) {
             for t in threads {
+                let new = Known(state: t.state, isPrompt: t.isPrompt, reply: t.since)
                 if t.state != .needsYou && t.state != .failed {
                     since[t.id] = nil
-                } else if since[t.id] == nil || replies[t.id] != .some(t.since) {
-                    since[t.id] = isFirst ? .distantPast : now      // with a new reply it asks again
+                } else if since[t.id] == nil || known[t.id] != new {
+                    since[t.id] = isFirst ? .distantPast : now      // it asks again
                 }
-                replies[t.id] = .some(t.since)
+                known[t.id] = new
             }
             isFirst = false
         }
     }
 
     static let errorWait: TimeInterval = 5 * 60
-    /// While a thread works or needs the user, who may be reading or answering it.
+    /// While a thread works, or a question just came up that the user may be reading.
     static let activeWait: TimeInterval = 20
+    static let urgentFor: TimeInterval = 10 * 60
     /// More idle threads than this per project aren't worth a line.
     static let maxIdle = 5
 
@@ -46,7 +50,7 @@ enum ClaudeCloud {
                 return Step(threads: reading.threads, problem: problem, wait: pause(retryAfter), isBreak: true)
             }
             return Step(threads: reading.threads, problem: problem,
-                        wait: reading.threads.contains { $0.state == .working || $0.state == .needsYou } ? activeWait : 60)
+                        wait: reading.threads.contains { $0.state == .working } ? activeWait : 60)
         case .failure(is URLError):
             return Step(threads: threads, problem: nil, wait: 60)      // offline
         case .failure(let error):
@@ -93,7 +97,9 @@ enum ClaudeCloud {
             if let state {
                 host.sessions.append(RuntimeSession(id: t.id, source: .claudeProjects, agent: t.project, title: t.title,
                                                     state: state, since: since, activity: activity, folder: nil,
-                                                    local: local, url: t.url))
+                                                    local: local, url: t.url,
+                                                    // A prompt on this Mac isn't in the thread.
+                                                    isRead: t.isRead && local?.status != .waiting))
             } else if idle[t.project, default: 0] < maxIdle {
                 idle[t.project, default: 0] += 1
                 host.idle.append(IdleAgent(id: t.id, name: t.project, title: t.title,

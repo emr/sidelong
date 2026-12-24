@@ -16,16 +16,16 @@ final class SeenSessionsTests: XCTestCase {
                               local: local)
     }
 
-    private func read(_ state: ClaudeProjectsClient.Thread.State, at date: Date) {
+    private func read(_ state: ClaudeProjectsClient.Thread.State, at date: Date, isPrompt: Bool = false) {
         alerts.update([ClaudeProjectsClient.Thread(id: "line", project: "Garden", title: nil, state: state, since: start, url: nil,
-                                                   sessions: [])], now: date)
+                                                   sessions: [], isPrompt: isPrompt)], now: date)
     }
 
     private func open(_ s: RuntimeSession) { seen.insert(s.question(projects: alerts)) }
 
     /// What happens to the marks whenever the rows are made.
-    private func isSeen(_ s: RuntimeSession, isRead: Bool = false) -> Bool {
-        seen.update(s, projects: alerts, isRead: isRead)
+    private func isSeen(_ s: RuntimeSession) -> Bool {
+        seen.update(s, projects: alerts)
         return seen.contains(s.question(projects: alerts))
     }
 
@@ -66,25 +66,25 @@ final class SeenSessionsTests: XCTestCase {
         XCTAssertFalse(isSeen(session(.claudeProjects)), "it asks again without a new reply")
     }
 
-    /// The user looked at the thread itself instead of tapping its card.
-    func testReadThread() {
-        read(.working, at: start)
-        read(.needsYou, at: start + 20)
-        XCTAssertFalse(isSeen(session(.claudeProjects)))
-        XCTAssertTrue(isSeen(session(.claudeProjects), isRead: true))
-        XCTAssertTrue(isSeen(session(.claudeProjects)), "marked as unread again, without a new reply")
-        read(.working, at: start + 40)
-        read(.needsYou, at: start + 60)
-        XCTAssertFalse(isSeen(session(.claudeProjects)))
+    /// Between two readings it was answered, worked and stopped at a permission prompt or an error, without a new reply.
+    func testStopsForAnotherReason() {
+        for (isPrompt, state) in [(true, ClaudeProjectsClient.Thread.State.needsYou), (false, .failed)] {
+            alerts = ClaudeCloud.Alerts()
+            seen = SeenSessions()
+            read(.working, at: start)
+            read(.needsYou, at: start + 20)
+            open(session(.claudeProjects))
+            read(state, at: start + 80, isPrompt: isPrompt)
+            XCTAssertFalse(isSeen(session(.claudeProjects)))
+        }
     }
 
-    func testPromptOnThisMacInAReadThread() {
+    func testPromptOnThisMacAfterTheAnswer() {
         read(.working, at: start)
         read(.needsYou, at: start + 20)
-        XCTAssertFalse(isSeen(session(.claudeProjects, local: .waiting, start + 10), isRead: true), "the thread doesn't show it")
-        seen = SeenSessions()
-        XCTAssertTrue(isSeen(session(.claudeProjects, local: .busy, start + 25), isRead: true))
-        XCTAssertFalse(isSeen(session(.claudeProjects, local: .waiting, start + 30), isRead: true), "asked after it went on")
+        open(session(.claudeProjects))
+        XCTAssertTrue(isSeen(session(.claudeProjects, local: .busy, start + 25)))
+        XCTAssertFalse(isSeen(session(.claudeProjects, local: .waiting, start + 30)))
     }
 
     /// Turned off and on: what waits at the first reading has no real date.

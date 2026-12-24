@@ -91,7 +91,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
 
     /// Whether the user has opened or read a session that needs them. It's then a line in its runtime instead of a card.
     func isSeen(_ s: RuntimeSession) -> Bool {
-        s.state == .needsYou && seen.contains(s.question(projects: projectAlerts))
+        s.state == .needsYou && (s.isRead || seen.contains(s.question(projects: projectAlerts)))
     }
 
     /// Sessions that need the user and that they haven't opened yet, longest wait first.
@@ -261,7 +261,8 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         guard showsClaudeProjects, timer != nil else { return 300 }
         let pause = projectsBreak.timeIntervalSinceNow
         guard pause <= 0 else { return pause }
-        let task = Task { [claudeProjects] in try await claudeProjects.read() }
+        let isUrgent = hasNewCloudQuestion
+        let task = Task { [claudeProjects] in try await claudeProjects.read(isUrgent: isUrgent) }
         projectsTask = task
         let result = await task.result
         // Turned off, or the module stopped: what it read doesn't count.
@@ -272,7 +273,18 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         if case .success = result { projectAlerts.update(step.threads, now: Date()) }
         failures[Self.projectsName] = step.problem
         if step.isBreak { projectsBreak = Date().addingTimeInterval(step.wait) }
-        return step.wait
+        return step.problem == nil && hasNewCloudQuestion ? min(step.wait, ClaudeCloud.activeWait) : step.wait
+    }
+
+    /// A thread asked something in the last minutes that the user hasn't seen. Not for an hour after the service asked for a
+    /// break.
+    private var hasNewCloudQuestion: Bool {
+        guard Date().timeIntervalSince(projectsBreak) > 3600 else { return false }
+        return projectThreads.contains { t in
+            guard t.state == .needsYou, !t.isRead, let since = projectAlerts.since[t.id] else { return false }
+            return Date().timeIntervalSince(since) < ClaudeCloud.urgentFor
+                && !seen.contains([.init(kind: .claudeProjects, id: t.id): since])
+        }
     }
 
     private func learn(_ new: [String: String]) {
@@ -329,10 +341,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         let stillWindowless = windowless.intersection(rows.flatMap(\.sessions).map(\.id))
         if stillWindowless != windowless { windowless = stillWindowless }
         var stillSeen = seen
-        let read = Set(projectThreads.filter(\.isRead).map(\.id))
-        for s in rows.flatMap(\.sessions) {
-            stillSeen.update(s, projects: projectAlerts, isRead: s.source == .claudeProjects && read.contains(s.id))
-        }
+        for s in rows.flatMap(\.sessions) { stillSeen.update(s, projects: projectAlerts) }
         if stillSeen != seen { seen = stillSeen }
         let lines = failures.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }
         if lines != problems { problems = lines }

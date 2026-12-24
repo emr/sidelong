@@ -60,6 +60,8 @@ struct RuntimeSession: Identifiable, Equatable, Sendable {
     var local: AgentSession? = nil
     /// Where it can be opened, for one that runs in the cloud.
     var url: URL? = nil
+    /// It needs the user, who has already read what it asks.
+    var isRead = false
 
     /// Where it comes from: "Claude Code", or "Multica · Claude Code" when Multica started it.
     var origin: String {
@@ -78,8 +80,7 @@ extension RuntimeSession {
     }
 }
 
-/// The sessions whose window the user opened, or that they read, since they began to need something: they've seen it, so it's
-/// no longer news.
+/// The sessions whose window the user opened since they began to need something: they've seen it, so it's no longer news.
 /// Several sources can tell of the same question, each with a date of its own, so each date is only compared with an earlier
 /// one of the same source.
 struct SeenSessions: Equatable {
@@ -96,14 +97,13 @@ struct SeenSessions: Equatable {
         return !known.isEmpty && !known.contains(false)
     }
 
-    /// Call it for every session whenever they're read. `isRead`: its thread says that the user has read it.
-    mutating func update(_ s: RuntimeSession, projects: ClaudeCloud.Alerts, isRead: Bool) {
+    /// Call it for every session whenever the rows are made.
+    mutating func update(_ s: RuntimeSession, projects: ClaudeCloud.Alerts) {
         guard s.state == .needsYou else { return remove(s.alertIds) }
         let question = s.question(projects: projects)
-        let isAsking = s.local?.status == .waiting       // a prompt on this Mac isn't in the thread
-        if isRead, !isAsking { insert(question) } else { follow(question) }
+        follow(question)
         // The tool itself has gone on, so whatever it asks from here on is new.
-        if let local = s.local, !isAsking, let since = local.since, contains(question) {
+        if let local = s.local, local.status != .waiting, let since = local.since, contains(question) {
             insert([Source(kind: .local, id: local.id): since])
         }
     }
