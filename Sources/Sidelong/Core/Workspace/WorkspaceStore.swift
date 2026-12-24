@@ -55,6 +55,12 @@ final class WorkspaceStore: ObservableObject {
     private let port: UInt16
     private var users = 0
     private var listener: NWListener?
+    private let browses: Bool
+    private var browser: NWBrowser?
+    /// Agents that this Mac has to connect to, and the connections it's making.
+    private var waiting: [WaitingAgent] = []
+    private var dialing: [ComputerID: ObjectIdentifier] = [:]
+    private var redial: Timer?
     private var connections: [ComputerID: AgentConnection] = [:]
     /// Connections that haven't said which computer they are yet, or are joining.
     private var strangers: [ObjectIdentifier: AgentConnection] = [:]
@@ -66,9 +72,11 @@ final class WorkspaceStore: ObservableObject {
     /// The file is damaged. Nothing is written over it until the user starts over.
     @Published private(set) var isUnreadable = false
 
-    init(folder: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/sidelong"), port: UInt16 = 24811) {
+    init(folder: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/sidelong"), port: UInt16 = 24811,
+         browses: Bool = true) {
         self.folder = folder
         self.port = port
+        self.browses = browses
     }
 
     var isActive: Bool { !config.computers.isEmpty }
@@ -234,11 +242,18 @@ final class WorkspaceStore: ObservableObject {
     private func updateListener() {
         let wanted = users > 0 && !isAsleep && (isActive || isSettingUp || !config.leaving.isEmpty)
         if wanted, listener == nil { listen() }
-        guard !wanted, let old = listener else { return }
-        old.stateUpdateHandler = nil
-        old.newConnectionHandler = nil
-        old.cancel()
+        if wanted, browser == nil, browses { browse() }
+        guard !wanted, listener != nil || browser != nil else { return dial() }
+        listener?.stateUpdateHandler = nil
+        listener?.newConnectionHandler = nil
+        listener?.cancel()
         listener = nil
+        browser?.stateUpdateHandler = nil
+        browser?.browseResultsChangedHandler = nil
+        browser?.cancel()
+        browser = nil
+        updateWaiting([])
+        dialing = [:]
         for c in Array(connections.values) + Array(strangers.values) { c.close() }
         let gone = connections.keys
         connections = [:]; strangers = [:]; joining = [:]; requests = []
@@ -257,7 +272,7 @@ final class WorkspaceStore: ObservableObject {
             new.service = NWListener.Service(name: "Sidelong \(id)", type: "_sidelong._tcp", domain: "local.",
                                              txtRecord: NWTXTRecord(["id": id, "name": Self.macName]))
             new.newConnectionHandler = { [weak self] c in
-                MainActor.assumeIsolated { self?.accept(c, key) }
+                MainActor.assumeIsolated { _ = self?.accept(c, key) }
             }
             new.stateUpdateHandler = { [weak self] state in
                 MainActor.assumeIsolated {
@@ -276,9 +291,43 @@ final class WorkspaceStore: ObservableObject {
         }
     }
 
-    private func accept(_ c: NWConnection, _ key: AgentConnection.Key) {
+    private func browse() {
+        browser = WaitingAgent.browse { [weak self] in self?.updateWaiting($0) } failed: { [weak self] in
+            self?.browser?.cancel()
+            self?.browser = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10) { self?.updateListener() }
+        }
+    }
+
+    /// Agents that this Mac's own firewall keeps out. Connecting to them is the same in every other way.
+    func updateWaiting(_ agents: [WaitingAgent]) {
+        waiting = agents
+        redial?.invalidate()
+        redial = agents.isEmpty ? nil : Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.dial() }
+        }
+        dial()
+    }
+
+    private func dial() {
+        guard listener != nil || browser != nil else { return }
+        for agent in waiting where connections[agent.id] == nil && dialing[agent.id] == nil {
+            // Nobody else gets a connection from this Mac.
+            guard computer(agent.id) != nil || config.leaving[agent.id] != nil || isSettingUp && agent.isJoining,
+                  let key = try? ownKey() else { continue }
+            let tcp = NWProtocolTCP.Options()
+            tcp.noDelay = true
+            let c = NWConnection(host: NWEndpoint.Host(agent.address), port: NWEndpoint.Port(rawValue: agent.port)!, using: NWParameters(tls: nil, tcp: tcp))
+            dialing[agent.id] = accept(c, key)
+        }
+    }
+
+    private func accept(_ c: NWConnection, _ key: AgentConnection.Key) -> ObjectIdentifier? {
         // More than this at once isn't a desk.
-        guard strangers.count < 8 else { return c.cancel() }
+        guard strangers.count < 8 else {
+            c.cancel()
+            return nil
+        }
         let connection = AgentConnection(c, key: key)
         let id = ObjectIdentifier(connection)
         strangers[id] = connection
@@ -298,10 +347,12 @@ final class WorkspaceStore: ObservableObject {
         }
         connection.onClose = { [weak self] in self?.forget(id) }
         connection.start()
+        return id
     }
 
     private func forget(_ id: ObjectIdentifier) {
         strangers[id] = nil
+        dialing = dialing.filter { $0.value != id }
         joining[id] = nil
         requests.removeAll { $0.id == id }
     }
@@ -344,6 +395,7 @@ final class WorkspaceStore: ObservableObject {
     /// A computer of the workspace.
     private func serve(_ connection: AgentConnection, _ id: ComputerID) {
         strangers[ObjectIdentifier(connection)] = nil
+        dialing = dialing.filter { $0.value != ObjectIdentifier(connection) }
         let old = connections[id]
         connections[id] = connection
         old?.close()

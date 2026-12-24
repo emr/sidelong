@@ -1,7 +1,8 @@
 // Package link is the encrypted connection between this agent and Sidelong on the Mac.
 //
 // It's Noise_XX_25519_AESGCM_SHA256: both sides prove a key of their own, which the other keeps after pairing. The agent
-// connects out, so the PC needs no firewall rule. The Mac's half is Sources/Sidelong/Core/Workspace/NoiseLink.swift.
+// connects out, so the PC needs no firewall rule. Only when the Mac's own firewall lets nothing in, the Mac connects to the
+// agent. The Mac's half is Sources/Sidelong/Core/Workspace/NoiseLink.swift.
 package link
 
 import (
@@ -14,6 +15,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/flynn/noise"
@@ -22,6 +24,8 @@ import (
 const (
 	// Port is where Sidelong listens.
 	Port = 24811
+	// AgentPort is where an agent listens whose Mac can't be reached.
+	AgentPort = 24812
 	// Prologue is mixed into the handshake, so another version of the protocol can't be mistaken for this one.
 	Prologue = "sidelong-agent/1"
 
@@ -54,6 +58,7 @@ type Conn struct {
 	in, out   *noise.CipherState
 	write     sync.Mutex
 	PeerKey   []byte
+	heard     atomic.Int64
 	handshake []byte // the handshake's hash: the same on both sides only when nobody sits in between
 }
 
@@ -63,6 +68,11 @@ func Dial(address string, key Key) (*Conn, error) {
 	if err != nil {
 		return nil, err
 	}
+	return Start(c, key)
+}
+
+// Start does the agent's half of the handshake, whichever side connected. The caller checks PeerKey.
+func Start(c net.Conn, key Key) (*Conn, error) {
 	conn, err := handshake(c, key, true)
 	if err != nil {
 		c.Close()
@@ -73,6 +83,30 @@ func Dial(address string, key Key) (*Conn, error) {
 
 // Accept does the Mac's half. Only the tests use it.
 func Accept(c net.Conn, key Key) (*Conn, error) { return handshake(c, key, false) }
+
+// Serve hands every connection to `l` that does the handshake to `met`, until `l` closes. A few at a time: anyone on the
+// network can connect.
+func Serve(l net.Listener, key func() Key, met func(*Conn)) error {
+	free := make(chan struct{}, 4)
+	for {
+		c, err := l.Accept()
+		if err != nil {
+			return err
+		}
+		select {
+		case free <- struct{}{}:
+			go func() {
+				conn, err := Start(c, key())
+				<-free
+				if err == nil {
+					met(conn)
+				}
+			}()
+		default:
+			c.Close()
+		}
+	}
+}
 
 func handshake(c net.Conn, key Key, initiator bool) (*Conn, error) {
 	c.SetDeadline(time.Now().Add(5 * time.Second))
@@ -103,10 +137,18 @@ func handshake(c net.Conn, key Key, initiator bool) (*Conn, error) {
 	if !initiator {
 		conn.out, conn.in = b, a
 	}
+	conn.heard.Store(time.Now().UnixNano())
 	return conn, nil
 }
 
 func (c *Conn) Close() error { return c.net.Close() }
+
+// Silence makes it look as if the other side said nothing for that long. Only the tests use it.
+func (c *Conn) Silence(d time.Duration) { c.heard.Store(time.Now().Add(-d).UnixNano()) }
+
+// IsAlive tells whether the other side said something lately. Sidelong sends a ping every 5 seconds.
+func (c *Conn) IsAlive() bool { return time.Since(time.Unix(0, c.heard.Load())) < 12*time.Second }
+
 func (c *Conn) RemoteHost() string {
 	h, _, _ := net.SplitHostPort(c.net.RemoteAddr().String())
 	return h
@@ -168,6 +210,7 @@ func (c *Conn) Receive() (Message, error) {
 			if err != nil {
 				return Message{}, err
 			}
+			c.heard.Store(time.Now().UnixNano())
 			if len(part) == 0 || len(data)+len(part) > maxMessage {
 				return Message{}, errors.New("bad frame")
 			}

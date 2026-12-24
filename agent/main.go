@@ -28,6 +28,7 @@ var version = "dev"
 const usage = `sidelong-agent makes this computer part of your Sidelong workspace.
 
   sidelong-agent join [address]   pair with Sidelong on your Mac
+  sidelong-agent join --wait      the same, for a Mac whose firewall lets nothing in: it connects to this computer
   sidelong-agent run              stay connected to it (the background service does this)
   sidelong-agent status           show what this computer has
   sidelong-agent leave            forget the Mac
@@ -48,7 +49,17 @@ func main() {
 		if len(os.Args) > 2 {
 			address = os.Args[2]
 		}
-		if err := join(c, address); err != nil {
+		err := error(nil)
+		if address == "--wait" {
+			err = waitToJoin(c)
+		} else {
+			err = join(c, address)
+		}
+		if errors.Is(err, errKeptOut) {
+			fmt.Println("Your Mac's firewall lets nothing in, so Sidelong has to connect to this computer. That needs TCP port 24812.")
+			os.Exit(3) // the installers go on with that
+		}
+		if err != nil {
 			fail(err)
 		}
 	case "run":
@@ -115,10 +126,14 @@ func ask(question string) string {
 
 func isYes(answer string) bool { return answer == "" || answer == "y" || answer == "yes" }
 
+// errKeptOut: Sidelong tells the network that it's there, but nobody can connect to it.
+var errKeptOut = errors.New("the Mac's firewall lets nothing in")
+
+func confirm(name, code string) bool {
+	return isYes(ask(fmt.Sprintf("\n    %s\n\nDoes Sidelong on %s show this code? [Y/n] ", code, name)))
+}
+
 func join(c *config, address string) error {
-	confirm := func(name, code string) bool {
-		return isYes(ask(fmt.Sprintf("\n    %s\n\nDoes Sidelong on %s show this code? [Y/n] ", code, name)))
-	}
 	// Sidelong puts its address in the command it shows, and the Mac this computer already knows may still be where it was.
 	known := address
 	if known == "" && c.Mac != nil {
@@ -131,6 +146,7 @@ func join(c *config, address string) error {
 		}
 		if conn, err := link.Dial(mac.Address, c.key()); err == nil {
 			defer conn.Close()
+			c.Listens = false
 			return pair(c, mac, conn, confirm)
 		}
 	}
@@ -165,10 +181,43 @@ func join(c *config, address string) error {
 	}
 	conn, err := link.Dial(mac.Address, c.key())
 	if err != nil {
-		return fmt.Errorf("can't connect to %s: %w", mac.Name, err)
+		return errKeptOut
 	}
 	defer conn.Close()
+	c.Listens = false
 	return pair(c, mac, conn, confirm)
+}
+
+// waitToJoin lets the Mac connect, which it does while its workspace setup is open.
+func waitToJoin(c *config) error {
+	l, err := net.Listen("tcp4", fmt.Sprint(":", link.AgentPort))
+	if err != nil {
+		return fmt.Errorf("stop the agent that runs in the background first: %w", err)
+	}
+	defer l.Close()
+	arrivals := make(chan *link.Conn)
+	go link.Serve(l, c.key, func(conn *link.Conn) {
+		select {
+		case arrivals <- conn:
+		case <-time.After(10 * time.Second):
+			conn.Close()
+		}
+	})
+	fmt.Println("Waiting for Sidelong on your Mac to connect…")
+	defer link.Withdraw(c.Public)
+	for end := time.Now().Add(2 * time.Minute); time.Now().Before(end); {
+		link.Announce(c.Public, true)
+		select {
+		case conn := <-arrivals:
+			defer conn.Close()
+			mac := link.Mac{Name: conn.RemoteHost(), Address: net.JoinHostPort(conn.RemoteHost(), fmt.Sprint(link.Port))}
+			c.Listens = true
+			return pair(c, mac, conn, confirm)
+		case <-time.After(2 * time.Second):
+		}
+	}
+	return errors.New("Sidelong didn't connect. " +
+		`On your Mac, open "Set up workspace" in Sidelong, and check that this computer's firewall lets TCP port 24812 in. Then run this again`)
 }
 
 // pair agrees on a code that both screens show. Each side's nonce is fixed before it learns the other's, so someone in

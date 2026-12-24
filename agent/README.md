@@ -10,7 +10,7 @@ It tells Sidelong about this computer's monitors, keyboards, mice and AI agents,
 
 ## Protocol
 
-The agent connects to Sidelong on TCP port 24811, which it finds as `_sidelong._tcp` over Bonjour, unless `join` gets the Mac's address. The connection is `Noise_XX_25519_AESGCM_SHA256` with the prologue `sidelong-agent/1`. Each frame is a two-byte length and a Noise message, whose first byte is 1 when the JSON message goes on in the next frame. A message is an object with a `type`. Both sides send a `ping` every few seconds, and give up after 20 seconds of silence.
+The agent connects to Sidelong on TCP port 24811, which it finds as `_sidelong._tcp` over Bonjour, unless `join` gets the Mac's address. If the Mac's own firewall lets nothing in, `join --wait` turns that around: the agent listens on TCP port 24812 and announces itself as `_sidelong-agent._tcp`, with `id`, `address` and, while it's joining, `join=1` in its text, and Sidelong connects to it. Everything after that is the same. The connection is `Noise_XX_25519_AESGCM_SHA256` with the prologue `sidelong-agent/1`. Each frame is a two-byte length and a Noise message, whose first byte is 1 when the JSON message goes on in the next frame. A message is an object with a `type`. Both sides send a `ping` every few seconds, and give up after 20 seconds of silence.
 
 | From | Message | Meaning |
 |---|---|---|

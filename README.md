@@ -58,7 +58,7 @@ The threads of your [Claude Projects](https://code.claude.com/docs/en/claude-pro
 
 On first launch, Sidelong asks whether there are other computers at your desk and looks for them on your network. Later, use the menu next to Displays → Set Up Workspace. It guides you through the rest:
 
-1. For each computer you add, Sidelong shows one command to run there. It installs Sidelong's agent, for Linux and Windows. Check that both screens show the same code.
+1. For each computer you add, Sidelong shows one command to run there. It installs Sidelong's agent, for Linux and Windows. Check that both screens show the same code. If your Mac's firewall blocks all incoming connections, Sidelong connects to that computer instead, and the command opens a port for it in that computer's firewall (TCP 24812).
 2. Sidelong finds out which monitors are connected to both computers, and learns their inputs.
 3. It lists the keyboards and mice of every computer.
 
@@ -74,7 +74,7 @@ The panel doesn't replace macOS's Notification Center, which no app can. To open
 
 ## Privacy
 
-There is no tracking and no Sidelong server. Once a day and at launch, Sidelong asks GitHub whether there's a new version; you can turn that off in the settings. Sessions and tokens are read from the tools' own files on your Mac. Plan limits use the login each tool already keeps, which is sent only to that tool's own service, mostly through undocumented endpoints that may change. So does the Claude Projects list, if you turn it on; its answers include what you wrote in the threads, but Sidelong keeps only titles, states and times, in memory. With notifications on, macOS gets the title and what the agent asks, and shows them in Notification Center. In a [workspace](#several-computers-at-one-desk), the agents on your other computers connect directly to your Mac over your own network, encrypted. They send the names of monitors, keyboards and mice, and titles, folders and one-line summaries of AI sessions, but never whole conversations or which keys you press. To turn a tool off, use the menu next to Usage. API keys you add stay in your Keychain and are sent only to their provider.
+There is no tracking and no Sidelong server. Once a day and at launch, Sidelong asks GitHub whether there's a new version; you can turn that off in the settings. Sessions and tokens are read from the tools' own files on your Mac. Plan limits use the login each tool already keeps, which is sent only to that tool's own service, mostly through undocumented endpoints that may change. So does the Claude Projects list, if you turn it on; its answers include what you wrote in the threads, but Sidelong keeps only titles, states and times, in memory. With notifications on, macOS gets the title and what the agent asks, and shows them in Notification Center. In a [workspace](#several-computers-at-one-desk), your Mac and the agents on your other computers connect directly over your own network, encrypted. They send the names of monitors, keyboards and mice, and titles, folders and one-line summaries of AI sessions, but never whole conversations or which keys you press. To turn a tool off, use the menu next to Usage. API keys you add stay in your Keychain and are sent only to their provider.
 
 ## License
 

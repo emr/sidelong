@@ -18,6 +18,7 @@ main() {
 
   if [ "${1:-}" = --uninstall ]; then
     sudo systemctl disable --now sidelong-agent.service 2>/dev/null || true
+    firewall delete remove >/dev/null 2>&1
     sudo rm -f "$UNIT" "$RULES" "$BIN"
     sudo systemctl daemon-reload
     rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/sidelong-agent"
@@ -79,16 +80,33 @@ SERVICE
   sudo systemctl daemon-reload
   sudo systemctl enable sidelong-agent.service
 
-  joined=yes
-  "$BIN" join "$@" || joined=no
+  code=0
+  "$BIN" join "$@" || code=$?
+  if [ $code = 3 ]; then
+    # The Mac's firewall lets nothing in, so the Mac connects to this computer. Its own firewall has to let it.
+    firewall "" add
+    sudo systemctl stop sidelong-agent.service      # one from before has the port
+    code=0
+    "$BIN" join --wait || code=$?
+  fi
   sudo systemctl restart sidelong-agent.service
-  if [ $joined = no ]; then
+  if [ $code != 0 ]; then
     echo "Open the workspace setup in Sidelong, then run this command again as it shows it." >&2
     exit 1
   fi
   # The service that Sidelong's older companion used does the same job.
   systemctl --user disable --now kvm-follow.service 2>/dev/null || true
   echo "It runs in the background from now on. See what it does: journalctl -u sidelong-agent"
+}
+
+# Opens the agent's port in this computer's firewall ("" add), or closes it again (delete remove).
+firewall() {
+  if command -v ufw >/dev/null && sudo env LC_ALL=C LANGUAGE=C ufw status | grep -q '^Status: active'; then
+    sudo ufw $1 allow 24812/tcp || true
+  fi
+  if command -v firewall-cmd >/dev/null && sudo firewall-cmd --state >/dev/null 2>&1; then
+    sudo firewall-cmd --permanent "--$2-port=24812/tcp" && sudo firewall-cmd --reload || true
+  fi
 }
 
 # The whole script has arrived before anything runs.

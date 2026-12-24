@@ -17,6 +17,8 @@ type config struct {
 	Public  []byte `json:"public"`
 	// The Mac it's paired with; nil before that.
 	Mac *pairedMac `json:"mac,omitempty"`
+	// Listens: the Mac's firewall lets nothing in, so it connects to this computer.
+	Listens bool `json:"listens,omitempty"`
 	// Rules are the Mac's last ones, for when it's asleep.
 	Rules rules `json:"rules"`
 }

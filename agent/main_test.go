@@ -3,6 +3,7 @@ package main
 import (
 	"net"
 	"testing"
+	"time"
 
 	"github.com/emr/sidelong/agent/internal/link"
 )
@@ -64,5 +65,31 @@ func TestOnlyAConfirmedMacPairs(t *testing.T) {
 	})
 	if err := pair(c, link.Mac{}, conn, func(name, code string) bool { return name == "Mac" && len(code) == 7 }); err != nil || c.Mac == nil {
 		t.Fatal(err)
+	}
+}
+
+func TestOnlyADeadConnectionIsReplaced(t *testing.T) {
+	key, _ := link.NewKey()
+	a := newAgent(&config{Mac: &pairedMac{Key: key.Public}})
+	a.arrivals = make(chan *link.Conn, 1)
+	silent := func(c *link.Conn) { c.Receive() }
+	first := fakeMac(t, key, silent)
+	a.met(first)
+	if <-a.arrivals != first {
+		t.Fatal("the Mac was turned away")
+	}
+	a.conn = first
+	// A second copy of Sidelong on the same Mac.
+	a.met(fakeMac(t, key, silent))
+	stranger, _ := link.NewKey()
+	a.met(fakeMac(t, stranger, silent))
+	if len(a.arrivals) != 0 || !first.IsAlive() {
+		t.Fatal("the connection was replaced")
+	}
+	first.Silence(time.Minute)
+	last := fakeMac(t, key, silent)
+	a.met(last)
+	if len(a.arrivals) != 1 || first.Send("ping", nil) == nil {
+		t.Fatal("the dead connection stayed")
 	}
 }

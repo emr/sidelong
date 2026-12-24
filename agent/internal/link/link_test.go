@@ -4,6 +4,7 @@ import (
 	"net"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
 )
@@ -69,6 +70,49 @@ func TestPairingCode(t *testing.T) {
 	other, _ := pair(t)
 	if other.Code(a, m) == agent.Code(a, m) {
 		t.Fatal("another connection has the same code")
+	}
+}
+
+func TestTheMacCanConnectToTheAgent(t *testing.T) {
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	a, _ := NewKey()
+	m, _ := NewKey()
+	met := make(chan *Conn)
+	go Serve(l, func() Key { return a }, func(c *Conn) { met <- c })
+	silent, _ := net.Dial("tcp", l.Addr().String()) // someone who says nothing doesn't keep the Mac out
+	defer silent.Close()
+	c, err := net.Dial("tcp", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mac, err := Accept(c, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := <-met
+	if string(agent.PeerKey) != string(m.Public) || string(mac.PeerKey) != string(a.Public) {
+		t.Fatal("wrong keys")
+	}
+	go agent.Send("hello", nil)
+	if got, err := mac.Receive(); err != nil || got.Type != "hello" {
+		t.Fatal(got.Type, err)
+	}
+}
+
+func TestAnnouncement(t *testing.T) {
+	var m dnsmessage.Message
+	if err := m.Unpack(announcement("abc", net.IPv4(192, 0, 2, 7), true, time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if !m.Response || len(m.Answers) != 4 || m.Answers[0].Body.(*dnsmessage.PTRResource).PTR.String() != "abc._sidelong-agent._tcp.local." {
+		t.Fatalf("%+v", m)
+	}
+	if text := m.Answers[2].Body.(*dnsmessage.TXTResource).TXT; strings.Join(text, " ") != "id=abc address=192.0.2.7 join=1" {
+		t.Fatal(text)
 	}
 }
 

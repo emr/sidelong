@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
+	"net"
 	"reflect"
 	"slices"
 	"sync"
@@ -46,6 +48,7 @@ type agent struct {
 	visited  []input.Device // came here while the Mac couldn't be reached
 	monitors []monitorState
 	sessions sessionList
+	arrivals chan *link.Conn // connections from the Mac; nil when this agent doesn't listen
 	stopKeys chan struct{}
 	keysDone chan struct{} // closed when the last WatchKeys has ended
 }
@@ -82,17 +85,82 @@ func (a *agent) run() {
 	})
 	go a.watchMonitors()
 	a.applyKeys()
+	if a.config.Listens {
+		a.arrivals = make(chan *link.Conn)
+		go a.listen()
+		go a.announce()
+	}
 	wait := time.Second
+	var next *link.Conn
 	for {
-		if conn := a.connect(); conn != nil {
+		conn := next
+		if next = nil; conn == nil {
+			conn = a.connect()
+		}
+		if conn != nil {
 			wait = time.Second
 			log.Println("connected to", a.config.Mac.Name)
 			a.serve(conn)
 			log.Println("disconnected")
 		}
-		time.Sleep(wait)
+		select {
+		case next = <-a.arrivals:
+		case <-time.After(wait):
+		}
 		wait = min(wait*2, 15*time.Second)
 		a.waitForMac()
+	}
+}
+
+// listen takes connections from the Mac, whose own firewall keeps this agent out.
+func (a *agent) listen() {
+	for {
+		l, err := net.Listen("tcp4", fmt.Sprint(":", link.AgentPort))
+		if err == nil {
+			err = link.Serve(l, a.key, a.met)
+			l.Close()
+		}
+		log.Println(err)
+		time.Sleep(10 * time.Second)
+	}
+}
+
+func (a *agent) key() link.Key {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.config.key()
+}
+
+func (a *agent) met(conn *link.Conn) {
+	a.mu.Lock()
+	isWanted := a.config.Mac != nil && samePeer(conn.PeerKey, a.config.Mac.Key)
+	if isWanted && a.conn != nil {
+		// The Mac restarted, and the old connection is dead. Or a second copy of Sidelong runs there: the first one stays.
+		if isWanted = !a.conn.IsAlive(); isWanted {
+			a.conn.Close()
+		}
+	}
+	a.mu.Unlock()
+	if isWanted {
+		select {
+		case a.arrivals <- conn:
+			return
+		case <-time.After(10 * time.Second):
+		}
+	}
+	conn.Close()
+}
+
+// announce tells the Mac where to connect, as long as it hasn't.
+func (a *agent) announce() {
+	for {
+		a.mu.Lock()
+		isAlone, key := a.conn == nil && a.config.Mac != nil, a.config.Public
+		a.mu.Unlock()
+		if isAlone {
+			link.Announce(key, false)
+		}
+		time.Sleep(4 * time.Second)
 	}
 }
 
@@ -103,7 +171,7 @@ func (a *agent) waitForMac() {
 			log.Println(err)
 		} else {
 			a.mu.Lock()
-			a.config.Private, a.config.Public, a.config.Mac = c.Private, c.Public, c.Mac
+			a.config.Private, a.config.Public, a.config.Mac, a.config.Listens = c.Private, c.Public, c.Mac, c.Listens
 			a.mu.Unlock()
 		}
 		if a.config.Mac != nil {
@@ -118,9 +186,17 @@ func (a *agent) waitForMac() {
 	}
 }
 
-// connect tries the Mac's last address, then looks for it on the network. Only the paired Mac's key will do.
+// connect tries the Mac's last address, then looks for it on the network. Only the paired Mac's key will do. When this agent
+// listens, it mostly waits for the Mac instead.
 func (a *agent) connect() *link.Conn {
 	mac := a.config.Mac
+	if a.arrivals != nil {
+		select {
+		case conn := <-a.arrivals:
+			return conn
+		case <-time.After(20 * time.Second):
+		}
+	}
 	try := func(address string) *link.Conn {
 		conn, err := link.Dial(address, a.config.key())
 		if err != nil {
@@ -132,7 +208,7 @@ func (a *agent) connect() *link.Conn {
 		}
 		return conn
 	}
-	if conn := try(mac.Address); conn != nil {
+	if conn := try(mac.Address); conn != nil || a.arrivals != nil {
 		return conn
 	}
 	var conn *link.Conn
@@ -153,6 +229,12 @@ func (a *agent) connect() *link.Conn {
 
 func (a *agent) serve(conn *link.Conn) {
 	defer conn.Close()
+	gone := func() {
+		a.mu.Lock()
+		a.conn = nil
+		a.mu.Unlock()
+	}
+	defer gone()
 	if conn.Send("hello", whoami()) != nil {
 		return
 	}
@@ -160,9 +242,6 @@ func (a *agent) serve(conn *link.Conn) {
 	for {
 		m, err := conn.Receive()
 		if err != nil {
-			a.mu.Lock()
-			a.conn = nil
-			a.mu.Unlock()
 			return
 		}
 		switch m.Type {
@@ -187,6 +266,7 @@ func (a *agent) serve(conn *link.Conn) {
 		case "refuse", "closed":
 			// The Mac forgot this computer, so its monitors are none of this agent's business any more. It can be added
 			// again, so keep trying, slowly.
+			gone()
 			a.setRules(rules{})
 			time.Sleep(time.Minute)
 			return
