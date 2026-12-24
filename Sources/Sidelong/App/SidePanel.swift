@@ -6,7 +6,7 @@ import Combine
 /// The dashboard as a panel that slides in from the right edge of the screen, for desks without a XENEON EDGE. It lies
 /// over the other windows and doesn't take the keyboard from the app in front until it's needed.
 ///
-/// It opens with a click on the menu-bar icon, when the pointer rests at the edge, with ⌃⌥S, and with the link
+/// It opens with a click on the menu-bar icon while the main window is closed, when the pointer rests at the edge, with ⌃⌥S, and with the link
 /// `sidelong://panel`. It closes with another click on the icon or anywhere else, Esc or the shortcut, or when the pointer that opened it leaves. Pinned, it stays.
 @MainActor
 final class SidePanel: ObservableObject {
@@ -75,7 +75,7 @@ final class SidePanel: ObservableObject {
         } else {
             stop()
             // The menu-bar icon shouldn't be all that's left.
-            if !MainWindowController.isVisible { MainWindowController.show() }
+            if !MainWindowController.isOpen { MainWindowController.show() }
         }
     }
 

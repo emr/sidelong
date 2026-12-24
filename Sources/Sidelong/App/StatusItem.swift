@@ -2,8 +2,8 @@ import SwiftUI
 import AppKit
 import Combine
 
-/// The icon in the menu bar, with the modules' short statuses. A click opens and closes the side panel, and a right-click
-/// or Control-click shows the menu. Without the panel every click shows the menu.
+/// The icon in the menu bar, with the modules' short statuses. A click shows the menu while the main window is open. While
+/// it's closed, a click opens and closes the side panel, if that's on, and a right-click or Control-click shows the menu.
 ///
 /// It isn't SwiftUI's `MenuBarExtra`, because that can't tell the clicks apart.
 @MainActor
@@ -48,7 +48,7 @@ final class StatusItem: NSObject {
     @objc private func clicked() {
         let event = NSApp.currentEvent
         let wantsMenu = event?.type == .rightMouseDown || event?.modifierFlags.contains(.control) == true
-        if panel.isEnabled, !wantsMenu { panel.menuBarClicked() } else { showMenu() }
+        if panel.isEnabled, !MainWindowController.isOpen, !wantsMenu { panel.menuBarClicked() } else { showMenu() }
     }
 
     private func showMenu() {

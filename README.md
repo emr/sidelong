@@ -56,7 +56,7 @@ The threads of your [Claude Projects](https://code.claude.com/docs/en/claude-pro
 
 ## Side panel
 
-Click Sidelong's icon in the menu bar, rest the pointer at the right edge of the screen, or press ⌃⌥S. A right-click on the icon shows its menu. The panel closes when you click elsewhere, when you press Esc or ⌃⌥S, or when the pointer that opened it leaves (Esc works after a click in it). The pin keeps it open. When an agent needs you, you get a notification: click it to open the agent's window. Turn both on or off with the button at the top right.
+Rest the pointer at the right edge of the screen, or press ⌃⌥S. While Sidelong's window is closed, a click on its icon in the menu bar opens the panel too, and a right-click shows the menu. The panel closes when you click elsewhere, when you press Esc or ⌃⌥S, or when the pointer that opened it leaves (Esc works after a click in it). The pin keeps it open. When an agent needs you, you get a notification: click it to open the agent's window. Turn both on or off with the button at the top right.
 
 The panel doesn't replace macOS's Notification Center, which no app can. To open it with a trackpad gesture, let an app such as BetterTouchTool run `open -g sidelong://panel`.
 

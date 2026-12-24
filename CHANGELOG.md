@@ -5,7 +5,7 @@ Each release gets a section here, newest first. The release workflow uses it as 
 ## Unreleased
 
 - Updates inside the app: Sidelong looks for a new version once a day, and one click installs it and restarts.
-- Side panel: without a XENEON EDGE, Sidelong slides in from the right edge of your screen. Click the menu-bar icon (its menu is now a right-click), rest the pointer at the edge, press ⌃⌥S, or open `sidelong://panel`. The pin keeps it open. It's on for new users without the monitor; everyone else can turn it on in the settings.
+- Side panel: without a XENEON EDGE, Sidelong slides in from the right edge of your screen. Click the menu-bar icon while the window is closed (a right-click shows the menu), rest the pointer at the edge, press ⌃⌥S, or open `sidelong://panel`. The pin keeps it open. It's on for new users without the monitor; everyone else can turn it on in the settings.
 - Notifications when an agent needs you. A click opens the window it runs in. On with the side panel, or turn them on in the settings.
 - Agent Runtimes: a tap on a yellow card opens the window its session runs in. The arrow on the card shows the details.
 - Agent Runtimes: the threads of your Claude Projects, which run in the cloud. Off by default: turn it on in the menu next to Working.
