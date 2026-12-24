@@ -17,7 +17,7 @@ jobs:
       - name: Put the screenshot on the desk picture
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install --only-binary :all: pillow==13.0.0
+          "$RUNNER_TEMP/venv/bin/pip" install --only-binary :all: numpy==2.5.5 pillow==13.0.0
           "$RUNNER_TEMP/venv/bin/python" scripts/mockup/compose.py
       - name: Commit
         run: |

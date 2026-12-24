@@ -8,7 +8,7 @@ made-up one.
 
 Only needed to change the desk itself. A new screenshot of the app is put on it by compose.py.
 
-    pip install bpy==5.3.1 pillow==13.0.0                   (this bpy needs Python 3.13)
+    pip install bpy==5.3.1 numpy==2.5.5 pillow==13.0.0      (this bpy needs Python 3.13)
     python3 scripts/mockup/desk.py [--draft]
 
 Writes desk.jpg, and desk.json with the corners of the EDGE's screen in it; --draft writes a quick small desk.jpg to the
@@ -123,30 +123,31 @@ def empty(at, rot=(0, 0, 0)):
     return o
 
 
-def screen(w, h, parent, y, image, glow):
-    """The glass, plus a copy of the picture that only lights the room: compose.py draws the visible one. It shines
-    forward only: light on its back would leave a mirror image of today's picture in the glass, under the later ones."""
-    glass = box((w, 0.01, h), (0, y, 0), black_glass, parent=parent)
-    bpy.ops.mesh.primitive_plane_add(size=1, location=(0, y - 0.02, 0), rotation=(math.pi / 2, 0, 0))
+def screen(w, h, frame, parent, image, glow):
+    """A sheet of glass over the whole front, `frame` wider than the picture, and a copy of the picture that only lights
+    the room: compose.py draws the visible one. From behind that copy is clear, so the glass mirrors the room but never
+    today's picture, which would stay in it under the later ones."""
+    slab(w + 2 * frame, h + 2 * frame, 0.03, 0.06, (0, 0.012, 0), glass, 0.008, parent, (math.pi / 2, 0, 0))
+    bpy.ops.mesh.primitive_plane_add(size=1, location=(0, -0.02, 0), rotation=(math.pi / 2, 0, 0))
     o = bpy.context.object
     o.scale = (w, h, 1)
     o.parent = parent
     m = bpy.data.materials.new("glow")
     t = m.node_tree
     t.nodes.clear()
-    tex, em, out = (t.nodes.new(f"ShaderNode{n}") for n in ("TexImage", "Emission", "OutputMaterial"))
+    tex, em, clear, side, mix, out = (t.nodes.new(f"ShaderNode{n}") for n in (
+        "TexImage", "Emission", "BsdfTransparent", "NewGeometry", "MixShader", "OutputMaterial"))
     tex.image = bpy.data.images.load(str(image))
-    side, front = t.nodes.new("ShaderNodeNewGeometry"), t.nodes.new("ShaderNodeMath")
-    front.operation = "MULTIPLY_ADD"   # glow on the front, 0 on the back
-    front.inputs[1].default_value, front.inputs[2].default_value = -glow, glow
-    t.links.new(side.outputs["Backfacing"], front.inputs[0])
-    t.links.new(front.outputs[0], em.inputs["Strength"])
+    em.inputs["Strength"].default_value = glow
     t.links.new(tex.outputs["Color"], em.inputs["Color"])
-    t.links.new(em.outputs["Emission"], out.inputs["Surface"])
+    t.links.new(side.outputs["Backfacing"], mix.inputs[0])
+    t.links.new(em.outputs[0], mix.inputs[1])
+    t.links.new(clear.outputs[0], mix.inputs[2])
+    t.links.new(mix.outputs[0], out.inputs["Surface"])
     o.data.materials.append(m)
     o.visible_camera = False
     o.visible_shadow = False
-    return [Vector((x * w / 2, y - 0.006, z * h / 2)) for x, z in ((-1, 1), (1, 1), (1, -1), (-1, -1))]
+    return [Vector((x * w / 2, -0.004, z * h / 2)) for x, z in ((-1, 1), (1, 1), (1, -1), (-1, -1))]
 
 
 # ---------------------------------------------------------------- scanned things: all CC0, from polyhaven.com
@@ -269,7 +270,8 @@ def grainy(m, scale, strength, smudge=0.0):
     return m
 
 
-black_glass = material("glass", (0.004, 0.004, 0.005), 0.16)
+# Matt glass, as on most screens: it catches the window and the room as a soft haze.
+glass = grainy(material("glass", (0.008, 0.008, 0.009), 0.27, Specular_IOR_Level=0.4), 300, 0.02, 0.03)
 black_plastic = grainy(material("black plastic", (0.014, 0.014, 0.016), 0.45), 260, 0.12, 0.08)
 graphite = grainy(material("graphite", (0.06, 0.062, 0.068), 0.42, 0.85), 260, 0.1, 0.08)
 rubber = material("rubber", (0.013, 0.013, 0.014), 0.6)
@@ -308,14 +310,14 @@ model("models-nature-5/potted_plant_04/2k", (5.6, 3.5, 5.16), 1.0, 40)
 main = empty((-2.45, 1.0, 2.85), (math.radians(-2), 0, math.radians(5)))
 slab(6.14, 3.55, 0.16, 0.07, (0, 0.09, -0.02), black_plastic, 0.02, main, (math.pi / 2, 0, 0))
 slab(3.4, 2.2, 0.35, 0.3, (0, 0.3, 0), graphite, 0.08, main, (math.pi / 2, 0, 0))
-main_corners = screen(5.97, 3.36, main, 0.0, mac, 0.9)
+main_corners = screen(5.97, 3.36, 0.07, main, mac, 0.9)
 box((0.62, 0.14, 2.6), (-2.5, 1.62, 1.35), graphite, 0.04, rot=(0, 0, math.radians(5)))
 slab(2.5, 1.9, 0.09, 0.14, (-2.5, 1.3, 0.045), graphite, 0.025, rot=(0, 0, math.radians(5)))
 
 # XENEON EDGE: 14.5 inch, 32:9, standing on its short side on a small foot. Screen 95.6 x 340 mm.
 edge = empty((1.72, 0.45, 2.12), (math.radians(-4), 0, math.radians(-7)))
 slab(1.2, 3.72, 0.2, 0.09, (0, 0.11, 0), black_plastic, 0.03, edge, (math.pi / 2, 0, 0))
-edge_corners = screen(0.956, 3.4, edge, 0.0, root / "docs/images/dashboard.png", 0.9)
+edge_corners = screen(0.956, 3.4, 0.11, edge, root / "docs/images/dashboard.png", 0.9)
 box((0.5, 0.08, 1.7), (1.78, 0.85, 0.86), graphite, 0.03, rot=(math.radians(4), 0, math.radians(-7)))
 slab(1.35, 1.15, 0.08, 0.12, (1.74, 0.6, 0.04), graphite, 0.025, rot=(0, 0, math.radians(-7)))
 

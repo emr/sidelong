@@ -1,13 +1,20 @@
 #!/usr/bin/env python3
 """Puts docs/images/dashboard.png on the XENEON EDGE in desk.jpg and writes docs/images/workspace.jpg, the picture at
-the top of the README. Run it after every new screenshot (the Screenshots workflow does). Needs: pip install pillow==13.0.0"""
+the top of the README. Run it after every new screenshot (the Screenshots workflow does). Needs: pip install
+numpy==2.5.5 pillow==13.0.0"""
 import json
 import pathlib
 
-from PIL import Image, ImageChops
+import numpy as np
+from PIL import Image, ImageFilter
 
 here = pathlib.Path(__file__).resolve().parent
 images = here.parent.parent / "docs/images"
+
+BRIGHTNESS = np.array([0.98, 0.94, 0.87], np.float32)   # the light of the room makes white a little warmer
+SOFT = 0.45   # blur of the lens, in pixels of a picture 2000 wide
+GLOW = [(9, 0.05), (45, 0.05)]   # light that spreads in the lens: radius in the same pixels, and how much of it
+GRAIN = 1.6
 
 
 def solve(a, b):
@@ -24,8 +31,9 @@ def solve(a, b):
 
 
 def place(desk, shot, corners):
-    """`shot` in perspective between `corners` (clockwise from the top left, as parts of the size), added to the
-    dark glass like light from a screen, so reflections stay visible."""
+    """`shot` in perspective between `corners` (clockwise from the top left, as parts of the size), as a camera would see
+    it: its light is added to what the dark glass mirrors of the room, a little spills over the edges, and it has the
+    softness and grain of the rest of the photo."""
     w, h = desk.size
     points = [(x * w, y * h) for x, y in corners]
     left, top = (int(min(p[i] for p in points)) - 2 for i in (0, 1))
@@ -40,9 +48,21 @@ def place(desk, shot, corners):
     size = (right - left, bottom - top)
     big = shot.transform((size[0] * scale, size[1] * scale), Image.Transform.PERSPECTIVE, solve(rows, values),
                          Image.Resampling.BICUBIC)
-    light = Image.new("RGB", desk.size)
-    light.paste(big.resize(size, Image.Resampling.LANCZOS), (left, top))
-    return ImageChops.screen(desk, light)
+    flat = Image.new("RGB", desk.size)
+    flat.paste(big.resize(size, Image.Resampling.LANCZOS), (left, top))
+
+    def linear(image):
+        return (np.asarray(image, dtype=np.float32) / 255) ** 2.2
+    light = linear(flat.filter(ImageFilter.GaussianBlur(SOFT * w / 2000))) * BRIGHTNESS
+    small = flat.resize((w // 4, h // 4), Image.Resampling.BOX)
+    for radius, part in GLOW:
+        spill = small.filter(ImageFilter.GaussianBlur(radius * w / 8000)).resize(desk.size, Image.Resampling.BICUBIC)
+        light += linear(spill) * BRIGHTNESS * part
+    seen = 255 * np.clip(linear(desk) + light, 0, 1) ** (1 / 2.2)
+    lit = np.zeros((h, w, 1), np.float32)
+    lit[top:bottom, left:right] = np.asarray(flat.crop((left, top, right, bottom)).convert("L"))[..., None] > 0
+    seen += lit * np.random.default_rng(5).normal(0, GRAIN, (h, w, 1))
+    return Image.fromarray(seen.clip(0, 255).astype(np.uint8))
 
 
 if __name__ == "__main__":
