@@ -62,7 +62,7 @@ def place(desk, shot, corners):
     lit = np.zeros((h, w, 1), np.float32)
     lit[top:bottom, left:right] = np.asarray(flat.crop((left, top, right, bottom)).convert("L"))[..., None] > 0
     seen += lit * np.random.default_rng(5).normal(0, GRAIN, (h, w, 1))
-    return Image.fromarray(seen.clip(0, 255).astype(np.uint8))
+    return Image.fromarray(np.rint(seen).clip(0, 255).astype(np.uint8))
 
 
 if __name__ == "__main__":
