@@ -95,7 +95,10 @@ struct WorkspaceRules: Equatable {
             } else {
                 i = known.count
                 known.append(.init(device: d, place: computer))
-                if let original = known.dropLast().first(where: { $0.device.isSame(as: d) }) { doubles[known[i].id] = (original.id, now) }
+                // Two that this computer lists at once are two, unless it's one keyboard that just got its cable.
+                if let original = known.dropLast().first(where: {
+                    ($0.place != computer || $0.device.bus != d.bus && $0.device.kind == d.kind) && $0.device.isSame(as: d)
+                }) { doubles[known[i].id] = (original.id, now) }
                 arrived = arrived || isNew && !settling
             }
             taken.insert(known[i].id)
@@ -112,12 +115,15 @@ struct WorkspaceRules: Equatable {
         return after.isEmpty ? nil : current.map { Move(to: $0, send: after) }
     }
 
-    /// Which of the known devices this is: the one with its number, else one that was on this computer, else one that isn't
+    /// Which of the known devices this is: the one with its number, else the one that this computer called the same (a Magic
+    /// Keyboard and a Magic Mouse look alike by name), else one that was on this computer, else one that isn't
     /// connected anywhere now.
     private func match(_ d: InputDevice, on computer: ComputerID, except taken: Set<UUID>) -> Int? {
         let all = known.indices.filter { !taken.contains(known[$0].id) && known[$0].device.isSame(as: d) }
-        return all.first { d.unit != nil && known[$0].device.unit == d.unit } ?? all.first { known[$0].place == computer }
-            ?? all.first { i in !(here[known[i].place] ?? []).contains { known[i].device.isSame(as: $0) } }
+        return all.first { d.unit != nil && known[$0].device.unit == d.unit }
+            ?? all.first { known[$0].place == computer && known[$0].device.id == d.id }
+            ?? all.first { i in known[i].place == computer && !(here[computer] ?? []).contains { $0.id == known[i].device.id } }
+            ?? all.first { [away] in known[$0].place != computer && away.contains(known[$0].id) }
     }
 
     /// If it's on another computer already, that's where it went: the answer, when that's news. If its double arrived
@@ -217,6 +223,14 @@ struct WorkspaceRules: Equatable {
         return known.filter { $0.place != current && $0.channels.keys.contains(current) }
             .filter { k in here[k.place]?.contains { k.device.isSame(as: $0) } ?? false }
             .map { ($0.device, $0.place) }
+    }
+
+    /// Known devices that no computer lists now: switched off, asleep, or on a computer that's off.
+    var away: Set<UUID> {
+        Set(known.filter { k in
+            let list = here[k.place] ?? [], others = known.filter { $0.place == k.place && $0.id != k.id }
+            return !list.contains { d in d.id == k.device.id || d.isSame(as: k.device) && !others.contains { $0.device.id == d.id } }
+        }.map(\.id))
     }
 
     /// Easy-Switch devices that can't follow yet, because they've never been on one of the computers.

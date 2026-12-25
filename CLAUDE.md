@@ -57,11 +57,12 @@ Sources/Sidelong/
                     the others have no such file, so TranscriptSource takes their newest logs while their process runs
   Modules/   one folder per module; modules never import each other's types
     Displays/       brightness and contrast of the screens, plus the workspace: WorkspaceSwitcher feeds the rules with what
-                    this Mac (MacInputs, DDC) and the agents see, and does what they say; WorkspaceViews has the setup.
-                    The older way, until a computer is added (only with a ~/.config/sidelong/displays.json, read by
-                    DisplaysSetup.swift): switching a monitor shared with a PC (DDC via m1ddc or BetterDisplay). The
-                    monitor follows the keyboards and a Logitech mouse follows the monitor (HID++ CHANGE_HOST); which OS the PC runs is
-                    told by ping TTL. Links: sidelong://<module id>/<path> (App/URLRouter.swift)
+                    this Mac (MacInputs, DDC) and the agents see, and does what they say; WorkspaceViews has the setup, with
+                    a picture of the desk (DeskMap draws a Desk). The older way, until a computer is added (only with a
+                    ~/.config/sidelong/displays.json, read by DisplaysSetup.swift): switching a monitor shared with a PC
+                    (DDC via m1ddc or BetterDisplay). The monitor follows the keyboards and a Logitech mouse follows the
+                    monitor (HID++ CHANGE_HOST); which OS the PC runs is told by ping TTL.
+                    Links: sidelong://<module id>/<path> (App/URLRouter.swift)
     Runtimes/       which agents work where: one row per user account per machine, with its live sessions: this
                     account's from AgentStore, the rest read-only through the CLIs inside Multica.app (its server
                     knows every machine's daemon) and Orca.app (this Mac, plus paired servers from

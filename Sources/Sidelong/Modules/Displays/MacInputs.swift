@@ -20,7 +20,9 @@ final class MacInputs {
     }
 
     /// A Logitech device is here, but macOS doesn't let Sidelong talk to it.
-    private(set) var isBlocked = false
+    var isBlocked: Bool { cannotAsk || cannotSend && !Self.hasPermission }
+    private var cannotAsk = false
+    private var cannotSend = false
     private(set) var list: [InputDevice] = []
     private var manager: IOHIDManager?
     private var devices: [IOHIDDevice] = []
@@ -66,8 +68,16 @@ final class MacInputs {
         guard let name = list.first(where: { $0.id == id })?.name else { return }
         let serial = serials[id]
         queue.async {
-            do { try LogiHost.send(name, serial: serial, to: host) } catch {
-                DispatchQueue.main.async { MainActor.assumeIsolated { failed(error) } }
+            let result = Result { try LogiHost.send(name, serial: serial, to: host) }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    switch result {
+                    case .success: self.cannotSend = false
+                    case .failure(let error):
+                        if case LogiHost.Failure.notAllowed = error { self.cannotSend = true }
+                        failed(error)
+                    }
+                }
             }
         }
     }
@@ -139,11 +149,11 @@ final class MacInputs {
             } else if device.vendor == LogiHost.vendorID, device.bus == "bluetooth" {
                 silent.append(device)
                 // It's here once it answers, or as far as anyone can tell.
-                if !isBlocked, !unreachable.contains(device.id) { continue }
+                if !cannotAsk, !unreachable.contains(device.id) { continue }
             }
             new.append(device)
         }
-        if silent.isEmpty { isBlocked = false }
+        if silent.isEmpty { cannotAsk = false }
         for d in silent where waiting[d.id] == nil { ask(d) }
         new.sort { $0.id < $1.id }
         guard new != list else { return }
@@ -164,13 +174,13 @@ final class MacInputs {
                     switch answer {
                     case .success(let (unit, hosts, host)):
                         self.described[d.id] = (unit, hosts, host)
-                        self.isBlocked = false
+                        (self.cannotAsk, self.cannotSend) = (false, false)
                         self.unreachable.remove(d.id)
                     // An older one that doesn't speak this protocol.
                     case .failure(LogiHost.Failure.unsupported): self.described[d.id] = (nil, nil, nil)
                     case .failure(let error):
-                        if case LogiHost.Failure.notAllowed = error, !self.isBlocked {
-                            self.isBlocked = true
+                        if case LogiHost.Failure.notAllowed = error, !self.cannotAsk {
+                            self.cannotAsk = true
                             self.updateSoon()
                         } else if case LogiHost.Failure.notConnected = error, attempt == 5 {
                             self.unreachable.insert(d.id)

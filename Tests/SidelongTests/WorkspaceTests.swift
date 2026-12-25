@@ -31,6 +31,59 @@ final class WorkspaceRulesTests: XCTestCase {
         later(60)
     }
 
+    func testDevicesThatAreAway() {
+        XCTAssertEqual(rules.away, [])
+        XCTAssertNil(devices([master(0)], on: .mac))        // the keyboard fell asleep
+        XCTAssertEqual(rules.away, Set(rules.known.filter { $0.device.name == "Keychron K2" }.map(\.id)))
+    }
+
+    func testTwoDevicesWithAlikeNames() {
+        let keyboard = InputDevice(id: "mk", kind: .keyboard, name: "Magic Keyboard", bus: "bluetooth", vendor: 0x4C, product: 1)
+        let mouse = InputDevice(id: "mm", kind: .mouse, name: "Magic Mouse", bus: "bluetooth", vendor: 0x4C, product: 2)
+        rules = WorkspaceRules()
+        for (left, away) in [(mouse, keyboard), (keyboard, mouse)] {
+            XCTAssertNil(devices([keyboard, mouse], on: .mac, settling: true))
+            XCTAssertNil(devices([left], on: .mac))
+            XCTAssertEqual(rules.known.map(\.device), [keyboard, mouse])
+            XCTAssertEqual(rules.known.filter { rules.away.contains($0.id) }.map(\.device), [away])
+        }
+    }
+
+    func testAKeyboardWithATwinComesBack() {
+        func keychron(_ id: String) -> InputDevice {
+            InputDevice(id: id, kind: .keyboard, name: "Keychron K2", bus: "bluetooth", vendor: 1, product: 2)
+        }
+        let one = keychron("k1"), two = keychron("k2"), there = keychron("a"), its = keychron("z")
+        rules = WorkspaceRules()
+        rules.online = [.mac, pc]
+        XCTAssertNil(devices([one, two], on: .mac, settling: true))
+        XCTAssertNil(rules.monitorShows(.mac, now: now))
+        for _ in 0..<2 {
+            later(60)
+            XCTAssertNil(devices([two], on: .mac))
+            XCTAssertEqual(devices([there], on: pc)?.to, pc)
+            later(60)
+            XCTAssertNil(devices([], on: pc))
+            XCTAssertEqual(devices([one, two], on: .mac)?.to, .mac)
+            XCTAssertEqual(rules.known.count, 2)
+        }
+        // The PC has one of its own.
+        XCTAssertNil(devices([its], on: pc, settling: true))
+        later(60)
+        XCTAssertNil(devices([two], on: .mac))
+        XCTAssertEqual(devices([there, its], on: pc)?.to, pc)
+    }
+
+    func testAKeyboardThatGetsItsCable() {
+        let wired = InputDevice(id: "usb", kind: .keyboard, name: "Keychron K2", bus: "usb", vendor: 1, product: 2)
+        rules.known[rules.known.firstIndex { $0.device == keychron }!].keysCount = true
+        XCTAssertNil(devices([keychron, master(0), wired], on: .mac))
+        later(3)
+        XCTAssertNil(devices([master(0), wired], on: .mac))
+        XCTAssertEqual(rules.known.filter { $0.device.kind == .keyboard }.map(\.keysCount), [true])
+        XCTAssertEqual(rules.away, [])
+    }
+
     func testAKeyboardThatSwitchesBringsEverything() {
         XCTAssertNil(devices([master(0)], on: .mac))
         later(2)

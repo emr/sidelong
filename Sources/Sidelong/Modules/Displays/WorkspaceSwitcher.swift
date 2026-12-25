@@ -9,6 +9,8 @@ final class WorkspaceSwitcher: ObservableObject {
     @Published private(set) var current: ComputerID?
     /// Devices that stayed on another computer, because software can't switch them.
     @Published private(set) var leftBehind: [LeftBehind] = []
+    /// Devices that aren't connected to any computer now, by their id in the config.
+    @Published private(set) var away: Set<UUID> = []
     @Published private(set) var problem: String?
     /// What each shared monitor last said it shows, by monitor id. Nil when it doesn't answer.
     @Published private(set) var shows: [String: Int] = [:]
@@ -138,7 +140,7 @@ final class WorkspaceSwitcher: ObservableObject {
         if Date().timeIntervalSince(lastRead) >= pause - 0.1 { readInputs() }
         if store.isSettingUp { learn() }
         if needsPermission != inputs.isBlocked { needsPermission = inputs.isBlocked }
-        showLeftBehind()
+        showWhereDevicesAre()
     }
 
     /// The user pressed a computer's button.
@@ -208,13 +210,14 @@ final class WorkspaceSwitcher: ObservableObject {
     private func update() {
         if rules.known != store.config.devices { store.config.devices = rules.known }
         if current != rules.current { current = rules.current }
-        showLeftBehind()
+        showWhereDevicesAre()
         sendRules()
     }
 
-    private func showLeftBehind() {
+    private func showWhereDevicesAre() {
         let left = rules.leftBehind(now: Date()).map { LeftBehind(name: $0.device.title, kind: $0.device.kind, place: $0.place) }
         if left != leftBehind { leftBehind = left }
+        if away != rules.away { away = rules.away }
     }
 
     // MARK: Moving

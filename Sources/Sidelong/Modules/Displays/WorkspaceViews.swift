@@ -14,6 +14,7 @@ struct WorkspaceButtons: View {
             if let p = workspace.problem ?? store.problem { ProblemLine(text: p) }
             // It may tell another code than the one that switches it. The setup asks for its input.
             if workspace.failed?.wasThere ?? false, !store.isSettingUp { SetupButton("Choose its input") { store.beginSetup(looks: false) } }
+            if workspace.needsPermission, !store.isSettingUp { InputMonitoringProblem(text: "Needs Input Monitoring to switch Logitech devices.") }
             ForEach(workspace.leftBehind) { d in
                 HStack(spacing: 8) {
                     Image(systemName: d.kind.symbol).foregroundStyle(Theme.secondary).frame(width: 18)
@@ -70,8 +71,8 @@ struct WorkspaceIntro: View {
     }
 }
 
-/// Guides the user through the whole setup: the computers, then the monitors they share, then the keyboards and mice. Each
-/// line goes away or gets a check mark by itself once it's done.
+/// Guides the user through the whole setup: a picture of the desk, under it what's left to do, and then what a switch moves.
+/// Each step goes away by itself once it's done.
 struct WorkspaceSetup: View {
     @ObservedObject var workspace: WorkspaceSwitcher
     @ObservedObject var store: WorkspaceStore
@@ -82,6 +83,7 @@ struct WorkspaceSetup: View {
     @StateObject private var ddcInstaller = DDCInstaller()
 
     var body: some View {
+        let desk = Desk(store.config, current: workspace.current, shows: workspace.shows, away: workspace.away, isOn: store.isConnected)
         SetupCard {
             HStack(spacing: 8) {
                 Text("Workspace").font(.boardTitle)
@@ -91,7 +93,11 @@ struct WorkspaceSetup: View {
             }
             if let p = store.problem { ProblemLine(text: p) }
             ForEach(store.requests) { request($0) }
-            ForEach(store.config.computers) { computer($0) }
+            DeskMap(desk: desk, workspace: workspace, store: store) { toggle("") }
+            if workspace.isActive {
+                monitors
+                devices
+            }
             ForEach(store.newComputers) { found in
                 row(found.os ?? "", found.name ?? found.address) {
                     SetupButton("Add") {
@@ -101,12 +107,11 @@ struct WorkspaceSetup: View {
                 }
                 if adding == found.id { command(for: found.name ?? found.address, near: found.address, asksSystem: found.os == nil) }
             }
-            row("+", store.newComputers.isEmpty ? "Another computer" : "Not in the list") { SetupButton("Add") { toggle("") } }
-            if adding == "" { command(for: "the other computer", asksSystem: true) }
             if workspace.isActive {
-                monitors
-                devices
+                row("+", store.newComputers.isEmpty ? "Another computer" : "Not in the list") { SetupButton("Add") { toggle("") } }
             }
+            if adding == "" { command(for: "the other computer", asksSystem: true) }
+            if workspace.isActive, !desk.comeAlong.isEmpty || !desk.byHand.isEmpty { SwitchFlow(desk: desk).padding(.top, 6) }
         }
         .onChange(of: store.requests) { _, new in if !new.isEmpty { adding = nil } }
     }
@@ -127,15 +132,6 @@ struct WorkspaceSetup: View {
     }
 
     // MARK: Computers
-
-    private func computer(_ c: WorkspaceConfig.Computer) -> some View {
-        row(c.os, c.name) {
-            if store.isConnected(c.id) { done } else { Text("Offline").foregroundStyle(Theme.secondary) }
-            MoreMenu { Button("Remove \(c.name)", role: .destructive) { store.remove(c.id) } }
-        }
-    }
-
-    private var done: some View { Image(systemName: "checkmark").foregroundStyle(Theme.data).accessibilityLabel("Ready") }
 
     /// Sidelong's agent has to run on the other computer: it's the one that sees its monitor, keyboards and AI tools.
     @ViewBuilder private func command(for name: String, near address: String? = nil, asksSystem: Bool) -> some View {
@@ -189,19 +185,18 @@ struct WorkspaceSetup: View {
         if !workspace.monitors.isEmpty, !DDC.isInstalled { installDDC }
         ForEach(workspace.monitors) { monitor($0) }
         if workspace.monitors.isEmpty, workspace.maybes.isEmpty, store.config.computers.contains(where: { store.isConnected($0.id) }) {
-            line("display", "No monitor in common") { EmptyView() }
+            HStack(spacing: 8) {
+                Image(systemName: "display").foregroundStyle(Theme.secondary).frame(width: 20)
+                Text("No monitor in common")
+            }
         }
     }
 
     @ViewBuilder private func monitor(_ m: WorkspaceConfig.Monitor) -> some View {
         let missing = workspace.missing(m)
-        line("display", m.identity.name) {
-            if missing.isEmpty { done }
-            MoreMenu { Button("Learn Its Inputs Again") { workspace.forgetInputs(m) } }
-        }
         let toChoose = workspace.toChoose(m)
         ForEach(toChoose, id: \.raw) { id in
-            question("Which input is \(store.name(of: id)) plugged into?") {
+            question("Which input of \(m.identity.name) is \(store.name(of: id)) plugged into?") {
                 Menu {
                     ForEach(workspace.choices(m, for: id)) { c in Button(c.title) { workspace.choose(c, for: id, on: m) } }
                 } label: { SetupLabel(title: "Choose", isMain: true) }
@@ -211,17 +206,17 @@ struct WorkspaceSetup: View {
         if toChoose.isEmpty, !missing.isEmpty, DDC.isInstalled || workspace.shows[m.id] != nil {
             if workspace.shows[m.id] == nil {
                 // Most monitors have this setting on; some call it "DDC/CI" in their own menu.
-                ProblemLine(text: "It doesn't answer. Turn on DDC/CI in the monitor's own menu.")
+                ProblemLine(text: "\(m.identity.name) doesn't answer. Turn on DDC/CI in its own menu.")
             } else if workspace.asks(m) {
-                question("What does it show now?") {
+                question("What does \(m.identity.name) show now?") {
                     ForEach(missing.filter(store.isConnected), id: \.raw) { id in
                         SetupButton(store.name(of: id), isMain: true) { workspace.shows(id, on: m) }
                     }
                 }
             } else {
-                let names = missing.map(store.name).joined(separator: ", then ")
-                Label("Switch it to \(names) once, with the monitor's buttons.", systemImage: "arrow.right")
-                    .fixedSize(horizontal: false, vertical: true)
+                ForEach(missing, id: \.raw) { id in
+                    step("display", to: id, "Switch \(m.identity.name) to \(store.name(of: id)) once, with its own buttons.")
+                }
             }
         }
     }
@@ -243,50 +238,49 @@ struct WorkspaceSetup: View {
     // MARK: Keyboards and mice
 
     @ViewBuilder private var devices: some View {
-        if workspace.needsPermission {
-            question("Needs Input Monitoring to switch Logitech devices.") { openSettings }
+        if workspace.needsPermission { InputMonitoringProblem(text: "Needs Input Monitoring to switch Logitech devices.") }
+        if !MacInputs.hasPermission, store.config.devices.contains(where: { $0.keysCount && $0.place == .mac }) {
+            InputMonitoringProblem(text: "Needs Input Monitoring to see key presses.")
         }
-        ForEach(store.config.devices) { d in
-            line(d.device.kind.symbol, d.device.title) {
-                Text(store.name(of: d.place)).lineLimit(1).foregroundStyle(Theme.secondary)
-                MoreMenu {
-                    if d.device.kind == .keyboard {
-                        Toggle("Typing on It Switches", isOn: Binding(get: { d.keysCount }, set: { workspace.setKeysCount(d.id, $0) }))
-                    }
-                    Button("Forget") { workspace.forget(d.id) }
-                }
-            }
-            ForEach(workspace.toLearn.filter { $0.device.id == d.device.id }.map(\.missing), id: \.raw) { id in
-                Label("Switch it to \(store.name(of: id)) once, so it can follow.", systemImage: "arrow.right")
-                    .foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            if d.keysCount, d.place == .mac, !MacInputs.hasPermission {
-                question("Needs Input Monitoring to see key presses.") { openSettings }
-            }
+        ForEach(Array(workspace.toLearn.enumerated()), id: \.offset) { _, d in
+            step(d.device.kind.symbol, to: d.missing, "Switch \(d.device.title) to \(store.name(of: d.missing)) once, so it can follow.")
         }
     }
 
-    private var openSettings: some View {
-        SetupButton("Open Settings", isMain: true) {
-            MacInputs.requestPermission()       // puts Sidelong in the list there
-            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")!)
-        }
-    }
-
-    private func line(_ symbol: String, _ name: String, @ViewBuilder trailing: () -> some View) -> some View {
+    /// Something the user has to do once.
+    private func step(_ symbol: String, to computer: ComputerID, _ text: String) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: symbol).foregroundStyle(Theme.secondary).frame(width: 20)
-            Text(name).lineLimit(1)
-            Spacer(minLength: 4)
-            trailing()
+            HStack(spacing: 8) {
+                Image(systemName: symbol).font(.system(size: 17)).frame(width: 24)
+                Image(systemName: "arrow.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.data)
+                ComputerIcon(os: store.computer(computer)?.os, size: 17).frame(width: 22)
+            }
+            .accessibilityHidden(true)
+            Text(text).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
         }
-        .frame(minHeight: 34)
+        .padding(10).background(RoundedRectangle(cornerRadius: 8).fill(Theme.background))
     }
 
     private func question(_ text: String, @ViewBuilder answers: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(text).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) { answers() }
+        }
+    }
+}
+
+/// macOS only lets Sidelong do this once the user allows it in System Settings.
+private struct InputMonitoringProblem: View {
+    let text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ProblemLine(text: text)
+            SetupButton("Open Settings", isMain: true) {
+                MacInputs.requestPermission()       // puts Sidelong in the list there
+                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")!)
+            }
         }
     }
 }
@@ -338,7 +332,7 @@ extension InputDevice.Kind {
     var symbol: String { self == .mouse ? "computermouse" : "keyboard" }
 }
 
-private struct ComputerIcon: View {
+struct ComputerIcon: View {
     /// Nil for this Mac, "" when it isn't known, "+" for one to add.
     let os: String?
     let size: CGFloat
