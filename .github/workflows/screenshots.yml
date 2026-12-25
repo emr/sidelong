@@ -8,10 +8,11 @@ jobs:
   screenshots:
     strategy:
       fail-fast: false
-      matrix: { os: [macos-26, macos-15] }
+      matrix: { os: [macos-26, macos-26-intel, macos-15] }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+      - run: sudo mkdir -p /opt/homebrew/bin && sudo chown "$USER" /opt/homebrew/bin
       - run: ./build.sh
       - run: scripts/screenshots/run.sh
       - run: bash scripts/screenshots/more.sh ${{ matrix.os }}
