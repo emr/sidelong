@@ -23,12 +23,18 @@ struct APICostView: View {
     @ViewBuilder private var content: some View {
         DaysRow(days: days, today: .init(title: "API cost today", value: APICostModule.usd(module.today.usd)),
                 others: [.init(title: "7 days", value: APICostModule.usd(module.week.usd)),
-                         .init(title: "Month", value: APICostModule.usd(module.month.usd))]) { isOpen.toggle() }
+                         .init(title: "Month", value: APICostModule.usd(module.month.usd))],
+                empty: module.lastUpdated == nil ? "Loading…" : "No API spend") { isOpen.toggle() }
         if isOpen {
-            HStack(alignment: .top, spacing: 12) {
-                details("Today", module.today)
-                details("7 days", module.week)
-                details("Month", module.month)
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top, spacing: 12) {
+                    details("Today", module.today)
+                    details("7 days", module.week)
+                    details("Month", module.month)
+                }
+                if let most = DayBar.most(days, in: APICostModule.utc, APICostModule.usd) {
+                    Text(most).font(.boardSmall).foregroundStyle(Theme.secondary)
+                }
             }
             .openedCard()
         }

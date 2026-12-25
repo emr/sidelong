@@ -31,10 +31,20 @@ final class AgentHistoryTests: XCTestCase {
         XCTAssertEqual(past(session(.done, since: at(20))), [Turn(start: at(0), end: at(10)), Turn(start: at(12), end: at(20))])
     }
 
-    func testANewTurnBetweenTwoLooks() {
-        see(session(.running, since: at(0)), now: at(1))
-        see(session(.running, since: at(5)), now: at(5.1))
-        XCTAssertEqual(past(session(.running, since: at(5))), [Turn(start: at(0), end: at(5))])
+    /// Some tools only tell when the agent last did something.
+    func testAMovingSinceIsOneTurn() {
+        for minute in stride(from: 0.0, to: 40, by: 1) { see(session(.running, since: at(minute)), now: at(minute + 0.1)) }
+        let s = session(.running, since: at(39))
+        XCTAssertEqual(past(s), [])
+        XCTAssertEqual(history.start(of: s, on: host([])), at(0))
+    }
+
+    /// The last reply of a Claude Projects thread can be from long before the turn.
+    func testAThreadWorksSinceItWasSeenWorking() {
+        let s = session(.running, since: at(-90), source: .claudeProjects)
+        see(s, now: at(0))
+        see(s, now: at(5))
+        XCTAssertEqual(history.start(of: s, on: host([])), at(0))
     }
 
     func testOutOfSightForAWhile() {

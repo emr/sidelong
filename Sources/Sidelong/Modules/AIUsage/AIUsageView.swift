@@ -25,7 +25,8 @@ struct AIUsageView: View {
         VStack(alignment: .leading, spacing: 8) {
             DaysRow(days: days, today: .init(title: "Tokens today", value: Fmt.compact(store.today.tokens)),
                     others: [.init(title: "7 days", value: Fmt.compact(store.week.tokens)),
-                             .init(title: "Month", value: Fmt.compact(store.month.tokens))]) { isOpen.toggle() }
+                             .init(title: "Month", value: Fmt.compact(store.month.tokens))],
+                    empty: "No usage") { isOpen.toggle() }
             if isOpen { options.openedCard() }
             breakdown
         }
@@ -47,6 +48,7 @@ struct AIUsageView: View {
                 details("7 days", store.week)
                 details("Month", store.month)
             }
+            if let most = DayBar.most(days, { Fmt.compact(Int($0)) }) { Text(most).font(.boardSmall).foregroundStyle(Theme.secondary) }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 0) { lists; Spacer(minLength: 8); ranges }
                 VStack(alignment: .leading, spacing: 8) { lists; ranges }

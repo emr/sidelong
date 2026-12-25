@@ -57,7 +57,7 @@ protocol MonitorModule: AnyObject {
     /// Stable identifier: persisted (enabled/collapsed state) and used as the settings-key prefix.
     var id: String { get }
     var title: String { get }
-    /// SF Symbol name for the section header.
+    /// SF Symbol name, for the settings.
     var symbol: String { get }
     /// The one fact worth showing after the title while the section is collapsed, e.g. this month's cost.
     var subtitle: String? { get }
@@ -65,10 +65,10 @@ protocol MonitorModule: AnyObject {
     var menuBarText: String? { get }
 
     /// Fires before anything the shell reads (`subtitle`, `menuBarText`) changes, so the menu bar and
-    /// section header stay current. Provided automatically when the module is itself an ObservableObject.
+    /// collapsed sections stay current. Provided automatically when the module is itself an ObservableObject.
     var changes: AnyPublisher<Void, Never> { get }
 
-    /// The module's content in the dashboard window (below its section header).
+    /// The module's content in the dashboard window (below its "…" menu).
     func makeDashboard() -> AnyView
     /// The module's sections, when `makeDashboard()` under the module's title isn't enough.
     var sections: [DashboardSection] { get }

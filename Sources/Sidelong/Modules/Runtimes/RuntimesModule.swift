@@ -87,7 +87,8 @@ final class RuntimesModule: ObservableObject, MonitorModule {
 
     // MARK: Shell
 
-    private var machines: [RuntimeHost] { hosts.filter { !$0.isCloud } }
+    /// Without Claude's cloud.
+    var machines: [RuntimeHost] { hosts.filter { !$0.isCloud } }
     var subtitle: String? { machines.isEmpty ? nil : "\(machines.filter(\.isOnline).count) of \(machines.count) online" }
     /// Agents waiting for you, so they're seen from anywhere.
     var menuBarText: String? {

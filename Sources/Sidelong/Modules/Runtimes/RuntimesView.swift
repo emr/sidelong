@@ -39,7 +39,7 @@ struct RuntimesView: View {
                 if rows.isEmpty, module.needYou.isEmpty, !module.isLoading {
                     NowRow { Text("No agents running").foregroundStyle(Theme.secondary).frame(minHeight: 44) }
                 }
-                if module.hosts.count > 1 || module.hosts.contains(where: { !$0.idle.isEmpty || $0.count(.queued) > 0 }) {
+                if module.machines.count > 1 || module.hosts.contains(where: { !$0.idle.isEmpty || $0.count(.queued) > 0 }) {
                     machinesRow
                     if showsMachines { machines(now: ctx.date).openedCard() }
                 }
@@ -54,7 +54,7 @@ struct RuntimesView: View {
             .buttonStyle(.plain)
         if open.contains(s.id) {
             HStack(alignment: .top, spacing: 8) {
-                SessionDetails(session: s, now: now)
+                SessionDetails(session: s, host: r.host, now: now)
                 Spacer(minLength: 0)
                 if module.canOpenWindow(of: s) { OpenButton(session: s, module: module) }
             }
@@ -65,14 +65,14 @@ struct RuntimesView: View {
     // MARK: Machines
 
     private var machinesRow: some View {
-        let queued = module.hosts.reduce(0) { $0 + $1.count(.queued) }, offline = module.hosts.filter { !$0.isOnline }.count
+        let queued = module.hosts.reduce(0) { $0 + $1.count(.queued) }, offline = module.machines.filter { !$0.isOnline }.count
         return Button { showsMachines.toggle() } label: {
             NowRow {
                 HStack(spacing: 8) {
                     if offline > 0 {
                         Text("\(offline) offline")
                     } else {
-                        Text(module.hosts.count == 1 ? "1 machine" : "\(module.hosts.count) machines")
+                        Text(module.machines.count == 1 ? "1 machine" : "\(module.machines.count) machines")
                     }
                     CountBadge(symbol: "clock", count: queued, color: Theme.secondary, label: "queued")
                     Spacer(minLength: 0)
@@ -126,9 +126,9 @@ struct AgentRow: View {
     static let height: CGFloat = 62
 
     var body: some View {
-        let s = session
+        let s = session, since = history.start(of: s, on: host) ?? s.since
         NowRow {
-            TurnBars(past: history.past(of: s, on: host), session: s, now: now)
+            TurnBars(past: history.past(of: s, on: host), session: s, since: since, now: now)
         } present: {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -138,7 +138,7 @@ struct AgentRow: View {
                     if !host.isCurrent { HostIcon(host: host).foregroundStyle(Theme.secondary) }
                     s.icon.font(.system(size: 11))
                     Spacer(minLength: 2)
-                    if let d = s.since { Text(Fmt.ago(d, now: now)).monospacedDigit().foregroundStyle(Theme.secondary).fixedSize() }
+                    if let since { Text(Fmt.ago(since, now: now)).monospacedDigit().foregroundStyle(Theme.secondary).fixedSize() }
                 }
                 // A chat has no title: then what it's doing says the most.
                 if let t = s.title ?? s.activity { Text(t).foregroundStyle(Theme.secondary) }
@@ -174,23 +174,24 @@ private func placeOnLine(_ date: Date, now: Date) -> CGFloat {
 private struct TurnBars: View {
     let past: [AgentHistory.Turn]
     let session: RuntimeSession
+    let since: Date?
     let now: Date
 
     var body: some View {
         Canvas { context, size in
-            func bar(_ from: Date, _ to: Date, height: CGFloat, _ color: Color) {
+            func bar(_ from: Date, _ to: Date, height: CGFloat = 12, atLeast: CGFloat = 3, _ color: Color) {
                 let end = placeOnLine(to, now: now) * size.width
                 guard end > 0 else { return }
-                let start = min(placeOnLine(from, now: now) * size.width, end - 3)
+                let start = min(placeOnLine(from, now: now) * size.width, end - atLeast)
                 let rect = CGRect(x: start, y: (size.height - height) / 2, width: end - start, height: height)
                 context.fill(Path(roundedRect: rect, cornerRadius: min(3, height / 2)), with: .color(color))
             }
-            for t in past { if let end = t.end { bar(t.start, end, height: 12, Theme.ran) } }
-            guard let since = session.since else { return }
+            for t in past { if let end = t.end { bar(t.start, end, Theme.ran) } }
+            let since = since ?? now
             switch session.state {
-            case .running: bar(since, now, height: 12, Theme.running)
-            case .background: bar(since, now, height: 4, Theme.running)
-            case .needsYou: bar(since, now, height: 12, Theme.attention)
+            case .running: bar(since, now, atLeast: 9, Theme.running)     // one that just began must be seen too
+            case .background: bar(since, now, height: 4, atLeast: 9, Theme.running)
+            case .needsYou: bar(since, now, atLeast: 9, Theme.attention)
             case .queued, .done: break
             }
         }
@@ -240,6 +241,7 @@ private struct OpenButton: View {
 /// What an opened session shows: what it's doing, its tool's details, and where it comes from.
 private struct SessionDetails: View {
     let session: RuntimeSession
+    let host: RuntimeHost
     let now: Date
     /// A card already says what it's doing.
     var isCard = false
@@ -248,7 +250,7 @@ private struct SessionDetails: View {
         VStack(alignment: .leading, spacing: 5) {
             if !isCard, let a = session.activity { Text(a).fixedSize(horizontal: false, vertical: true) }
             if let l = session.local { AgentSessionDetails(session: l, now: now) }
-            Text([session.origin, session.key].compactMap { $0 }.joined(separator: " · ")).font(.boardSmall).opacity(0.7)
+            Text([host.isCurrent ? nil : host.name, session.origin, session.key].compactMap { $0 }.joined(separator: " · ")).font(.boardSmall).opacity(0.7)
         }
     }
 }
@@ -276,7 +278,7 @@ struct NeedsYouCards: View {
         return Button { show(s) } label: {
             VStack(alignment: .leading, spacing: 8) {
                 NowRow { headline(s, on: host, isOpen: isOpen, now: now) }
-                if isOpen { SessionDetails(session: s, now: now, isCard: true) }
+                if isOpen { SessionDetails(session: s, host: host, now: now, isCard: true) }
             }
             .foregroundStyle(Theme.attentionInk).padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -308,7 +310,12 @@ struct NeedsYouCards: View {
             .lineLimit(1).padding(.trailing, 24)    // the chevron
             Text(s.activity ?? "Waiting for you").font(.system(size: 15, weight: .semibold))
                 .lineLimit(isOpen ? nil : 3).fixedSize(horizontal: false, vertical: true)
-            if let t = s.title { Text(t).font(.boardSmall).lineLimit(isOpen ? nil : 1) }
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                if let t = s.title { Text(t).lineLimit(isOpen ? nil : 1) }
+                Spacer(minLength: 0)
+                if !host.isCurrent { Text(host.shortName).lineLimit(1).layoutPriority(1) }
+            }
+            .font(.boardSmall)
         }
         .multilineTextAlignment(.leading)
     }
@@ -318,7 +325,8 @@ struct NeedsYouCards: View {
         GeometryReader { g in
             let half = g.size.width / 2
             let start = isOpen ? -Theme.margin : min(placeOnLine(s.since ?? now, now: now) * half, half - 5)
-            TurnBars(past: module.history.past(of: s, on: host), session: s, now: now).frame(width: half)
+            TurnBars(past: module.history.past(of: s, on: host), session: s, since: s.since, now: now)
+                .frame(width: half - NowLine.width / 2)
             UnevenRoundedRectangle(topLeadingRadius: isOpen ? 0 : 5, bottomLeadingRadius: isOpen ? 0 : 5).fill(Theme.attention)
                 .frame(width: g.size.width + Theme.margin - start).offset(x: start)
             if !isOpen { NowLineMark().frame(height: g.size.height).position(x: half, y: g.size.height / 2) }

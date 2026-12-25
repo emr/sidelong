@@ -34,6 +34,8 @@ final class NowLineTests: XCTestCase {
         ])
         XCTAssertEqual(days.map(\.total), [0, 3, 0, 3])
         XCTAssertEqual(days[3].parts.map(\.value), [1, 2])
+        XCTAssertTrue(DayBar.most(Array(days.dropLast()), until: utc("2026-01-01T12:00:00Z"), in: APICostModule.utc) { "\(Int($0))" }!.hasSuffix(": 3"))
+        XCTAssertNil(DayBar.most([DayBar()], until: now, in: APICostModule.utc) { "\($0)" })
     }
 
     func testHalfHoursHaveRoom() {

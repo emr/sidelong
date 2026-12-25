@@ -204,19 +204,19 @@ struct PlaceView: View {
             VStack(alignment: .leading, spacing: 0) {
                 ZStack {
                     if let header = section.header { header } else if !isFirst {
-                        Rectangle().fill(Theme.rule).frame(height: 1).padding(.trailing, 36)
+                        Rectangle().fill(Theme.rule).frame(height: 1).padding(.trailing, 26)
                     }
                 }
                 .frame(maxWidth: .infinity)
                 .accessibilityElement().accessibilityLabel(section.title).accessibilityAddTraits(.isHeader)
-                .frame(height: 34).overlay(alignment: .trailing) { menu(section) }
+                .frame(height: 36).overlay(alignment: .trailing) { menu(section) }
                 content(section)
             }
         }
     }
 
     private func menu(_ section: DashboardSection) -> some View {
-        MoreMenu {
+        MoreMenu(label: "\(section.title) options") {
             if place.tabs.count > 1 {
                 Picker("Show", selection: Binding(get: { section.tab ?? section.title }, set: {
                     tab = $0

@@ -19,7 +19,7 @@ enum ModuleCatalog {
 }
 
 /// Owns the modules, tracks which are enabled and collapsed, starts/stops them, and relays their
-/// changes so the menu-bar title and section headers stay current.
+/// changes so the menu-bar title and the dashboard stay current.
 @MainActor
 final class ModuleRegistry: ObservableObject {
     let all: [any MonitorModule]

@@ -155,7 +155,8 @@ struct DisplaysView: View {
             .buttonStyle(.plain)
             .help("Brightness and contrast. Night levels apply during Night Shift"
                   + (module.nightShift == nil ? " (unavailable)." : module.nightShift?.scheduleText.map { " (\($0))." } ?? "."))
-            MoreMenu {
+            MoreMenu(label: "Displays options") {
+                if module.canFollow { Toggle("Follow Keyboard and Mouse", isOn: $module.followKeyboard) }
                 Button(module.workspace.isActive || module.isMember ? "Change Workspace…" : "Set Up Workspace…") { module.setUpWorkspace(true) }
                     .disabled(module.store.isUnreadable)
             }

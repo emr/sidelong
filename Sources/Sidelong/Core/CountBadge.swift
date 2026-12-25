@@ -21,13 +21,16 @@ struct CountBadge: View {
     }
 }
 
-/// The "…" button in a section header, for facts and actions that are rarely needed.
+/// A "…" button for facts and actions that are rarely needed. The dots are at its right edge, where the row ends.
 struct MoreMenu<Items: View>: View {
+    /// What it's for, for VoiceOver: "Limits options".
+    let label: String
     @ViewBuilder let items: Items
 
     var body: some View {
-        Menu { items } label: { Image(systemName: "ellipsis").font(.system(size: 14)).frame(width: 30, height: 30).contentShape(Rectangle()) }
+        Menu { items } label: { Image(systemName: "ellipsis").font(.system(size: 14))
+            .frame(width: 44, height: 36, alignment: .trailing).contentShape(Rectangle()) }
             .menuStyle(.button).buttonStyle(.borderless).menuIndicator(.hidden).tint(Theme.secondary)
-            .fixedSize().help("More")
+            .fixedSize().accessibilityLabel(label)
     }
 }

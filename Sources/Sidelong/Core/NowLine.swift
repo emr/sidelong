@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The dashboard's one rule: a white line down the middle is now. Left of it is what has been, right of it what is and
 /// what's left. The shell draws the line behind everything (`DashboardView`), so whatever lies across it either has a
-/// background of its own (`OpenedCard`, `hidesNowLine`) or draws the line again on top (`NowLineMark`).
+/// background of its own (`openedCard()`, `hidesNowLine()`) or draws the line again on top (`NowLineMark`).
 enum NowLine {
     static let width: CGFloat = 2.5
     /// Space between the line and the text next to it.
@@ -20,7 +20,7 @@ struct NowRow<Past: View, Present: View>: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            past.frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .trailing)
+            past.padding(.trailing, NowLine.width / 2).frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .trailing)
             present.padding(.leading, NowLine.gap).frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -65,12 +65,18 @@ struct DaysRow: View {
     let days: [DayBar]
     let today: Number
     let others: [Number]
+    /// Takes the chart's place when there's nothing to draw.
+    let empty: String
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             NowRow {
-                DayBars(days: days)
+                if days.allSatisfy({ $0.total == 0 }) {
+                    Text(empty).foregroundStyle(Theme.secondary).beforeNowLine()
+                } else {
+                    DayBars(days: days)
+                }
             } present: {
                 VStack(alignment: .leading, spacing: 9) {
                     VStack(alignment: .leading, spacing: 0) {
@@ -110,6 +116,15 @@ struct DayBar: Equatable {
             days[count - 1 - ago].parts.append(v.part)
         }
         return days
+    }
+
+    /// "Most on Dec 12: 41.2M", since the bars have no scale.
+    static func most(_ days: [DayBar], until now: Date = Date(), in calendar: Calendar = .current, _ text: (Double) -> String) -> String? {
+        guard let i = days.indices.max(by: { days[$0].total < days[$1].total }), days[i].total > 0,
+              let day = calendar.date(byAdding: .day, value: i - days.count + 1, to: calendar.startOfDay(for: now)) else { return nil }
+        var style = Date.FormatStyle.dateTime.month(.abbreviated).day()
+        style.timeZone = calendar.timeZone
+        return "Most on \(day.formatted(style)): \(text(days[i].total))"
     }
 }
 

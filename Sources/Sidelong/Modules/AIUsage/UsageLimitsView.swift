@@ -38,7 +38,9 @@ struct UsageLimitsView: View {
                     if let warning = pace.warning {
                         HStack(spacing: 5) {
                             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning)
-                            Text(warning).fontWeight(.semibold).minimumScaleFactor(0.8)
+                            // When it runs out later, its bar shows what's left.
+                            Text(pace.runsOut == nil && l.resetsAt != nil ? "\(warning) · \(timeLeft(l, now: now))" : warning)
+                                .fontWeight(.semibold).minimumScaleFactor(0.7)
                         }
                     } else {
                         Text(timeLeft(l, now: now)).foregroundStyle(Theme.secondary)

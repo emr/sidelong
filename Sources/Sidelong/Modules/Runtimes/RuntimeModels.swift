@@ -186,8 +186,5 @@ struct RuntimeHost: Identifiable, Equatable, Sendable {
         return short.isEmpty ? name : short
     }
 
-    /// It has more than queued work.
-    var isBusy: Bool { sessions.contains { $0.state != .queued } }
-
     func count(_ state: RuntimeSession.State) -> Int { sessions.filter { $0.state == state }.count }
 }

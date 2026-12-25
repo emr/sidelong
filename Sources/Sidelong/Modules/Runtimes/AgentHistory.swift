@@ -16,9 +16,17 @@ struct AgentHistory: Equatable, Codable {
 
     /// The turns that are over, oldest first.
     func past(of s: RuntimeSession, on host: RuntimeHost) -> [Turn] {
+        all(of: s, on: host).filter { $0.end != nil }
+    }
+
+    /// Since when the agent works; nil when it doesn't. Better than the session's own `since`, which some tools move along.
+    func start(of s: RuntimeSession, on host: RuntimeHost) -> Date? {
+        s.state == .running ? all(of: s, on: host).last { $0.end == nil }?.start ?? s.since : nil
+    }
+
+    private func all(of s: RuntimeSession, on host: RuntimeHost) -> [Turn] {
         // Each id got the same turns since it became known, so the one known longest has them all.
-        let all = s.historyIds(on: host).compactMap { turns[$0] }
-        return (all.min { ($0.first?.start ?? .distantFuture) < ($1.first?.start ?? .distantFuture) } ?? []).filter { $0.end != nil }
+        s.historyIds(on: host).compactMap { turns[$0] }.min { ($0.first?.start ?? .distantFuture) < ($1.first?.start ?? .distantFuture) } ?? []
     }
 
     /// What's kept when Sidelong quits. A turn that runs then is found again, or it's not known when it ended. What's known
@@ -37,7 +45,8 @@ struct AgentHistory: Equatable, Codable {
             for s in h.sessions where s.state != .queued {
                 for id in s.historyIds(on: h) {
                     if s.state == .running {
-                        working[id, default: []] += s.since.map { [$0] } ?? []
+                        // A Claude Projects thread only tells of its last reply, which can be long before it began.
+                        working[id, default: []] += s.source == .claudeProjects ? [] : s.since.map { [$0] } ?? []
                     } else {
                         stopped[id] = s.since
                     }
@@ -56,22 +65,13 @@ struct AgentHistory: Equatable, Codable {
         }
     }
 
+    /// An agent that was at work the last time too is still in the same turn: `since` can be its last sign of life, when a tool
+    /// doesn't say when the turn began.
     private static func work(_ turns: inout [Turn], since: Date?, now: Date) {
-        guard let last = turns.indices.last else { return turns.append(Turn(start: min(since ?? now, now))) }
-        guard let since = since.map({ min($0, now) }) else {
-            if let end = turns[last].end {
-                if now.timeIntervalSince(end) < 15 { turns[last].end = nil } else { turns.append(Turn(start: now)) }
-            }
-            return
-        }
-        // The same turn, also when it was out of sight for a while. Sources differ by a few seconds.
-        if since < turns[last].start + 5 {
-            turns[last].start = min(turns[last].start, since)
-            turns[last].end = nil
-            return
-        }
-        turns[last].end = min(turns[last].end ?? since, since)
-        turns.append(Turn(start: since))
+        let start = min(since ?? now, now)
+        guard let last = turns.last else { return turns.append(Turn(start: start)) }
+        let isSame = last.end.map { since == nil ? now.timeIntervalSince($0) < 15 : start < $0 } ?? true
+        if isSame { turns[turns.count - 1].end = nil } else { turns.append(Turn(start: start)) }
     }
 
     private static func stop(_ turns: inout [Turn], at end: Date?, now: Date) {
