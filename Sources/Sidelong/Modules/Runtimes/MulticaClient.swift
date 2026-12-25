@@ -51,39 +51,27 @@ actor MulticaClient {
     private var issues: [String: (subject: Subject, read: Date)] = [:]     // by issue id
     private var progress: [String: Progress] = [:]                      // by run id
 
-    /// `full` reads every agent's runs (for "last active" and work queued for a machine that's off); otherwise only
-    /// those of agents that are, or just were, working.
-    func fetch(full: Bool) async throws -> Snapshot {
-        if full || workspaces.isEmpty { workspaces = try await get(["workspace", "list"]) }
+    /// Which agents' runs to read. Each agent takes a call of about a second.
+    enum Depth {
+        /// Only those that are working: what the first look needs.
+        case quick
+        /// Also those that just were, or weren't read yet.
+        case usual
+        /// Every agent's, for "last active" and work queued for a machine that's off.
+        case full
+    }
+
+    func fetch(_ depth: Depth) async throws -> Snapshot {
+        if depth == .full || workspaces.isEmpty { workspaces = try await get(["workspace", "list"]) }
+        let parts = try await withThrowingTaskGroup(of: (Int, Snapshot).self) { group in
+            for (i, w) in workspaces.enumerated() { group.addTask { (i, try await self.read(w.id, depth)) } }
+            return try await group.reduce(into: [(Int, Snapshot)]()) { $0.append($1) }
+        }
         var out = Snapshot()
-        for w in workspaces {
-            async let runtimes: [Runtime] = get(["runtime", "list"], workspace: w.id)
-            async let agents: [Agent] = get(["agent", "list"], workspace: w.id)
-            let current = try await agents.filter { $0.archivedAt == nil }
-            out.runtimes += try await runtimes
-            out.agents += current
-            let toRead = current.filter { a in
-                full || !["idle", "offline"].contains(a.status ?? "idle")
-                    || runs[a.id] == nil || runs[a.id]!.contains(where: \.isActive)
-            }
-            await withTaskGroup(of: (String, [Run]?).self) { group in
-                for a in toRead {
-                    group.addTask { (a.id, try? await self.get(["agent", "tasks", a.id, "--limit", "30"], workspace: w.id)) }
-                }
-                // An agent whose runs can't be read right now keeps the ones read before.
-                for await (id, list) in group { if let list { runs[id] = list } }
-            }
-            let active = current.flatMap { runs[$0.id] ?? [] }.filter(\.isActive)
-            out.active += await withTaskGroup(of: ActiveRun.self) { group in
-                for r in active {
-                    group.addTask {
-                        async let subject = self.subject(of: r, workspace: w.id)
-                        async let activity = self.activity(of: r, workspace: w.id)
-                        return await ActiveRun(run: r, subject: subject, activity: activity)
-                    }
-                }
-                return await group.reduce(into: []) { $0.append($1) }
-            }
+        for (_, part) in parts.sorted(by: { $0.0 < $1.0 }) {
+            out.runtimes += part.runtimes
+            out.agents += part.agents
+            out.active += part.active
         }
         let known = Set(out.agents.map(\.id)), activeIds = Set(out.active.map(\.run.id))
         runs = runs.filter { known.contains($0.key) }
@@ -96,6 +84,38 @@ actor MulticaClient {
                     out.homes[d] = h.path
                 }
             }
+        }
+        return out
+    }
+
+    /// One workspace's runtimes, agents and active runs.
+    private func read(_ workspace: String, _ depth: Depth) async throws -> Snapshot {
+        var out = Snapshot()
+        async let runtimes: [Runtime] = get(["runtime", "list"], workspace: workspace)
+        async let agents: [Agent] = get(["agent", "list"], workspace: workspace)
+        out.agents = try await agents.filter { $0.archivedAt == nil }
+        out.runtimes = try await runtimes
+        let toRead = out.agents.filter { a in
+            depth == .full || !["idle", "offline"].contains(a.status ?? "idle")
+                || depth == .usual && runs[a.id]?.contains(where: \.isActive) ?? true
+        }
+        await withTaskGroup(of: (String, [Run]?).self) { group in
+            for a in toRead {
+                group.addTask { (a.id, try? await self.get(["agent", "tasks", a.id, "--limit", "30"], workspace: workspace)) }
+            }
+            // An agent whose runs can't be read right now keeps the ones read before.
+            for await (id, list) in group { if let list { runs[id] = list } }
+        }
+        let active = out.agents.flatMap { runs[$0.id] ?? [] }.filter(\.isActive)
+        out.active = await withTaskGroup(of: ActiveRun.self) { group in
+            for r in active {
+                group.addTask {
+                    async let subject = self.subject(of: r, workspace: workspace)
+                    async let activity = self.activity(of: r, workspace: workspace)
+                    return await ActiveRun(run: r, subject: subject, activity: activity)
+                }
+            }
+            return await group.reduce(into: []) { $0.append($1) }
         }
         return out
     }

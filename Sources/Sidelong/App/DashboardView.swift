@@ -184,6 +184,7 @@ struct PlaceView: View {
         } else {
             // Its height is known already, so it only stays out of sight.
             section.content
+                .frame(maxWidth: .infinity, alignment: .leading)   // the skeleton gets the full width, also over narrow content
                 .opacity(isWaiting ? 0 : 1).allowsHitTesting(!isWaiting).accessibilityHidden(isWaiting)
                 .overlay {
                     if isWaiting { section.skeleton.frame(minHeight: 0, maxHeight: .infinity, alignment: .top).clipped() }

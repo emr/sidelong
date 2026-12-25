@@ -8,11 +8,18 @@ enum CommandLineTool {
     }
 
     private static let queue = DispatchQueue(label: "runtimes.cli", qos: .utility, attributes: .concurrent)
+    /// Each running tool blocks a thread and needs others for its pipe and timeout, so only so many run at once.
+    private static let runs: OperationQueue = {
+        let q = OperationQueue()
+        q.maxConcurrentOperationCount = 16
+        q.qualityOfService = .utility
+        return q
+    }()
 
     /// Throws when the tool can't start, exits with an error or takes longer than `timeout` (it's then stopped).
     static func run(_ path: String, _ arguments: [String], timeout: TimeInterval = 20) async throws -> Data {
         try await withCheckedThrowingContinuation { continuation in
-            queue.async { continuation.resume(with: Result { try runBlocking(path, arguments, timeout) }) }
+            runs.addOperation { continuation.resume(with: Result { try runBlocking(path, arguments, timeout) }) }
         }
     }
 

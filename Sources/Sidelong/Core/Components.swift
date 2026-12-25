@@ -118,7 +118,7 @@ struct SkeletonRows: View {
 
     var body: some View {
         Canvas { context, size in
-            for i in 0..<Int((size.height / rowHeight).rounded()) {
+            for i in 0..<max(Int((size.height - 5) / rowHeight + 0.5), 0) {   // only whole bars
                 let y = (CGFloat(i) + 0.5) * rowHeight - 5
                 let bars = [CGRect(x: 0, y: y, width: size.width * Self.widths[i % Self.widths.count], height: 10),
                             CGRect(x: size.width - 34, y: y, width: 34, height: 10)]
