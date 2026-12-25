@@ -96,7 +96,7 @@ final class AgentHistoryTests: XCTestCase {
         see(session(.running, since: at(0), source: .claudeProjects), now: at(1))
         let done = session(.done, since: at(5), source: .claudeProjects)
         see(done, now: at(6))
-        XCTAssertEqual(past(done), [Turn(start: at(0), end: at(5))])
+        XCTAssertEqual(past(done), [Turn(start: at(1), end: at(5))])
         XCTAssertEqual(history.finished, AgentHistory())
     }
 }
