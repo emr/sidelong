@@ -53,9 +53,9 @@ actor MulticaClient {
 
     /// Which agents' runs to read. Each agent takes a call of about a second.
     enum Depth {
-        /// Only those that are working: what the first look needs.
+        /// Only those that are, or just were, working: what the first look needs.
         case quick
-        /// Also those that just were, or weren't read yet.
+        /// Also those that weren't read yet.
         case usual
         /// Every agent's, for "last active" and work queued for a machine that's off.
         case full
@@ -97,7 +97,7 @@ actor MulticaClient {
         out.runtimes = try await runtimes
         let toRead = out.agents.filter { a in
             depth == .full || !["idle", "offline"].contains(a.status ?? "idle")
-                || depth == .usual && runs[a.id]?.contains(where: \.isActive) ?? true
+                || runs[a.id]?.contains(where: \.isActive) ?? (depth == .usual)
         }
         await withTaskGroup(of: (String, [Run]?).self) { group in
             for a in toRead {

@@ -82,7 +82,7 @@ actor OrcaClient {
     /// Switches Orca's window to an agent. It doesn't bring Orca to the front.
     func show(_ agent: Agent) async {
         guard let tool = Self.toolPath, let command = agent.show else { return }
-        _ = try? await CommandLineTool.run(tool, command)
+        _ = try? await CommandLineTool.run(tool, command, isUrgent: true)
     }
 
     /// Whether a server answers at all. The CLI waits 12 s for one that's off, so ask this first.

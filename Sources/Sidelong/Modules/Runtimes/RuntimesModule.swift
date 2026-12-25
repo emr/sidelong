@@ -240,8 +240,9 @@ final class RuntimesModule: ObservableObject, MonitorModule {
 
     private func readMultica() async -> TimeInterval {
         guard MulticaClient.toolPath != nil else { return 300 }
-        // The dashboard waits for the first look, so that's a quick one, with the full one right after it.
-        let depth: MulticaClient.Depth = snapshot == nil ? .quick
+        // The dashboard waits for the first look, so that's a quick one, with the full one right after it. Only the very first
+        // time is it full, because the machines' names come from it.
+        let depth: MulticaClient.Depth = snapshot == nil && !homes.isEmpty ? .quick
             : Date().timeIntervalSince(lastFullRead) >= Self.fullReadInterval ? .full : .usual
         do {
             let new = try await multica.fetch(depth)
