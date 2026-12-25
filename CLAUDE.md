@@ -46,7 +46,7 @@ Sources/Sidelong/
              DashboardView at the screen's edge; StatusItem is the menu-bar icon that opens it; AlertCenter shows the
              modules' `alerts` as notifications. Updater installs new releases with Sparkle, only in release builds
              (docs/releasing.md); UpdateFlow is its logic
-  Core/      MonitorModule protocol, shared helpers (Fmt, AgentText), the look (Theme, Components, NowLine) — no
+  Core/      MonitorModule protocol, shared helpers (Fmt, AgentText), the look (Theme, Components, Glass, NowLine) — no
              module-specific code
     Workspace/      the other computers of the desk, shared by the modules through one WorkspaceStore (made in
                     ModuleCatalog): it finds them, pairs with Sidelong's agent on them (AgentConnection, encrypted with
@@ -116,15 +116,19 @@ made-up file in `Tests/`: `swift test`.
   network calls. Run heavy work off the main actor.
 - The window is one vertical column. It runs full screen on a portrait XENEON EDGE touchscreen
   (540×1920 pt, often at 130% UI scale), so lay modules out to fit ~380–540 pt wide and keep tap targets reasonable.
-- The white line down the middle is now (`Core/NowLine.swift`): left of it is what has been, right of it what is and what's
+- The line down the middle is now (`Core/NowLine.swift`): left of it is what has been, right of it what is and what's
   left. Rows are `NowRow`s, bars end at the line, and a limit's bar slides under it as time passes. So nothing needs a
   legend. Whatever lies across the line covers it (`openedCard()`, `hidesNowLine()`).
 - Most urgent first: agents that need the user (a section's `urgent`, which also shows while it's collapsed), then the other
   agents, limits and usage. Setups go above them all (`makeBanner()`). The display buttons are docked at the bottom, which is
   the easiest to reach, and don't scroll away.
-- Colors, fonts and shared controls come from `Core/Theme.swift` and `Core/Components.swift`; the dashboard is always
-  dark. Yellow only means that an agent needs the user, coral only that something is wrong or about to run out, green
-  that an agent is running, and blue everything else that's on, selected or measured.
+- Colors, fonts and shared controls come from `Core/Theme.swift` and `Core/Components.swift`. The dashboard is light or dark
+  as macOS says, so every color has both: never write a plain `Color` in a view, and look at a change in both. Yellow only
+  means that an agent needs the user, coral only that something is wrong or about to run out, green that an agent is running,
+  and blue everything else that's on, selected or measured.
+- Liquid Glass (`Core/Glass.swift`) is only for what floats over the dashboard and is pressed: the dock and the round
+  buttons at the top. Content stays solid, and nothing on glass is glass itself (`dockKey`, `Theme.control`). Before macOS
+  26 the same shapes are solid, so a change needs a look there too. Corners in corners run parallel (`Theme.Radius`).
 - Little text: one line per item, with icons and colors (`CountBadge`) instead of words that repeat them. No captions,
   explanations, section titles or "updated at" lines on screen: details open with a tap (tooltips don't work on the
   touchscreen), rare facts and actions go in the section's `menu`, app settings behind the top bar's button. Only problems and things that

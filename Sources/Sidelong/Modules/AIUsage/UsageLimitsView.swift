@@ -15,7 +15,7 @@ struct UsageLimitsView: View {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(tools) { t in
                     ForEach(t.limits) { row($0, now: ctx.date) }
-                    if let e = t.error { ProblemLine(text: "\(t.tool.shortName): \(e)").padding(.vertical, 4).hidesNowLine() }
+                    if let e = t.error { ProblemLine(text: "\(t.tool.shortName): \(e)").hidesNowLine() }
                 }
             }
         }
@@ -133,16 +133,16 @@ private struct LimitBarView: View {
                 p.addRect(CGRect(x: length + NowLine.width / 2, y: 0, width: length, height: size.height))
             })
             let isLate = bar.warns && bar.usedTo > 0
-            let track = Path(roundedRect: rect(bar.start, bar.start + 1), cornerRadius: 3)
+            let track = Path(roundedRect: rect(bar.start, bar.start + 1), cornerRadius: 6)
             context.fill(track, with: .color(Theme.dataTrack))
             var inside = context
             inside.clip(to: track)
             let used = rect(bar.start, isLate ? 0 : bar.usedTo)
             // Nearly used up without a known window: nothing lies past the line, so all of it warns.
-            inside.fill(Path(roundedRect: used, cornerRadius: isLate ? 0 : 3), with: .color(bar.warns && !isLate ? Theme.warning : Theme.data))
+            inside.fill(Path(roundedRect: used, cornerRadius: isLate ? 0 : 6), with: .color(bar.warns && !isLate ? Theme.warning : Theme.data))
             if isLate {
                 context.fill(Path(roundedRect: rect(0, bar.usedTo, height: 20),
-                                  cornerRadii: RectangleCornerRadii(bottomTrailing: 4, topTrailing: 4)), with: .color(Theme.warning))
+                                  cornerRadii: RectangleCornerRadii(bottomTrailing: 7, topTrailing: 7)), with: .color(Theme.warning))
             }
         }
         .frame(height: 20)

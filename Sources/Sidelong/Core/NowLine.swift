@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The dashboard's one rule: a white line down the middle is now. Left of it is what has been, right of it what is and
+/// The dashboard's one rule: a line down the middle is now. Left of it is what has been, right of it what is and
 /// what's left. The shell draws the line behind everything (`DashboardView`), so whatever lies across it either has a
 /// background of its own (`openedCard()`, `hidesNowLine()`) or draws the line again on top (`NowLineMark`).
 enum NowLine {
@@ -35,13 +35,16 @@ extension NowRow where Past == Color {
 extension View {
     func beforeNowLine() -> some View { padding(.trailing, NowLine.gap) }
 
-    /// For text that lies across the line.
-    func hidesNowLine() -> some View { background(Theme.background) }
+    /// For text that lies across the line: a small card over it.
+    func hidesNowLine() -> some View {
+        padding(.horizontal, 12).padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.surface)).padding(.vertical, 3)
+    }
 
     /// What a row opens to, on a card over the line.
     func openedCard() -> some View {
-        padding(12).frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Theme.surface))
+        padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).fill(Theme.surface))
             .padding(.bottom, 8)
     }
 }
@@ -53,7 +56,7 @@ struct NowClock: View {
             Text(ctx.date.formatted(date: .omitted, time: .shortened))
                 .font(.system(size: 15, weight: .bold)).monospacedDigit().lineLimit(1)
                 .foregroundStyle(Theme.background)
-                .padding(.horizontal, 13).frame(height: 30)
+                .padding(.horizontal, 14).frame(height: 32)
                 .background(Capsule().fill(Theme.ink)).fixedSize()
         }
     }
@@ -168,7 +171,7 @@ struct PastBarRow<Name: View>: View {
     var body: some View {
         NowRow {
             GeometryReader { g in
-                UnevenRoundedRectangle(topLeadingRadius: 3, bottomLeadingRadius: 3).fill(color)
+                UnevenRoundedRectangle(topLeadingRadius: 4.5, bottomLeadingRadius: 4.5).fill(color)
                     .frame(width: max(g.size.width * value / max(most, .leastNonzeroMagnitude), 1), height: 9)
                     .frame(width: g.size.width, height: g.size.height, alignment: .trailing)
             }
@@ -179,7 +182,7 @@ struct PastBarRow<Name: View>: View {
                 Text(text).monospacedDigit().foregroundStyle(isSelected ? Theme.ink : Theme.secondary).fixedSize()
             }
             .font(.system(size: 14, weight: isSelected ? .semibold : .regular)).lineLimit(1).frame(minHeight: 36)
-            .background(RoundedRectangle(cornerRadius: 6).fill(isSelected ? Theme.surfaceRaised : .clear).padding(.horizontal, -7))
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(isSelected ? Theme.surfaceRaised : .clear).padding(.horizontal, -7))
         }
         .contentShape(Rectangle())
     }

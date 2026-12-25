@@ -21,19 +21,25 @@ struct DisplaysView: View {
                 problem
             }
             if module.store.isUnreadable, let p = module.store.problem {
-                ProblemLine(text: p)
-                Button("Start Over") { module.store.startOver() }.controlSize(.large)
+                VStack(alignment: .leading, spacing: 6) {
+                    ProblemLine(text: p)
+                    Button("Start Over") { module.store.startOver() }.controlSize(.large)
+                }
+                .besideDockKeys()
             }
-            levelsRow
-            if showLevels {
-                if module.canFollow { followRow }
-                ForEach(module.screens) { s in
-                    VStack(alignment: .leading, spacing: 2) {
-                        screenRow(s)
-                        if !module.noLevels.contains(s.name) { sliders(s) }
+            VStack(alignment: .leading, spacing: 6) {
+                levelsRow
+                if showLevels {
+                    if module.canFollow { followRow }
+                    ForEach(module.screens) { s in
+                        VStack(alignment: .leading, spacing: 2) {
+                            screenRow(s)
+                            if !module.noLevels.contains(s.name) { sliders(s) }
+                        }
                     }
                 }
             }
+            .besideDockKeys().padding(.bottom, showLevels ? 10 : 0)
         }
     }
 
@@ -51,15 +57,14 @@ struct DisplaysView: View {
                     }
                     .buttonStyle(.link).font(.boardSmall)
                 }
+                .besideDockKeys()
             }
         }
     }
 
     @ViewBuilder private var problem: some View {
-        if let m = module.message {
-            ProblemLine(text: m)
-        }
-        if let m = module.member.problem, !module.store.isSettingUp { ProblemLine(text: m) }
+        if let m = module.message { ProblemLine(text: m).besideDockKeys() }
+        if let m = module.member.problem, !module.store.isSettingUp { ProblemLine(text: m).besideDockKeys() }
     }
 
     /// The monitor follows the keyboards and the mouse follows the monitor (DisplaysModule, "Following the keyboards").
@@ -107,18 +112,13 @@ struct DisplaysView: View {
                         Image(systemName: input.symbol).font(.system(size: 20))
                     }
                 }
-                .foregroundStyle(active ? Theme.ink : Theme.secondary).accessibilityHidden(true)
+                .accessibilityHidden(true)
                 HStack(spacing: 5) {
-                    Text(input.name).font(.system(size: 15, weight: active ? .semibold : .regular))
-                    if let system { Text(system.name).font(.boardSmall).foregroundStyle(Theme.secondary) }
+                    Text(input.name).font(.system(size: 15, weight: active ? .semibold : .medium))
+                    if let system { Text(system.name).font(.boardSmall).foregroundStyle(active ? Theme.selectedInk : Theme.secondary) }
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: 72)
-            .background(RoundedRectangle(cornerRadius: 12)
-                .fill(active ? Theme.dataTrack : Theme.surface))
-            .overlay(RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(active ? Theme.data : .clear, lineWidth: 2))
-            .contentShape(Rectangle())
+            .dockKey(isOn: active)
         }
         .buttonStyle(.plain)
         .help((active ? "Showing \(input.name)" : "Switch \(SharedMonitor.name) to \(input.name)")

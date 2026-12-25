@@ -9,7 +9,7 @@ A macOS dashboard for the **Corsair XENEON EDGE**, standing in portrait next to 
 
 <p align="center">
   <a href="docs/images/dashboard.png"><img src="docs/images/workspace.jpg" alt="A desk with a XENEON EDGE standing in portrait next to the main screen, running Sidelong with made-up data" width="100%"></a>
-  <br><sub>Click the picture to see the dashboard in full size.</sub>
+  <br><sub>The dashboard in full size: <a href="docs/images/dashboard.png">dark</a> or <a href="docs/images/dashboard-light.png">light</a>.</sub>
 </p>
 
 ## Install
@@ -24,16 +24,18 @@ No XENEON EDGE? Skip step 3: Sidelong opens as a [side panel](#side-panel).
 
 When there's a new version, Sidelong shows it at the bottom: click Update, and it installs and restarts. macOS may then ask you to allow Input Monitoring again, because the app isn't signed with an Apple certificate.
 
-Or build it yourself with Xcode 16 or later: `./build.sh --install`. That copy doesn't update itself.
+Or build it yourself with Xcode 16 or later: `./build.sh --install`. That copy doesn't update itself, and only Xcode 26 builds it with Liquid Glass.
 
 ## What it shows
 
-The white line down the middle is now. Left of it is what has been: when each agent worked in the last two hours, and what you used day by day. Right of it is what's happening and what's left.
+The line down the middle is now. Left of it is what has been: when each agent worked in the last two hours, and what you used day by day. Right of it is what's happening and what's left.
 
 - **Agents** that need you come first, in yellow: tap one to open the window it runs in, and it goes back into the list until it needs you again. In the Claude app, Warp and Orca's bots that's the exact session, in other apps the window you used last. A green bar that touches the line is an agent at work. Sidelong only knows what happened while it ran, so the left side fills up as you go. An agent that finished leaves the list after half an hour.
 - **Limits:** each bar is the whole time until the reset, and slides left as it passes. What you used fills it from the left. Past the line, you're using it up faster than time passes: the bar turns coral there if it would run out before the reset.
 - **Usage:** a bar per day, then your projects. Tap the chart for models, tools and other ranges, or a project to count only that one. The API cost is in the … menu above it.
 - **Computers and brightness** stay at the bottom of the screen. The … menu there sets up your workspace.
+
+Sidelong is light or dark, as you set your Mac. On macOS 26 and later the buttons are Liquid Glass.
 
 Tap a row for its details. Each section's … menu has its options, and Collapse. Turn modules on or off with the button at the top right.
 

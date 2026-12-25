@@ -141,7 +141,7 @@ struct UpdateRow: View {
                 if case .failed(let message) = updater.flow.phase { ProblemLine(text: message) }
             }
             .padding(.leading, 12).padding(.trailing, 12).padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Theme.surface))
+            .background(RoundedRectangle(cornerRadius: Theme.Radius.key, style: .continuous).fill(Theme.control))
         }
     }
 
@@ -152,9 +152,9 @@ struct UpdateRow: View {
         case .idle, .upToDate, .failed:
             Button { updater.install() } label: {
                 Text("Update").fontWeight(.semibold).padding(.horizontal, 14).frame(minHeight: 34)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(Theme.dataTrack)).contentShape(Rectangle())
+                    .background(Capsule().fill(Theme.selected)).contentShape(Capsule())
             }
-            .buttonStyle(.plain).foregroundStyle(Theme.data)
+            .buttonStyle(.plain).foregroundStyle(Theme.selectedInk)
         }
     }
 }

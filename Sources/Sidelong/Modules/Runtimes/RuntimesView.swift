@@ -43,7 +43,7 @@ struct RuntimesView: View {
                     machinesRow
                     if showsMachines { machines(now: ctx.date).openedCard() }
                 }
-                ForEach(module.problems, id: \.self) { ProblemLine(text: $0).padding(.vertical, 4).hidesNowLine() }
+                ForEach(module.problems, id: \.self) { ProblemLine(text: $0).hidesNowLine() }
             }
         }
     }
@@ -180,19 +180,22 @@ private struct TurnBars: View {
 
     var body: some View {
         Canvas { context, size in
+            var context = context
+            context.clip(to: Path(CGRect(origin: .zero, size: size)))
             func bar(_ from: Date, _ to: Date, height: CGFloat = 12, atLeast: CGFloat = 3, _ color: Color) {
                 let end = placeOnLine(to, now: now) * size.width
                 guard end > 0 else { return }
                 let start = min(placeOnLine(from, now: now) * size.width, end - atLeast)
-                let rect = CGRect(x: start, y: (size.height - height) / 2, width: end - start, height: height)
-                context.fill(Path(roundedRect: rect, cornerRadius: min(3, height / 2)), with: .color(color))
+                // One that still runs goes on behind the line, so only its start is round.
+                let rect = CGRect(x: start, y: (size.height - height) / 2, width: end - start + (end < size.width ? 0 : height), height: height)
+                context.fill(Path(roundedRect: rect, cornerRadius: height / 2), with: .color(color))
             }
             for t in past { if let end = t.end { bar(t.start, end, Theme.ran) } }
             let since = since ?? now
             switch state {
             case .running: bar(since, now, atLeast: 9, Theme.running)     // one that just began must be seen too
             case .background: bar(since, now, height: 4, atLeast: 9, Theme.running)
-            case .needsYou: bar(since, now, atLeast: 9, Theme.attention)
+            case .needsYou: bar(since, now, atLeast: 9, Theme.attentionMark)
             case .queued, .done, nil: break
             }
         }
@@ -264,8 +267,8 @@ private struct SessionDetails: View {
     }
 }
 
-/// The sessions that wait for the user, longest wait first: yellow blocks that begin when the wait did, cross the line and end
-/// at the edge of the screen, so they're seen from across the room. Like a notification, one opens the window its session
+/// The sessions that wait for the user, longest wait first: yellow blocks that begin when the wait did and lie across
+/// the line, so they're seen from across the room. Like a notification, one opens the window its session
 /// runs in and is then gone; the chevron shows the details.
 struct NeedsYouCards: View {
     @ObservedObject var module: RuntimesModule
@@ -285,7 +288,7 @@ struct NeedsYouCards: View {
         return Button { show(s) } label: {
             VStack(alignment: .leading, spacing: 8) {
                 NowRow { headline(s, on: host, isOpen: isOpen, now: now) }
-                if isOpen { SessionDetails(session: s, host: host, now: now, isCard: true) }
+                if isOpen { SessionDetails(session: s, host: host, now: now, isCard: true).padding(.horizontal, 8) }
             }
             .foregroundStyle(Theme.attentionInk).padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -298,7 +301,7 @@ struct NeedsYouCards: View {
                 Image(systemName: isOpen ? "chevron.up" : "chevron.down").font(.system(size: 14, weight: .bold))
                     .frame(width: 44, height: 44).contentShape(Rectangle())
             }
-            .buttonStyle(.plain).foregroundStyle(Theme.attentionInk).padding(.trailing, -Theme.margin + 2)
+            .buttonStyle(.plain).foregroundStyle(Theme.attentionInk).padding(.trailing, -4)
             .accessibilityLabel("Details").accessibilityValue(isOpen ? "Expanded" : "Collapsed")
         }
         .opensOnFirstClick()
@@ -314,7 +317,7 @@ struct NeedsYouCards: View {
                     Text(Fmt.ago(d, now: now)).font(.system(size: 15, weight: .semibold)).monospacedDigit().fixedSize()
                 }
             }
-            .lineLimit(1).padding(.trailing, isOpen ? 24 : 0)    // the chevron
+            .lineLimit(1).padding(.trailing, isOpen ? 30 : 0)    // the chevron
             Text(s.activity ?? "Waiting for you").font(.system(size: 15, weight: .semibold))
                 .lineLimit(isOpen ? nil : 4).fixedSize(horizontal: false, vertical: true)
             // Its system's logo tells which machine, unless there are more like it.
@@ -323,19 +326,18 @@ struct NeedsYouCards: View {
             }
             Text(s.title ?? " ").font(.boardSmall).lineLimit(isOpen ? nil : 1).padding(.trailing, isOpen ? 0 : 24)
         }
-        .multilineTextAlignment(.leading)
+        .multilineTextAlignment(.leading).padding(.trailing, 8)
     }
 
     /// Opened, it takes the whole width for the details.
     private func block(_ s: RuntimeSession, on host: RuntimeHost, isOpen: Bool, now: Date) -> some View {
         GeometryReader { g in
             let half = g.size.width / 2
-            let start = isOpen ? -Theme.margin : min(placeOnLine(s.since ?? now, now: now) * half, half - 5)
+            let outside: CGFloat = 8, start = isOpen ? -outside : min(placeOnLine(s.since ?? now, now: now) * half, half - 14)
             TurnBars(past: module.history.past(of: s, on: host), now: now)
                 .frame(width: half - NowLine.width / 2)
-            UnevenRoundedRectangle(topLeadingRadius: isOpen ? 0 : 5, bottomLeadingRadius: isOpen ? 0 : 5).fill(Theme.attention)
-                .frame(width: g.size.width + Theme.margin - start).offset(x: start)
-            if !isOpen { NowLineMark().frame(height: g.size.height).position(x: half, y: g.size.height / 2) }
+            RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Theme.attention)
+                .frame(width: g.size.width + outside - start).offset(x: start)
         }
     }
 
@@ -357,7 +359,7 @@ private extension RuntimeSession {
     /// What the line doesn't show. A turn that runs is the green bar next to it.
     @ViewBuilder var icon: some View {
         switch state {
-        case .needsYou: Image(systemName: "hand.raised.fill").foregroundStyle(Theme.attention)
+        case .needsYou: Image(systemName: "hand.raised.fill").foregroundStyle(Theme.attentionMark)
         case .running: EmptyView()
         case .background: Image(systemName: "terminal.fill").foregroundStyle(Theme.running)
         case .queued: Image(systemName: "clock").foregroundStyle(Theme.secondary)

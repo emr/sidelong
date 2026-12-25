@@ -172,7 +172,7 @@ struct DeskMap: View {
             }
             Button("Forget") { workspace.forget(d.id) }
         } label: {
-            DeskChip(symbol: d.kind.symbol, name: isNarrow ? nil : d.name, isLearned: d.isLearned, color: Theme.surfaceRaised).opacity(d.isConnected ? 1 : 0.5)
+            DeskChip(symbol: d.kind.symbol, name: isNarrow ? nil : d.name, isLearned: d.isLearned, color: Theme.control).opacity(d.isConnected ? 1 : 0.5)
         }
         .deskMenu().accessibilityLabel(d.isConnected ? d.name : "\(d.name), not connected")
     }
