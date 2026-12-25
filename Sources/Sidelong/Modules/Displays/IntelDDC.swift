@@ -20,8 +20,12 @@ enum IntelDDC {
         let display = try display(name)
         guard let framebuffer = framebuffer(of: display) else { throw DDC.Failure.displayNotFound(name) }
         defer { IOObjectRelease(framebuffer) }
-        let delay = replyDelay(framebuffer)
-        return transfer(framebuffer) { send(request(code), waitingForReply: delay, over: $0, $1).flatMap { value(in: $0, of: code) } }
+        // Some monitors need longer than usual to answer.
+        for delay in [usualDelay(framebuffer), 40_000_000] {
+            let answer = transfer(framebuffer) { send(request(code), waitingForReply: delay, over: $0, $1).flatMap { value(in: $0, of: code) } }
+            if let answer { return answer }
+        }
+        return nil
     }
 
     static func write(_ name: String, _ control: String, _ value: Int) throws {
@@ -51,8 +55,9 @@ enum IntelDDC {
 
     /// The value in a monitor's answer; nil if it's garbled, about something else, or says the monitor doesn't have the control.
     static func value(in reply: [UInt8], of code: UInt8) -> Int? {
-        guard reply.count >= 11, reply[0] == 0x6E, reply[1] == 0x88, reply[2] == 0x02, reply[3] == 0, reply[4] == code,
-              reply[..<10].reduce(0x50, ^) == reply[10] else { return nil }
+        // Some LG monitors put the sender where the length (0x88) belongs, but count the length in the checksum.
+        guard reply.count >= 11, reply[0] == 0x6E, [0x88, code == 0xF4 ? 0x50 : 0x51].contains(reply[1]), reply[2] == 0x02, reply[3] == 0,
+              reply[4] == code, reply[2..<10].reduce(0x50 ^ 0x6E ^ 0x88, ^) == reply[10] else { return nil }
         return Int(reply[8]) << 8 | Int(reply[9])
     }
 
@@ -64,12 +69,17 @@ enum IntelDDC {
 
     private static func display(_ name: String) throws -> CGDirectDisplayID {
         if let id = known.withLock({ $0[name] }) { return id }
-        // NSScreen is for the main thread.
-        let screens = Thread.isMainThread ? ScreenInfo.all() : DispatchQueue.main.sync { ScreenInfo.all() }
-        let list = screens.filter { !$0.isBuiltIn }.map { s in
+        // NSScreen is for the main thread. So is forgetting, so what's remembered here is never from before a change.
+        guard let id = Thread.isMainThread ? look(for: name) : DispatchQueue.main.sync(execute: { look(for: name) })
+        else { throw DDC.Failure.displayNotFound(name) }
+        return id
+    }
+
+    private static func look(for name: String) -> CGDirectDisplayID? {
+        let screens = ScreenInfo.all().filter { !$0.isBuiltIn }.map { s in
             (s.id, s.name, CGDisplayCreateUUIDFromDisplayID(s.id).map { CFUUIDCreateString(nil, $0.takeRetainedValue()) as String })
         }
-        guard let id = find(name, in: list) else { throw DDC.Failure.displayNotFound(name) }
+        guard let id = find(name, in: screens) else { return nil }
         known.withLock { $0[name] = id }
         return id
     }
@@ -90,6 +100,8 @@ enum IntelDDC {
         var service: io_service_t = 0
         serviceForDisplay?(display, &service)
         if service != 0 {
+            // It belongs to macOS, so releasing it takes a reference of our own.
+            IOObjectRetain(service)
             if hasBus(service) { return service }
             IOObjectRelease(service)
         }
@@ -187,7 +199,7 @@ enum IntelDDC {
     }
 
     /// In nanoseconds. AMD's drivers don't wait for the monitor themselves (known from ddcctl).
-    private static func replyDelay(_ framebuffer: io_service_t) -> UInt64 {
+    private static func usualDelay(_ framebuffer: io_service_t) -> UInt64 {
         let path = IORegistryEntryCopyPath(framebuffer, kIOServicePlane)?.takeRetainedValue() as String? ?? ""
         return path.localizedCaseInsensitiveContains("/AMD") ? 30_000_000 : 10
     }

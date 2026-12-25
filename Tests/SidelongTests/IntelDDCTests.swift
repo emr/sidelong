@@ -17,6 +17,9 @@ final class IntelDDCTests: XCTestCase {
         XCTAssertEqual(IntelDDC.value(in: reply(), of: 0x60), 0x010F)
         XCTAssertNil(IntelDDC.value(in: reply(result: 1), of: 0x60), "the monitor doesn't have this control")
         XCTAssertNil(IntelDDC.value(in: reply(code: 0x10), of: 0x60), "an answer to another question")
+        var lg = reply()
+        lg[1] = 0x51
+        XCTAssertEqual(IntelDDC.value(in: lg, of: 0x60), 0x010F, "an LG monitor that tells the sender instead of the length")
         var garbled = reply()
         garbled[9] = 0x11
         XCTAssertNil(IntelDDC.value(in: garbled, of: 0x60))
