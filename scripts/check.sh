@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 swift test
-./build.sh
+UNIVERSAL=1 ./build.sh
 
 # The agent for Linux and Windows. It doesn't need a Mac, but a branch that changes it does need Go.
 if command -v go > /dev/null; then
