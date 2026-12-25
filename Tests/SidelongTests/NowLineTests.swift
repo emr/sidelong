@@ -3,6 +3,7 @@ import XCTest
 @testable import Sidelong
 
 /// Where things lie around the line that is now.
+@MainActor
 final class NowLineTests: XCTestCase {
     private let now = utc("2026-01-02T12:00:00Z")
 

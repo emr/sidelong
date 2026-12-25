@@ -15,8 +15,8 @@ final class LaunchTests: XCTestCase {
         func makeDashboard() -> AnyView { AnyView(EmptyView()) }
         var sections: [DashboardSection] {
             loading.sorted { $0.key < $1.key }.map { tab, isLoading in
-                DashboardSection(id: id, title: title, tab: tab.isEmpty ? nil : tab, content: makeDashboard(), isLoading: isLoading,
-                                 bringsBanner: bringsBanner, isDocked: isDocked)
+                DashboardSection(id: id, title: title, tab: tab.isEmpty ? nil : tab, content: makeDashboard(), isDocked: isDocked,
+                                 isLoading: isLoading, bringsBanner: bringsBanner)
             }
         }
     }
