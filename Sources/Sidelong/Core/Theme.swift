@@ -8,6 +8,8 @@ enum Theme {
     static let background = color(light: 0xF4F5F8, dark: 0x0F1114)
     static let surface = color(light: 0xFFFFFF, dark: 0x1D2025)
     static let surfaceRaised = color(light: 0xDFE3EA, dark: 0x363B44)
+    /// Laid on Liquid Glass. In dark it's lighter than `surface`, so that the dock still stands out on the side panel.
+    static let glass = color(light: 0xFFFFFF, dark: 0x363C46).opacity(0.6)
     static let rule = color(light: 0xD9DCE2, dark: 0x2B2F36, strongLight: 0x8A909B, strongDark: 0x6B7280)
     /// Stands in for something that's still loading.
     static let skeleton = color(light: 0xE2E5EB, dark: 0x24282E)

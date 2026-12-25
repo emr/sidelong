@@ -8,7 +8,7 @@ extension View {
         #if compiler(>=6.2)   // Xcode 26, the first that knows it
         if #available(macOS 26.0, *) {
             // Glass turns gray while another app is in front, which is nearly always, and a tint makes that worse.
-            background { shape.fill(Theme.surface.opacity(0.6)) }
+            background { shape.fill(Theme.glass) }
                 .glassEffect(isButton ? .regular.interactive() : .regular, in: shape)
         } else {
             solid(in: shape)
