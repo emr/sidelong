@@ -45,6 +45,16 @@ final class NowLineTests: XCTestCase {
         XCTAssertEqual(minutesAgo(now + 45 * 60), [105, 75, 45, 15])
     }
 
+    func testTicksReadLikeTheClock() {
+        func text(_ locale: String) -> String {
+            var style = Date.FormatStyle(date: .omitted, time: .shortened, locale: Locale(identifier: locale))
+            style.timeZone = APICostModule.utc.timeZone
+            return TurnTicks.text(utc("2026-01-02T18:30:00Z"), style)
+        }
+        XCTAssertEqual(text("en_US"), "6:30")
+        XCTAssertEqual(text("de_DE"), "18:30")
+    }
+
     func testShortToolNames() {
         XCTAssertEqual([AITool.claudeCode, .codex, .gemini, .grok, .openCode].map(\.shortName), ["Claude", "Codex", "Gemini", "Grok", "OpenCode"])
     }

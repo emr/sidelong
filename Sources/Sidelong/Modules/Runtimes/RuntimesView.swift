@@ -207,7 +207,7 @@ struct TurnTicks: View {
             NowRow {
                 GeometryReader { g in
                     ForEach(Self.halfHours(before: ctx.date), id: \.self) { t in
-                        Text(t.formatted(.dateTime.hour(.defaultDigits(amPM: .omitted)).minute()))
+                        Text(Self.text(t))
                             .font(.boardSmall).monospacedDigit().foregroundStyle(Theme.secondary).fixedSize()
                             .position(x: placeOnLine(t, now: ctx.date) * g.size.width, y: g.size.height / 2)
                     }
@@ -215,6 +215,14 @@ struct TurnTicks: View {
             } present: { Color.clear.frame(height: 30) }
         }
         .accessibilityHidden(true)
+    }
+
+    /// As the clock next to it writes it, without AM or PM.
+    static func text(_ t: Date, _ style: Date.FormatStyle = .init(date: .omitted, time: .shortened)) -> String {
+        var calendar = style.calendar
+        calendar.locale = style.locale
+        return [calendar.amSymbol, calendar.pmSymbol].reduce(t.formatted(style)) { $0.replacingOccurrences(of: $1, with: "") }
+            .trimmingCharacters(in: .whitespaces)
     }
 
     /// Those with room for their text on both sides.

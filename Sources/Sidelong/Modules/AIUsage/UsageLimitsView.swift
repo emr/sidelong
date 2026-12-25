@@ -126,6 +126,12 @@ private struct LimitBarView: View {
             func rect(_ from: Double, _ to: Double, height: CGFloat = 12) -> CGRect {
                 CGRect(x: length * (1 + from), y: (size.height - height) / 2, width: length * max(to - from, 0), height: height)
             }
+            // Leaves the line free, which is drawn behind it.
+            var context = context
+            context.clip(to: Path { p in
+                p.addRect(CGRect(x: 0, y: 0, width: length - NowLine.width / 2, height: size.height))
+                p.addRect(CGRect(x: length + NowLine.width / 2, y: 0, width: length, height: size.height))
+            })
             let isLate = bar.warns && bar.usedTo > 0
             let track = Path(roundedRect: rect(bar.start, bar.start + 1), cornerRadius: 3)
             context.fill(track, with: .color(Theme.dataTrack))
@@ -140,7 +146,6 @@ private struct LimitBarView: View {
             }
         }
         .frame(height: 20)
-        .overlay { NowLineMark() }
         .accessibilityHidden(true)
     }
 }

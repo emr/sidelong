@@ -34,10 +34,13 @@ struct AIUsageView: View {
 
     /// One color, but for the list of models, which says what the colors mean.
     private var days: [DayBar] {
+        if list == .models {
+            return DayBar.last(store.breakdownRange, store.daily.map { ($0.day, BarPart(id: $0.model, value: Double($0.tokens), color: color($0.model))) })
+        }
         let today = Calendar.current.startOfDay(for: Date())
-        return DayBar.last(store.breakdownRange, store.daily.map { b in
-            (b.day, BarPart(id: b.model, value: Double(b.tokens),
-                            color: list == .models ? color(b.model) : b.day == today ? Theme.data : Theme.dataPast))
+        let totals = Dictionary(store.daily.map { ($0.day, $0.tokens) }, uniquingKeysWith: +)
+        return DayBar.last(store.breakdownRange, totals.map { day, tokens in
+            (day, BarPart(id: "all", value: Double(tokens), color: day == today ? Theme.data : Theme.dataPast))
         })
     }
 
