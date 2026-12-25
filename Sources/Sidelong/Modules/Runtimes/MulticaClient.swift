@@ -53,7 +53,7 @@ actor MulticaClient {
 
     /// Which agents' runs to read. Each agent takes a call of about a second.
     enum Depth {
-        /// Only those that are, or just were, working: what the first look needs.
+        /// Only those that are, or just were, working, without what they're doing: what the first look needs.
         case quick
         /// Also those that weren't read yet.
         case usual
@@ -111,7 +111,8 @@ actor MulticaClient {
             for r in active {
                 group.addTask {
                     async let subject = self.subject(of: r, workspace: workspace)
-                    async let activity = self.activity(of: r, workspace: workspace)
+                    // A long run's messages take seconds.
+                    async let activity = depth == .quick ? nil : self.activity(of: r, workspace: workspace)
                     return await ActiveRun(run: r, subject: subject, activity: activity)
                 }
             }
