@@ -517,6 +517,6 @@ private struct SetupLabel: View {
     var body: some View {
         Text(title).fontWeight(.semibold).lineLimit(1).foregroundStyle(isMain ? Theme.selectedInk : Theme.ink)
             .padding(.horizontal, 14).frame(minHeight: 34)
-            .background(Capsule().fill(isMain ? Theme.selected : Theme.surfaceRaised)).contentShape(Capsule())
+            .background(Capsule().fill(isMain ? Theme.selected : Theme.control)).contentShape(Capsule())
     }
 }
