@@ -118,8 +118,9 @@ made-up file in `Tests/`: `swift test`.
 - The white line down the middle is now (`Core/NowLine.swift`): left of it is what has been, right of it what is and what's
   left. Rows are `NowRow`s, bars end at the line, and a limit's bar slides under it as time passes. So nothing needs a
   legend. Whatever lies across the line covers it (`openedCard()`, `hidesNowLine()`).
-- Most urgent first: what needs the user is above every section (`makeBanner()`), then agents, limits and usage. The display
-  buttons are docked at the bottom, which is the easiest to reach, and don't scroll away.
+- Most urgent first: agents that need the user (a section's `urgent`, which also shows while it's collapsed), then the other
+  agents, limits and usage. Setups go above them all (`makeBanner()`). The display buttons are docked at the bottom, which is
+  the easiest to reach, and don't scroll away.
 - Colors, fonts and shared controls come from `Core/Theme.swift` and `Core/Components.swift`; the dashboard is always
   dark. Yellow only means that an agent needs the user, coral only that something is wrong or about to run out, green
   that an agent is running, and blue everything else that's on, selected or measured.

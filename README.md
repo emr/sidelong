@@ -22,7 +22,7 @@ You need a Mac with Apple silicon and macOS 14 or later.
 
 No XENEON EDGE? Skip step 3: Sidelong opens as a [side panel](#side-panel).
 
-When there's a new version, Sidelong shows it at the top: click Update, and it installs and restarts. macOS may then ask you to allow Input Monitoring again, because the app isn't signed with an Apple certificate.
+When there's a new version, Sidelong shows it at the bottom: click Update, and it installs and restarts. macOS may then ask you to allow Input Monitoring again, because the app isn't signed with an Apple certificate.
 
 Or build it yourself with Xcode 16 or later: `./build.sh --install`. That copy doesn't update itself.
 

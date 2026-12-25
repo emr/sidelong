@@ -128,7 +128,7 @@ struct AgentRow: View {
     var body: some View {
         let s = session, since = history.start(of: s, on: host) ?? s.since
         NowRow {
-            TurnBars(past: history.past(of: s, on: host), session: s, since: since, now: now)
+            TurnBars(past: history.past(of: s, on: host), state: s.state, since: since, now: now)
         } present: {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -173,8 +173,9 @@ private func placeOnLine(_ date: Date, now: Date) -> CGFloat {
 /// An agent's turns, dim once they're over. The one that runs touches the line.
 private struct TurnBars: View {
     let past: [AgentHistory.Turn]
-    let session: RuntimeSession
-    let since: Date?
+    /// What it does now. Nil leaves that out.
+    var state: RuntimeSession.State? = nil
+    var since: Date? = nil
     let now: Date
 
     var body: some View {
@@ -188,11 +189,11 @@ private struct TurnBars: View {
             }
             for t in past { if let end = t.end { bar(t.start, end, Theme.ran) } }
             let since = since ?? now
-            switch session.state {
+            switch state {
             case .running: bar(since, now, atLeast: 9, Theme.running)     // one that just began must be seen too
             case .background: bar(since, now, height: 4, atLeast: 9, Theme.running)
             case .needsYou: bar(since, now, atLeast: 9, Theme.attention)
-            case .queued, .done: break
+            case .queued, .done, nil: break
             }
         }
         .accessibilityHidden(true)
@@ -263,13 +264,11 @@ struct NeedsYouCards: View {
     @State private var open: Set<String> = []
 
     var body: some View {
-        VStack(spacing: 0) {
-            TurnTicks().frame(height: 34)
-            TimelineView(.periodic(from: .now, by: 30)) { ctx in
-                VStack(spacing: 6) {
-                    ForEach(module.needYou) { card($0.session, on: $0.host, now: ctx.date) }
-                }
+        TimelineView(.periodic(from: .now, by: 30)) { ctx in
+            VStack(spacing: 6) {
+                ForEach(module.needYou) { card($0.session, on: $0.host, now: ctx.date) }
             }
+            .padding(.bottom, 6)
         }
     }
 
@@ -286,7 +285,7 @@ struct NeedsYouCards: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .overlay(alignment: .topTrailing) {
+        .overlay(alignment: isOpen ? .topTrailing : .bottomTrailing) {
             Button { open.formSymmetricDifference([s.id]) } label: {
                 Image(systemName: isOpen ? "chevron.up" : "chevron.down").font(.system(size: 14, weight: .bold))
                     .frame(width: 44, height: 44).contentShape(Rectangle())
@@ -300,22 +299,21 @@ struct NeedsYouCards: View {
     private func headline(_ s: RuntimeSession, on host: RuntimeHost, isOpen: Bool, now: Date) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(s.agent).font(.system(size: 20, weight: .bold)).minimumScaleFactor(0.75)
+                Text(s.agent).font(.system(size: 19, weight: .bold))
                 if !host.isCurrent { HostIcon(host: host) }
                 Spacer(minLength: 2)
                 if let d = s.since {
                     Text(Fmt.ago(d, now: now)).font(.system(size: 15, weight: .semibold)).monospacedDigit().fixedSize()
                 }
             }
-            .lineLimit(1).padding(.trailing, 24)    // the chevron
+            .lineLimit(1).padding(.trailing, isOpen ? 24 : 0)    // the chevron
             Text(s.activity ?? "Waiting for you").font(.system(size: 15, weight: .semibold))
-                .lineLimit(isOpen ? nil : 3).fixedSize(horizontal: false, vertical: true)
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                if let t = s.title { Text(t).lineLimit(isOpen ? nil : 1) }
-                Spacer(minLength: 0)
-                if !host.isCurrent { Text(host.shortName).lineLimit(1).layoutPriority(1) }
+                .lineLimit(isOpen ? nil : 4).fixedSize(horizontal: false, vertical: true)
+            // Its system's logo tells which machine, unless there are more like it.
+            if module.machines.filter({ $0.os == host.os }).count > 1, !host.isCurrent {
+                Text(host.shortName).font(.boardSmall).lineLimit(1).padding(.trailing, 24)
             }
-            .font(.boardSmall)
+            Text(s.title ?? " ").font(.boardSmall).lineLimit(isOpen ? nil : 1).padding(.trailing, isOpen ? 0 : 24)
         }
         .multilineTextAlignment(.leading)
     }
@@ -325,7 +323,7 @@ struct NeedsYouCards: View {
         GeometryReader { g in
             let half = g.size.width / 2
             let start = isOpen ? -Theme.margin : min(placeOnLine(s.since ?? now, now: now) * half, half - 5)
-            TurnBars(past: module.history.past(of: s, on: host), session: s, since: s.since, now: now)
+            TurnBars(past: module.history.past(of: s, on: host), now: now)
                 .frame(width: half - NowLine.width / 2)
             UnevenRoundedRectangle(topLeadingRadius: isOpen ? 0 : 5, bottomLeadingRadius: isOpen ? 0 : 5).fill(Theme.attention)
                 .frame(width: g.size.width + Theme.margin - start).offset(x: start)

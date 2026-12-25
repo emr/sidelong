@@ -9,14 +9,14 @@ final class LaunchTests: XCTestCase {
     private final class FakeModule: ObservableObject, MonitorModule {
         let id: String, title = "Fake", symbol = "circle"
         @Published var loading: [String: Bool]
-        var bringsBanner = false, isDocked = false
+        var mayBeUrgent = false, isDocked = false
         /// Tabs with whether they load; "" is a section without a tab.
         init(_ id: String, _ loading: [String: Bool]) { self.id = id; self.loading = loading }
         func makeDashboard() -> AnyView { AnyView(EmptyView()) }
         var sections: [DashboardSection] {
             loading.sorted { $0.key < $1.key }.map { tab, isLoading in
                 DashboardSection(id: id, title: title, tab: tab.isEmpty ? nil : tab, content: makeDashboard(), isDocked: isDocked,
-                                 isLoading: isLoading, bringsBanner: bringsBanner)
+                                 isLoading: isLoading, mayBeUrgent: mayBeUrgent)
             }
         }
     }
@@ -54,13 +54,13 @@ final class LaunchTests: XCTestCase {
         XCTAssertEqual(modules.waiting(modules.places), ["test.bottom"])
     }
 
-    func testACollapsedPlaceHoldsNothingUpUnlessItBringsABanner() {
+    func testACollapsedPlaceHoldsNothingUpUnlessItMayBeUrgent() {
         let top = FakeModule("test.top", ["": true]), bottom = FakeModule("test.bottom", ["": false])
         let modules = ModuleRegistry([top, bottom])
         modules.toggleCollapsed("test.top")
         defer { modules.toggleCollapsed("test.top") }
         XCTAssertEqual(modules.waiting(modules.places), [])
-        top.bringsBanner = true
+        top.mayBeUrgent = true
         XCTAssertEqual(modules.waiting(modules.places), ["test.bottom"])
     }
 

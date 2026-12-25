@@ -75,7 +75,7 @@ final class ModuleRegistry: ObservableObject {
         let places = places.filter { !$0.isDocked }
         let first = places.firstIndex { p in
             let s = p.section(UserDefaults.standard.string(forKey: p.tabKey))
-            return s.isLoading && (s.bringsBanner || !isCollapsed(p.id))
+            return s.isLoading && (s.mayBeUrgent || !isCollapsed(p.id))
         }
         return first.map { Set(places[($0 + 1)...].map(\.id)) } ?? []
     }

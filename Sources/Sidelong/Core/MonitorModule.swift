@@ -27,8 +27,10 @@ struct DashboardSection: Identifiable {
     /// Its first reading isn't in yet. The shell then shows `skeleton` as tall as the content was last time. End it in any
     /// case, also when a reading fails.
     var isLoading = false
-    /// Its first reading can also bring up a banner, so what's below waits for it even while it's collapsed.
-    var bringsBanner = false
+    /// What needs the user right now. It goes on top of the content, and stays when the section is collapsed.
+    var urgent: AnyView? = nil
+    /// Its first reading can bring up something urgent, so what's below waits for it even while it's collapsed.
+    var mayBeUrgent = false
     /// Stands in for the content, and fills the height it gets.
     var skeleton = AnyView(SkeletonRows())
 }
@@ -72,9 +74,9 @@ protocol MonitorModule: AnyObject {
     func makeDashboard() -> AnyView
     /// The module's sections, when `makeDashboard()` under the module's title isn't enough.
     var sections: [DashboardSection] { get }
-    /// What needs the user right now. It goes above every section, so keep it nil unless something does.
+    /// Something for the user to go through, such as a setup. It goes above every section, so keep it nil otherwise.
     func makeBanner() -> AnyView?
-    /// What needs the user right now, for notifications: usually what `makeBanner()` shows.
+    /// What needs the user right now, for notifications: usually what a section shows as `urgent`.
     var alerts: [ModuleAlert] { get }
     /// The user clicked an alert's notification. Return false when there's nothing to open: then Sidelong itself comes up.
     func openAlert(_ ids: Set<String>) async -> Bool

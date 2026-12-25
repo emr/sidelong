@@ -98,12 +98,10 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     func makeDashboard() -> AnyView { AnyView(RuntimesView(module: self)) }
     var sections: [DashboardSection] {
         [DashboardSection(id: id, title: "Working", content: makeDashboard(), menu: AnyView(RuntimesMenu(module: self)),
-                          // The cards bring the times themselves.
-                          header: showsCards ? nil : AnyView(TurnTicks()), isLoading: isStarting, bringsBanner: true,
+                          header: AnyView(TurnTicks()), isLoading: isStarting,
+                          urgent: isStarting || needYou.isEmpty ? nil : AnyView(NeedsYouCards(module: self)), mayBeUrgent: true,
                           skeleton: AnyView(SkeletonRows(rowHeight: AgentRow.height)))]
     }
-    private var showsCards: Bool { !isStarting && !needYou.isEmpty }
-    func makeBanner() -> AnyView? { showsCards ? AnyView(NeedsYouCards(module: self)) : nil }
     func makeMenuItems() -> AnyView? { AnyView(RuntimesMenuItems(module: self)) }
     var alerts: [ModuleAlert] {
         needYou.map { w in

@@ -24,12 +24,13 @@ struct DashboardWindow: View {
 }
 
 /// What the main window and the side panel show: one column for a portrait monitor along a vertical line that is now
-/// (`NowLine`). The time is on top of it, then what needs the user, then the modules' sections, which scroll. The dock at
-/// the bottom doesn't.
+/// (`NowLine`). The time is on top of it, then the modules' sections, which scroll. The dock at the bottom, with what the user
+/// reaches for and new versions, doesn't.
 struct DashboardView: View {
     var isPanel = false
     @EnvironmentObject var modules: ModuleRegistry
     @AppStorage("app.uiScale") private var uiScale = 1.0
+    @ObservedObject private var updater = Updater.shared
     @State private var dockHeight = SectionHeights["dock"] ?? 120
 
     /// Scales the whole UI: lay the content out at (window size / scale), then magnify it to fill the window.
@@ -54,7 +55,7 @@ struct DashboardView: View {
                 sections(places.filter { !$0.isDocked }, waiting: waiting)
             }
             .background { NowLineMark().padding(.top, Self.topBarHeight / 2) }
-            if !docked.isEmpty { dock(docked, limit: height * 0.6) }
+            if !docked.isEmpty || updater.offer != nil { dock(docked, limit: height * 0.6) }
         }
         .font(.board).foregroundStyle(Theme.ink).tint(Theme.data)
     }
@@ -76,7 +77,6 @@ struct DashboardView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(modules.enabled, id: \.id) { m in m.makeBanner()?.padding(.bottom, 8) }
-                UpdateRow()
                 ForEach(places) { PlaceView(place: $0, isFirst: $0.id == places.first?.id, isWaiting: waiting.contains($0.id)) }
                 if modules.enabled.isEmpty {
                     NowRow { Text("All modules are off.").foregroundStyle(Theme.secondary) }.padding(.top, 20)
@@ -92,6 +92,7 @@ struct DashboardView: View {
     private func dock(_ places: [ModuleRegistry.Place], limit: CGFloat) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
+                UpdateRow()
                 ForEach(places) { p in ForEach(p.tabs.indices, id: \.self) { p.tabs[$0].content } }
             }
             .padding(.horizontal, Theme.margin).padding(.top, 10).padding(.bottom, 6)
@@ -184,6 +185,7 @@ struct PlaceView: View {
     }
 
     var body: some View {
+        let section = place.section(tab)
         if modules.isCollapsed(place.id) {
             Button { modules.toggleCollapsed(place.id) } label: {
                 NowRow {
@@ -199,17 +201,19 @@ struct PlaceView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain).accessibilityHint("Expand")
+            section.urgent
         } else {
-            let section = place.section(tab)
             VStack(alignment: .leading, spacing: 0) {
                 ZStack {
                     if let header = section.header { header } else if !isFirst {
                         Rectangle().fill(Theme.rule).frame(height: 1).padding(.trailing, 26)
+                        NowLineMark().frame(height: 1)
                     }
                 }
                 .frame(maxWidth: .infinity)
                 .accessibilityElement().accessibilityLabel(section.title).accessibilityAddTraits(.isHeader)
                 .frame(height: 36).overlay(alignment: .trailing) { menu(section) }
+                section.urgent
                 content(section)
             }
         }
