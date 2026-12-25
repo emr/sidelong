@@ -142,7 +142,7 @@ enum DDC {
         case .betterDisplay(let path):
             try runBetterDisplay(path, ["get", betterDisplayName(name), "-ddc", "-vcp=\(vcp(control))", "-value"], tracking: tracking)
                 .flatMap { Int($0) }
-        case .intel: try IntelDDC.read(name, control)
+        case .intel: try IntelDDC.read(name, control) { tracking?.isCancelled ?? false }
         case nil: throw Failure.toolMissing
         }
     }

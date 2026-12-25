@@ -14,14 +14,14 @@ enum IntelDDC {
         return sysctlbyname("hw.optional.arm64", &isAppleChip, &size, nil, 0) != 0 || isAppleChip == 0
     }()
 
-    /// Nil without a valid answer.
-    static func read(_ name: String, _ control: String) throws -> Int? {
+    /// Nil without a valid answer. `isCancelled`: a switch is waiting to get through.
+    static func read(_ name: String, _ control: String, isCancelled: () -> Bool) throws -> Int? {
         guard let code = codes[control] else { return nil }
         let display = try display(name)
         guard let framebuffer = framebuffer(of: display) else { throw DDC.Failure.displayNotFound(name) }
         defer { IOObjectRelease(framebuffer) }
         // Some monitors need longer than usual to answer.
-        for delay in [usualDelay(framebuffer), 40_000_000] {
+        for delay in [usualDelay(framebuffer), 40_000_000] where !isCancelled() {
             let answer = transfer(framebuffer) { send(request(code), waitingForReply: delay, over: $0, $1).flatMap { value(in: $0, of: code) } }
             if let answer { return answer }
         }
@@ -56,7 +56,7 @@ enum IntelDDC {
     /// The value in a monitor's answer; nil if it's garbled, about something else, or says the monitor doesn't have the control.
     static func value(in reply: [UInt8], of code: UInt8) -> Int? {
         // Some LG monitors put the sender where the length (0x88) belongs, but count the length in the checksum.
-        guard reply.count >= 11, reply[0] == 0x6E, [0x88, code == 0xF4 ? 0x50 : 0x51].contains(reply[1]), reply[2] == 0x02, reply[3] == 0,
+        guard reply.count >= 11, reply[0] == 0x6E, reply[1] == 0x88 || reply[1] == 0x51, reply[2] == 0x02, reply[3] == 0,
               reply[4] == code, reply[2..<10].reduce(0x50 ^ 0x6E ^ 0x88, ^) == reply[10] else { return nil }
         return Int(reply[8]) << 8 | Int(reply[9])
     }

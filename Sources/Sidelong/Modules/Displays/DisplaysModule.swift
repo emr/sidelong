@@ -210,9 +210,9 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     /// A newly connected screen gets the current period's levels.
     private func screensChanged() {
         DDC.forgetIndexes()
-        noLevels = []   // one that couldn't be found may only have been waking up
         let old = Set(screens.map(\.name))
         screens = ScreenInfo.all()
+        noLevels.formIntersection(screens.map(\.name))   // one that comes back gets another chance
         applyProfile(only: Set(screens.map(\.name)).subtracting(old))
         readLevels()
     }
