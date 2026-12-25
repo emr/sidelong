@@ -49,7 +49,7 @@ struct DashboardView: View {
         let places = modules.places, waiting = modules.waiting(places)
         let docked = places.filter(\.isDocked)
         let dockHeight = docked.isEmpty && updater.offer == nil ? 0 : min(self.dockHeight, height * 0.6)
-        // What the dock covers, up to its middle: from there down, nothing shows through or below it.
+        // From the dock's middle down, nothing shows through or below it.
         let covered = dockHeight == 0 ? 0 : dockHeight / 2 + Theme.dockMargin
         return ZStack {
             NowLineMark().padding(.top, Self.topBarHeight / 2).padding(.bottom, covered)
@@ -59,7 +59,8 @@ struct DashboardView: View {
                         LinearGradient(colors: [.clear, .black], startPoint: UnitPoint(x: 0.5, y: 0.3), endPoint: .bottom)
                             .frame(height: Self.topBarHeight)
                         Color.black
-                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: covered)
+                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: dockHeight / 2)
+                        Color.clear.frame(height: covered)
                     }
                 }
             VStack(spacing: 0) {
