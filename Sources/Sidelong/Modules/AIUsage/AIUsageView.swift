@@ -130,7 +130,7 @@ struct AIUsageView: View {
             row(r, most: most, color: selected ? Theme.data : Theme.dataPast, isSelected: selected) {
                 Text(r.name).truncationMode(.middle)
                 if !active.isEmpty {
-                    Circle().fill(active.contains { $0.status == .waiting } ? Theme.attention : Theme.running)
+                    Circle().fill(active.contains { $0.status == .waiting } ? Theme.attentionMark : Theme.running)
                         .frame(width: 6, height: 6)
                 }
             }

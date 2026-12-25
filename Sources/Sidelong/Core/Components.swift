@@ -33,13 +33,13 @@ struct TabPicker<Value: Hashable>: View {
                     Text(o.title).font(.boardSmall.weight(selected ? .semibold : .regular))
                         .foregroundStyle(selected ? Theme.ink : Theme.secondary)
                         .padding(.horizontal, 10).frame(minHeight: 28)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(selected ? Theme.surfaceRaised : .clear))
+                        .background(Capsule().fill(selected ? Theme.surfaceRaised : .clear))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .padding(2).background(RoundedRectangle(cornerRadius: 8).fill(Theme.surface)).fixedSize()
+        .padding(2).background(Capsule().fill(Theme.control)).fixedSize()
     }
 }
 

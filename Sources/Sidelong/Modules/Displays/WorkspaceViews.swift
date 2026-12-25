@@ -11,25 +11,28 @@ struct WorkspaceButtons: View {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: computers.count == 3 ? 3 : 2), spacing: 8) {
                 ForEach(computers, id: \.raw) { button($0) }
             }
-            if let p = workspace.problem ?? store.problem { ProblemLine(text: p) }
-            if let c = workspace.searching {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("Trying the monitor's inputs for \(store.name(of: c))").font(.boardSmall).fixedSize(horizontal: false, vertical: true)
+            Group {
+                if let p = workspace.problem ?? store.problem { ProblemLine(text: p) }
+                if let c = workspace.searching {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Trying the monitor's inputs for \(store.name(of: c))").font(.boardSmall).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                // It may tell another code than the one that switches it. The setup asks for its input.
+                if workspace.failed?.wasThere ?? false, !store.isSettingUp { SetupButton("Choose its input") { store.beginSetup(looks: false) } }
+                if workspace.needsPermission, !store.isSettingUp { InputMonitoringProblem(text: "Needs Input Monitoring to switch Logitech devices.") }
+                ForEach(workspace.leftBehind) { d in
+                    HStack(spacing: 8) {
+                        Image(systemName: d.kind.symbol).foregroundStyle(Theme.secondary).frame(width: 18)
+                        Text(d.name).lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text(store.name(of: d.place)).lineLimit(1).foregroundStyle(Theme.secondary)
+                    }
+                    .font(.boardSmall).accessibilityLabel("\(d.name) is still on \(store.name(of: d.place))")
                 }
             }
-            // It may tell another code than the one that switches it. The setup asks for its input.
-            if workspace.failed?.wasThere ?? false, !store.isSettingUp { SetupButton("Choose its input") { store.beginSetup(looks: false) } }
-            if workspace.needsPermission, !store.isSettingUp { InputMonitoringProblem(text: "Needs Input Monitoring to switch Logitech devices.") }
-            ForEach(workspace.leftBehind) { d in
-                HStack(spacing: 8) {
-                    Image(systemName: d.kind.symbol).foregroundStyle(Theme.secondary).frame(width: 18)
-                    Text(d.name).lineLimit(1)
-                    Spacer(minLength: 4)
-                    Text(store.name(of: d.place)).lineLimit(1).foregroundStyle(Theme.secondary)
-                }
-                .font(.boardSmall).accessibilityLabel("\(d.name) is still on \(store.name(of: d.place))")
-            }
+            .besideDockKeys()
         }
     }
 
@@ -53,18 +56,16 @@ private struct ComputerButton: View {
         Button(action: action) {
             let layout = isStacked ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
             layout {
-                ComputerIcon(os: os, size: 20).foregroundStyle(isCurrent ? Theme.ink : Theme.secondary).frame(height: 24)
-                Text(name).font(.system(size: 15, weight: isCurrent ? .semibold : .regular)).lineLimit(1).minimumScaleFactor(0.8)
+                ComputerIcon(os: os, size: 20).frame(height: 24)
+                Text(name).font(.system(size: 15, weight: isCurrent ? .semibold : .medium)).lineLimit(1).minimumScaleFactor(0.8)
             }
-            .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 72)
-            .background(RoundedRectangle(cornerRadius: 12).fill(isCurrent ? Theme.dataTrack : Theme.surface))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(isCurrent ? Theme.data : .clear, lineWidth: 2))
+            .padding(.horizontal, 8).dockKey(isOn: isCurrent)
             .overlay(alignment: .topTrailing) {
                 if !isOn {
-                    Image(systemName: "power").font(.boardSmall).foregroundStyle(Theme.secondary).padding(8).accessibilityLabel("Not connected")
+                    Image(systemName: "power").font(.boardSmall).foregroundStyle(isCurrent ? Theme.selectedInk : Theme.secondary).padding(10)
+                        .accessibilityLabel("Not connected")
                 }
             }
-            .contentShape(Rectangle())
         }
         .buttonStyle(.plain).accessibilityAddTraits(isCurrent ? .isSelected : [])
     }
@@ -85,7 +86,7 @@ struct MemberButtons: View {
                                    isOn: c.isOn, isStacked: computers.count == 3) { module.switchMember(to: c.id) }
                 }
             }
-            if !module.store.isSettingUp { MemberProblems(devices: devices) }
+            if !module.store.isSettingUp { MemberProblems(devices: devices).besideDockKeys() }
         }
     }
 }
@@ -489,7 +490,7 @@ private struct SetupCard<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) { content }
             .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Theme.surface))
+            .background(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).fill(Theme.surface))
     }
 }
 
@@ -514,9 +515,8 @@ private struct SetupLabel: View {
     let isMain: Bool
 
     var body: some View {
-        Text(title).fontWeight(.semibold).lineLimit(1).foregroundStyle(isMain ? Color.white : Theme.ink)
+        Text(title).fontWeight(.semibold).lineLimit(1).foregroundStyle(isMain ? Theme.selectedInk : Theme.ink)
             .padding(.horizontal, 14).frame(minHeight: 34)
-            .background(RoundedRectangle(cornerRadius: 8).fill(isMain ? Theme.data : Theme.surfaceRaised))
-            .contentShape(Rectangle())
+            .background(Capsule().fill(isMain ? Theme.selected : Theme.surfaceRaised)).contentShape(Capsule())
     }
 }

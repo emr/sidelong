@@ -98,7 +98,7 @@ private struct KeyEntry: View {
             if let e = state.error { ProblemLine(text: e) }
             Button("Create a key") { NSWorkspace.shared.open(service.keyPage) }.buttonStyle(.link).font(.boardSmall)
         }
-        .padding(14).background(RoundedRectangle(cornerRadius: 12).fill(Theme.surface))
+        .padding(14).background(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).fill(Theme.surface))
     }
 
     private func save() {

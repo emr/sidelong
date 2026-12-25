@@ -143,7 +143,6 @@ final class SidePanel: ObservableObject {
         w.isOpaque = false
         w.backgroundColor = .clear
         w.hasShadow = true
-        w.appearance = NSAppearance(named: .darkAqua)
         w.onEscape = { [weak self] in self?.close() }
         w.onClick = { [weak self] in self?.followsPointer = false }
         return w
@@ -346,7 +345,8 @@ struct SidePanelView: View {
 
     var body: some View {
         DashboardView(isPanel: true)
-            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .background { FrostedBackground(radius: Theme.Radius.panel) }
+            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous))
             .onChange(of: uiScale) { panel.place() }
     }
 }
@@ -357,10 +357,8 @@ struct PinButton: View {
 
     var body: some View {
         Button { panel.setPinned(!panel.isPinned) } label: {
-            Image(systemName: panel.isPinned ? "pin.fill" : "pin").font(.system(size: 14))
-                .foregroundStyle(panel.isPinned ? Theme.data : Theme.ink)
-                .frame(width: 34, height: 34)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Theme.surface)).contentShape(Rectangle())
+            Image(systemName: panel.isPinned ? "pin.fill" : "pin").font(.system(size: 15))
+                .foregroundStyle(panel.isPinned ? Theme.data : Theme.ink).roundButton()
         }
         .buttonStyle(.plain).accessibilityLabel("Keep open").accessibilityAddTraits(panel.isPinned ? .isSelected : [])
     }

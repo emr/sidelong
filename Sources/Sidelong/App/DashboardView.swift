@@ -24,8 +24,8 @@ struct DashboardWindow: View {
 }
 
 /// What the main window and the side panel show: one column for a portrait monitor along a vertical line that is now
-/// (`NowLine`). The time is on top of it, then the modules' sections, which scroll. The dock at the bottom, with what the user
-/// reaches for and new versions, doesn't.
+/// (`NowLine`). The time is on top of it, then the modules' sections, which scroll behind the buttons at the top and the dock
+/// at the bottom, with what the user reaches for and new versions. It's light or dark as the rest of the Mac.
 struct DashboardView: View {
     var isPanel = false
     @EnvironmentObject var modules: ModuleRegistry
@@ -42,20 +42,31 @@ struct DashboardView: View {
                 .scaleEffect(s, anchor: .topLeading)
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
         }
-        .background(Theme.background.ignoresSafeArea())
-        .preferredColorScheme(.dark)
+        .background { if !isPanel { Theme.background.ignoresSafeArea() } }   // the panel has its own
     }
 
     private func content(height: CGFloat) -> some View {
         let places = modules.places, waiting = modules.waiting(places)
         let docked = places.filter(\.isDocked)
-        return VStack(spacing: 0) {
+        let dockHeight = docked.isEmpty && updater.offer == nil ? 0 : min(self.dockHeight, height * 0.6)
+        // What the dock covers, up to its middle: from there down, nothing shows through or below it.
+        let covered = dockHeight == 0 ? 0 : dockHeight / 2 + Theme.dockMargin
+        return ZStack {
+            NowLineMark().padding(.top, Self.topBarHeight / 2).padding(.bottom, covered)
+            sections(places.filter { !$0.isDocked }, waiting: waiting, dockHeight: dockHeight)
+                .mask {
+                    VStack(spacing: 0) {
+                        LinearGradient(colors: [.clear, .black], startPoint: UnitPoint(x: 0.5, y: 0.3), endPoint: .bottom)
+                            .frame(height: Self.topBarHeight)
+                        Color.black
+                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: covered)
+                    }
+                }
             VStack(spacing: 0) {
                 topBar
-                sections(places.filter { !$0.isDocked }, waiting: waiting)
+                Spacer(minLength: 0)
+                if dockHeight > 0 { dock(docked, height: dockHeight) }
             }
-            .background { NowLineMark().padding(.top, Self.topBarHeight / 2) }
-            if !docked.isEmpty || updater.offer != nil { dock(docked, limit: height * 0.6) }
         }
         .font(.board).foregroundStyle(Theme.ink).tint(Theme.data)
     }
@@ -64,16 +75,16 @@ struct DashboardView: View {
 
     private var topBar: some View {
         HStack(spacing: 8) {
-            Logo(size: 34)
+            Logo(size: 36)
             Spacer()
             if isPanel { PinButton() }
             SettingsButton()
         }
-        .padding(.horizontal, Theme.margin).frame(height: Self.topBarHeight)
+        .padding(.leading, Theme.margin).padding(.trailing, 12).frame(height: Self.topBarHeight)
         .overlay { NowClock() }
     }
 
-    private func sections(_ places: [ModuleRegistry.Place], waiting: Set<String>) -> some View {
+    private func sections(_ places: [ModuleRegistry.Place], waiting: Set<String>, dockHeight: CGFloat) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(modules.enabled, id: \.id) { m in m.makeBanner()?.padding(.bottom, 8) }
@@ -82,29 +93,30 @@ struct DashboardView: View {
                     NowRow { Text("All modules are off.").foregroundStyle(Theme.secondary) }.padding(.top, 20)
                 }
             }
-            .padding(.horizontal, Theme.margin).padding(.bottom, Theme.margin)
+            .padding(.horizontal, Theme.margin).padding(.top, Self.topBarHeight)
+            .padding(.bottom, (dockHeight == 0 ? 0 : dockHeight + Theme.dockMargin) + Theme.margin)
         }
         // Touchscreen: scrolling is by swipe, so the scroll bar only takes width.
         .scrollIndicators(.never)
     }
 
     /// As tall as it needs. With all its sliders open in a small window, it scrolls too.
-    private func dock(_ places: [ModuleRegistry.Place], limit: CGFloat) -> some View {
-        ScrollView {
+    private func dock(_ places: [ModuleRegistry.Place], height: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.dock, style: .continuous)
+        return ScrollView {
             VStack(alignment: .leading, spacing: 8) {
                 UpdateRow()
                 ForEach(places) { p in ForEach(p.tabs.indices, id: \.self) { p.tabs[$0].content } }
             }
-            .padding(.horizontal, Theme.margin).padding(.top, 10).padding(.bottom, 6)
+            .padding([.horizontal, .top], Theme.dockPadding).padding(.bottom, 4)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
                 dockHeight = $0
                 SectionHeights["dock"] = $0
             }
         }
         .scrollIndicators(.never).scrollBounceBehavior(.basedOnSize)
-        .frame(height: min(dockHeight, limit))
-        .background(Theme.background)
-        .overlay(alignment: .top) { Rectangle().fill(Theme.rule).frame(height: 1) }
+        .frame(height: height).clipShape(shape).glass(in: shape)
+        .padding([.horizontal, .bottom], Theme.dockMargin)
     }
 }
 
@@ -121,9 +133,7 @@ struct SettingsButton: View {
 
     var body: some View {
         Button { isOpen.toggle() } label: {
-            Image(systemName: "slider.horizontal.3").font(.system(size: 15))
-                .frame(width: 34, height: 34)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Theme.surface)).contentShape(Rectangle())
+            Image(systemName: "slider.horizontal.3").font(.system(size: 16)).roundButton()
         }
         .buttonStyle(.plain).accessibilityLabel("Settings")
             .popover(isPresented: $isOpen, arrowEdge: .bottom) { settings }

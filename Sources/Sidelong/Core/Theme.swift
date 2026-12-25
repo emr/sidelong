@@ -1,35 +1,45 @@
 import SwiftUI
 
-/// The dashboard's colors. It's always dark: a board that's on all day next to the main screen.
+/// The dashboard's colors, one set for light and one for dark. macOS says which, so nothing else has to ask.
 ///
 /// Two colors have one meaning each, so they stand out from anywhere in the room. Yellow (`attention`) only ever says
 /// that an agent needs you, and coral (`warning`) only that something is wrong or about to run out.
 enum Theme {
-    static let background = Color(hex: 0x0F1114)
-    static let surface = Color(hex: 0x1D2025)
-    static let surfaceRaised = Color(hex: 0x363B44)
-    static let rule = Color(hex: 0x2B2F36)
+    static let background = color(light: 0xF4F5F8, dark: 0x0F1114)
+    static let surface = color(light: 0xFFFFFF, dark: 0x1D2025)
+    static let surfaceRaised = color(light: 0xDFE3EA, dark: 0x363B44)
+    static let rule = color(light: 0xD9DCE2, dark: 0x2B2F36, strongLight: 0x8A909B, strongDark: 0x6B7280)
     /// Stands in for something that's still loading.
-    static let skeleton = Color(hex: 0x24282E)
-    static let ink = Color(hex: 0xF3F4F6)
-    static let secondary = Color(hex: 0xA3A9B3)
+    static let skeleton = color(light: 0xE2E5EB, dark: 0x24282E)
+    static let ink = color(light: 0x15171C, dark: 0xF3F4F6)
+    static let secondary = color(light: 0x5C636F, dark: 0xA3A9B3, strongLight: 0x3A3F48, strongDark: 0xD0D4DB)
 
     static let attention = Color(hex: 0xFFCB1F)
     /// Text on `attention`.
     static let attentionInk = Color(hex: 0x221A00)
-    static let warning = Color(hex: 0xFF8361)
-    static let running = Color(hex: 0x3ECF6E)
+    /// A symbol or a thin bar in the place of a yellow block. Yellow itself is too bright for that on a light background.
+    static let attentionMark = color(light: 0xB87E00, dark: 0xFFCB1F)
+    static let warning = color(light: 0xD8431C, dark: 0xFF8361)
+    static let running = color(light: 0x1B9A4B, dark: 0x3ECF6E)
     /// Work that's over.
-    static let ran = Color(hex: 0x28744A)
+    static let ran = color(light: 0x79C595, dark: 0x28744A, strongLight: 0x4FA672, strongDark: 0x35945F)
 
-    static let data = Color(hex: 0x4C9DF0)
-    static let dataTrack = Color(hex: 0x1B3049)
+    static let data = color(light: 0x1A68CC, dark: 0x4C9DF0)
+    static let dataTrack = color(light: 0xD3E3F8, dark: 0x1B3049)
     /// What was used before today.
-    static let dataPast = Color(hex: 0x3569A1)
+    static let dataPast = color(light: 0x7DAEE9, dark: 0x3569A1)
+
+    /// The button that's on, and the main one of several.
+    static let selected = color(light: 0x1A68CC, dark: 0x2A6FC4)
+    /// Text on `selected`.
+    static let selectedInk = Color.white
+    /// The other buttons. See-through, because they also lie on glass.
+    static let control = ink.opacity(0.08)
 
     /// Colors that tell series apart in a chart, in this order. They stay apart for color-blind readers too, which more
     /// than four wouldn't, so everything after them is gray.
-    private static let seriesColors = [data, Color(hex: 0x00A888), Color(hex: 0x9887EF), Color(hex: 0xE24D8B)]
+    private static let seriesColors = [data, color(light: 0x00866D, dark: 0x00A888), color(light: 0x8A74EA, dark: 0x9887EF),
+                                       color(light: 0xC9326F, dark: 0xE24D8B)]
 
     static func series(_ name: String, in order: [String]) -> Color {
         guard let i = order.firstIndex(of: name), i < seriesColors.count else { return .gray }
@@ -38,11 +48,38 @@ enum Theme {
 
     /// Space between the window's edge and the content.
     static let margin: CGFloat = 16
+
+    /// Corners. What lies in another shape has its corner less the space between them, so that they run parallel.
+    enum Radius {
+        static let panel: CGFloat = 36
+        /// `dockMargin` inside the panel.
+        static let dock = panel - dockMargin
+        /// `dockPadding` inside the dock.
+        static let key = dock - dockPadding
+        static let card: CGFloat = 18
+    }
+    static let dockMargin: CGFloat = 10, dockPadding: CGFloat = 8
+
+    /// `strong` is for who turned on Increase Contrast.
+    private static func color(light: UInt32, dark: UInt32, strongLight: UInt32? = nil, strongDark: UInt32? = nil) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            switch appearance.bestMatch(from: [.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua]) ?? .aqua {
+            case .darkAqua: NSColor(hex: dark)
+            case .accessibilityHighContrastAqua: NSColor(hex: strongLight ?? light)
+            case .accessibilityHighContrastDarkAqua: NSColor(hex: strongDark ?? dark)
+            default: NSColor(hex: light)
+            }
+        })
+    }
 }
 
 extension Color {
-    init(hex: UInt32) {
-        self.init(red: Double(hex >> 16 & 0xFF) / 255, green: Double(hex >> 8 & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
+    init(hex: UInt32) { self.init(nsColor: NSColor(hex: hex)) }
+}
+
+private extension NSColor {
+    convenience init(hex: UInt32) {
+        self.init(srgbRed: CGFloat(hex >> 16 & 0xFF) / 255, green: CGFloat(hex >> 8 & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
     }
 }
 
