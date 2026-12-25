@@ -7,9 +7,9 @@ extension View {
     @ViewBuilder func glass(in shape: some InsettableShape, isButton: Bool = false) -> some View {
         #if compiler(>=6.2)   // Xcode 26, the first that knows it
         if #available(macOS 26.0, *) {
-            // Untinted it's a dull gray wherever Sidelong isn't the app in front, which is nearly always.
-            let glass = Glass.regular.tint(Theme.surface.opacity(0.6))
-            glassEffect(isButton ? glass.interactive() : glass, in: shape)
+            // Glass turns gray while another app is in front, which is nearly always, and a tint makes that worse.
+            background { shape.fill(Theme.surface.opacity(0.6)) }
+                .glassEffect(isButton ? .regular.interactive() : .regular, in: shape)
         } else {
             solid(in: shape)
         }

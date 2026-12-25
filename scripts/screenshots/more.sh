@@ -33,10 +33,11 @@ defaults write $D app.uiScale -float 1.0; defaults write $D app.sidePanel -bool 
 defaults write $D app.windowFrame -string "{{100, 60}, {540, 660}}"; defaults write $D app.fullScreen -bool false
 open build/Sidelong.app; sleep 20
 pic() { sleep 2; screencapture -x -D 1 "$out/$1.png"; }
-/tmp/ev scroll 400 400 10; pic "$1-window-1-scrolled"
-/tmp/ev click 480 105; pic "$1-window-2-clicked-top"
-/tmp/ev click 300 705; pic "$1-window-3-clicked-below-dock"
+/tmp/ev scroll 400 400 10; /tmp/ev click 362 104; /tmp/ev click 362 104; sleep 1; pic "$1-window-1-scrolled"
+/tmp/ev click 480 112; pic "$1-window-2-clicked-top"
+/tmp/ev click 480 683; pic "$1-window-3-clicked-below-dock"
 /tmp/ev click 480 300; pic "$1-window-4-clicked-row"
+open -a Finder; sleep 1; pic "$1-window-5-behind-light"; dark true; sleep 3; pic "$1-window-6-behind-dark"
 pkill -x Sidelong
 for f in $out/$1-*.png; do sips -Z 2000 "$f" >/dev/null; done
 exit 0
