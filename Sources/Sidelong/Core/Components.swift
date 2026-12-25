@@ -101,6 +101,15 @@ struct BarRow<Name: View>: View {
     }
 }
 
+/// A small spinner that keeps its space while there's nothing to load, so what's next to it doesn't move.
+struct Spinner: View {
+    let isOn: Bool
+
+    var body: some View {
+        Color.clear.frame(width: 16, height: 16).overlay { if isOn { ProgressView().controlSize(.small) } }
+    }
+}
+
 /// Gray rows in place of ones that are still being read: as many as fit, or a few when nothing says how tall it should be.
 /// They stand still, because an animation would redraw the window all the time.
 struct SkeletonRows: View {

@@ -9,12 +9,14 @@ final class LaunchTests: XCTestCase {
     private final class FakeModule: ObservableObject, MonitorModule {
         let id: String, title = "Fake", symbol = "circle"
         @Published var loading: [String: Bool]
+        var bringsBanner = false
         /// Tabs with whether they load; "" is a section without a tab.
         init(_ id: String, _ loading: [String: Bool]) { self.id = id; self.loading = loading }
         func makeDashboard() -> AnyView { AnyView(EmptyView()) }
         var sections: [DashboardSection] {
             loading.sorted { $0.key < $1.key }.map { tab, isLoading in
-                DashboardSection(id: id, title: title, tab: tab.isEmpty ? nil : tab, content: makeDashboard(), isLoading: isLoading)
+                DashboardSection(id: id, title: title, tab: tab.isEmpty ? nil : tab, content: makeDashboard(), isLoading: isLoading,
+                                 bringsBanner: bringsBanner)
             }
         }
     }
@@ -41,6 +43,16 @@ final class LaunchTests: XCTestCase {
         defer { UserDefaults.standard.removeObject(forKey: "app.tab.test.tabs") }
         XCTAssertEqual(modules.waiting(modules.places), [])
         UserDefaults.standard.set("B", forKey: "app.tab.test.tabs")
+        XCTAssertEqual(modules.waiting(modules.places), ["test.bottom"])
+    }
+
+    func testACollapsedPlaceHoldsNothingUpUnlessItBringsABanner() {
+        let top = FakeModule("test.top", ["": true]), bottom = FakeModule("test.bottom", ["": false])
+        let modules = ModuleRegistry([top, bottom])
+        modules.toggleCollapsed("test.top")
+        defer { modules.toggleCollapsed("test.top") }
+        XCTAssertEqual(modules.waiting(modules.places), [])
+        top.bringsBanner = true
         XCTAssertEqual(modules.waiting(modules.places), ["test.bottom"])
     }
 

@@ -51,8 +51,8 @@ struct APICostView: View {
         .chartLegend(named ? .hidden : .visible).chartLegend(position: .bottom, spacing: 6)
         .frame(height: 146)
         .overlay {
-            if module.lastUpdated != nil, module.daily.allSatisfy({ $0.usd == 0 }) {
-                Text("No API spend").foregroundStyle(Theme.secondary)
+            if module.daily.allSatisfy({ $0.usd == 0 }) {
+                Text(module.lastUpdated == nil ? "Loading…" : "No API spend").foregroundStyle(Theme.secondary)
             }
         }
     }
@@ -121,7 +121,7 @@ struct APICostHeader: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            if module.isLoading { ProgressView().controlSize(.small) }
+            Spinner(isOn: module.isLoading)
             if module.isConnected {
                 MoreMenu {
                     ForEach(module.services.filter { $0.hasKey == true }) { s in

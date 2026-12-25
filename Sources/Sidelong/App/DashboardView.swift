@@ -165,7 +165,10 @@ struct PlaceView: View {
                 if !collapsed {
                     if place.tabs.count > 1 {
                         TabPicker(options: place.tabs.map { ($0.tab ?? $0.title, $0.tab ?? $0.title) },
-                                  selection: Binding(get: { section.tab ?? section.title }, set: { tab = $0 }))
+                                  selection: Binding(get: { section.tab ?? section.title }, set: {
+                                      tab = $0
+                                      modules.objectWillChange.send()   // what's below may wait for another tab now
+                                  }))
                     }
                     section.accessory
                 }
@@ -182,7 +185,9 @@ struct PlaceView: View {
             // Its height is known already, so it only stays out of sight.
             section.content
                 .opacity(isWaiting ? 0 : 1).allowsHitTesting(!isWaiting).accessibilityHidden(isWaiting)
-                .overlay(alignment: .top) { if isWaiting { section.skeleton.clipped() } }
+                .overlay {
+                    if isWaiting { section.skeleton.frame(minHeight: 0, maxHeight: .infinity, alignment: .top).clipped() }
+                }
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { SectionHeights[key] = $0 }
         }
     }

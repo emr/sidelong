@@ -80,7 +80,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     func makeDashboard() -> AnyView { AnyView(RuntimesView(module: self)) }
     var sections: [DashboardSection] {
         [DashboardSection(id: id, title: "Working", content: makeDashboard(),
-                          accessory: AnyView(RuntimesHeader(module: self)), isLoading: isStarting,
+                          accessory: AnyView(RuntimesHeader(module: self)), isLoading: isStarting, bringsBanner: true,
                           skeleton: AnyView(SkeletonRows(rowHeight: 37)))]
     }
     func makeStatus() -> AnyView? { AnyView(RuntimesStatus(module: self)) }
@@ -151,6 +151,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
                 self?.updateStarting()
             }
         pollIfDue()
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.computersLimit + 0.1) { [weak self] in self?.updateStarting() }
     }
 
     func stop() {

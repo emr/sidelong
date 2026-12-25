@@ -37,6 +37,8 @@ final class APICostModule: MonitorModule, ObservableObject {
         fileprivate var backoffUntil = Date.distantPast
         fileprivate var isLoading = false
         var id: String { service.id }
+        /// It has no key, or has answered once.
+        var isKnown: Bool { hasKey == false || hasKey == true && (updated != nil || error != nil) }
     }
 
     @Published private(set) var services = CostServices.all.map { ServiceState(service: $0) }
@@ -51,10 +53,9 @@ final class APICostModule: MonitorModule, ObservableObject {
 
     var isConnected: Bool { services.contains { $0.hasKey == true } }
     var isLoading: Bool { services.contains(where: \.isLoading) }
-    /// Not every key was looked for yet, or a connected service hasn't answered once.
-    var isStarting: Bool {
-        services.contains { $0.hasKey == nil || $0.hasKey == true && $0.updated == nil && $0.error == nil }
-    }
+    /// Not every key was looked for yet, or a service that had one hasn't answered once. A key that's added later doesn't
+    /// bring it back.
+    @Published private(set) var isStarting = true
     var lastUpdated: Date? { services.compactMap(\.updated).max() }
 
     private var timer: Timer?
@@ -118,6 +119,7 @@ final class APICostModule: MonitorModule, ObservableObject {
 
     private func update(_ id: String, _ change: (inout ServiceState) -> Void) {
         if let i = services.firstIndex(where: { $0.id == id }) { change(&services[i]) }
+        if isStarting, services.allSatisfy(\.isKnown) { isStarting = false }
     }
 
     private func loadAll(force: Bool = false) {

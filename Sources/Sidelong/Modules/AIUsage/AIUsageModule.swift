@@ -57,7 +57,7 @@ struct AIUsageHeader: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            if store.isLoading { ProgressView().controlSize(.small) }
+            Spinner(isOn: store.isLoading)
             MoreMenu {
                 ForEach(store.limits.filter { $0.plan != nil }) { t in Text("\(t.tool.name) plan: \(t.plan ?? "")") }
                 Text("All time: \(Fmt.compact(store.allTime.tokens)) tokens · \(store.allTime.requests.formatted()) requests")

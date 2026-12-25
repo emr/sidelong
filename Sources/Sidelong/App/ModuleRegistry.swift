@@ -70,7 +70,11 @@ final class ModuleRegistry: ObservableObject {
     /// The places whose content waits for one above them.
     func waiting(_ places: [Place]) -> Set<String> {
         guard isLaunching else { return [] }
-        return Set(places.drop { !$0.section(UserDefaults.standard.string(forKey: $0.tabKey)).isLoading }.dropFirst().map(\.id))
+        let first = places.firstIndex { p in
+            let s = p.section(UserDefaults.standard.string(forKey: p.tabKey))
+            return s.isLoading && (s.bringsBanner || !isCollapsed(p.id))
+        }
+        return first.map { Set(places[($0 + 1)...].map(\.id)) } ?? []
     }
 
     init(_ modules: [any MonitorModule]) {
