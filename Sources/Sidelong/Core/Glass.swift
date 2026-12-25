@@ -66,6 +66,12 @@ struct FrostedBackground: View {
             v.material = .popover
             v.blendingMode = .behindWindow
             v.state = .active   // the panel is rarely the window in front
+            return v
+        }
+
+        func updateNSView(_ v: NSVisualEffectView, context: Context) {
+            let radius = radius
+            guard v.maskImage?.capInsets.top != radius else { return }
             // Clipping the view isn't enough: macOS draws what's behind the window, and the window's shadow, by this shape.
             let side = radius * 2 + 1
             let mask = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
@@ -76,9 +82,6 @@ struct FrostedBackground: View {
             mask.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
             mask.resizingMode = .stretch
             v.maskImage = mask
-            return v
         }
-
-        func updateNSView(_ v: NSVisualEffectView, context: Context) {}
     }
 }

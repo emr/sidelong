@@ -46,7 +46,7 @@ Sources/Sidelong/
              DashboardView at the screen's edge; StatusItem is the menu-bar icon that opens it; AlertCenter shows the
              modules' `alerts` as notifications. Updater installs new releases with Sparkle, only in release builds
              (docs/releasing.md); UpdateFlow is its logic
-  Core/      MonitorModule protocol, shared helpers (Fmt, AgentText), the look (Theme, Components, NowLine) — no
+  Core/      MonitorModule protocol, shared helpers (Fmt, AgentText), the look (Theme, Components, Glass, NowLine) — no
              module-specific code
     Workspace/      the other computers of the desk, shared by the modules through one WorkspaceStore (made in
                     ModuleCatalog): it finds them, pairs with Sidelong's agent on them (AgentConnection, encrypted with
@@ -123,8 +123,9 @@ made-up file in `Tests/`: `swift test`.
   agents, limits and usage. Setups go above them all (`makeBanner()`). The display buttons are docked at the bottom, which is
   the easiest to reach, and don't scroll away.
 - Colors, fonts and shared controls come from `Core/Theme.swift` and `Core/Components.swift`. The dashboard is light or dark
-  as macOS says, so every color has both: never write a plain `Color` in a view, and look at a change in both. Yellow only means that an agent needs the user, coral only that something is wrong or about to run out, green
-  that an agent is running, and blue everything else that's on, selected or measured.
+  as macOS says, so every color has both: never write a plain `Color` in a view, and look at a change in both. Yellow only
+  means that an agent needs the user, coral only that something is wrong or about to run out, green that an agent is running,
+  and blue everything else that's on, selected or measured.
 - Liquid Glass (`Core/Glass.swift`) is only for what floats over the dashboard and is pressed: the dock and the round
   buttons at the top. Content stays solid, and nothing on glass is glass itself (`dockKey`, `Theme.control`). Before macOS
   26 the same shapes are solid, so a change needs a look there too. Corners in corners run parallel (`Theme.Radius`).

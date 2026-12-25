@@ -83,6 +83,7 @@ struct DashboardView: View {
         }
         .padding(.leading, Theme.margin).padding(.trailing, 12).frame(height: Self.topBarHeight)
         .overlay { NowClock() }
+        .background { tapStop }
     }
 
     private func sections(_ places: [ModuleRegistry.Place], waiting: Set<String>, dockHeight: CGFloat) -> some View {
@@ -118,6 +119,12 @@ struct DashboardView: View {
         .scrollIndicators(.never).scrollBounceBehavior(.basedOnSize)
         .frame(height: height).clipShape(shape).glass(in: shape)
         .padding([.horizontal, .bottom], Theme.dockMargin)
+        .background { tapStop }
+    }
+
+    /// The mask only hides the rows behind the top bar and the dock: without this, a tap beside a button would still reach them.
+    private var tapStop: some View {
+        Color.clear.contentShape(Rectangle()).onTapGesture {}.accessibilityHidden(true)
     }
 }
 
