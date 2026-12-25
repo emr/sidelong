@@ -14,7 +14,7 @@ A macOS dashboard for the **Corsair XENEON EDGE**, standing in portrait next to 
 
 ## Install
 
-You need a Mac with Apple silicon and macOS 14 or later.
+You need a Mac with macOS 14 or later, with Apple silicon or an Intel processor.
 
 1. Download the zip from [Releases](https://github.com/emr/sidelong/releases), unzip it, and move Sidelong to Applications.
 2. Open it. The app isn't notarized by Apple, so macOS blocks it the first time: allow it in System Settings → Privacy & Security → Open Anyway.
@@ -35,7 +35,7 @@ Agents that need you come first, in yellow: tap one to open the window it runs i
 | Agent Runtimes | Any AI tool below with sessions. Multica and Orca are optional, and add their agents on all your machines |
 | AI Usage | Any AI tool below |
 | API Cost | An Anthropic or OpenAI admin key, or an OpenRouter management key |
-| Displays | Nothing for the built-in screen and Apple monitors. [`m1ddc`](https://github.com/waydabber/m1ddc) or [`betterdisplaycli`](https://github.com/waydabber/betterdisplaycli) for others. Can also [switch your whole desk](#several-computers-at-one-desk) |
+| Displays | Nothing for the built-in screen and Apple monitors, or on an Intel Mac. [`m1ddc`](https://github.com/waydabber/m1ddc) or [`betterdisplaycli`](https://github.com/waydabber/betterdisplaycli) for other monitors on Apple silicon. Can also [switch your whole desk](#several-computers-at-one-desk) |
 
 Sidelong finds the AI tools you use by itself:
 
@@ -65,7 +65,7 @@ On first launch, Sidelong asks whether there are other computers at your desk an
 
 From then on, everything moves together. When you switch a keyboard or mouse to another computer, switch a shared monitor, or press a computer's button in Sidelong, the shared monitors and every Logitech Easy-Switch device go to that computer. Other keyboards and mice can start a switch, but software can't move them, so Sidelong lists the ones that stayed behind. If a keyboard always stays with one computer, you can let typing on it switch the desk: tap it in the setup. Connect Easy-Switch devices over Bluetooth, not through a Logi Bolt or Unifying receiver: a receiver doesn't tell that its mouse has left.
 
-Working then also shows the AI sessions on those computers. On another Mac, Sidelong shows the same buttons, so you can switch the desk from there too. That Mac needs `m1ddc` or `betterdisplaycli` too, and shows only its own AI sessions.
+Working then also shows the AI sessions on those computers. On another Mac, Sidelong shows the same buttons, so you can switch the desk from there too. With Apple silicon, that Mac needs `m1ddc` or `betterdisplaycli` too. It shows only its own AI sessions.
 
 ## Side panel
 

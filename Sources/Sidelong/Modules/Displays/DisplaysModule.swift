@@ -34,7 +34,7 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     @Published private(set) var nightShift: NightShift.Status?
     /// Night levels apply while Night Shift is on, day levels otherwise.
     var isNight: Bool { nightShift?.isOn ?? false }
-    /// Screens m1ddc can't reach: no level sliders for them.
+    /// Screens `DDC` can't reach: no level sliders for them.
     @Published private(set) var noLevels: Set<String> = []
     /// Status reads run here; a switch runs right away on its own and cancels any read in progress.
     private let readQueue = DispatchQueue(label: "displays.read", qos: .utility)

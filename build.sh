@@ -1,6 +1,7 @@
 #!/bin/bash
 # Builds Sidelong.app into ./build. Pass --install to copy it to ~/Applications and launch it.
 # RELEASE=1 makes the build for the Releases page, the only one that updates itself (docs/releasing.md).
+# UNIVERSAL=1 builds for both Apple silicon and Intel, as RELEASE=1 does. Otherwise it's only for the kind of Mac you build on.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -20,15 +21,22 @@ if [[ -n "${RELEASE:-}" ]]; then
   <key>SUAllowsAutomaticUpdates</key><false/>"
 fi
 
-swift build -c release
+ARCHS=$(uname -m)
+if [[ -n "${RELEASE:-}${UNIVERSAL:-}" ]]; then ARCHS="arm64 x86_64"; fi
+BINARIES=()
+for arch in $ARCHS; do
+  swift build -c release --arch "$arch"
+  BIN=$(swift build -c release --arch "$arch" --show-bin-path)
+  BINARIES+=("$BIN/$NAME")
+done
 APP=build/$NAME.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/"
-cp .build/release/$NAME "$APP/Contents/MacOS/"
+lipo -create "${BINARIES[@]}" -output "$APP/Contents/MacOS/$NAME"
 # Sparkle installs updates (App/Updater.swift). Its XPC services are only for sandboxed apps, its headers only for building.
 SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
-cp -R .build/release/Sparkle.framework "$SPARKLE"
+cp -R "$BIN/Sparkle.framework" "$SPARKLE"   # already for both
 for part in XPCServices Headers PrivateHeaders Modules; do rm -rf "$SPARKLE/$part" "$SPARKLE/Versions/B/$part"; done
 cp .build/artifacts/sparkle/Sparkle/LICENSE "$APP/Contents/Resources/Sparkle-LICENSE.txt"
 cat > "$APP/Contents/Info.plist" <<PLIST
@@ -67,6 +75,7 @@ for part in "$SPARKLE/Versions/B/Autoupdate" "$SPARKLE/Versions/B/Updater.app" "
   codesign --force --sign "${SIGN_IDENTITY:--}" "$part"
 done
 codesign --verify --deep --strict "$APP"
+lipo "$APP/Contents/MacOS/$NAME" -verify_arch $ARCHS
 echo "Built $APP"
 
 if [[ "${1:-}" == "--install" ]]; then

@@ -6,7 +6,7 @@ Sidelong can switch another monitor, one connected to both your Mac and a PC, fr
 
 ## On the Mac
 
-1. `brew install m1ddc`, or install [`betterdisplaycli`](https://github.com/waydabber/betterdisplaycli) if you already use BetterDisplay
+1. `brew install m1ddc`, or install [`betterdisplaycli`](https://github.com/waydabber/betterdisplaycli) if you already use BetterDisplay. An Intel Mac needs neither
 2. Copy [`examples/displays.json`](../examples/displays.json) to `~/.config/sidelong/displays.json` and change it to your devices.
 3. Restart Sidelong.
 
