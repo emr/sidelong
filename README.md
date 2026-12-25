@@ -35,7 +35,7 @@ The white line down the middle is now. Left of it is what has been: when each ag
 - **Usage:** a bar per day, then your projects. Tap the chart for models, tools and other ranges, or a project to count only that one. The API cost is in the … menu above it.
 - **Computers and brightness** stay at the bottom of the screen. The … menu there sets up your workspace.
 
-Tap a row for its details. Each … menu has the options for what's below it, and Collapse. Turn modules on or off with the button at the top right.
+Tap a row for its details. Each section's … menu has its options, and Collapse. Turn modules on or off with the button at the top right.
 
 | Module | Needs |
 |---|---|

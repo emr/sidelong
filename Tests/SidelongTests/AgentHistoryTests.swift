@@ -84,6 +84,16 @@ final class AgentHistoryTests: XCTestCase {
         XCTAssertEqual(past(session(.running, since: nil, source: .multica, agent: "Other")), [])
     }
 
+    func testEachRunOfAMulticaAgentHasItsOwnStart() {
+        let first = session(.running, since: at(0), id: "run 1", source: .multica)
+        let second = session(.running, since: at(30), id: "run 2", source: .multica)
+        see(first, now: at(1))
+        see(first, second, now: at(31))
+        see(second, now: at(41))
+        XCTAssertEqual(history.start(of: second, on: host([])), at(0), "the agent never stopped")
+        XCTAssertEqual(history.since(of: second, on: host([])), at(30))
+    }
+
     func testARestartKeepsOnlyWhatIsKnown() throws {
         see(session(.running, since: at(0)), now: at(1))
         see(session(.done, since: at(5)), session(.running, since: at(3), id: "b"), now: at(6))

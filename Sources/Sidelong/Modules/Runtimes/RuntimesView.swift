@@ -138,7 +138,7 @@ struct AgentRow: View {
                     if !host.isCurrent { HostIcon(host: host).foregroundStyle(Theme.secondary) }
                     s.icon.font(.system(size: 11))
                     Spacer(minLength: 2)
-                    if let since { Text(Fmt.ago(since, now: now)).monospacedDigit().foregroundStyle(Theme.secondary).fixedSize() }
+                    if let d = history.since(of: s, on: host) { Text(Fmt.ago(d, now: now)).monospacedDigit().foregroundStyle(Theme.secondary).fixedSize() }
                 }
                 // A chat has no title: then what it's doing says the most.
                 if let t = s.title ?? s.activity { Text(t).foregroundStyle(Theme.secondary) }

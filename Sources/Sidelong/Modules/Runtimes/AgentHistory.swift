@@ -24,6 +24,11 @@ struct AgentHistory: Equatable, Codable {
         s.state == .running ? all(of: s, on: host).last { $0.end == nil }?.start ?? s.since : nil
     }
 
+    /// Since when the session is at what it does now. A Multica agent's turn can span several runs, and each knows its own start.
+    func since(of s: RuntimeSession, on host: RuntimeHost) -> Date? {
+        s.source == .multica ? s.since ?? start(of: s, on: host) : start(of: s, on: host) ?? s.since
+    }
+
     private func all(of s: RuntimeSession, on host: RuntimeHost) -> [Turn] {
         // Each id got the same turns since it became known, so the one known longest has them all.
         s.historyIds(on: host).compactMap { turns[$0] }.min { ($0.first?.start ?? .distantFuture) < ($1.first?.start ?? .distantFuture) } ?? []
