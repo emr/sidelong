@@ -20,6 +20,8 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     /// The sources haven't all answered once yet. The dashboard shows neither rows nor cards until then, because each source
     /// adds some and moves the others.
     @Published private(set) var isStarting = true
+    /// When the agents worked before what they do now.
+    @Published private(set) var history = savedHistory
     /// Sessions for which no window was found, by id.
     @Published private var windowless: Set<String> = []
     @Published private var seen = SeenSessions()
@@ -34,7 +36,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     private static let fullReadInterval: TimeInterval = 5 * 60
     /// How long the start waits for a slow source, and for the workspace's computers, which may be off.
     private static let startLimit: TimeInterval = 8, computersLimit: TimeInterval = 3
-    private static let homesKey = "runtimes.homes", projectsKey = "runtimes.claudeProjects"
+    private static let homesKey = "runtimes.homes", projectsKey = "runtimes.claudeProjects", historyKey = "runtimes.history"
     private static let projectsName = RuntimeSession.Source.claudeProjects.rawValue
 
     private let multica = MulticaClient(), orca = OrcaClient(), claudeProjects = ClaudeProjectsClient()
@@ -68,6 +70,21 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         self.workspace = workspace
     }
 
+    /// Kept, so a restart of Sidelong doesn't empty the left side of the line.
+    private static var savedHistory: AgentHistory {
+        UserDefaults.standard.data(forKey: historyKey).flatMap { try? JSONDecoder().decode(AgentHistory.self, from: $0) } ?? AgentHistory()
+    }
+
+    private func updateHistory() {
+        var new = history
+        new.update(hosts, now: Date())
+        guard new != history else { return }
+        if new.finished != history.finished {
+            UserDefaults.standard.set(try? JSONEncoder().encode(new.finished), forKey: Self.historyKey)
+        }
+        history = new
+    }
+
     // MARK: Shell
 
     private var machines: [RuntimeHost] { hosts.filter { !$0.isCloud } }
@@ -79,12 +96,13 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     }
     func makeDashboard() -> AnyView { AnyView(RuntimesView(module: self)) }
     var sections: [DashboardSection] {
-        [DashboardSection(id: id, title: "Working", content: makeDashboard(),
-                          accessory: AnyView(RuntimesHeader(module: self)), isLoading: isStarting, bringsBanner: true,
-                          skeleton: AnyView(SkeletonRows(rowHeight: 37)))]
+        [DashboardSection(id: id, title: "Working", content: makeDashboard(), menu: AnyView(RuntimesMenu(module: self)),
+                          // The cards bring the times themselves.
+                          header: showsCards ? nil : AnyView(TurnTicks()), isLoading: isStarting, bringsBanner: true,
+                          skeleton: AnyView(SkeletonRows(rowHeight: AgentRow.height)))]
     }
-    func makeStatus() -> AnyView? { AnyView(RuntimesStatus(module: self)) }
-    func makeBanner() -> AnyView? { isStarting || needYou.isEmpty ? nil : AnyView(NeedsYouCards(module: self)) }
+    private var showsCards: Bool { !isStarting && !needYou.isEmpty }
+    func makeBanner() -> AnyView? { showsCards ? AnyView(NeedsYouCards(module: self)) : nil }
     func makeMenuItems() -> AnyView? { AnyView(RuntimesMenuItems(module: self)) }
     var alerts: [ModuleAlert] {
         needYou.map { w in
@@ -129,8 +147,6 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         if s.source == .orca, s.url == nil, let agent = orcaAgents.first(where: { $0.id == s.id }) { await orca.show(agent) }
         return true
     }
-
-    func count(_ state: RuntimeSession.State) -> Int { hosts.reduce(0) { $0 + $1.count(state) } }
 
     func start() {
         guard timer == nil else { return }
@@ -397,6 +413,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         func rank(_ h: RuntimeHost) -> Int { h.isCurrent ? -1 : h.os.flatMap(HostOS.allCases.firstIndex(of:)) ?? 9 }
         rows.sort { rank($0) != rank($1) ? rank($0) < rank($1) : $0.name < $1.name }
         if rows != hosts { hosts = rows }
+        updateHistory()
         let stillWindowless = windowless.intersection(rows.flatMap(\.sessions).map(\.id))
         if stillWindowless != windowless { windowless = stillWindowless }
         var stillSeen = seen

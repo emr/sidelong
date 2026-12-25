@@ -23,18 +23,20 @@ struct DashboardWindow: View {
     }
 }
 
-/// What the main window and the side panel show: one scrolling column for a portrait monitor, most urgent first. What needs
-/// the user goes on top, then the modules' sections, each of which collapses.
+/// What the main window and the side panel show: one column for a portrait monitor along a vertical line that is now
+/// (`NowLine`). The time is on top of it, then what needs the user, then the modules' sections, which scroll. The dock at
+/// the bottom doesn't.
 struct DashboardView: View {
     var isPanel = false
     @EnvironmentObject var modules: ModuleRegistry
     @AppStorage("app.uiScale") private var uiScale = 1.0
+    @State private var dockHeight = SectionHeights["dock"] ?? 120
 
     /// Scales the whole UI: lay the content out at (window size / scale), then magnify it to fill the window.
     var body: some View {
         let s = min(max(uiScale, UIScale.min), UIScale.max)
         GeometryReader { geo in
-            content
+            content(height: geo.size.height / s)
                 .frame(width: geo.size.width / s, height: geo.size.height / s)
                 .scaleEffect(s, anchor: .topLeading)
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
@@ -43,31 +45,65 @@ struct DashboardView: View {
         .preferredColorScheme(.dark)
     }
 
-    private var content: some View {
+    private func content(height: CGFloat) -> some View {
         let places = modules.places, waiting = modules.waiting(places)
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+        let docked = places.filter(\.isDocked)
+        return VStack(spacing: 0) {
+            VStack(spacing: 0) {
                 topBar
-                ForEach(modules.enabled, id: \.id) { m in m.makeBanner() }
-                UpdateRow()
-                ForEach(places) { PlaceView(place: $0, isWaiting: waiting.contains($0.id)) }
-                if modules.enabled.isEmpty { Text("All modules are off.").foregroundStyle(Theme.secondary) }
+                sections(places.filter { !$0.isDocked }, waiting: waiting)
             }
-            .padding(Theme.margin)
+            .background { NowLineMark().padding(.top, Self.topBarHeight / 2) }
+            if !docked.isEmpty { dock(docked, limit: height * 0.6) }
         }
-        // Touchscreen: scrolling is by swipe, so the scroll bar only takes width.
-        .scrollIndicators(.never)
         .font(.board).foregroundStyle(Theme.ink).tint(Theme.data)
     }
 
+    private static let topBarHeight: CGFloat = 58
+
     private var topBar: some View {
-        HStack(spacing: 10) {
-            Logo()
-            ForEach(modules.enabled, id: \.id) { m in m.makeStatus() }
-            Spacer(minLength: 4)
+        HStack(spacing: 8) {
+            Logo(size: 34)
+            Spacer()
             if isPanel { PinButton() }
             SettingsButton()
         }
+        .padding(.horizontal, Theme.margin).frame(height: Self.topBarHeight)
+        .overlay { NowClock() }
+    }
+
+    private func sections(_ places: [ModuleRegistry.Place], waiting: Set<String>) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(modules.enabled, id: \.id) { m in m.makeBanner()?.padding(.bottom, 8) }
+                UpdateRow()
+                ForEach(places) { PlaceView(place: $0, isFirst: $0.id == places.first?.id, isWaiting: waiting.contains($0.id)) }
+                if modules.enabled.isEmpty {
+                    NowRow { Text("All modules are off.").foregroundStyle(Theme.secondary) }.padding(.top, 20)
+                }
+            }
+            .padding(.horizontal, Theme.margin).padding(.bottom, Theme.margin)
+        }
+        // Touchscreen: scrolling is by swipe, so the scroll bar only takes width.
+        .scrollIndicators(.never)
+    }
+
+    /// As tall as it needs. With all its sliders open in a small window, it scrolls too.
+    private func dock(_ places: [ModuleRegistry.Place], limit: CGFloat) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(places) { p in ForEach(p.tabs.indices, id: \.self) { p.tabs[$0].content } }
+            }
+            .padding(.horizontal, Theme.margin).padding(.top, 10).padding(.bottom, 6)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                dockHeight = $0
+                SectionHeights["dock"] = $0
+            }
+        }
+        .scrollIndicators(.never).scrollBounceBehavior(.basedOnSize)
+        .frame(height: min(dockHeight, limit))
+        .background(Theme.background)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.rule).frame(height: 1) }
     }
 }
 
@@ -129,51 +165,73 @@ struct SettingsButton: View {
     }
 }
 
-/// A place on the dashboard: a title that collapses it, tabs when several sections share it, then the content, or its
-/// skeleton while it loads.
+/// A place on the dashboard: a hairline with its "…" menu, then the content, or its skeleton while it loads. Collapsed, only
+/// its title is left, and a tap on that brings it back.
 struct PlaceView: View {
     let place: ModuleRegistry.Place
+    /// Nothing to separate it from.
+    let isFirst: Bool
     /// Something above it is still loading and may push it down.
     let isWaiting: Bool
     @EnvironmentObject var modules: ModuleRegistry
     @AppStorage private var tab: String
 
-    init(place: ModuleRegistry.Place, isWaiting: Bool) {
+    init(place: ModuleRegistry.Place, isFirst: Bool, isWaiting: Bool) {
         self.place = place
+        self.isFirst = isFirst
         self.isWaiting = isWaiting
         _tab = AppStorage(wrappedValue: "", place.tabKey)
     }
 
     var body: some View {
-        let collapsed = modules.isCollapsed(place.id)
-        let section = place.section(tab)
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                Button { modules.toggleCollapsed(place.id) } label: {
+        if modules.isCollapsed(place.id) {
+            Button { modules.toggleCollapsed(place.id) } label: {
+                NowRow {
                     HStack(spacing: 6) {
                         Text(place.title).font(.boardTitle)
-                        if collapsed {
-                            Image(systemName: "chevron.right").font(.caption.weight(.semibold))
-                                .foregroundStyle(Theme.secondary)
-                            if let s = place.subtitle { Text(s).foregroundStyle(Theme.secondary) }
-                        }
+                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Theme.secondary)
+                        Spacer(minLength: 0)
                     }
-                    .lineLimit(1).frame(minHeight: 32).contentShape(Rectangle())
+                    .lineLimit(1).beforeNowLine()
+                } present: {
+                    Text(place.subtitle ?? "").foregroundStyle(Theme.secondary).lineLimit(1).frame(minHeight: 44)
                 }
-                .buttonStyle(.plain).accessibilityHint(collapsed ? "Expand" : "Collapse")
-                Spacer(minLength: 4)
-                if !collapsed {
-                    if place.tabs.count > 1 {
-                        TabPicker(options: place.tabs.map { ($0.tab ?? $0.title, $0.tab ?? $0.title) },
-                                  selection: Binding(get: { section.tab ?? section.title }, set: {
-                                      tab = $0
-                                      modules.objectWillChange.send()   // what's below may wait for another tab now
-                                  }))
-                    }
-                    section.accessory
-                }
+                .contentShape(Rectangle())
             }
-            if !collapsed { content(section) }
+            .buttonStyle(.plain).accessibilityHint("Expand")
+        } else {
+            let section = place.section(tab)
+            VStack(alignment: .leading, spacing: 0) {
+                ZStack {
+                    if let header = section.header { header } else if !isFirst {
+                        Rectangle().fill(Theme.rule).frame(height: 1).padding(.trailing, 36)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .accessibilityElement().accessibilityLabel(section.title).accessibilityAddTraits(.isHeader)
+                .frame(height: 34).overlay(alignment: .trailing) { menu(section) }
+                content(section)
+            }
+        }
+    }
+
+    private func menu(_ section: DashboardSection) -> some View {
+        MoreMenu {
+            if place.tabs.count > 1 {
+                Picker("Show", selection: Binding(get: { section.tab ?? section.title }, set: {
+                    tab = $0
+                    modules.objectWillChange.send()   // what's below may wait for another tab now
+                })) {
+                    ForEach(place.tabs.map { $0.tab ?? $0.title }, id: \.self) { Text($0).tag($0) }
+                }
+                .pickerStyle(.inline)
+                Divider()
+            }
+            if let items = section.menu {
+                items
+                Divider()
+            }
+            Button("Collapse") { modules.toggleCollapsed(place.id) }
         }
     }
 

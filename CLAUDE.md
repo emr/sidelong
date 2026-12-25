@@ -45,8 +45,8 @@ Sources/Sidelong/
              DashboardView at the screen's edge; StatusItem is the menu-bar icon that opens it; AlertCenter shows the
              modules' `alerts` as notifications. Updater installs new releases with Sparkle, only in release builds
              (docs/releasing.md); UpdateFlow is its logic
-  Core/      MonitorModule protocol, shared helpers (Fmt, AgentText), the look (Theme, Components) — no module-specific
-             code
+  Core/      MonitorModule protocol, shared helpers (Fmt, AgentText), the look (Theme, Components, NowLine) — no
+             module-specific code
     Workspace/      the other computers of the desk, shared by the modules through one WorkspaceStore (made in
                     ModuleCatalog): it finds them, pairs with Sidelong's agent on them (AgentConnection, encrypted with
                     NoiseLink) and keeps ~/.config/sidelong/workspace.json. WorkspaceRules decides when the workspace
@@ -73,7 +73,8 @@ Sources/Sidelong/
                     Plain terminal sessions of other accounts aren't visible. ClaudeProjectsClient adds the threads of
                     the user's Claude Projects (cloud) from an undocumented service; off until the user turns it on.
                     SessionWindow opens the window a session runs in: a tap on a card that needs you, which
-                    then moves to the list (SeenSessions)
+                    then moves to the list (SeenSessions). AgentHistory remembers when each agent worked in the last
+                    two hours, because no tool tells: it only knows what happened while Sidelong ran
     AIUsage/        tokens and plan limits of the AI coding tools. Logs/: one UsageLog per tool, reading its own files;
                     Limits/: one LimitsClient per tool with a plan. Projects with a running agent are highlighted
     APICost/        usage and cost of API accounts: one CostService per provider (Anthropic, OpenAI, OpenRouter)
@@ -90,14 +91,14 @@ examples/    templates for the user's own config files
    Small modules can be the `ObservableObject` themselves (then `changes` comes for free); bigger ones wrap a store,
    like `AIUsageModule` wraps `UsageStore`.
 2. Add an instance to `ModuleCatalog.make()` in `App/ModuleRegistry.swift`. Order there = order on screen.
-3. That's it: the shell gives it a collapsible dashboard section, a menu-bar dropdown section, a slot in the
+3. That's it: the shell gives it a dashboard section with a "…" menu that collapses it, a menu-bar dropdown section, a slot in the
    menu-bar title (`menuBarText`), and an on/off toggle behind the settings button.
 
 A section whose data takes a moment sets `isLoading` until its first reading is in (or has failed): the shell then shows its
 `skeleton`, and at launch the sections below wait with it, so nothing on screen moves.
 
-A module can return several `sections`. Sections with the same id share one place with a tab for each: that's how
-"Usage" holds both the token count and the API cost.
+A module can return several `sections`. Sections with the same id share one place, and its "…" menu picks one: that's how
+"Usage" holds both the token count and the API cost. A section with `isDocked` stays at the bottom of the screen.
 
 ## Adding an AI tool or an API provider
 
@@ -114,14 +115,17 @@ made-up file in `Tests/`: `swift test`.
   network calls. Run heavy work off the main actor.
 - The window is one vertical column. It runs full screen on a portrait XENEON EDGE touchscreen
   (540×1920 pt, often at 130% UI scale), so lay modules out to fit ~380–540 pt wide and keep tap targets reasonable.
-- Most urgent first: what needs the user is a card above every section (`makeBanner()`), then agents, limits and usage.
-  The display buttons are last, because the bottom of the screen is the easiest to reach.
+- The white line down the middle is now (`Core/NowLine.swift`): left of it is what has been, right of it what is and what's
+  left. Rows are `NowRow`s, bars end at the line, and a limit's bar slides under it as time passes. So nothing needs a
+  legend. Whatever lies across the line covers it (`openedCard()`, `hidesNowLine()`).
+- Most urgent first: what needs the user is above every section (`makeBanner()`), then agents, limits and usage. The display
+  buttons are docked at the bottom, which is the easiest to reach, and don't scroll away.
 - Colors, fonts and shared controls come from `Core/Theme.swift` and `Core/Components.swift`; the dashboard is always
   dark. Yellow only means that an agent needs the user, coral only that something is wrong or about to run out, green
   that an agent is running, and blue everything else that's on, selected or measured.
 - Little text: one line per item, with icons and colors (`CountBadge`) instead of words that repeat them. No captions,
-  explanations or "updated at" lines on screen: details open with a tap (tooltips don't work on the touchscreen),
-  rare facts and actions go in the header's `MoreMenu`, app settings behind the top bar's button. Only problems and things that
+  explanations, section titles or "updated at" lines on screen: details open with a tap (tooltips don't work on the
+  touchscreen), rare facts and actions go in the section's `menu`, app settings behind the top bar's button. Only problems and things that
   need the user get a line of their own. No endless animations (a pulsing symbol redraws the window all the time).
 - Window placement and full screen live in `App/MainWindowController.swift`: it opens full screen on the XENEON EDGE
   the first time (or, without one, the side panel is on and the window stays closed), then restores the window's frame

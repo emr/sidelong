@@ -20,9 +20,13 @@ enum Theme {
     static let warning = Color(hex: 0xFF8361)
     static let warningTrack = Color(hex: 0x4A2A22)
     static let running = Color(hex: 0x3ECF6E)
+    /// Work that's over.
+    static let ran = Color(hex: 0x1F5A37)
 
     static let data = Color(hex: 0x4C9DF0)
     static let dataTrack = Color(hex: 0x1B3049)
+    /// What was used before today.
+    static let dataPast = Color(hex: 0x2F5F92)
 
     /// Colors that tell series apart in a chart, in this order. They stay apart for color-blind readers too, which more
     /// than four wouldn't, so everything after them is gray.

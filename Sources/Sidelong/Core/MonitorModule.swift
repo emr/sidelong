@@ -10,16 +10,20 @@ enum RefreshReason {
     case user
 }
 
-/// A part of the dashboard with its own title. Sections with the same `id`, from one module or several, share one place
-/// on screen with a tab for each.
+/// A part of the dashboard. Its title shows while it's collapsed. Sections with the same `id`, from one module or several, share one place
+/// on screen; the "…" menu picks which one shows.
 struct DashboardSection: Identifiable {
     let id: String
     let title: String
-    /// What its tab says when it shares its place.
+    /// What its tab is called when it shares its place.
     var tab: String? = nil
     let content: AnyView
-    /// Trailing side of the header: spinner, menu.
-    var accessory: AnyView? = nil
+    /// Items for the "…" menu above it: facts and actions that are rarely needed.
+    var menu: AnyView? = nil
+    /// Goes left of that menu, in place of the hairline that separates it from the section before.
+    var header: AnyView? = nil
+    /// It stays at the bottom of the screen, where it's easiest to reach, while the others scroll. It has no "…" menu there.
+    var isDocked = false
     /// Its first reading isn't in yet. The shell then shows `skeleton` as tall as the content was last time. End it in any
     /// case, also when a reading fails.
     var isLoading = false
@@ -66,12 +70,8 @@ protocol MonitorModule: AnyObject {
 
     /// The module's content in the dashboard window (below its section header).
     func makeDashboard() -> AnyView
-    /// Trailing side of the section header: spinner, menu. Refreshing is in the settings, for all modules at once.
-    func makeHeaderAccessory() -> AnyView?
     /// The module's sections, when `makeDashboard()` under the module's title isn't enough.
     var sections: [DashboardSection] { get }
-    /// A few words for the bar at the top of the window, e.g. "2 need you".
-    func makeStatus() -> AnyView?
     /// What needs the user right now. It goes above every section, so keep it nil unless something does.
     func makeBanner() -> AnyView?
     /// What needs the user right now, for notifications: usually what `makeBanner()` shows.
@@ -96,14 +96,12 @@ protocol MonitorModule: AnyObject {
 extension MonitorModule {
     var subtitle: String? { nil }
     var menuBarText: String? { nil }
-    func makeHeaderAccessory() -> AnyView? { nil }
     func makeMenuItems() -> AnyView? { nil }
-    func makeStatus() -> AnyView? { nil }
     func makeBanner() -> AnyView? { nil }
     var alerts: [ModuleAlert] { [] }
     func openAlert(_ ids: Set<String>) async -> Bool { false }
     var sections: [DashboardSection] {
-        [DashboardSection(id: id, title: title, content: makeDashboard(), accessory: makeHeaderAccessory())]
+        [DashboardSection(id: id, title: title, content: makeDashboard())]
     }
     func start() {}
     func stop() {}

@@ -26,12 +26,11 @@ final class AIUsageModule: MonitorModule {
         AnyView(AIUsageView().environmentObject(store).environmentObject(store.agents))
     }
     var sections: [DashboardSection] {
+        let menu = AnyView(AIUsageMenu().environmentObject(store))
         let limits = DashboardSection(id: "limits", title: "Limits", content: AnyView(AILimitsView().environmentObject(store)),
-                                      accessory: AnyView(TimeMarkerKey()), isLoading: !store.hasReadLimits,
-                                      skeleton: AnyView(SkeletonRows(rowHeight: 28)))
-        let usage = DashboardSection(id: "usage", title: "Usage", tab: "Tokens", content: makeDashboard(),
-                                     accessory: AnyView(AIUsageHeader().environmentObject(store)),
-                                     isLoading: store.lastUpdated == nil, skeleton: AnyView(SkeletonChart()))
+                                      menu: menu, isLoading: !store.hasReadLimits, skeleton: AnyView(SkeletonRows(rowHeight: 58)))
+        let usage = DashboardSection(id: "usage", title: "Usage", tab: "Tokens", content: makeDashboard(), menu: menu,
+                                     isLoading: store.lastUpdated == nil, skeleton: AnyView(SkeletonDays()))
         return store.limits.isEmpty && store.hasReadLimits ? [usage] : [limits, usage]   // API keys have no plan limits
     }
     func makeMenuItems() -> AnyView? {
@@ -51,23 +50,18 @@ final class AIUsageModule: MonitorModule {
     }
 }
 
-/// Header status: a loading spinner, and the rarely needed facts in a menu.
-struct AIUsageHeader: View {
+/// The rarely needed facts, and which tools count.
+struct AIUsageMenu: View {
     @EnvironmentObject var store: UsageStore
 
     var body: some View {
-        HStack(spacing: 10) {
-            Spinner(isOn: store.isLoading)
-            MoreMenu {
-                ForEach(store.limits.filter { $0.plan != nil }) { t in Text("\(t.tool.name) plan: \(t.plan ?? "")") }
-                Text("All time: \(Fmt.compact(store.allTime.tokens)) tokens · \(store.allTime.requests.formatted()) requests")
-                if let u = store.lastUpdated { Text("Usage as of \(u.formatted(date: .omitted, time: .shortened))") }
-                if let u = store.limitsUpdated { Text("Limits as of \(u.formatted(date: .omitted, time: .shortened))") }
-                Menu("Tools") {
-                    ForEach(store.tools) { tool in
-                        Toggle(tool.name, isOn: Binding { !store.isHidden(tool) } set: { store.setHidden(!$0, tool) })
-                    }
-                }
+        ForEach(store.limits.filter { $0.plan != nil }) { t in Text("\(t.tool.name) plan: \(t.plan ?? "")") }
+        Text("All time: \(Fmt.compact(store.allTime.tokens)) tokens · \(store.allTime.requests.formatted()) requests")
+        if let u = store.lastUpdated { Text("Usage as of \(u.formatted(date: .omitted, time: .shortened))") }
+        if let u = store.limitsUpdated { Text("Limits as of \(u.formatted(date: .omitted, time: .shortened))") }
+        Menu("Tools") {
+            ForEach(store.tools) { tool in
+                Toggle(tool.name, isOn: Binding { !store.isHidden(tool) } set: { store.setHidden(!$0, tool) })
             }
         }
     }

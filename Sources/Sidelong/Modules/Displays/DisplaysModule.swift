@@ -141,13 +141,6 @@ final class DisplaysModule: MonitorModule, ObservableObject {
             : asksForComputers && !workspace.isActive && !isMember && !store.isUnreadable ? AnyView(WorkspaceIntro(module: self)) : nil
     }
 
-    func makeHeaderAccessory() -> AnyView? {
-        AnyView(MoreMenu {
-            Button(workspace.isActive || isMember ? "Change Workspace…" : "Set Up Workspace…") { self.setUpWorkspace(true) }
-                .disabled(self.store.isUnreadable)
-        })
-    }
-
     /// The answer to whether there are other computers at this desk.
     func setUpWorkspace(_ yes: Bool) {
         UserDefaults.standard.set(true, forKey: "displays.askedForComputers")
@@ -168,6 +161,7 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     }
 
     func makeDashboard() -> AnyView { AnyView(DisplaysView(module: self)) }
+    var sections: [DashboardSection] { [DashboardSection(id: id, title: title, content: makeDashboard(), isDocked: true)] }
     func makeMenuItems() -> AnyView? { AnyView(DisplaysMenuItems(module: self)) }
 
     func start() {
