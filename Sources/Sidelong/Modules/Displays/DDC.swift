@@ -30,7 +30,7 @@ enum SharedMonitor {
 }
 
 /// DDC/CI through a command-line tool: `m1ddc` (`brew install m1ddc`), or else BetterDisplay's `betterdisplaycli` for
-/// those who already use that app. Blocking: call off the main actor.
+/// those who already use that app. A Mac with an Intel processor needs neither (IntelDDC). Blocking: call off the main actor.
 ///
 /// Through a MacBook's HDMI port DDC can be lossy: `m1ddc set` reports "Writing N" even when the monitor never
 /// got it, and about half of reads get no reply. Reads that do answer are accurate, so a switch is a burst of
@@ -52,11 +52,12 @@ enum DDC {
         }
     }
 
-    private enum Tool { case m1ddc(String), betterDisplay(String) }
+    private enum Tool { case m1ddc(String), betterDisplay(String), intel }
 
     /// Looked up until there is one, so the user doesn't have to restart Sidelong after installing it.
     private static var tool: Tool? {
-        foundTool.withLock { found in
+        if IntelDDC.isIntelMac { return .intel }
+        return foundTool.withLock { found in
             if found == nil { found = installed("m1ddc").map(Tool.m1ddc) ?? installed("betterdisplaycli").map(Tool.betterDisplay) }
             return found
         }
@@ -141,6 +142,7 @@ enum DDC {
         case .betterDisplay(let path):
             try runBetterDisplay(path, ["get", betterDisplayName(name), "-ddc", "-vcp=\(vcp(control))", "-value"], tracking: tracking)
                 .flatMap { Int($0) }
+        case .intel: try IntelDDC.read(name, control) { tracking?.isCancelled ?? false }
         case nil: throw Failure.toolMissing
         }
     }
@@ -151,6 +153,7 @@ enum DDC {
         case .betterDisplay(let path):
             let what = control == lgInput ? ["-ddcAlt=\(value)", "-vcp=inputSelectAlt"] : ["-ddc=\(value)", "-vcp=\(vcp(control))"]
             _ = try runBetterDisplay(path, ["set", betterDisplayName(name)] + what)
+        case .intel: try IntelDDC.write(name, control, value)
         case nil: throw Failure.toolMissing
         }
     }
@@ -185,7 +188,10 @@ enum DDC {
     private static let indexes = LockedValue<[String: String]>([:])
 
     /// Displays were connected, disconnected or rearranged: their numbers may have changed.
-    static func forgetIndexes() { indexes.withLock { $0.removeAll() } }
+    static func forgetIndexes() {
+        indexes.withLock { $0.removeAll() }
+        IntelDDC.forgetDisplays()
+    }
 
     /// Runs a tool; its trimmed stdout when it exits 0, otherwise nil.
     private static func run(_ tool: String, _ args: [String], tracking: ReadCancellation? = nil) throws -> String? {

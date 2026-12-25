@@ -12,7 +12,7 @@ Every version goes through these steps. Versions are `major.minor.patch`: patch 
    git tag "v$(cat VERSION)" && git push origin "v$(cat VERSION)"
    ```
 
-Then approve the run: GitHub sends you a mail, or open it under Actions. The **Release** workflow checks that the tag, `VERSION` and `CHANGELOG.md` agree, builds the app and the agent for other computers, signs the app as an update, and publishes both with checksums on the Releases page. If it fails, nothing is published: fix the cause, then delete the tag and push it again.
+Then approve the run: GitHub sends you a mail, or open it under Actions. The **Release** workflow checks that the tag, `VERSION` and `CHANGELOG.md` agree, builds the app (for Apple silicon and Intel) and the agent for other computers, signs the app as an update, and publishes both with checksums on the Releases page. If it fails, nothing is published: fix the cause, then delete the tag and push it again.
 
 ## Updates inside the app
 

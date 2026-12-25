@@ -13,6 +13,7 @@ Never commit an unedited one.
 ## Build & run
 
 - `./build.sh`: release build, then wraps it into `build/Sidelong.app` and signs it (see below).
+- `UNIVERSAL=1 ./build.sh`: for Apple silicon and Intel, as releases are. Without it, only for the Mac you build on.
 - `./build.sh --install`: also replaces `~/Applications/Sidelong.app` and launches it.
 - `scripts/check.sh`: every check a branch must pass (tests, build, companion scripts). It needs a Mac, and there is no CI
   build on GitHub.
@@ -62,8 +63,8 @@ Sources/Sidelong/
                     a picture of the desk (DeskMap draws a Desk). MemberDevices does this Mac's part in another Mac's
                     workspace. The older way, until a computer is added (only with a
                     ~/.config/sidelong/displays.json, read by DisplaysSetup.swift): switching a monitor shared with a PC
-                    (DDC via m1ddc or BetterDisplay). The monitor follows the keyboards and a Logitech mouse follows the
-                    monitor (HID++ CHANGE_HOST); which OS the PC runs is told by ping TTL.
+                    (DDC via m1ddc or BetterDisplay, on an Intel Mac via IntelDDC). The monitor follows the keyboards and a
+                    Logitech mouse follows the monitor (HID++ CHANGE_HOST); which OS the PC runs is told by ping TTL.
                     Links: sidelong://<module id>/<path> (App/URLRouter.swift)
     Runtimes/       which agents work where: one row per user account per machine, with its live sessions: this
                     account's from AgentStore, the rest read-only through the CLIs inside Multica.app (its server
