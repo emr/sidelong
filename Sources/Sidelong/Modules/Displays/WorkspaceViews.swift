@@ -12,6 +12,12 @@ struct WorkspaceButtons: View {
                 ForEach(computers, id: \.raw) { button($0) }
             }
             if let p = workspace.problem ?? store.problem { ProblemLine(text: p) }
+            if let c = workspace.searching {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Trying the monitor's inputs for \(store.name(of: c))").font(.boardSmall).fixedSize(horizontal: false, vertical: true)
+                }
+            }
             // It may tell another code than the one that switches it. The setup asks for its input.
             if workspace.failed?.wasThere ?? false, !store.isSettingUp { SetupButton("Choose its input") { store.beginSetup(looks: false) } }
             if workspace.needsPermission, !store.isSettingUp { InputMonitoringProblem(text: "Needs Input Monitoring to switch Logitech devices.") }

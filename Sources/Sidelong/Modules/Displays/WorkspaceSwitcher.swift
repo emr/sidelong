@@ -48,8 +48,16 @@ final class WorkspaceSwitcher: ObservableObject {
     private var check: DispatchWorkItem?
     /// The switch that `problem` is about.
     @Published private(set) var failed: Failed?
-    /// Monitors that didn't get the switch, by id, and which attempt is on its way. They may show anything meanwhile.
-    private var trying: [String: Int] = [:]
+    /// Monitors that didn't get the switch or may need another code, by id, and the ways they were asked in so far. They may
+    /// show anything meanwhile. None yet for one that showed the computer already.
+    private var trying: [String: [WorkspaceConfig.Input]] = [:]
+    /// When each monitor was last asked to switch. What it told before that is old.
+    private var askedAt: [String: Date] = [:]
+    /// Those that tell the code they were just given, until it's clear that they stay: some repeat any code, and go back by
+    /// themselves when there's no picture.
+    private var onTrial: Set<String> = []
+    /// The computer whose input Sidelong is looking for, by trying several.
+    @Published private(set) var searching: ComputerID?
     /// The computers that could ever tell what a monitor shows, by monitor id.
     private var readers: [String: Set<ComputerID>] = [:]
     private let readQueue = DispatchQueue(label: "workspace.read", qos: .utility)
@@ -120,7 +128,7 @@ final class WorkspaceSwitcher: ObservableObject {
             timer = nil
             check?.cancel()
             check = nil
-            trying = [:]
+            (trying, onTrial, searching) = ([:], [], nil)
             inputs.stop()
             return
         }
@@ -145,6 +153,9 @@ final class WorkspaceSwitcher: ObservableObject {
 
     /// The user pressed a computer's button.
     func switchTo(_ computer: ComputerID) {
+        // It's still finding out how. Starting over would take longer.
+        guard computer != rules.current || !monitors.contains(where: { trying[$0.id] != nil && $0.inputs[computer]?.isGuess ?? false })
+        else { return }
         // Again, when the last try didn't get everything there, or a monitor shows something that isn't in the workspace.
         let isElsewhere = monitors.contains { m in
             guard m.inputs[computer] != nil, let code = shows[m.id] else { return false }
@@ -224,7 +235,16 @@ final class WorkspaceSwitcher: ObservableObject {
 
     private func perform(_ move: WorkspaceRules.Move?) {
         guard let move else { return }
-        (problem, failed, trying) = (nil, nil, [:])
+        (problem, failed, trying, onTrial, searching) = (nil, nil, [:], [], nil)
+        for m in monitors {
+            guard let input = m.inputs[move.to], input.isGuess else { continue }
+            // The wrong code would take away one that shows the computer already.
+            let since = (askedAt[m.id] ?? .distantPast).addingTimeInterval(WorkspaceRules.settling)
+            let isTold = readings[m.id]?.values.contains { $0.at > since && m.computers(showing: $0.code).contains(move.to) } ?? false
+            // The Mac's last answer can be from before the user pressed the monitor's own buttons.
+            let isLatest = shows[m.id].map { m.computers(showing: $0).contains(move.to) } ?? false
+            trying[m.id] = isTold && isLatest ? [] : [input]
+        }
         showMonitors(move.to)
         for s in move.send {
             if s.computer == .mac {
@@ -237,10 +257,12 @@ final class WorkspaceSwitcher: ObservableObject {
         update()
     }
 
-    /// `ways`: how to select the input on some of them, by monitor id, if not as usual.
+    /// `ways`: only these monitors, by id, and how to select the input on each.
     private func showMonitors(_ computer: ComputerID, ways: [String: WorkspaceConfig.Input] = [:]) {
         for m in monitors {
-            guard let input = ways[m.id] ?? m.inputs[computer] else { continue }
+            guard let input = ways.isEmpty ? m.inputs[computer] : ways[m.id] else { continue }
+            if ways.isEmpty, trying[m.id]?.isEmpty ?? false { continue }
+            askedAt[m.id] = Date()
             // Some monitors only listen to the computer they show, so every computer that has it asks for the same input.
             for (id, key) in m.keys {
                 var body: [String: Any] = ["monitor": key, "code": input.write]
@@ -263,35 +285,46 @@ final class WorkspaceSwitcher: ObservableObject {
     /// The one that works is kept. If none does, the workspace is where the monitor is.
     private func confirm(_ target: ComputerID, since: Date) {
         check = nil
-        guard rules.current == target else { return trying = [:] }
+        guard rules.current == target else { return (trying, onTrial, searching) = ([:], [], nil) }
+        var waits = false
         var again: [String: WorkspaceConfig.Input] = [:], stuck: [(monitor: WorkspaceConfig.Monitor, shows: ComputerID?)] = []
-        for (i, m) in monitors.enumerated() {
-            let attempt = trying[m.id] ?? 0
+        for (n, m) in monitors.enumerated() {
+            let sent = trying[m.id] ?? m.inputs[target].map { [$0] } ?? []
             // The Mac's answer may be from before the switch. An agent's holds until it says otherwise.
             let codes = (readings[m.id] ?? [:]).filter { $0.key != .mac || $0.value.at > since }.map(\.value.code)
             let tells = readers[m.id]?.contains(target) ?? false
-            switch m.outcome(of: attempt, to: target, codes: codes, isOn: store.isConnected(target), tells: tells) {
-            case .arrived(let way):
+            switch m.outcome(after: sent, to: target, codes: codes, isOn: store.isConnected(target), tells: tells) {
+            case .arrived(var way):
+                if way.isGuess, !sent.isEmpty, onTrial.insert(m.id).inserted {
+                    (trying[m.id], waits) = (sent, true)
+                    continue
+                }
                 trying[m.id] = nil
-                if way != m.inputs[target] { store.config.monitors[i].use(way, for: target) }
-            case .tryNext(let way): (again[m.id], trying[m.id]) = (way, attempt + 1)
-            case .stuck: stuck.append((m, codes.lazy.compactMap { self.computer(on: m, showing: $0) }.first))
+                guard !sent.isEmpty else { continue }
+                if way.isGuess { way.works = true }
+                if way != m.inputs[target] { store.config.monitors[n].use(way, for: target) }
+            case .tryNext(let way):
+                (again[m.id], trying[m.id]) = (way, sent + [way])
+                onTrial.remove(m.id)
+                if m.inputs[target]?.isGuess ?? false, store.isConnected(target) { searching = target }
+            case .stuck:
+                // The user may have switched the monitor while Sidelong was finding out. It looks again next time.
+                if let i = m.inputs[target], i.works == true, store.isConnected(target) { store.config.monitors[n].use(.init(write: i.read), for: target) }
+                stuck.append((m, codes.lazy.compactMap { self.computer(on: m, showing: $0) }.first))
             case .unknown: trying[m.id] = nil
             }
         }
         update()        // the agents need to know the way that works
-        guard again.isEmpty else {
-            showMonitors(target, ways: again)
-            return confirmLater(target, since: Date())
-        }
-        trying = [:]
+        if !again.isEmpty { showMonitors(target, ways: again) }
+        guard again.isEmpty, !waits else { return confirmLater(target, since: Date()) }
+        (trying, onTrial, searching) = ([:], [], nil)
         guard let (m, actual) = stuck.first else { return (problem, failed) = (nil, nil) }
         let wasThere = store.isConnected(target)
         // Some monitors only listen to the computer they show. If that one is away, it's asked once it's back.
         if let actual, store.isConnected(actual) {
             perform(rules.monitorShows(actual, now: Date()))
             check?.cancel()
-            check = nil
+            (check, trying) = (nil, [:])
         }
         failed = .init(monitor: m.id, target: target, wasThere: wasThere)
         problem = "\(m.identity.name) didn't switch to \(store.name(of: target)). Try again."

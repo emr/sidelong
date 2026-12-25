@@ -416,20 +416,25 @@ final class WorkspaceModelTests: XCTestCase {
         XCTAssertEqual(m.computers(showing: 3), [.mac])
     }
 
+    /// The first ways that a monitor is asked in.
+    private func ways(_ m: WorkspaceConfig.Monitor, _ computer: ComputerID, _ count: Int) -> [WorkspaceConfig.Input] {
+        Array(([m.inputs[computer]!] + m.otherWays(to: computer, isOn: true) + [m.inputs[computer]!]).prefix(count))
+    }
+
     /// Switches to a computer as the switcher does, on a monitor that shows what `obeys` returns for a command, if anything.
     /// On an input in `dark` it answers nobody.
     private func attempts(_ m: inout WorkspaceConfig.Monitor, to computer: ComputerID, from code: Int, dark: Set<Int> = [],
                           obeys: (WorkspaceConfig.Input) -> Int?) -> (WorkspaceConfig.Monitor.Outcome, tries: Int) {
-        var shown = code, way = m.inputs[computer]!
-        for attempt in 0..<10 {
-            shown = obeys(way) ?? shown
+        var shown = code, sent = [m.inputs[computer]!]
+        for _ in 0..<10 {
+            shown = obeys(sent.last!) ?? shown
             let code = dark.contains(shown) ? nil : shown
-            switch m.outcome(of: attempt, to: computer, codes: code.map { [$0] } ?? [], isOn: true, tells: true) {
-            case .tryNext(let next): way = next
+            switch m.outcome(after: sent, to: computer, codes: code.map { [$0] } ?? [], isOn: true, tells: true) {
+            case .tryNext(let next): sent.append(next)
             case .arrived(let how):
                 m.use(how, for: computer)
-                return (.arrived(how), attempt + 1)
-            case let end: return (end, attempt + 1)
+                return (.arrived(how), sent.count)
+            case let end: return (end, sent.count)
             }
         }
         return (.unknown, 10)
@@ -463,7 +468,41 @@ final class WorkspaceModelTests: XCTestCase {
         (how, tries) = attempts(&other, to: .mac, from: 15, dark: [16], obeys: obeys)
         XCTAssertEqual(how, .arrived(.init(write: 27, lg: 0xD2)))
         XCTAssertEqual(tries, 2)
-        XCTAssertEqual(guessed.outcome(of: 0, to: pc, codes: [18], isOn: true, tells: true), .unknown, "a game console")
+        XCTAssertEqual(guessed.outcome(after: ways(guessed, pc, 1), to: pc, codes: [18], isOn: true, tells: true), .unknown, "a game console")
+    }
+
+    func testAMonitorThatTellsCodesOfItsOwn() {
+        let pc = ComputerID("pc")
+        // It tells 5 and 6. 5 selects the Mac's input, but 15 the PC's.
+        var m = monitor("SAM", [.mac: .init(write: 5), pc: .init(write: 6)])
+        let obeys: (WorkspaceConfig.Input) -> Int? = { [5: 5, 15: 6][$0.write] }
+        var (how, tries) = attempts(&m, to: pc, from: 5, obeys: obeys)
+        XCTAssertEqual(how, .arrived(.init(write: 15, read: 6, works: true)))
+        XCTAssertEqual(tries, 2)
+        (how, tries) = attempts(&m, to: .mac, from: 6, obeys: obeys)
+        XCTAssertEqual(how, .arrived(.init(write: 5)))
+        XCTAssertEqual(tries, 1)
+        XCTAssertEqual(attempts(&m, to: pc, from: 5, obeys: obeys).tries, 1, "it's known now")
+        // Never the input of another computer.
+        XCTAssertEqual(m.outcome(after: ways(m, .mac, 2), to: .mac, codes: [6], isOn: true, tells: true), .tryNext(.init(write: 16, read: 5, works: true)))
+        // A code that worked before only got lost, and a computer that's off can't tell which is right.
+        m.inputs[.mac]?.works = true
+        XCTAssertEqual(m.outcome(after: ways(m, .mac, 1), to: .mac, codes: [6], isOn: true, tells: true), .tryNext(.init(write: 5, works: true)))
+        m.inputs[pc] = .init(write: 6)
+        XCTAssertEqual(m.outcome(after: ways(m, pc, 1), to: pc, codes: [5], isOn: false, tells: false), .tryNext(.init(write: 6)))
+        // The Mac often gets no answer. The PC does, unless the monitor shows an empty input.
+        m.inputs[.mac] = .init(write: 5)
+        XCTAssertEqual(m.outcome(after: ways(m, .mac, 1), to: .mac, codes: [], isOn: true, tells: true), .unknown)
+        XCTAssertEqual(m.outcome(after: ways(m, pc, 1), to: pc, codes: [], isOn: true, tells: true), .tryNext(.init(write: 15, read: 6, works: true)))
+        let end = attempts(&m, to: pc, from: 5) { _ in nil }
+        XCTAssertEqual(end.0, .stuck)
+        XCTAssertEqual(end.tries, 7)
+        // It connected after the usual way was tried twice.
+        let six = WorkspaceConfig.Input(write: 6)
+        XCTAssertEqual(m.outcome(after: [six, six], to: pc, codes: [5], isOn: true, tells: false), .tryNext(.init(write: 15, read: 6, works: true)))
+        // It went away while the right one was on its way.
+        let right = WorkspaceConfig.Input(write: 15, read: 6, works: true)
+        XCTAssertEqual(m.outcome(after: [six, right], to: pc, codes: [6], isOn: false, tells: true), .arrived(right))
     }
 
     func testAMonitorThatDoesNotSwitch() {
@@ -476,18 +515,18 @@ final class WorkspaceModelTests: XCTestCase {
         }
         // One that shows a game console, or tells nothing, is left alone.
         let m = monitor("GSM", [.mac: .init(write: 17), pc: .init(write: 15)])
-        XCTAssertEqual(m.outcome(of: 0, to: pc, codes: [18], isOn: true, tells: true), .unknown)
-        XCTAssertEqual(m.outcome(of: 0, to: pc, codes: [], isOn: true, tells: true), .unknown)
+        XCTAssertEqual(m.outcome(after: ways(m, pc, 1), to: pc, codes: [18], isOn: true, tells: true), .unknown)
+        XCTAssertEqual(m.outcome(after: ways(m, pc, 1), to: pc, codes: [], isOn: true, tells: true), .unknown)
         // Nobody answers after the last attempt: the message only comes if the computer usually would.
-        XCTAssertEqual(m.outcome(of: 2, to: pc, codes: [], isOn: true, tells: true), .stuck)
-        XCTAssertEqual(m.outcome(of: 1, to: pc, codes: [], isOn: true, tells: false), .unknown, "it may be there")
+        XCTAssertEqual(m.outcome(after: ways(m, pc, 3), to: pc, codes: [], isOn: true, tells: true), .stuck)
+        XCTAssertEqual(m.outcome(after: ways(m, pc, 2), to: pc, codes: [], isOn: true, tells: false), .unknown, "it may be there")
         let usbC = monitor("GSM", [.mac: .init(write: 17), pc: .init(write: 27)])
-        XCTAssertEqual(usbC.outcome(of: 1, to: pc, codes: [], isOn: true, tells: false), .tryNext(.init(write: 27, lg: 0xD2)))
-        XCTAssertEqual(usbC.outcome(of: 2, to: pc, codes: [], isOn: true, tells: false), .unknown)
+        XCTAssertEqual(usbC.outcome(after: ways(usbC, pc, 2), to: pc, codes: [], isOn: true, tells: false), .tryNext(.init(write: 27, lg: 0xD2)))
+        XCTAssertEqual(usbC.outcome(after: ways(usbC, pc, 3), to: pc, codes: [], isOn: true, tells: false), .unknown)
         // One that worked before got lost, and the others led to an empty input.
         let known = monitor("GSM", [.mac: .init(write: 17, lg: 0x90), pc: .init(write: 27, lg: 0xD2)])
-        XCTAssertEqual(known.outcome(of: 2, to: pc, codes: [], isOn: true, tells: false), .tryNext(.init(write: 27, lg: 0xD2)))
-        XCTAssertEqual(known.outcome(of: 3, to: pc, codes: [], isOn: true, tells: false), .unknown)
+        XCTAssertEqual(known.outcome(after: ways(known, pc, 3), to: pc, codes: [], isOn: true, tells: false), .tryNext(.init(write: 27, lg: 0xD2)))
+        XCTAssertEqual(known.outcome(after: ways(known, pc, 4), to: pc, codes: [], isOn: true, tells: false), .unknown)
     }
 
     func testAnAgentsSessions() throws {

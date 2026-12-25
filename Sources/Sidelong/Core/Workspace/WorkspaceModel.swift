@@ -123,13 +123,14 @@ struct WorkspaceConfig: Codable, Equatable, Sendable {
         var read: Int
         /// The code for LG's own command, when that's the one that works. Then the standard one does nothing.
         var lg: Int?
-        init(write: Int, read: Int? = nil, lg: Int? = nil) { self.write = write; self.read = read ?? write; self.lg = lg }
-
-        /// Other ways to select it, for when this one didn't work.
-        func others(maker: String) -> [Input] {
-            guard maker == MonitorIdentity.lg else { return [] }
-            return ((MonitorPort(rawValue: write)?.lgCodes ?? []) + [nil]).filter { $0 != lg }.map { .init(write: write, read: read, lg: $0) }
+        /// Sidelong found out by itself that this selects the input. Then it may look again if it fails.
+        var works: Bool?
+        init(write: Int, read: Int? = nil, lg: Int? = nil, works: Bool? = nil) {
+            (self.write, self.read, self.lg, self.works) = (write, read ?? write, lg, works)
         }
+
+        /// The monitor told a code of its own, which may not be the one that selects the input.
+        var isGuess: Bool { write == read && lg == nil && works != true && MonitorPort(rawValue: write) == nil }
     }
 
     /// A monitor that several computers share.
@@ -158,24 +159,39 @@ struct WorkspaceConfig: Codable, Equatable, Sendable {
             case unknown
         }
 
-        /// How a switch to a computer went, from what the monitor tells now. `attempt` counts from 0, the usual way. Others
-        /// follow if there are any, then the usual one again: a command can get lost. `isOn`: the computer is.
+        /// Other ways to select a computer's input, in the order to try them. A computer that's off can't tell which is right.
+        func otherWays(to computer: ComputerID, isOn: Bool) -> [Input] {
+            guard let usual = inputs[computer] else { return [] }
+            if usual.isGuess {
+                let taken = Set(inputs.values.filter { $0 != usual }.flatMap { [$0.write, $0.read] })
+                let ports: [MonitorPort] = [.displayPort1, .hdmi1, .displayPort2, .hdmi2, .usbC]
+                return isOn ? ports.map(\.rawValue).filter { !taken.contains($0) }.map { .init(write: $0, read: usual.read, works: true) } : []
+            }
+            guard identity.maker == MonitorIdentity.lg else { return [] }
+            return ((MonitorPort(rawValue: usual.write)?.lgCodes ?? []) + [nil]).filter { $0 != usual.lg }
+                .map { .init(write: usual.write, read: usual.read, lg: $0) }
+        }
+
+        /// How a switch to a computer went, from what the monitor tells now. `sent`: the ways it was asked in so far. The usual
+        /// one comes first, then the others, then the usual one again: a command can get lost. `isOn`: the computer is.
         /// `tells`: it has told what this monitor shows before, so it would tell now.
-        func outcome(of attempt: Int, to computer: ComputerID, codes: [Int], isOn: Bool, tells: Bool) -> Outcome {
+        func outcome(after sent: [Input], to computer: ComputerID, codes: [Int], isOn: Bool, tells: Bool) -> Outcome {
             guard let usual = inputs[computer] else { return .unknown }
-            let ways = [usual] + usual.others(maker: identity.maker) + [usual]
-            let shown = codes.map(computers)
-            if shown.contains(where: { $0.contains(computer) }) { return .arrived(ways[min(attempt, ways.count - 1)]) }
+            let shown = codes.map(computers), others = otherWays(to: computer, isOn: isOn), isRetry = sent.count > 1
+            if shown.contains(where: { $0.contains(computer) }) { return .arrived(sent.last ?? usual) }
             // Another way can lead to an input that isn't in the workspace, or where the monitor answers nobody. So can LG's code
             // for USB-C, which is a guess at first.
             let lgCodes = MonitorPort(rawValue: usual.write)?.lgCodes ?? []
-            let isGuess = lgCodes.count > 1 && usual.lg == lgCodes.first
+            // This Mac often gets no answer through its HDMI port, which says nothing.
+            let isGuess = lgCodes.count > 1 && usual.lg == lgCodes.first || usual.isGuess && isOn && computer != .mac
             let isKnown = lgCodes.dropFirst().contains(usual.lg ?? 0)       // only one that worked, or that the user chose
-            let isLost = codes.isEmpty ? isOn && ways.count > 2 && (attempt > 0 || isGuess && tells) : attempt > 0 || isGuess
+            let isLost = codes.isEmpty ? isOn && !others.isEmpty && (isRetry || isGuess && tells) : isRetry || isGuess
             guard isLost || shown.contains(where: { !$0.isEmpty }) else { return .unknown }
+            if let new = ([usual] + others).first(where: { !sent.contains($0) }) { return .tryNext(new) }
+            let isLast = sent.filter { $0 == usual }.count > 1
             // Without an answer, one of the ways may have worked. The usual one again would undo that, unless it's right for sure.
-            if codes.isEmpty, !tells, attempt + (isKnown ? 1 : 2) >= ways.count { return .unknown }
-            return attempt + 1 < ways.count ? .tryNext(ways[attempt + 1]) : .stuck
+            if codes.isEmpty, !tells, isLast || !isKnown { return .unknown }
+            return isLast ? .stuck : .tryNext(usual)
         }
 
         /// Changes how a computer's input is selected: also for the PC's other system, which has the same one. A monitor that
