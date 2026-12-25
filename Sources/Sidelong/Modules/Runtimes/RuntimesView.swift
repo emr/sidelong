@@ -166,7 +166,7 @@ private struct HostIcon: View {
 // MARK: Time
 
 /// Where a moment of the last two hours lies on the left side, 0 to 1. The line is at 1.
-private func position(_ date: Date, now: Date) -> CGFloat {
+private func placeOnLine(_ date: Date, now: Date) -> CGFloat {
     min(max(1 - now.timeIntervalSince(date) / AgentHistory.span, 0), 1)
 }
 
@@ -179,9 +179,9 @@ private struct TurnBars: View {
     var body: some View {
         Canvas { context, size in
             func bar(_ from: Date, _ to: Date, height: CGFloat, _ color: Color) {
-                let end = position(to, now: now) * size.width
+                let end = placeOnLine(to, now: now) * size.width
                 guard end > 0 else { return }
-                let start = min(position(from, now: now) * size.width, end - 3)
+                let start = min(placeOnLine(from, now: now) * size.width, end - 3)
                 let rect = CGRect(x: start, y: (size.height - height) / 2, width: end - start, height: height)
                 context.fill(Path(roundedRect: rect, cornerRadius: min(3, height / 2)), with: .color(color))
             }
@@ -207,7 +207,7 @@ struct TurnTicks: View {
                     ForEach(Self.halfHours(before: ctx.date), id: \.self) { t in
                         Text(t.formatted(.dateTime.hour(.defaultDigits(amPM: .omitted)).minute()))
                             .font(.boardSmall).monospacedDigit().foregroundStyle(Theme.secondary).fixedSize()
-                            .position(x: position(t, now: ctx.date) * g.size.width, y: g.size.height / 2)
+                            .position(x: placeOnLine(t, now: ctx.date) * g.size.width, y: g.size.height / 2)
                     }
                 }
             } present: { Color.clear.frame(height: 30) }
@@ -317,7 +317,7 @@ struct NeedsYouCards: View {
     private func block(_ s: RuntimeSession, on host: RuntimeHost, isOpen: Bool, now: Date) -> some View {
         GeometryReader { g in
             let half = g.size.width / 2
-            let start = isOpen ? -Theme.margin : min(position(s.since ?? now, now: now) * half, half - 5)
+            let start = isOpen ? -Theme.margin : min(placeOnLine(s.since ?? now, now: now) * half, half - 5)
             TurnBars(past: module.history.past(of: s, on: host), session: s, now: now).frame(width: half)
             UnevenRoundedRectangle(topLeadingRadius: isOpen ? 0 : 5, bottomLeadingRadius: isOpen ? 0 : 5).fill(Theme.attention)
                 .frame(width: g.size.width + Theme.margin - start).offset(x: start)
