@@ -33,19 +33,32 @@ struct WorkspaceButtons: View {
         }
     }
 
-    /// Large tap targets: the dashboard runs on a touchscreen.
     private func button(_ id: ComputerID) -> some View {
-        let active = workspace.current == id, isOn = store.isConnected(id)
-        return Button { workspace.switchTo(id) } label: {
-            // Three in a row leave no room for a name next to its icon.
-            let layout = workspace.computers.count == 3 ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
+        ComputerButton(name: store.name(of: id), os: store.computer(id)?.os, isCurrent: workspace.current == id, isOn: store.isConnected(id),
+                       isStacked: workspace.computers.count == 3) { workspace.switchTo(id) }
+    }
+}
+
+/// Large tap targets: the dashboard runs on a touchscreen.
+private struct ComputerButton: View {
+    let name: String
+    /// Nil for this Mac.
+    let os: String?
+    let isCurrent: Bool, isOn: Bool
+    /// Three in a row leave no room for a name next to its icon.
+    let isStacked: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            let layout = isStacked ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
             layout {
-                ComputerIcon(os: store.computer(id)?.os, size: 20).foregroundStyle(active ? Theme.ink : Theme.secondary).frame(height: 24)
-                Text(store.name(of: id)).font(.system(size: 15, weight: active ? .semibold : .regular)).lineLimit(1).minimumScaleFactor(0.8)
+                ComputerIcon(os: os, size: 20).foregroundStyle(isCurrent ? Theme.ink : Theme.secondary).frame(height: 24)
+                Text(name).font(.system(size: 15, weight: isCurrent ? .semibold : .regular)).lineLimit(1).minimumScaleFactor(0.8)
             }
             .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 62)
-            .background(RoundedRectangle(cornerRadius: 12).fill(active ? Theme.dataTrack : Theme.surface))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(active ? Theme.data : .clear, lineWidth: 2))
+            .background(RoundedRectangle(cornerRadius: 12).fill(isCurrent ? Theme.dataTrack : Theme.surface))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(isCurrent ? Theme.data : .clear, lineWidth: 2))
             .overlay(alignment: .topTrailing) {
                 if !isOn {
                     Image(systemName: "power").font(.boardSmall).foregroundStyle(Theme.secondary).padding(8).accessibilityLabel("Not connected")
@@ -53,7 +66,65 @@ struct WorkspaceButtons: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
+        .buttonStyle(.plain).accessibilityAddTraits(isCurrent ? .isSelected : [])
+    }
+}
+
+/// The same buttons on a Mac that joined another one's workspace.
+struct MemberButtons: View {
+    @ObservedObject var module: DisplaysModule
+    @ObservedObject var member: WorkspaceMember
+    @ObservedObject var devices: MemberDevices
+
+    var body: some View {
+        let computers = member.computers
+        VStack(alignment: .leading, spacing: 8) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: computers.count == 3 ? 3 : 2), spacing: 8) {
+                ForEach(computers) { c in
+                    ComputerButton(name: module.name(c), os: member.isThisMac(c.id) ? nil : c.os, isCurrent: member.workspace?.current == c.id,
+                                   isOn: c.isOn, isStacked: computers.count == 3) { module.switchMember(to: c.id) }
+                }
+            }
+            if !module.store.isSettingUp { MemberProblems(devices: devices) }
+        }
+    }
+}
+
+/// What this Mac still needs before it can switch along.
+private struct MemberProblems: View {
+    @ObservedObject var devices: MemberDevices
+
+    var body: some View {
+        if devices.needsDDC { InstallDDC() }
+        if devices.needsPermission { InputMonitoringProblem(text: "Needs Input Monitoring for your keyboards and mice.") }
+    }
+}
+
+/// The setup on a Mac that joined another one's workspace: the rest of it happens there.
+struct MemberSetup: View {
+    @ObservedObject var member: WorkspaceMember
+    @ObservedObject var devices: MemberDevices
+    let store: WorkspaceStore
+
+    var body: some View {
+        SetupCard {
+            HStack(spacing: 8) {
+                Text("Workspace").font(.boardTitle)
+                Spacer(minLength: 4)
+                SetupButton("Done", isMain: true) { store.endSetup() }
+            }
+            HStack(spacing: 8) {
+                ComputerIcon(os: "mac", size: 14).foregroundStyle(Theme.secondary).frame(width: 20)
+                Text(member.main?.name ?? "").lineLimit(1)
+                if !member.isConnected { Image(systemName: "power").font(.boardSmall).foregroundStyle(Theme.secondary).accessibilityLabel("Not connected") }
+                Spacer(minLength: 4)
+                SetupButton("Leave") { member.leave() }
+            }
+            .frame(minHeight: 34)
+            if let p = member.problem { ProblemLine(text: p) }
+            MemberProblems(devices: devices)
+            Text("This Mac switches along. Set up the rest there.").foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 
@@ -82,11 +153,11 @@ struct WorkspaceIntro: View {
 struct WorkspaceSetup: View {
     @ObservedObject var workspace: WorkspaceSwitcher
     @ObservedObject var store: WorkspaceStore
+    @ObservedObject var member: WorkspaceMember
     /// The computer to show the command for: an address, or "" for one that wasn't found.
     @State private var adding: String?
     @State private var os = "linux"
     @State private var hasCopied = false
-    @StateObject private var ddcInstaller = DDCInstaller()
 
     var body: some View {
         let desk = Desk(store.config, current: workspace.current, shows: workspace.shows, away: workspace.away, isOn: store.isConnected)
@@ -97,12 +168,21 @@ struct WorkspaceSetup: View {
                 Spacer(minLength: 4)
                 SetupButton("Done", isMain: workspace.isActive) { store.endSetup() }
             }
-            if let p = store.problem { ProblemLine(text: p) }
+            if let p = store.problem ?? member.problem { ProblemLine(text: p) }
+            if let j = member.joining { joining(j) }
             ForEach(store.requests) { request($0) }
             DeskMap(desk: desk, workspace: workspace, store: store) { toggle("") }
             if workspace.isActive {
                 monitors
                 devices
+            }
+            ForEach(store.newMacs.filter { $0.id != member.joining?.mac.id }) { mac in
+                row("mac", mac.name) {
+                    // One of the two Macs has the workspace: where the user adds the other one.
+                    if !mac.hasWorkspace { SetupButton("Add") { os = "mac"; toggle(mac.id.raw) } }
+                    if !workspace.isActive { SetupButton("Join") { adding = nil; member.join(mac) } }
+                }
+                if adding == mac.id.raw { command(for: mac.name, asksSystem: false) }
             }
             ForEach(store.newComputers) { found in
                 row(found.os ?? "", found.name ?? found.address) {
@@ -114,7 +194,7 @@ struct WorkspaceSetup: View {
                 if adding == found.id { command(for: found.name ?? found.address, near: found.address, asksSystem: found.os == nil) }
             }
             if workspace.isActive {
-                row("+", store.newComputers.isEmpty ? "Another computer" : "Not in the list") { SetupButton("Add") { toggle("") } }
+                row("+", store.newComputers.isEmpty && store.newMacs.isEmpty ? "Another computer" : "Not in the list") { SetupButton("Add") { toggle("") } }
             }
             if adding == "" { command(for: "the other computer", asksSystem: true) }
             if workspace.isActive, !desk.comeAlong.isEmpty || !desk.byHand.isEmpty { SwitchFlow(desk: desk).padding(.top, 6) }
@@ -141,28 +221,31 @@ struct WorkspaceSetup: View {
 
     /// Sidelong's agent has to run on the other computer: it's the one that sees its monitor, keyboards and AI tools.
     @ViewBuilder private func command(for name: String, near address: String? = nil, asksSystem: Bool) -> some View {
-        let command = AgentInstall.command(os, mac: NetworkScan.ownAddress(near: address))
+        let command = os == "mac" ? nil : AgentInstall.command(os, mac: NetworkScan.ownAddress(near: address))
         VStack(alignment: .leading, spacing: 8) {
-            if asksSystem { TabPicker(options: [("linux", "Linux"), ("windows", "Windows")], selection: $os) }
-            Text("Run this in \(os == "windows" ? "PowerShell" : "a terminal") on \(name):").fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) {
-                Text(command).font(.system(size: 12, design: .monospaced)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 4)
-                Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(command, forType: .string)
-                    hasCopied = true
-                } label: {
-                    Image(systemName: hasCopied ? "checkmark" : "doc.on.doc").frame(width: 34, height: 34).contentShape(Rectangle())
+            if asksSystem { TabPicker(options: [("linux", "Linux"), ("windows", "Windows"), ("mac", "Mac")], selection: $os) }
+            Text(command == nil ? "Open Sidelong on \(name) too, set up the workspace there, and press Join next to \(WorkspaceStore.macName)."
+                 : "Run this in \(os == "windows" ? "PowerShell" : "a terminal") on \(name):").fixedSize(horizontal: false, vertical: true)
+            if let command {
+                HStack(spacing: 8) {
+                    Text(command).font(.system(size: 12, design: .monospaced)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(command, forType: .string)
+                        hasCopied = true
+                    } label: {
+                        Image(systemName: hasCopied ? "checkmark" : "doc.on.doc").frame(width: 34, height: 34).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).foregroundStyle(Theme.data).accessibilityLabel("Copy")
                 }
-                .buttonStyle(.plain).foregroundStyle(Theme.data).accessibilityLabel("Copy")
             }
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
                 Text("Then a code shows up here.").foregroundStyle(Theme.secondary)
             }
         }
-        .padding(10).background(RoundedRectangle(cornerRadius: 8).fill(Theme.background))
+        .padding(10).frame(maxWidth: .infinity, alignment: .leading).background(RoundedRectangle(cornerRadius: 8).fill(Theme.background))
         .onChange(of: os) { hasCopied = false }
     }
 
@@ -179,16 +262,47 @@ struct WorkspaceSetup: View {
         .padding(10).background(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.data, lineWidth: 1))
     }
 
+    /// This Mac asks another one to be added.
+    private func joining(_ j: WorkspaceMember.Joining) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            row("mac", j.mac.name) {
+                if case .code(let code) = j.step { Text(code).font(.system(size: 22, weight: .bold)).monospacedDigit() }
+            }
+            switch j.step {
+            case .connecting, .agreed:
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(j.step == .agreed ? "Now press Add on \(j.mac.name)." : "Connecting…").foregroundStyle(Theme.secondary)
+                    Spacer(minLength: 4)
+                    SetupButton("Cancel") { member.cancelJoin() }
+                }
+            case .code:
+                Text("Is this the code on \(j.mac.name)?").foregroundStyle(Theme.secondary)
+                HStack(spacing: 8) {
+                    SetupButton("Yes", isMain: true) { member.answer(true) }
+                    SetupButton("No") { member.answer(false) }
+                }
+            case .failed(let why):
+                ProblemLine(text: why)
+                HStack(spacing: 8) {
+                    SetupButton("Try Again", isMain: true) { member.join(j.mac) }
+                    SetupButton("Cancel") { member.cancelJoin() }
+                }
+            }
+        }
+        .padding(10).background(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.data, lineWidth: 1))
+    }
+
     // MARK: Monitors
 
     @ViewBuilder private var monitors: some View {
         ForEach(workspace.maybes) { m in
-            question("\(m.monitor.name): the one \(store.name(of: m.computer)) uses too?") {
+            SetupQuestion("\(m.monitor.name): the one \(store.name(of: m.computer)) uses too?") {
                 SetupButton("Yes", isMain: true) { workspace.answer(m, isSame: true) }
                 SetupButton("No") { workspace.answer(m, isSame: false) }
             }
         }
-        if !workspace.monitors.isEmpty, !DDC.isInstalled { installDDC }
+        if !workspace.monitors.isEmpty, !DDC.isInstalled { InstallDDC() }
         ForEach(workspace.monitors) { monitor($0) }
         if workspace.monitors.isEmpty, workspace.maybes.isEmpty, store.config.computers.contains(where: { store.isConnected($0.id) }) {
             HStack(spacing: 8) {
@@ -202,7 +316,7 @@ struct WorkspaceSetup: View {
         let missing = workspace.missing(m)
         let toChoose = workspace.toChoose(m)
         ForEach(toChoose, id: \.raw) { id in
-            question("Which input of \(m.identity.name) is \(store.name(of: id)) plugged into?") {
+            SetupQuestion("Which input of \(m.identity.name) is \(store.name(of: id)) plugged into?") {
                 Menu {
                     ForEach(workspace.choices(m, for: id)) { c in Button(c.title) { workspace.choose(c, for: id, on: m) } }
                 } label: { SetupLabel(title: "Choose", isMain: true) }
@@ -214,7 +328,7 @@ struct WorkspaceSetup: View {
                 // Most monitors have this setting on; some call it "DDC/CI" in their own menu.
                 ProblemLine(text: "\(m.identity.name) doesn't answer. Turn on DDC/CI in its own menu.")
             } else if workspace.asks(m) {
-                question("What does \(m.identity.name) show now?") {
+                SetupQuestion("What does \(m.identity.name) show now?") {
                     ForEach(missing.filter(store.isConnected), id: \.raw) { id in
                         SetupButton(store.name(of: id), isMain: true) { workspace.shows(id, on: m) }
                     }
@@ -223,20 +337,6 @@ struct WorkspaceSetup: View {
                 ForEach(missing, id: \.raw) { id in
                     step("display", to: id, "Switch \(m.identity.name) to \(store.name(of: id)) once, with its own buttons.")
                 }
-            }
-        }
-    }
-
-    /// The tool that talks to the monitor isn't part of macOS.
-    @ViewBuilder private var installDDC: some View {
-        if ddcInstaller.canInstall {
-            question("Switching monitors needs m1ddc.") {
-                SetupButton(ddcInstaller.isRunning ? "Installing…" : "Install", isMain: true) { ddcInstaller.install() }.disabled(ddcInstaller.isRunning)
-            }
-            if ddcInstaller.hasFailed { ProblemLine(text: "Homebrew couldn't install it. Run: brew install m1ddc") }
-        } else {
-            question("Switching monitors needs BetterDisplay and its command-line tool.") {
-                SetupButton("Get it", isMain: true) { NSWorkspace.shared.open(URL(string: "https://github.com/waydabber/betterdisplaycli")!) }
             }
         }
     }
@@ -267,11 +367,39 @@ struct WorkspaceSetup: View {
         }
         .padding(10).background(RoundedRectangle(cornerRadius: 8).fill(Theme.background))
     }
+}
 
-    private func question(_ text: String, @ViewBuilder answers: () -> some View) -> some View {
+/// The tool that talks to the monitor isn't part of macOS.
+private struct InstallDDC: View {
+    @StateObject private var installer = DDCInstaller()
+
+    var body: some View {
+        if installer.canInstall {
+            SetupQuestion("Switching monitors needs m1ddc.") {
+                SetupButton(installer.isRunning ? "Installing…" : "Install", isMain: true) { installer.install() }.disabled(installer.isRunning)
+            }
+            if installer.hasFailed { ProblemLine(text: "Homebrew couldn't install it. Run: brew install m1ddc") }
+        } else {
+            SetupQuestion("Switching monitors needs BetterDisplay and its command-line tool.") {
+                SetupButton("Get it", isMain: true) { NSWorkspace.shared.open(URL(string: "https://github.com/waydabber/betterdisplaycli")!) }
+            }
+        }
+    }
+}
+
+private struct SetupQuestion<Answers: View>: View {
+    let text: String
+    let answers: Answers
+
+    init(_ text: String, @ViewBuilder answers: () -> Answers) {
+        self.text = text
+        self.answers = answers()
+    }
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(text).fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) { answers() }
+            HStack(spacing: 8) { answers }
         }
     }
 }
@@ -347,6 +475,7 @@ struct ComputerIcon: View {
         switch os {
         case "linux": SystemIcon(system: .linux, size: size)
         case "windows": SystemIcon(system: .windows, size: size)
+        case "mac": SystemIcon(system: .mac, size: size)
         case "+": Image(systemName: "plus").font(.system(size: size)).accessibilityHidden(true)
         case nil: SystemIcon(system: .mac, size: size).accessibilityHidden(true)
         default: Image(systemName: "desktopcomputer").font(.system(size: size)).accessibilityHidden(true)

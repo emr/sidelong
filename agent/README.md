@@ -1,6 +1,6 @@
 # The agent
 
-Runs on the other computers of a desk, on Linux or Windows, so Sidelong on the Mac can include them. You don't need to read this to use it: Sidelong shows the command to run.
+Runs on the other computers of a desk, on Linux or Windows, so Sidelong on the Mac can include them. Another Mac runs Sidelong itself, which speaks the same protocol (Core/Workspace/WorkspaceMember.swift). You don't need to read this to use it: Sidelong shows the command to run.
 
 It tells Sidelong about this computer's monitors, keyboards, mice and AI agents, and switches a monitor's input or a Logitech Easy-Switch device when Sidelong asks. It sends one-line summaries of the AI sessions, never transcripts. It never tells which key was pressed, and only watches a keyboard that you chose in Sidelong.
 
@@ -10,7 +10,7 @@ It tells Sidelong about this computer's monitors, keyboards, mice and AI agents,
 
 ## Protocol
 
-The agent connects to Sidelong on TCP port 24811, which it finds as `_sidelong._tcp` over Bonjour, unless `join` gets the Mac's address. If the Mac's own firewall lets nothing in, `join --wait` turns that around: the agent listens on TCP port 24812 and announces itself as `_sidelong-agent._tcp`, with `id`, `address` and, while it's joining, `join=1` in its text, and Sidelong connects to it. Everything after that is the same. The connection is `Noise_XX_25519_AESGCM_SHA256` with the prologue `sidelong-agent/1`. Each frame is a two-byte length and a Noise message, whose first byte is 1 when the JSON message goes on in the next frame. A message is an object with a `type`. Both sides send a `ping` every few seconds, and give up after 20 seconds of silence.
+The agent connects to Sidelong on TCP port 24811, which it finds as `_sidelong._tcp` over Bonjour, unless `join` gets the Mac's address. If the Mac's own firewall lets nothing in, `join --wait` turns that around: the agent listens on TCP port 24812 and announces itself as `_sidelong-agent._tcp`, with `id`, `address` and, while it's joining, `join=1` in its text, and Sidelong connects to it. Another Mac that waits like this leaves out `address`, because macOS finds it by its service. Everything after that is the same. The connection is `Noise_XX_25519_AESGCM_SHA256` with the prologue `sidelong-agent/1`. Each frame is a two-byte length and a Noise message, whose first byte is 1 when the JSON message goes on in the next frame. A message is an object with a `type`. Both sides send a `ping` every few seconds, and give up after 20 seconds of silence.
 
 | From | Message | Meaning |
 |---|---|---|
@@ -26,5 +26,8 @@ The agent connects to Sidelong on TCP port 24811, which it finds as `_sidelong._
 | Mac | `rules` | This computer's input on each shared monitor, and the keyboards whose key presses count |
 | Mac | `switch` | Select a monitor's input, with LG's own command if `lg` is set |
 | Mac | `send` | Send a Logitech device to another of its computers |
+| Mac | `workspace` | Only to another Mac: the computers, and where the workspace is now |
+| other Mac | `move` | Someone pressed a computer's button there |
+| other Mac | `leave` | It leaves the workspace |
 
 While the Mac is asleep, the agent brings the shared monitors here by itself when a device arrives. Once the Mac is back, `devices` also names those that came and left meanwhile (`visited`), because the one that woke the Mac up takes the workspace there.

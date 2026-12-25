@@ -32,15 +32,14 @@ final class WorkspaceSwitcher: ObservableObject {
     private var isRunning = false
     private var timer: Timer?
     private var subscriptions: [AnyCancellable] = []
-    /// This Mac's external screens, also those that show another computer now if the monitor lets go of the Mac.
-    private var screens: [MonitorIdentity] = []
-    /// What macOS calls each of them, for when two have the same name.
-    private var uuids: [MonitorIdentity: String] = [:]
+    private var screens = MacScreens()
     /// A new input that a monitor shows during the setup, and since when.
     private var candidates: [String: (code: Int, since: Date)] = [:]
     /// What each computer last read from each monitor. An agent only tells when that changes.
     private var readings: [String: [ComputerID: (code: Int, at: Date)]] = [:]
     private var sentRules: [ComputerID: Data] = [:]
+    /// What the other Macs show of the workspace.
+    private var sentViews: [ComputerID: AgentMessage.Workspace] = [:]
     private var reading = false
     private var lastRead = Date.distantPast
     /// Since when a computer couldn't tell what the monitors show, or do anything about it. Until its first answer.
@@ -85,7 +84,7 @@ final class WorkspaceSwitcher: ObservableObject {
         store.onChange = { [weak self] in self?.changed($0) }
         store.start()
         rules = WorkspaceRules(known: store.config.devices)
-        (readings, sentRules) = ([:], [:])
+        (readings, sentRules, sentViews) = ([:], [:], [:])
         // Those that connected while only another module used the store.
         for (id, agent) in store.agents where agent.isConnected {
             changed(.connection(id, isConnected: true))
@@ -106,7 +105,10 @@ final class WorkspaceSwitcher: ObservableObject {
         }.store(in: &subscriptions)
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .sink { [weak self] _ in self?.findMonitors() }.store(in: &subscriptions)
-        store.$isSettingUp.combineLatest(store.$config.map { !$0.computers.isEmpty }).map { $0 || $1 }.removeDuplicates()
+        store.$isSettingUp.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.sendRules() }.store(in: &subscriptions)
+        // In another Mac's workspace, `MemberDevices` does this Mac's part.
+        store.$isSettingUp.combineLatest(store.$config.map { !$0.computers.isEmpty }, store.member.$main.map { $0 == nil })
+            .map { ($0 || $1) && $2 }.removeDuplicates()
             .receive(on: DispatchQueue.main)        // after the change, not during it
             .sink { [weak self] in self?.watch($0) }.store(in: &subscriptions)
     }
@@ -141,7 +143,7 @@ final class WorkspaceSwitcher: ObservableObject {
     }
 
     private func tick() {
-        // The agents read the monitors every second. This Mac takes over while they get no answer: each time runs a program.
+        // The agents read the monitors every second, and another Mac every few seconds. This Mac takes over while they get no answer: each time runs a program.
         let answered = monitors.allSatisfy { m in shows[m.id] == 0 || readings[m.id]?.contains { $0.key != .mac } ?? false }
         let someoneIsThere = store.config.computers.contains { store.isConnected($0.id) }
         let pause: TimeInterval = check != nil || store.isSettingUp ? 1 : answered || !someoneIsThere ? 10 : 2
@@ -179,7 +181,7 @@ final class WorkspaceSwitcher: ObservableObject {
     private func changed(_ change: WorkspaceStore.Change) {
         switch change {
         case .connection(let id, let isConnected):
-            sentRules[id] = nil
+            (sentRules[id], sentViews[id]) = (nil, nil)
             if isConnected { rules.online.insert(id) } else {
                 awaySince[id] = Date()
                 rules.offline(id)
@@ -197,6 +199,7 @@ final class WorkspaceSwitcher: ObservableObject {
             for (monitor, code) in answers { heard(monitor, code, from: id, awaySince: away) }
         case .key(let id, let device): key(device, on: id)
         case .stayed(let id, let device): rules.stayed(device, on: id)      // `leftBehind` tells the user
+        case .asked(let id): switchTo(id)
         case .removed(let id):
             rules.offline(id)
             rules.known = store.config.devices
@@ -269,7 +272,7 @@ final class WorkspaceSwitcher: ObservableObject {
                 if let lg = input.lg { body["lg"] = lg }
                 store.send("switch", body, to: id)
             }
-            guard let name = ddcName(m) else { continue }
+            guard let name = screens.ddcName(m.identity) else { continue }
             writeQueue.async { try? DDC.selectInput(name, input.lg ?? input.write, lg: input.lg != nil) }
         }
     }
@@ -293,7 +296,7 @@ final class WorkspaceSwitcher: ObservableObject {
             // The Mac's answer may be from before the switch. An agent's holds until it says otherwise.
             let codes = (readings[m.id] ?? [:]).filter { $0.key != .mac || $0.value.at > since }.map(\.value.code)
             let tells = readers[m.id]?.contains(target) ?? false
-            switch m.outcome(after: sent, to: target, codes: codes, isOn: store.isConnected(target), tells: tells) {
+            switch m.outcome(after: sent, to: target, codes: codes, isOn: store.isConnected(target), tells: tells, isMac: store.computer(target)?.os == "mac") {
             case .arrived(var way):
                 if way.isGuess, !sent.isEmpty, onTrial.insert(m.id).inserted {
                     (trying[m.id], waits) = (sent, true)
@@ -339,6 +342,16 @@ final class WorkspaceSwitcher: ObservableObject {
             sentRules[c.id] = data
             store.send("rules", body, to: c.id)
         }
+        for c in store.config.computers where c.os == "mac" && store.isConnected(c.id) {
+            let all = computers.map { id in
+                AgentMessage.Workspace.Computer(id: id, name: id == .mac ? WorkspaceStore.macName : store.name(of: id),
+                                                os: store.computer(id)?.os ?? "mac", isOn: store.isConnected(id))
+            }
+            let view = AgentMessage.Workspace(computers: all, current: current, you: c.id, isSettingUp: store.isSettingUp)
+            guard sentViews[c.id] != view else { continue }
+            sentViews[c.id] = view
+            store.send("workspace", encoding: view, to: c.id)
+        }
         let mine = keyboards(on: .mac)
         if inputs.watched != mine { inputs.watched = mine }
     }
@@ -352,19 +365,14 @@ final class WorkspaceSwitcher: ObservableObject {
 
     /// Finds which of this Mac's monitors the agents have too.
     private func findMonitors() {
-        // While the displays sleep, macOS lists stand-ins for them: "(AirPlay) (1)".
-        for s in ScreenInfo.all() where !s.isBuiltIn && !s.name.contains("(AirPlay)") {
-            let m = s.identity
-            if !screens.contains(m) { screens.append(m) }
-            uuids[m] = CGDisplayCreateUUIDFromDisplayID(s.id).map { CFUUIDCreateString(nil, $0.takeRetainedValue()) as String }
-        }
+        screens.update()
         var config = store.config, maybes: [Maybe] = []
         for (id, agent) in store.agents.sorted(by: { $0.key.raw < $1.key.raw }) {
             for theirs in agent.monitors {
                 guard !config.monitors.contains(where: { $0.keys[id] == theirs.key }) else { continue }
-                let mine = config.monitors.map(\.identity) + screens.filter { s in !config.monitors.contains { $0.identity == s } }
+                let mine = config.monitors.map(\.identity) + screens.all.filter { s in !config.monitors.contains { $0.identity == s } }
                 if let same = mine.first(where: { $0.match(theirs.identity) == .same }) {
-                    Self.share(same, with: id, theirs.key, &config)
+                    share(same, with: id, theirs.key, &config)
                 } else if let like = mine.first(where: { $0.match(theirs.identity) == .maybe }) {
                     let maybe = Maybe(monitor: like, computer: id, key: theirs.key)
                     if !config.notShared.contains(maybe.id) { maybes.append(maybe) }
@@ -375,11 +383,11 @@ final class WorkspaceSwitcher: ObservableObject {
         if maybes != self.maybes { self.maybes = maybes }
     }
 
-    private static func share(_ monitor: MonitorIdentity, with id: ComputerID, _ key: String, _ config: inout WorkspaceConfig) {
+    private func share(_ monitor: MonitorIdentity, with id: ComputerID, _ key: String, _ config: inout WorkspaceConfig) {
         if let i = config.monitors.firstIndex(where: { $0.identity == monitor }) { config.monitors[i].keys[id] = key; return }
         var new = WorkspaceConfig.Monitor(identity: monitor, keys: [id: key])
-        // The older setup file knows its inputs.
-        if let old = DisplaysSetup.current, monitor.name.contains(old.monitor) || old.monitor.contains(monitor.name) {
+        // The older setup file knows its inputs, for a PC.
+        if store.computer(id)?.os != "mac", let old = DisplaysSetup.current, monitor.name.contains(old.monitor) || old.monitor.contains(monitor.name) {
             new.inputs = [.mac: .init(write: old.macInput, read: old.macInputReads), id: .init(write: old.pcInput, read: old.pcInputReads)]
         }
         config.monitors.append(new)
@@ -387,7 +395,7 @@ final class WorkspaceSwitcher: ObservableObject {
 
     /// The user's answer about a monitor without a serial number.
     func answer(_ maybe: Maybe, isSame: Bool) {
-        if isSame { Self.share(maybe.monitor, with: maybe.computer, maybe.key, &store.config) } else { store.config.notShared.append(maybe.id) }
+        if isSame { share(maybe.monitor, with: maybe.computer, maybe.key, &store.config) } else { store.config.notShared.append(maybe.id) }
         findMonitors()
     }
 
@@ -395,7 +403,7 @@ final class WorkspaceSwitcher: ObservableObject {
         guard !reading, !monitors.isEmpty, DDC.isInstalled else { return }
         reading = true
         lastRead = Date()
-        let names = monitors.compactMap { m in ddcName(m).map { (m.id, $0) } }
+        let names = monitors.compactMap { m in screens.ddcName(m.identity).map { (m.id, $0) } }
         readQueue.async {
             let found = names.map { ($0.0, try? DDC.readInput($0.1, attempts: 2)) }
             DispatchQueue.main.async {
@@ -446,15 +454,6 @@ final class WorkspaceSwitcher: ObservableObject {
         let all = m.computers(showing: code)
         return all.first { $0 == rules.current && store.isConnected($0) } ?? all.first(where: store.isConnected)
             ?? all.first { $0 == rules.current } ?? all.first
-    }
-
-    /// What `DDC` finds a monitor by. Nil when only another one of the same model is connected to this Mac.
-    private func ddcName(_ m: WorkspaceConfig.Monitor) -> String? {
-        let alike = screens.filter { $0.name == m.identity.name }
-        guard let it = alike.first(where: { $0 == m.identity || $0.match(m.identity) == .same }) else {
-            return alike.allSatisfy { $0.match(m.identity) == .maybe } ? m.identity.name : nil
-        }
-        return alike.count > 1 ? uuids[it] : m.identity.name
     }
 
     // MARK: Learning the inputs
@@ -555,6 +554,36 @@ final class WorkspaceSwitcher: ObservableObject {
     func forget(_ id: UUID) {
         rules.known.removeAll { $0.id == id }
         update()
+    }
+}
+
+/// This Mac's external screens, also those that show another computer now if the monitor lets go of the Mac.
+@MainActor
+struct MacScreens {
+    private(set) var all: [MonitorIdentity] = []
+    /// Those that macOS sees now.
+    private(set) var connected: [MonitorIdentity] = []
+    /// What macOS calls each of them, for when two have the same name.
+    private var uuids: [MonitorIdentity: String] = [:]
+
+    mutating func update() {
+        connected = []
+        // While the displays sleep, macOS lists stand-ins for them: "(AirPlay) (1)".
+        for s in ScreenInfo.all() where !s.isBuiltIn && !s.name.contains("(AirPlay)") {
+            let m = s.identity
+            if !all.contains(m) { all.append(m) }
+            if !connected.contains(m) { connected.append(m) }
+            uuids[m] = CGDisplayCreateUUIDFromDisplayID(s.id).map { CFUUIDCreateString(nil, $0.takeRetainedValue()) as String }
+        }
+    }
+
+    /// What `DDC` finds a monitor by. Nil when only another one of the same model is connected to this Mac.
+    func ddcName(_ m: MonitorIdentity) -> String? {
+        let alike = all.filter { $0.name == m.name }
+        guard let it = alike.first(where: { $0 == m || $0.match(m) == .same }) else {
+            return alike.allSatisfy { $0.match(m) == .maybe } ? m.name : nil
+        }
+        return alike.count > 1 ? uuids[it] : m.name
     }
 }
 

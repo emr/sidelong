@@ -2,17 +2,18 @@ import CryptoKit
 import Foundation
 import Network
 
-/// One agent's connection: the handshake, then messages. Its work happens on a queue of its own; the closures are set and
+/// The connection between a workspace's Mac and an agent, or another Mac: the handshake, then messages. Its work happens on a queue of its own; the closures are set and
 /// called on the main actor.
 final class AgentConnection: @unchecked Sendable {
     typealias Key = Curve25519.KeyAgreement.PrivateKey
 
-    /// The handshake is done: the agent's key, and the hash that the pairing code is made of.
+    /// The handshake is done: the other side's key, and the hash that the pairing code is made of.
     @MainActor var onReady: (@MainActor (_ key: Data, _ handshake: Data) -> Void)?
     @MainActor var onMessage: (@MainActor (_ type: String, _ message: Data) -> Void)?
     @MainActor var onClose: (@MainActor () -> Void)?
 
     private let connection: NWConnection
+    private let isAgent: Bool
     private let queue = DispatchQueue(label: "workspace.agent")
     private var handshake: Noise.Handshake
     private var stream: MessageStream?
@@ -20,9 +21,29 @@ final class AgentConnection: @unchecked Sendable {
     private var lastHeard = Date()
     private var isClosed = false
 
-    init(_ connection: NWConnection, key: Key) {
+    /// `isAgent`: this Mac does what an agent does, which begins the handshake, whichever side connected.
+    init(_ connection: NWConnection, key: Key, isAgent: Bool = false) {
         self.connection = connection
-        handshake = Noise.Handshake(isInitiator: false, key: key)
+        self.isAgent = isAgent
+        handshake = Noise.Handshake(isInitiator: isAgent, key: key)
+    }
+
+    /// This Mac's own key, which the others know it by. In a file, because the Keychain asks again after every update of an
+    /// app without an Apple certificate.
+    static func ownKey(in folder: URL) throws -> Key {
+        let file = folder.appendingPathComponent("workspace.key")
+        if let data = try? Data(contentsOf: file) { return try .init(rawRepresentation: data) }
+        let key = Key()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        guard FileManager.default.createFile(atPath: file.path, contents: key.rawRepresentation, attributes: [.posixPermissions: 0o600])
+        else { throw CocoaError(.fileWriteUnknown) }
+        return key
+    }
+
+    static var parameters: NWParameters {
+        let tcp = NWProtocolTCP.Options()
+        tcp.noDelay = true
+        return NWParameters(tls: nil, tcp: tcp)
     }
 
     func start() {
@@ -33,7 +54,10 @@ final class AgentConnection: @unchecked Sendable {
             }
         }
         connection.start(queue: queue)
-        queue.async { self.readFrame() }
+        queue.async {
+            if self.isAgent, let first = try? self.handshake.write() { self.connection.send(content: MessageStream.frame(first), completion: .idempotent) }
+            self.readFrame()
+        }
         // Whoever connects gets a few seconds for the handshake, and then has to say something now and then.
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + 5, repeating: 5)
@@ -51,6 +75,11 @@ final class AgentConnection: @unchecked Sendable {
         // Encoded here, so nothing mutable crosses to the queue.
         guard let data = try? JSONSerialization.data(withJSONObject: message) else { return }
         queue.async { self.write(data) }
+    }
+
+    func send(_ type: String, encoding body: some Encodable) {
+        guard let data = try? JSONEncoder().encode(body), let object = JSONFile.object(data) else { return }
+        send(type, object)
     }
 
     /// Closes after what was sent before has gone out.
@@ -89,12 +118,11 @@ final class AgentConnection: @unchecked Sendable {
         lastHeard = Date()
         guard stream != nil else {
             try handshake.read(Data(frame))
+            if !handshake.isDone { connection.send(content: MessageStream.frame(try handshake.write()), completion: .idempotent) }
             if handshake.isDone, let key = handshake.peerKey {
                 stream = MessageStream(handshake)
                 let hash = handshake.hash
                 DispatchQueue.main.async { MainActor.assumeIsolated { self.onReady?(key, hash) } }
-            } else {
-                connection.send(content: MessageStream.frame(try handshake.write()), completion: .idempotent)
             }
             return
         }

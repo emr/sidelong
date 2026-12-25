@@ -109,7 +109,7 @@ struct WorkspaceConfig: Codable, Equatable, Sendable {
     struct Computer: Codable, Equatable, Identifiable, Sendable {
         let id: ComputerID
         var name: String
-        /// "linux" or "windows".
+        /// "linux", "windows" or "mac".
         var os: String
         var user: String
         var home: String
@@ -174,16 +174,16 @@ struct WorkspaceConfig: Codable, Equatable, Sendable {
 
         /// How a switch to a computer went, from what the monitor tells now. `sent`: the ways it was asked in so far. The usual
         /// one comes first, then the others, then the usual one again: a command can get lost. `isOn`: the computer is.
-        /// `tells`: it has told what this monitor shows before, so it would tell now.
-        func outcome(after sent: [Input], to computer: ComputerID, codes: [Int], isOn: Bool, tells: Bool) -> Outcome {
+        /// `tells`: it has told what this monitor shows before, so it would tell now. `isMac`: a Mac often gets no answer through
+        /// its HDMI port, which says nothing.
+        func outcome(after sent: [Input], to computer: ComputerID, codes: [Int], isOn: Bool, tells: Bool, isMac: Bool = false) -> Outcome {
             guard let usual = inputs[computer] else { return .unknown }
             let shown = codes.map(computers), others = otherWays(to: computer, isOn: isOn), isRetry = sent.count > 1
             if shown.contains(where: { $0.contains(computer) }) { return .arrived(sent.last ?? usual) }
             // Another way can lead to an input that isn't in the workspace, or where the monitor answers nobody. So can LG's code
             // for USB-C, which is a guess at first.
             let lgCodes = MonitorPort(rawValue: usual.write)?.lgCodes ?? []
-            // This Mac often gets no answer through its HDMI port, which says nothing.
-            let isGuess = lgCodes.count > 1 && usual.lg == lgCodes.first || usual.isGuess && isOn && computer != .mac
+            let isGuess = lgCodes.count > 1 && usual.lg == lgCodes.first || usual.isGuess && isOn && computer != .mac && !isMac
             let isKnown = lgCodes.dropFirst().contains(usual.lg ?? 0)       // only one that worked, or that the user chose
             let isLost = codes.isEmpty ? isOn && !others.isEmpty && (isRetry || isGuess && tells) : isRetry || isGuess
             guard isLost || shown.contains(where: { !$0.isEmpty }) else { return .unknown }

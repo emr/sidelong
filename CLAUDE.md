@@ -50,7 +50,8 @@ Sources/Sidelong/
     Workspace/      the other computers of the desk, shared by the modules through one WorkspaceStore (made in
                     ModuleCatalog): it finds them, pairs with Sidelong's agent on them (AgentConnection, encrypted with
                     NoiseLink) and keeps ~/.config/sidelong/workspace.json. WorkspaceRules decides when the workspace
-                    moves and what goes along: one device, monitor or button moves everything
+                    moves and what goes along: one device, monitor or button moves everything. WorkspaceMember is the other
+                    side: this Mac in another Mac's workspace, where it does what the agent does elsewhere (joined.json)
     Agents/         this account's AI coding sessions, shared by the modules through one AgentStore (made in
                     ModuleCatalog). AITool lists the tools; one AgentSessionSource per tool in Sources/. ClaudeCodeSource
                     reads ~/.claude/sessions/<pid>.json, the transcript's tail and the session's child shell commands;
@@ -58,7 +59,8 @@ Sources/Sidelong/
   Modules/   one folder per module; modules never import each other's types
     Displays/       brightness and contrast of the screens, plus the workspace: WorkspaceSwitcher feeds the rules with what
                     this Mac (MacInputs, DDC) and the agents see, and does what they say; WorkspaceViews has the setup, with
-                    a picture of the desk (DeskMap draws a Desk). The older way, until a computer is added (only with a
+                    a picture of the desk (DeskMap draws a Desk). MemberDevices does this Mac's part in another Mac's
+                    workspace. The older way, until a computer is added (only with a
                     ~/.config/sidelong/displays.json, read by DisplaysSetup.swift): switching a monitor shared with a PC
                     (DDC via m1ddc or BetterDisplay). The monitor follows the keyboards and a Logitech mouse follows the
                     monitor (HID++ CHANGE_HOST); which OS the PC runs is told by ping TTL.

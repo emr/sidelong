@@ -9,6 +9,22 @@ enum AgentSources {
         ]
         return [ClaudeCodeSource()] + readers.map(TranscriptSource.init)
     }
+
+    /// The names of the AI tools this account has, for the workspace's main Mac. The agent has the same list for the other
+    /// systems (agent/internal/sessions/processes.go).
+    static func installed() -> [String] {
+        let home = AgentFiles.home, apps = home.appendingPathComponent("Library/Application Support")
+        let known: [(AITool, URL)] = [
+            (.claudeCode, AgentFiles.folder("CLAUDE_CONFIG_DIR", ".claude").appendingPathComponent("projects")),
+            (.codex, CodexTranscripts().root), (.gemini, GeminiTranscripts().root), (.copilot, CopilotTranscripts().root),
+            (.cursor, apps.appendingPathComponent("Cursor")), (.openCode, OpenCodeTranscripts().root), (.grok, GrokTranscripts().root),
+            (.qwen, QwenTranscripts().root), (.amp, AmpTranscripts().root), (.droid, DroidTranscripts().root), (.goose, GooseTranscripts().root),
+            (.kimi, KimiTranscripts().root),
+        ]
+        let others = [("Claude Desktop", apps.appendingPathComponent("Claude")), ("Multica", home.appendingPathComponent(".multica")),
+                      ("Orca", apps.appendingPathComponent("orca"))]
+        return (known.map { ($0.0.name, $0.1) } + others).filter { AgentFiles.exists($0.1) }.map(\.0)
+    }
 }
 
 /// Codex: ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl.

@@ -8,7 +8,10 @@ struct DisplaysView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if module.workspace.isActive {
+            if module.isMember {
+                MemberButtons(module: module, member: module.member, devices: module.devices)
+                problem
+            } else if module.workspace.isActive {
                 WorkspaceButtons(workspace: module.workspace, store: module.store)
                 problem
             } else if module.usesSetupFile {
@@ -46,6 +49,7 @@ struct DisplaysView: View {
         if let m = module.message {
             ProblemLine(text: m)
         }
+        if let m = module.member.problem, !module.store.isSettingUp { ProblemLine(text: m) }
     }
 
     /// The monitor follows the keyboards and the mouse follows the monitor (DisplaysModule, "Following the keyboards").
@@ -191,7 +195,12 @@ struct DisplaysMenuItems: View {
     @ObservedObject var module: DisplaysModule
 
     var body: some View {
-        if module.workspace.isActive {
+        if module.isMember {
+            ForEach(module.member.computers) { c in
+                Button("Switch to \(module.name(c))") { module.switchMember(to: c.id) }
+                    .disabled(module.member.workspace?.current == c.id || !module.member.isConnected && !module.member.isThisMac(c.id))
+            }
+        } else if module.workspace.isActive {
             ForEach(module.workspace.computers, id: \.raw) { id in
                 Button("Switch to \(module.store.name(of: id))") { module.workspace.switchTo(id) }
                     .disabled(module.workspace.current == id)

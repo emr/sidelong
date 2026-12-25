@@ -14,6 +14,10 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     /// older setup file.
     let workspace: WorkspaceSwitcher
     var store: WorkspaceStore { workspace.store }
+    /// This Mac's part in another Mac's workspace, when it joined one.
+    let devices: MemberDevices
+    var member: WorkspaceMember { store.member }
+    var isMember: Bool { member.main != nil }
     /// The user hasn't said yet whether there are other computers.
     @Published private(set) var asksForComputers = !UserDefaults.standard.bool(forKey: "displays.askedForComputers")
     private var workspaceChanges: [AnyCancellable] = []
@@ -91,8 +95,9 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     private var pcTimer: Timer?
     private let pcQueue = DispatchQueue(label: "displays.pc", qos: .utility)
 
-    init(workspace store: WorkspaceStore) {
+    init(workspace store: WorkspaceStore, agents: AgentStore) {
         workspace = WorkspaceSwitcher(store: store)
+        devices = MemberDevices(member: store.member, agents: agents)
         let d = UserDefaults.standard
         // Levels saved before day/night profiles existed become the day profile.
         if d.object(forKey: Self.profileKey(night: false)) == nil, let old = d.dictionary(forKey: "displays.levels") {
@@ -108,31 +113,37 @@ final class DisplaysModule: MonitorModule, ObservableObject {
             }
         }
         levels = profiles[false] ?? [:]
-        for change in [workspace.objectWillChange.eraseToAnyPublisher(), store.$config.removeDuplicates().map { _ in }.eraseToAnyPublisher(),
+        for change in [workspace.objectWillChange.eraseToAnyPublisher(), store.member.objectWillChange.eraseToAnyPublisher(),
+                       devices.objectWillChange.eraseToAnyPublisher(), store.$config.removeDuplicates().map { _ in }.eraseToAnyPublisher(),
                        store.$isUnreadable.removeDuplicates().map { _ in }.eraseToAnyPublisher(),
                        store.$isSettingUp.removeDuplicates().map { _ in }.eraseToAnyPublisher()] {
             change.sink { [weak self] in self?.objectWillChange.send() }.store(in: &workspaceChanges)
         }
-        store.$config.map { !$0.computers.isEmpty }.removeDuplicates().dropFirst().receive(on: DispatchQueue.main)
+        store.$config.map { !$0.computers.isEmpty }.combineLatest(store.member.$main.map { $0 != nil }).map { $0 || $1 }
+            .removeDuplicates().dropFirst().receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.workspaceTurned() }.store(in: &workspaceChanges)
     }
 
     /// The shared monitor of the older setup file is in use.
-    var usesSetupFile: Bool { SharedMonitor.isConfigured && !workspace.isActive }
+    var usesSetupFile: Bool { SharedMonitor.isConfigured && !workspace.isActive && !isMember }
 
     /// Devices to follow are set up.
     var canFollow: Bool { usesSetupFile && DisplaysSetup.current?.follows ?? false }
 
-    var subtitle: String? { workspace.isActive ? workspace.current.map(store.name) : current?.name }
+    var subtitle: String? { isMember ? member.computers.first { $0.id == member.workspace?.current }.map(name) : workspace.isActive ? workspace.current.map(store.name) : current?.name }
+
+    /// What to call a computer of the workspace that this Mac joined.
+    func name(_ c: AgentMessage.Workspace.Computer) -> String { member.isThisMac(c.id) ? "This Mac" : c.name }
 
     func makeBanner() -> AnyView? {
-        store.isSettingUp ? AnyView(WorkspaceSetup(workspace: workspace, store: store))
-            : asksForComputers && !workspace.isActive && !store.isUnreadable ? AnyView(WorkspaceIntro(module: self)) : nil
+        store.isSettingUp && isMember ? AnyView(MemberSetup(member: member, devices: devices, store: store))
+            : store.isSettingUp ? AnyView(WorkspaceSetup(workspace: workspace, store: store, member: member))
+            : asksForComputers && !workspace.isActive && !isMember && !store.isUnreadable ? AnyView(WorkspaceIntro(module: self)) : nil
     }
 
     func makeHeaderAccessory() -> AnyView? {
         AnyView(MoreMenu {
-            Button(workspace.isActive ? "Change Workspace…" : "Set Up Workspace…") { self.setUpWorkspace(true) }
+            Button(workspace.isActive || isMember ? "Change Workspace…" : "Set Up Workspace…") { self.setUpWorkspace(true) }
                 .disabled(self.store.isUnreadable)
         })
     }
@@ -144,10 +155,10 @@ final class DisplaysModule: MonitorModule, ObservableObject {
         if yes { store.beginSetup() }
     }
 
-    /// The first computer was added, or the last one removed.
+    /// The first computer was added, or the last one removed. Or this Mac joined another one's workspace, or left it.
     private func workspaceTurned() {
         guard timer != nil else { return }
-        if workspace.isActive {
+        if workspace.isActive || isMember {
             stopFollowing()
             readCancellation?.cancel()
             readCancellation = nil
@@ -160,6 +171,7 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     func makeMenuItems() -> AnyView? { AnyView(DisplaysMenuItems(module: self)) }
 
     func start() {
+        devices.start()
         workspace.start()
         message = DisplaysSetup.problem
         refresh(.windowActivated)
@@ -180,6 +192,7 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     func stop() {
         timer?.invalidate(); timer = nil
         workspace.stop()
+        devices.stop()
         screenChanges = nil
         pcTimer?.invalidate(); pcTimer = nil
         stopFollowing()
@@ -299,9 +312,24 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     /// monitor may not take a switch from this Mac while it's showing the PC.
     func handleURL(_ path: [String]) -> Bool {
         guard path.count == 2, path[0] == "switch" else { return false }
+        if isMember { return switchMember(to: path[1].lowercased()) }
         if workspace.isActive { return workspace.handle(path[1]) }
         guard usesSetupFile, let input = SharedMonitor.inputs.first(where: { $0.id == path[1] }) else { return false }
         requestSwitch(input)
+        return true
+    }
+
+    /// A computer's button while this Mac is in another one's workspace.
+    func switchMember(to computer: ComputerID) {
+        // Without the main Mac, this one can only bring the monitors here.
+        if member.isConnected { member.move(to: computer) } else if member.isThisMac(computer) { devices.take() }
+    }
+
+    private func switchMember(to name: String) -> Bool {
+        let all = member.computers
+        guard let c = name == "mac" ? all.first(where: { member.isThisMac($0.id) }) : all.first(where: { $0.name.lowercased() == name })
+            ?? (name == "pc" ? all.first { $0.os != "mac" && $0.isOn } ?? all.first { $0.os != "mac" } : nil) else { return false }
+        switchMember(to: c.id)
         return true
     }
 

@@ -34,6 +34,8 @@ final class WorkspaceStore: ObservableObject {
         case key(ComputerID, device: String)
         case stayed(ComputerID, device: String)
         case removed(ComputerID)
+        /// Someone pressed a computer's button on another Mac of the workspace.
+        case asked(ComputerID)
     }
 
     @Published var config = WorkspaceConfig() { didSet { if config != oldValue { save() } } }
@@ -48,6 +50,9 @@ final class WorkspaceStore: ObservableObject {
     /// What `DisplaysModule` acts on.
     var onChange: ((Change) -> Void)?
 
+    /// This Mac's place in another Mac's workspace, when it joined one. Then it has none of its own.
+    let member: WorkspaceMember
+
     private struct Joining { let hello: AgentMessage.Hello, nonce: Data, key: Data, handshake: Data }
 
     private let folder: URL
@@ -55,6 +60,8 @@ final class WorkspaceStore: ObservableObject {
     private let port: UInt16
     private var users = 0
     private var listener: NWListener?
+    private var portTries = 0
+    private var announced: (listener: NWListener, text: [String: String])?
     private let browses: Bool
     private var browser: NWBrowser?
     /// Agents that this Mac has to connect to, and the connections it's making.
@@ -77,6 +84,12 @@ final class WorkspaceStore: ObservableObject {
         self.folder = folder
         self.port = port
         self.browses = browses
+        member = WorkspaceMember(folder: folder, port: port + 1, browses: browses)
+        member.onJoinOrLeave = { [weak self] in
+            guard let self else { return }
+            updateListener()
+            if isSettingUp, member.main == nil { look() }
+        }
     }
 
     var isActive: Bool { !config.computers.isEmpty }
@@ -89,6 +102,7 @@ final class WorkspaceStore: ObservableObject {
         users += 1
         guard users == 1 else { return }
         if !isLoaded {
+            member.load()
             do {
                 config = try WorkspaceConfig.load(file) ?? config
                 isLoaded = true
@@ -145,13 +159,15 @@ final class WorkspaceStore: ObservableObject {
     func beginSetup(looks: Bool = true) {
         guard !isSettingUp, isLoaded else { return }
         isSettingUp = true
+        member.forgetProblem()
         updateListener()
-        if looks { look() }
+        if looks, member.main == nil { look() }
     }
 
     func endSetup() {
         guard isSettingUp else { return }
         isSettingUp = false
+        member.forgetProblem()
         scan?.cancel()
         scan = nil
         isScanning = false
@@ -181,7 +197,16 @@ final class WorkspaceStore: ObservableObject {
 
     /// Found computers that aren't in the workspace yet.
     var newComputers: [FoundComputer] {
-        found.filter { f in !config.computers.contains { $0.name.lowercased() == f.name?.lowercased() } }
+        // macOS writes a Mac's name as a-b-c on the network.
+        func plain(_ name: String) -> String { name.lowercased().filter { $0.isLetter || $0.isNumber } }
+        let known = Set((config.computers.map(\.name) + member.macs.map(\.name)).map(plain))
+        return found.filter { !known.contains(plain($0.name ?? "")) }
+    }
+
+    /// Macs whose Sidelong is on this network, and that aren't in this workspace yet. One with a workspace of its own can't be
+    /// added to another.
+    var newMacs: [WorkspaceMember.FoundMac] {
+        member.macs.filter { m in computer(m.id) == nil && !(isActive && m.hasWorkspace) }
     }
 
     func answer(_ request: Request, _ yes: Bool) {
@@ -199,6 +224,8 @@ final class WorkspaceStore: ObservableObject {
         // It connects again from its background service.
         connection.close()
         agents[id] = Agent()
+        member.cancelJoin()     // it's this Mac's workspace now
+        updateListener()
     }
 
     func remove(_ id: ComputerID) {
@@ -222,26 +249,19 @@ final class WorkspaceStore: ObservableObject {
     }
 
     func send(_ type: String, _ body: [String: Any] = [:], to id: ComputerID) { connections[id]?.send(type, body) }
+    func send(_ type: String, encoding body: some Encodable, to id: ComputerID) { connections[id]?.send(type, encoding: body) }
 
     // MARK: Network
 
-    private static var macName: String { Host.current().localizedName ?? "your Mac" }
+    static let macName = Host.current().localizedName ?? "your Mac"
 
-    /// This Mac's own key, which agents know it by. In a file, because the Keychain asks again after every update of an app
-    /// without an Apple certificate.
-    private func ownKey() throws -> AgentConnection.Key {
-        let file = folder.appendingPathComponent("workspace.key")
-        if let data = try? Data(contentsOf: file) { return try .init(rawRepresentation: data) }
-        let key = AgentConnection.Key()
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        guard FileManager.default.createFile(atPath: file.path, contents: key.rawRepresentation, attributes: [.posixPermissions: 0o600])
-        else { throw CocoaError(.fileWriteUnknown) }
-        return key
-    }
+    private func ownKey() throws -> AgentConnection.Key { try AgentConnection.ownKey(in: folder) }
 
     private func updateListener() {
-        let wanted = users > 0 && !isAsleep && (isActive || isSettingUp || !config.leaving.isEmpty)
+        member.update(isOn: users > 0 && !isAsleep, isLooking: isSettingUp)
+        let wanted = users > 0 && !isAsleep && member.main == nil && (isActive || isSettingUp || !config.leaving.isEmpty)
         if wanted, listener == nil { listen() }
+        announce()
         if wanted, browser == nil, browses { browse() }
         guard !wanted, listener != nil || browser != nil else { return dial() }
         listener?.stateUpdateHandler = nil
@@ -263,32 +283,45 @@ final class WorkspaceStore: ObservableObject {
     private func listen() {
         do {
             let key = try ownKey()
-            let tcp = NWProtocolTCP.Options()
-            tcp.noDelay = true
-            let parameters = NWParameters(tls: nil, tcp: tcp)
+            let parameters = AgentConnection.parameters
             parameters.allowLocalEndpointReuse = true
             let new = try NWListener(using: parameters, on: NWEndpoint.Port(rawValue: port)!)
-            let id = Noise.id(of: key.publicKey.rawRepresentation)
-            new.service = NWListener.Service(name: "Sidelong \(id)", type: "_sidelong._tcp", domain: "local.",
-                                             txtRecord: NWTXTRecord(["id": id, "name": Self.macName]))
             new.newConnectionHandler = { [weak self] c in
                 MainActor.assumeIsolated { _ = self?.accept(c, key) }
             }
             new.stateUpdateHandler = { [weak self] state in
                 MainActor.assumeIsolated {
+                    if case .ready = state { self?.portTries = 0 }
                     guard case .failed(let error) = state else { return }
                     self?.listener?.cancel()
                     self?.listener = nil
+                    // The one that was just closed needs a moment to let go of the port.
+                    if error == .posix(.EADDRINUSE), let tries = self?.portTries, tries < 10 {
+                        self?.portTries = tries + 1
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self?.updateListener() }
+                        return
+                    }
                     self?.problem = "Can't listen for other computers: \(error.localizedDescription)"
                     DispatchQueue.main.asyncAfter(deadline: .now() + 10) { self?.updateListener() }
                 }
             }
             new.start(queue: .main)
             listener = new
+            announce()
             problem = nil
         } catch {
             problem = "Can't listen for other computers: \(error.localizedDescription)"
         }
+    }
+
+    /// Tells the network that this Mac is here, and whether it has a workspace already: then it can't join another one.
+    private func announce() {
+        guard let listener, let id = member.ownID?.raw else { return }
+        var text = ["id": id, "name": Self.macName]
+        if isActive { text["active"] = "1" }
+        guard announced?.listener !== listener || announced?.text != text else { return }
+        announced = (listener, text)
+        listener.service = NWListener.Service(name: "Sidelong \(id)", type: "_sidelong._tcp", domain: "local.", txtRecord: NWTXTRecord(text))
     }
 
     private func browse() {
@@ -311,14 +344,12 @@ final class WorkspaceStore: ObservableObject {
 
     private func dial() {
         guard listener != nil || browser != nil else { return }
-        for agent in waiting where connections[agent.id] == nil && dialing[agent.id] == nil {
+        // Not this Mac itself, while it tries to join another one.
+        for agent in waiting where connections[agent.id] == nil && dialing[agent.id] == nil && agent.id != member.ownID {
             // Nobody else gets a connection from this Mac.
             guard computer(agent.id) != nil || config.leaving[agent.id] != nil || isSettingUp && agent.isJoining,
-                  let key = try? ownKey() else { continue }
-            let tcp = NWProtocolTCP.Options()
-            tcp.noDelay = true
-            let c = NWConnection(host: NWEndpoint.Host(agent.address), port: NWEndpoint.Port(rawValue: agent.port)!, using: NWParameters(tls: nil, tcp: tcp))
-            dialing[agent.id] = accept(c, key)
+                  let key = try? ownKey(), let endpoint = agent.endpoint else { continue }
+            dialing[agent.id] = accept(NWConnection(to: endpoint, using: AgentConnection.parameters), key)
         }
     }
 
@@ -392,8 +423,18 @@ final class WorkspaceStore: ObservableObject {
         }
     }
 
-    /// A computer of the workspace.
+    /// A computer of the workspace. It has a connection already if both sides connected at once, or if the old one is dead. The
+    /// new one only counts once it's used: the other side closes the one it doesn't want.
     private func serve(_ connection: AgentConnection, _ id: ComputerID) {
+        connection.onMessage = { [weak self, weak connection] type, data in
+            guard let self, let connection else { return }
+            guard type == "hello", computer(id) != nil else { return connection.close() }
+            use(connection, id)
+            received(type, data, id)
+        }
+    }
+
+    private func use(_ connection: AgentConnection, _ id: ComputerID) {
         strangers[ObjectIdentifier(connection)] = nil
         dialing = dialing.filter { $0.value != ObjectIdentifier(connection) }
         let old = connections[id]
@@ -452,6 +493,9 @@ final class WorkspaceStore: ObservableObject {
             if let d = body(AgentMessage.DeviceName.self) { onChange?(.key(id, device: d.device)) }
         case "stayed":
             if let d = body(AgentMessage.DeviceName.self) { onChange?(.stayed(id, device: d.device)) }
+        case "move":
+            if let to = body(AgentMessage.Move.self)?.to, to == .mac || computer(to) != nil { onChange?(.asked(to)) }
+        case "leave": remove(id)
         default: break      // from a newer agent
         }
     }

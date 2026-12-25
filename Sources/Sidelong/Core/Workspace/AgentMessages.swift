@@ -1,14 +1,35 @@
 import Foundation
 
-/// What agents send. The other half is agent/agent.go; agent/README.md has the list.
+/// What a workspace's Mac and its agents tell each other. The other half is agent/agent.go, or `WorkspaceMember` on another
+/// Mac; agent/README.md has the list.
 enum AgentMessage {
-    struct Hello: Decodable { let name: String, os: String, user: String, home: String, version: String, commit: Data? }
-    struct Reveal: Decodable { let nonce: Data }
-    struct Devices: Decodable { let list: [InputDevice]?, settling: Bool, visited: [InputDevice]? }
-    struct DeviceName: Decodable { let device: String }
+    struct Hello: Codable { let name: String, os: String, user: String, home: String, version: String, commit: Data? }
+    struct Pair: Codable { let name: String, nonce: Data }
+    struct Reveal: Codable { let nonce: Data }
+    struct Devices: Codable { let list: [InputDevice]?, settling: Bool, visited: [InputDevice]? }
+    struct DeviceName: Codable { let device: String }
+    struct Move: Codable { let to: ComputerID }
+    struct Switch: Decodable { let monitor: String, code: Int, lg: Int? }
+    struct Send: Decodable { let device: String, host: Int }
 
-    struct Monitors: Decodable {
-        struct Monitor: Decodable, Equatable, Sendable {
+    struct Rules: Codable, Equatable {
+        /// This computer's input on each shared monitor, by its key.
+        var inputs: [String: WorkspaceConfig.Input] = [:]
+        /// The keyboards on which a key press counts.
+        var keys: [String] = []
+    }
+
+    /// What another Mac shows of the workspace.
+    struct Workspace: Codable, Equatable {
+        struct Computer: Codable, Equatable, Identifiable { let id: ComputerID, name: String, os: String, isOn: Bool }
+        let computers: [Computer], current: ComputerID?
+        /// The one that this is sent to.
+        let you: ComputerID
+        let isSettingUp: Bool
+    }
+
+    struct Monitors: Codable {
+        struct Monitor: Codable, Equatable, Sendable {
             let key: String, maker: String, product: Int, serial: UInt32, name: String
             /// What it shows now; nil when it doesn't answer.
             let input: Int?
@@ -28,8 +49,10 @@ enum AgentMessage {
         init(from decoder: Decoder) throws { value = try? T(from: decoder) }
     }
 
-    struct Session: Decodable {
-        struct Command: Decodable { let pid: Int32, command: String, description: String?, started: Double }
+    struct SessionList: Encodable { let list: [Session], tools: [String] }
+
+    struct Session: Codable, Equatable {
+        struct Command: Codable, Equatable { let pid: Int32, command: String, description: String?, started: Double }
         let id: String, tool: String, cwd: String, status: String
         let pid: Int32?, sessionId: String?, name: String?, title: String?, kind: String?, entrypoint: String?
         let ancestors: [String]?, isNested: Bool?, since: Double?, waitingFor: String?, needs: String?, pendingTool: String?
@@ -41,17 +64,32 @@ enum AgentMessage {
         func session(on computer: ComputerID) -> AgentSession? {
             guard let status = AgentSession.Status(rawValue: status) else { return nil }
             func date(_ ms: Double?) -> Date? { ms.map { Date(timeIntervalSince1970: $0 / 1000) } }
-            let events: [String: AgentSession.LastEvent] = ["prompt": .prompt, "thinking": .thinking, "text": .text, "tool": .tool,
-                                                             "toolResult": .toolResult, "turnEnd": .turnEnd]
             return AgentSession(
                 id: "\(computer.raw)/\(id)", tool: AITool.all.first { $0.id == tool } ?? AITool(id: tool, name: tool), sessionId: sessionId,
                 cwd: cwd, project: ProjectName.from(cwd: cwd.replacingOccurrences(of: "\\", with: "/")), name: name, title: title, kind: kind,
                 entrypoint: entrypoint, ancestors: ancestors ?? [], isNested: isNested ?? false, status: status, since: date(since),
                 waitingFor: waitingFor, needs: needs, pendingTool: pendingTool, background: background,
-                lastEvent: lastEvent.flatMap { events[$0] }, lastPrompt: lastPrompt, lastReply: lastReply, lastActivity: date(lastActivity),
+                lastEvent: lastEvent.flatMap { Self.events[$0] }, lastPrompt: lastPrompt, lastReply: lastReply, lastActivity: date(lastActivity),
                 commands: (commands ?? []).map {
                     .init(pid: $0.pid, command: $0.command, description: $0.description, started: Date(timeIntervalSince1970: $0.started / 1000))
                 })
         }
+
+        /// One of this Mac's own, to tell another one about.
+        init(_ s: AgentSession) {
+            func ms(_ date: Date?) -> Double? { date.map { ($0.timeIntervalSince1970 * 1000).rounded() } }
+            (id, tool, cwd, status) = (s.id, s.tool.id, s.cwd, s.status.rawValue)
+            (pid, sessionId, name, title, kind, entrypoint) = (s.pid, s.sessionId, s.name, s.title, s.kind, s.entrypoint)
+            (ancestors, isNested, since, waitingFor, needs, pendingTool) = (s.ancestors, s.isNested, ms(s.since), s.waitingFor, s.needs, s.pendingTool)
+            (background, lastPrompt, lastReply, lastActivity) = (s.background, s.lastPrompt, s.lastReply, ms(s.lastActivity))
+            lastEvent = s.lastEvent.flatMap { e in Self.events.first { $0.value == e }?.key }
+            commands = s.commands.map {
+                .init(pid: $0.pid, command: AgentText.clean($0.command, max: 300), description: $0.description, started: ms($0.started) ?? 0)
+            }
+        }
+
+        private static let events: [String: AgentSession.LastEvent] = [
+            "prompt": .prompt, "thinking": .thinking, "text": .text, "tool": .tool, "toolResult": .toolResult, "turnEnd": .turnEnd,
+        ]
     }
 }

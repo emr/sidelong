@@ -13,7 +13,7 @@ enum ModuleCatalog {
             RuntimesModule(agents: agents, workspace: workspace),
             AIUsageModule(agents: agents),
             APICostModule(),
-            DisplaysModule(workspace: workspace),   // last: its buttons are easiest to reach at the bottom of the screen
+            DisplaysModule(workspace: workspace, agents: agents),   // last: its buttons are easiest to reach at the bottom of the screen
         ]
     }
 }
