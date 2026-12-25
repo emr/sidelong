@@ -1,27 +1,28 @@
-# Temporary version: pictures on two macOS versions.
+# Redraws the README screenshots from made-up data and commits them to the branch it runs on.
 name: Screenshots
+
 on:
   workflow_dispatch:
+
 permissions:
   contents: write
+
 jobs:
   screenshots:
-    strategy:
-      fail-fast: false
-      matrix: { os: [macos-26, macos-26-intel] }
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v7
-      - run: sudo mkdir -p /opt/homebrew/bin && sudo chown "$USER" /opt/homebrew/bin
       - run: ./build.sh
       - run: scripts/screenshots/run.sh
-      - run: bash scripts/screenshots/more.sh ${{ matrix.os }}
+      - run: bash scripts/screenshots/more.sh macos-26   # temporary
+      - name: Put the screenshot on the desk picture
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --only-binary :all: numpy==2.5.5 pillow==13.0.0
+          "$RUNNER_TEMP/venv/bin/python" scripts/mockup/compose.py
       - name: Commit
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout docs/images/dashboard.png
-          rm -f docs/images/dashboard-light.png
-          git add docs/images/temp
-          git commit -m "Temporary pictures (${{ matrix.os }})"
-          for i in 1 2 3; do git pull --rebase -q && git push && break; sleep 5; done
+          git add docs/images
+          git diff --cached --quiet || { git commit -m "Update screenshots"; git push; }
