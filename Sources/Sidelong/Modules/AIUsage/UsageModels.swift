@@ -43,8 +43,6 @@ struct DayBucket: Identifiable {
 struct Breakdown: Identifiable {
     let name: String
     let totals: Totals
-    /// Per-model split (for projects and tools).
-    var children: [Breakdown] = []
     /// Most recent usage (for projects).
     var lastUsed: Date? = nil
     var id: String { name }

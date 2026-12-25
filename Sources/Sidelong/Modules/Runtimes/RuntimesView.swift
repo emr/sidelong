@@ -1,122 +1,239 @@
 import SwiftUI
 
-/// Header: a loading spinner, and what's rarely changed in a menu.
-struct RuntimesHeader: View {
+/// What's rarely changed, in the section's menu.
+struct RuntimesMenu: View {
     @ObservedObject var module: RuntimesModule
 
     var body: some View {
-        HStack(spacing: 10) {
-            if module.isLoading { ProgressView().controlSize(.small) }
-            MoreMenu {
-                Toggle("Claude Projects (sends your Claude login to Anthropic)",
-                       isOn: Binding { module.showsClaudeProjects } set: { module.setShowsClaudeProjects($0) })
-            }
-        }
+        Toggle("Claude Projects (sends your Claude login to Anthropic)",
+               isOn: Binding { module.showsClaudeProjects } set: { module.setShowsClaudeProjects($0) })
     }
 }
 
-/// Which agents work where, one line per session, grouped by the account and machine they run in. Sessions that need you
-/// aren't here until you open them: they're the cards at the top of the window (`NeedsYouCards`). Everything else (activity, queue, idle
-/// agents) opens with a tap.
+/// The agents along the line: when each worked in the last two hours on the left, what it's doing on the right. Sessions that
+/// need you aren't here until you open them: they're the yellow blocks above (`NeedsYouCards`). Details open with a tap, and
+/// so does what's behind the last row: the machines, with their queues and idle agents.
 struct RuntimesView: View {
     @ObservedObject var module: RuntimesModule
-    @State private var openHosts: Set<String> = []
-    @State private var openSessions: Set<String> = []
+    @State private var open: Set<String> = []
+    @State private var showsMachines = false
+
+    private struct Row: Identifiable {
+        let host: RuntimeHost, session: RuntimeSession
+        var id: String { session.id }
+    }
+
+    /// Machine by machine, this Mac first. What's done comes last.
+    private var rows: [Row] {
+        let all = module.hosts.flatMap { h in
+            h.sessions.filter { $0.state != .queued && ($0.state != .needsYou || module.isSeen($0)) }.map { Row(host: h, session: $0) }
+        }
+        return all.filter { $0.session.state != .done } + all.filter { $0.session.state == .done }
+    }
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { ctx in
-            VStack(alignment: .leading, spacing: 8) {
-                if module.hosts.isEmpty && !module.isLoading {
-                    Text("No agents running").foregroundStyle(Theme.secondary)
+            let rows = rows
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(rows) { row($0, now: ctx.date) }
+                if rows.isEmpty, module.needYou.isEmpty, !module.isLoading {
+                    NowRow { Text("No agents running").foregroundStyle(Theme.secondary).frame(minHeight: 44) }
                 }
-                // Runtimes with nothing going on come last. Queued work, which is found later than the rest, doesn't move one.
-                ForEach(module.hosts.filter(\.isBusy)) { host($0, now: ctx.date) }
-                ForEach(module.hosts.filter { !$0.isBusy }) { host($0, now: ctx.date) }
-                ForEach(module.problems, id: \.self) { ProblemLine(text: $0) }
+                if module.machines.count > 1 || module.hosts.contains(where: { !$0.idle.isEmpty || $0.count(.queued) > 0 }) {
+                    machinesRow
+                    if showsMachines { machines(now: ctx.date).openedCard() }
+                }
+                ForEach(module.problems, id: \.self) { ProblemLine(text: $0).padding(.vertical, 4).hidesNowLine() }
             }
-            .font(.board).frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    /// The runtime's name and what isn't listed below it, then a line per session.
-    private func host(_ h: RuntimeHost, now: Date) -> some View {
-        let open = openHosts.contains(h.id)
-        return VStack(alignment: .leading, spacing: 0) {
-            Button { openHosts.formSymmetricDifference([h.id]) } label: {
-                HStack(spacing: 7) {
-                    icon(h).frame(width: 18)
-                    Text(h.shortName).lineLimit(1)
-                    Spacer(minLength: 4)
-                    CountBadge(symbol: "hand.raised.fill", count: h.sessions.filter { $0.state == .needsYou && !module.isSeen($0) }.count, color: Theme.attention, label: "need you")
-                    CountBadge(symbol: "clock", count: h.count(.queued), color: Theme.secondary, label: "queued")
-                    if !h.isOnline {
-                        Text("Offline" + (h.lastSeen.map { " \(Fmt.ago($0, now: now))" } ?? ""))
-                    } else if h.sessions.isEmpty {
-                        Text("Idle")
-                    }
-                }
-                .foregroundStyle(Theme.secondary).frame(minHeight: 30).contentShape(Rectangle())
-            }
+    @ViewBuilder private func row(_ r: Row, now: Date) -> some View {
+        let s = r.session
+        Button { open.formSymmetricDifference([s.id]) } label: { AgentRow(session: s, host: r.host, history: module.history, now: now) }
             .buttonStyle(.plain)
-            ForEach(h.sessions.filter { ($0.state != .needsYou || module.isSeen($0)) && (open || $0.state != .queued) }) {
-                session($0, now: now)
+        if open.contains(s.id) {
+            HStack(alignment: .top, spacing: 8) {
+                SessionDetails(session: s, host: r.host, now: now)
+                Spacer(minLength: 0)
+                if module.canOpenWindow(of: s) { OpenButton(session: s, module: module) }
             }
-            if open { idleAgents(h, now: now).padding(.leading, 25).padding(.vertical, 4) }
+            .openedCard()
         }
     }
 
-    @ViewBuilder private func icon(_ h: RuntimeHost) -> some View {
-        switch h.os {
-        case .mac: SystemIcon(system: .mac, size: 14)
-        case .windows: SystemIcon(system: .windows, size: 13)
-        case .linux: SystemIcon(system: .linux, size: 15)
-        case nil: Image(systemName: h.isCloud ? "cloud" : "desktopcomputer")
+    // MARK: Machines
+
+    private var machinesRow: some View {
+        let queued = module.hosts.reduce(0) { $0 + $1.count(.queued) }, offline = module.machines.filter { !$0.isOnline }.count
+        return Button { showsMachines.toggle() } label: {
+            NowRow {
+                HStack(spacing: 8) {
+                    if offline > 0 {
+                        Text("\(offline) offline")
+                    } else {
+                        Text(module.machines.count == 1 ? "1 machine" : "\(module.machines.count) machines")
+                    }
+                    CountBadge(symbol: "clock", count: queued, color: Theme.secondary, label: "queued")
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.down").imageScale(.small).rotationEffect(.degrees(showsMachines ? 0 : -90))
+                }
+                .foregroundStyle(Theme.secondary).lineLimit(1).frame(minHeight: 38)
+            }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain).accessibilityValue(showsMachines ? "Expanded" : "Collapsed")
     }
 
-    private func idleAgents(_ h: RuntimeHost, now: Date) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            ForEach(h.idle) { a in
-                HStack {
-                    Text(a.name).lineLimit(1).layoutPriority(1)
-                    if let t = a.title { Text(t).opacity(0.7).lineLimit(1) }
-                    Spacer(minLength: 4)
-                    if let d = a.lastActive { Text(Fmt.ago(d, now: now)).monospacedDigit() }
+    private func machines(now: Date) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(module.hosts) { h in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 7) {
+                        HostIcon(host: h).frame(width: 18)
+                        Text(h.shortName).fontWeight(.semibold).lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text(!h.isOnline ? "Offline" + (h.lastSeen.map { " \(Fmt.ago($0, now: now))" } ?? "") : h.sessions.isEmpty ? "Idle" : "")
+                            .foregroundStyle(Theme.secondary)
+                    }
+                    ForEach(h.sessions.filter { $0.state == .queued }) { s in
+                        agent(s.agent, s.title, s.since, now: now) { Image(systemName: "clock").accessibilityLabel("Queued") }
+                    }
+                    ForEach(h.idle) { agent($0.name, $0.title, $0.lastActive, now: now) { EmptyView() } }
                 }
             }
-            if h.idle.isEmpty && h.sessions.isEmpty { Text("No agents") }
         }
-        .font(.boardSmall).foregroundStyle(Theme.secondary)
     }
 
-    private func session(_ s: RuntimeSession, now: Date) -> some View {
-        let open = openSessions.contains(s.id)
-        return Button { openSessions.formSymmetricDifference([s.id]) } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 7) {
-                    s.icon.frame(width: 18)
-                    Text(s.agent).fontWeight(.semibold).lineLimit(1).layoutPriority(1)
-                    // A chat has no title: what it's doing says more than "Chat".
-                    if let t = s.title ?? (open ? nil : s.activity) {
-                        Text(t).foregroundStyle(Theme.secondary).lineLimit(open ? nil : 1)
-                    }
-                    Spacer(minLength: 4)
-                    if let d = s.since {
-                        Text(Fmt.ago(d, now: now)).monospacedDigit().foregroundStyle(Theme.secondary).fixedSize()
-                    }
-                }
-                if open { SessionDetails(session: s, now: now).padding(.leading, 25) }
-            }
-            .padding(.vertical, open ? 9 : 0)
-            .frame(maxWidth: .infinity, minHeight: 37, alignment: .leading)
-            .ruleAbove().contentShape(Rectangle())
+    private func agent(_ name: String, _ title: String?, _ since: Date?, now: Date, @ViewBuilder icon: () -> some View) -> some View {
+        HStack(spacing: 6) {
+            Text(name).lineLimit(1).layoutPriority(1)
+            icon()
+            if let title { Text(title).opacity(0.7).lineLimit(1) }
+            Spacer(minLength: 4)
+            if let since { Text(Fmt.ago(since, now: now)).monospacedDigit().fixedSize() }
         }
-        .buttonStyle(.plain)
-        .overlay(alignment: .bottomTrailing) { if open, module.canOpenWindow(of: s) { OpenButton(session: s, module: module) } }
+        .font(.boardSmall).foregroundStyle(Theme.secondary).padding(.leading, 25)
     }
 }
 
-/// Opens the window a session runs in. It lies over the session's own button, because a button can't hold another.
+/// One agent: its turns up to the line, then its name, how long it's been at it, and what it works on.
+struct AgentRow: View {
+    let session: RuntimeSession
+    let host: RuntimeHost
+    let history: AgentHistory
+    let now: Date
+    static let height: CGFloat = 62
+
+    var body: some View {
+        let s = session, since = history.start(of: s, on: host) ?? s.since
+        NowRow {
+            TurnBars(past: history.past(of: s, on: host), state: s.state, since: since, now: now)
+        } present: {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(s.agent).font(.system(size: 15, weight: .semibold)).layoutPriority(1)
+                        .foregroundStyle(s.state == .done ? Theme.secondary : Theme.ink)
+                    // This Mac's need no logo: you're sitting at it.
+                    if !host.isCurrent { HostIcon(host: host).foregroundStyle(Theme.secondary) }
+                    s.icon.font(.system(size: 11))
+                    Spacer(minLength: 2)
+                    if let d = history.since(of: s, on: host) { Text(Fmt.ago(d, now: now)).monospacedDigit().foregroundStyle(Theme.secondary).fixedSize() }
+                }
+                // A chat has no title: then what it's doing says the most.
+                if let t = s.title ?? s.activity { Text(t).foregroundStyle(Theme.secondary) }
+            }
+            .lineLimit(1).frame(minHeight: Self.height)
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine).accessibilityValue(s.stateName)
+    }
+}
+
+private struct HostIcon: View {
+    let host: RuntimeHost
+
+    var body: some View {
+        switch host.os {
+        case .mac: SystemIcon(system: .mac, size: 13)
+        case .windows: SystemIcon(system: .windows, size: 12)
+        case .linux: SystemIcon(system: .linux, size: 14)
+        case nil: Image(systemName: host.isCloud ? "cloud" : "desktopcomputer").imageScale(.small)
+        }
+    }
+}
+
+// MARK: Time
+
+/// Where a moment of the last two hours lies on the left side, 0 to 1. The line is at 1.
+private func placeOnLine(_ date: Date, now: Date) -> CGFloat {
+    min(max(1 - now.timeIntervalSince(date) / AgentHistory.span, 0), 1)
+}
+
+/// An agent's turns, dim once they're over. The one that runs touches the line.
+private struct TurnBars: View {
+    let past: [AgentHistory.Turn]
+    /// What it does now. Nil leaves that out.
+    var state: RuntimeSession.State? = nil
+    var since: Date? = nil
+    let now: Date
+
+    var body: some View {
+        Canvas { context, size in
+            func bar(_ from: Date, _ to: Date, height: CGFloat = 12, atLeast: CGFloat = 3, _ color: Color) {
+                let end = placeOnLine(to, now: now) * size.width
+                guard end > 0 else { return }
+                let start = min(placeOnLine(from, now: now) * size.width, end - atLeast)
+                let rect = CGRect(x: start, y: (size.height - height) / 2, width: end - start, height: height)
+                context.fill(Path(roundedRect: rect, cornerRadius: min(3, height / 2)), with: .color(color))
+            }
+            for t in past { if let end = t.end { bar(t.start, end, Theme.ran) } }
+            let since = since ?? now
+            switch state {
+            case .running: bar(since, now, atLeast: 9, Theme.running)     // one that just began must be seen too
+            case .background: bar(since, now, height: 4, atLeast: 9, Theme.running)
+            case .needsYou: bar(since, now, atLeast: 9, Theme.attention)
+            case .queued, .done, nil: break
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// The half hours above the bars.
+struct TurnTicks: View {
+    var body: some View {
+        TimelineView(.everyMinute) { ctx in
+            NowRow {
+                GeometryReader { g in
+                    ForEach(Self.halfHours(before: ctx.date), id: \.self) { t in
+                        Text(Self.text(t))
+                            .font(.boardSmall).monospacedDigit().foregroundStyle(Theme.secondary).fixedSize()
+                            .position(x: placeOnLine(t, now: ctx.date) * g.size.width, y: g.size.height / 2)
+                    }
+                }
+            } present: { Color.clear.frame(height: 30) }
+        }
+        .accessibilityHidden(true)
+    }
+
+    /// As the clock next to it writes it, without AM or PM.
+    static func text(_ t: Date, _ style: Date.FormatStyle = .init(date: .omitted, time: .shortened)) -> String {
+        var calendar = style.calendar
+        calendar.locale = style.locale
+        return [calendar.amSymbol, calendar.pmSymbol].reduce(t.formatted(style)) { $0.replacingOccurrences(of: $1, with: "") }
+            .trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Those with room for their text on both sides.
+    static func halfHours(before now: Date, in calendar: Calendar = .current) -> [Date] {
+        guard let hour = calendar.dateInterval(of: .hour, for: now)?.start else { return [] }
+        return (-5...1).map { hour.addingTimeInterval(Double($0) * 1800) }
+            .filter { (14 * 60...106 * 60).contains(now.timeIntervalSince($0)) }
+    }
+}
+
+/// Opens the window a session runs in.
 private struct OpenButton: View {
     let session: RuntimeSession
     let module: RuntimesModule
@@ -133,6 +250,7 @@ private struct OpenButton: View {
 /// What an opened session shows: what it's doing, its tool's details, and where it comes from.
 private struct SessionDetails: View {
     let session: RuntimeSession
+    let host: RuntimeHost
     let now: Date
     /// A card already says what it's doing.
     var isCard = false
@@ -141,61 +259,84 @@ private struct SessionDetails: View {
         VStack(alignment: .leading, spacing: 5) {
             if !isCard, let a = session.activity { Text(a).fixedSize(horizontal: false, vertical: true) }
             if let l = session.local { AgentSessionDetails(session: l, now: now) }
-            Text([session.origin, session.key].compactMap { $0 }.joined(separator: " · ")).font(.boardSmall).opacity(0.7)
+            Text([host.isCurrent ? nil : host.name, session.origin, session.key].compactMap { $0 }.joined(separator: " · ")).font(.boardSmall).opacity(0.7)
         }
     }
 }
 
-/// The sessions that wait for the user, longest wait first: large and yellow, so they're seen from across the room. Like a
-/// notification, a card opens the window its session runs in and is then gone; the chevron shows the details.
+/// The sessions that wait for the user, longest wait first: yellow blocks that begin when the wait did, cross the line and end
+/// at the edge of the screen, so they're seen from across the room. Like a notification, one opens the window its session
+/// runs in and is then gone; the chevron shows the details.
 struct NeedsYouCards: View {
     @ObservedObject var module: RuntimesModule
     @State private var open: Set<String> = []
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { ctx in
-            VStack(spacing: 8) {
+            VStack(spacing: 6) {
                 ForEach(module.needYou) { card($0.session, on: $0.host, now: ctx.date) }
             }
+            .padding(.bottom, 6)
         }
     }
 
     private func card(_ s: RuntimeSession, on host: RuntimeHost, now: Date) -> some View {
         let isOpen = open.contains(s.id)
         return Button { show(s) } label: {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(s.agent).font(.system(size: 19, weight: .bold)).lineLimit(1)
-                    Spacer(minLength: 4)
-                    if let d = s.since {
-                        Text(Fmt.ago(d, now: now)).font(.system(size: 15, weight: .semibold)).monospacedDigit().fixedSize()
-                    }
-                }
-                Text(s.activity ?? "Waiting for you").font(.system(size: 15, weight: .semibold))
-                    .lineLimit(isOpen ? nil : 2).fixedSize(horizontal: false, vertical: true)
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    if let t = s.title { Text(t).lineLimit(isOpen ? nil : 1) }
-                    Spacer(minLength: 4)
-                    // This Mac's need no name: you're sitting at it.
-                    Text(host.isCurrent ? s.origin : host.name).lineLimit(1).layoutPriority(1)
-                }
-                .font(.boardSmall).opacity(0.75)
-                if isOpen { SessionDetails(session: s, now: now, isCard: true).padding(.top, 6) }
+            VStack(alignment: .leading, spacing: 8) {
+                NowRow { headline(s, on: host, isOpen: isOpen, now: now) }
+                if isOpen { SessionDetails(session: s, host: host, now: now, isCard: true) }
             }
-            .foregroundStyle(Theme.attentionInk)
-            .padding(.leading, 15).padding(.trailing, 44).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Theme.attention)).contentShape(Rectangle())
+            .foregroundStyle(Theme.attentionInk).padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background { block(s, on: host, isOpen: isOpen, now: now) }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .overlay(alignment: .trailing) {
+        .overlay(alignment: isOpen ? .topTrailing : .bottomTrailing) {
             Button { open.formSymmetricDifference([s.id]) } label: {
                 Image(systemName: isOpen ? "chevron.up" : "chevron.down").font(.system(size: 14, weight: .bold))
-                    .frame(width: 44).frame(maxHeight: .infinity).contentShape(Rectangle())
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
             }
-            .buttonStyle(.plain).foregroundStyle(Theme.attentionInk).accessibilityLabel("Details")
-            .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+            .buttonStyle(.plain).foregroundStyle(Theme.attentionInk).padding(.trailing, -Theme.margin + 2)
+            .accessibilityLabel("Details").accessibilityValue(isOpen ? "Expanded" : "Collapsed")
         }
         .opensOnFirstClick()
+    }
+
+    private func headline(_ s: RuntimeSession, on host: RuntimeHost, isOpen: Bool, now: Date) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(s.agent).font(.system(size: 19, weight: .bold))
+                if !host.isCurrent { HostIcon(host: host) }
+                Spacer(minLength: 2)
+                if let d = s.since {
+                    Text(Fmt.ago(d, now: now)).font(.system(size: 15, weight: .semibold)).monospacedDigit().fixedSize()
+                }
+            }
+            .lineLimit(1).padding(.trailing, isOpen ? 24 : 0)    // the chevron
+            Text(s.activity ?? "Waiting for you").font(.system(size: 15, weight: .semibold))
+                .lineLimit(isOpen ? nil : 4).fixedSize(horizontal: false, vertical: true)
+            // Its system's logo tells which machine, unless there are more like it.
+            if module.machines.filter({ $0.os == host.os }).count > 1, !host.isCurrent {
+                Text(host.shortName).font(.boardSmall).lineLimit(1).padding(.trailing, 24)
+            }
+            Text(s.title ?? " ").font(.boardSmall).lineLimit(isOpen ? nil : 1).padding(.trailing, isOpen ? 0 : 24)
+        }
+        .multilineTextAlignment(.leading)
+    }
+
+    /// Opened, it takes the whole width for the details.
+    private func block(_ s: RuntimeSession, on host: RuntimeHost, isOpen: Bool, now: Date) -> some View {
+        GeometryReader { g in
+            let half = g.size.width / 2
+            let start = isOpen ? -Theme.margin : min(placeOnLine(s.since ?? now, now: now) * half, half - 5)
+            TurnBars(past: module.history.past(of: s, on: host), now: now)
+                .frame(width: half - NowLine.width / 2)
+            UnevenRoundedRectangle(topLeadingRadius: isOpen ? 0 : 5, bottomLeadingRadius: isOpen ? 0 : 5).fill(Theme.attention)
+                .frame(width: g.size.width + Theme.margin - start).offset(x: start)
+            if !isOpen { NowLineMark().frame(height: g.size.height).position(x: half, y: g.size.height / 2) }
+        }
     }
 
     /// Without a window to go to, the details are the next best.
@@ -212,37 +353,28 @@ private extension View {
     }
 }
 
-extension RuntimeSession {
+private extension RuntimeSession {
+    /// What the line doesn't show. A turn that runs is the green bar next to it.
     @ViewBuilder var icon: some View {
         switch state {
         case .needsYou: Image(systemName: "hand.raised.fill").foregroundStyle(Theme.attention)
-        case .running: Image(systemName: "circle.fill").font(.system(size: 7)).foregroundStyle(Theme.running)
-            .offset(y: -1.5)   // centers it on the text
-        case .background: Image(systemName: "terminal.fill").font(.system(size: 10)).foregroundStyle(Theme.running)
+        case .running: EmptyView()
+        case .background: Image(systemName: "terminal.fill").foregroundStyle(Theme.running)
         case .queued: Image(systemName: "clock").foregroundStyle(Theme.secondary)
-        case .done: Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.secondary)
+        case .done: Image(systemName: "checkmark").fontWeight(.bold).foregroundStyle(Theme.secondary)
+        }
+    }
+
+    var stateName: String {
+        switch state {
+        case .needsYou: "Needs you"; case .running: "Running"; case .background: "A command is running"
+        case .queued: "Queued"; case .done: "Done"
         }
     }
 
     /// Plain-text marker for the menu-bar dropdown, which shows only text.
     var symbolText: String {
         switch state { case .needsYou: "✋"; case .running: "●"; case .background: "⌨"; case .queued: "○"; case .done: "✓" }
-    }
-}
-
-/// The top bar's count of agents.
-struct RuntimesStatus: View {
-    @ObservedObject var module: RuntimesModule
-
-    var body: some View {
-        let waiting = module.needYou.count, running = module.count(.running)
-        HStack(spacing: 10) {
-            if waiting > 0 { Text("\(waiting) need\(waiting == 1 ? "s" : "") you").fontWeight(.bold) }
-            if running > 0 || waiting == 0 && !module.isStarting {
-                Text(running > 0 ? "\(running) running" : "Nothing running").foregroundStyle(Theme.secondary)
-            }
-        }
-        .font(.system(size: 15)).lineLimit(1)
     }
 }
 

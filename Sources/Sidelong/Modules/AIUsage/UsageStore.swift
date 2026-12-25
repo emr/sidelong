@@ -214,7 +214,7 @@ final class UsageStore: ObservableObject {
         var t = Totals(), w = Totals(), m = Totals(), a = Totals()
         var dayModel: [Date: [String: Int]] = [:]
         var models: [String: Totals] = [:]
-        var perTool: [AITool: [String: Totals]] = [:], projects: [String: [String: Totals]] = [:]
+        var perTool: [AITool: Totals] = [:], projects: [String: Totals] = [:]
         var projectLast: [String: Date] = [:]
         var allModels: [String: Int] = [:]   // unfiltered: keeps model colors stable when a project is selected
         var names: [String: String] = [:]
@@ -233,7 +233,7 @@ final class UsageStore: ObservableObject {
             if e.timestamp >= rangeStart {
                 allModels[name, default: 0] += e.totalTokens
                 // Every project in the range, so you can switch between them.
-                projects[e.project, default: [:]][name, default: Totals()].add(e)
+                projects[e.project, default: Totals()].add(e)
                 projectLast[e.project] = max(projectLast[e.project] ?? e.timestamp, e.timestamp)
             }
             if let selectedProject, e.project != selectedProject { continue }
@@ -244,7 +244,7 @@ final class UsageStore: ObservableObject {
             if e.timestamp >= rangeStart {
                 dayModel[cal.startOfDay(for: e.timestamp), default: [:]][name, default: 0] += e.totalTokens
                 models[name, default: Totals()].add(e)
-                perTool[e.tool, default: [:]][name, default: Totals()].add(e)
+                perTool[e.tool, default: Totals()].add(e)
             }
         }
 
@@ -255,20 +255,10 @@ final class UsageStore: ObservableObject {
         daily = dayModel.sorted { $0.key < $1.key }.flatMap { day, tokens in
             order.compactMap { m in tokens[m].map { DayBucket(day: day, model: m, tokens: $0) } }
         }
-        byModel = Self.breakdowns(models)
-        byTool = perTool.map { Self.group($0.key.name, $0.value) }.sorted { $0.totals.tokens > $1.totals.tokens }
-        byProject = projects.map { Self.group($0.key, $0.value, lastUsed: projectLast[$0.key]) }
+        byModel = models.map { Breakdown(name: $0.key, totals: $0.value) }.sorted { $0.totals.tokens > $1.totals.tokens }
+        byTool = perTool.map { Breakdown(name: $0.key.name, totals: $0.value) }.sorted { $0.totals.tokens > $1.totals.tokens }
+        byProject = projects.map { Breakdown(name: $0.key, totals: $0.value, lastUsed: projectLast[$0.key]) }
             .sorted { ($0.lastUsed ?? .distantPast) > ($1.lastUsed ?? .distantPast) }   // most recent first
         updateLimits()
-    }
-
-    private static func breakdowns(_ models: [String: Totals]) -> [Breakdown] {
-        models.map { Breakdown(name: $0.key, totals: $0.value) }.sorted { $0.totals.tokens > $1.totals.tokens }
-    }
-
-    private static func group(_ name: String, _ models: [String: Totals], lastUsed: Date? = nil) -> Breakdown {
-        var total = Totals()
-        for t in models.values { total.add(t) }
-        return Breakdown(name: name, totals: total, children: breakdowns(models), lastUsed: lastUsed)
     }
 }

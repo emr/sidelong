@@ -33,7 +33,7 @@ struct LimitPace {
     var warning: String? {
         if isUsedUp { return "Used up" }
         if isLow { return "Almost used up" }
-        return runsOut.map { "Runs out ~\(time($0))" }
+        return runsOut.map { "Out \(time($0))" }
     }
 
     /// Clock time, with the weekday when the window spans days.

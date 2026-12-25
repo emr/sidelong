@@ -2,7 +2,8 @@ import SwiftUI
 
 struct DisplaysView: View {
     @ObservedObject var module: DisplaysModule
-    /// Brightness/contrast sliders are only needed now and then: hidden until opened, and remembered.
+    /// Sliders for brightness and contrast, and the switch for following, are only needed now and then: hidden until opened, and
+    /// remembered.
     @AppStorage("displays.showLevels") private var showLevels = false
     @State private var showStatus = false
 
@@ -23,12 +24,13 @@ struct DisplaysView: View {
                 ProblemLine(text: p)
                 Button("Start Over") { module.store.startOver() }.controlSize(.large)
             }
-            periodLabel
+            levelsRow
             if showLevels {
+                if module.canFollow { followRow }
                 ForEach(module.screens) { s in
                     VStack(alignment: .leading, spacing: 2) {
                         screenRow(s)
-                        if !module.noLevels.contains(s.name) { levelsRow(s) }
+                        if !module.noLevels.contains(s.name) { sliders(s) }
                     }
                 }
             }
@@ -41,7 +43,15 @@ struct DisplaysView: View {
                 ForEach(SharedMonitor.inputs) { input in inputButton(input) }
             }
             problem
-            if module.canFollow { followRow }
+            if module.canFollow, module.followKeyboard, !module.keyboardPermission {
+                HStack(spacing: 6) {
+                    ProblemLine(text: "Needs Input Monitoring to see key presses.")
+                    Button("Open Settings") {
+                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")!)
+                    }
+                    .buttonStyle(.link).font(.boardSmall)
+                }
+            }
         }
     }
 
@@ -58,7 +68,6 @@ struct DisplaysView: View {
             HStack(spacing: 8) {
                 Text("Follow \(DisplaysSetup.current?.travellingKeyboard ?? "keyboard and mouse")").lineLimit(1)
                 Spacer(minLength: 4)
-                if module.switching != nil { ProgressView().controlSize(.small).help("Confirming the switch") }
                 if module.followKeyboard {
                     // Bright when linked to the PC. Tap for what that means and what it last did.
                     Button { showStatus.toggle() } label: {
@@ -72,15 +81,6 @@ struct DisplaysView: View {
             .help("A key on the Mac's keyboard or the travelling keyboard connecting here brings the monitor to this Mac; "
                   + "the PC takes it the same way. The mouse follows the monitor, "
                   + "and brings it here when you switch the mouse back from the PC with the button under it.")
-            if module.followKeyboard && !module.keyboardPermission {
-                HStack(spacing: 6) {
-                    ProblemLine(text: "Needs Input Monitoring to see key presses.")
-                    Button("Open Settings") {
-                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")!)
-                    }
-                    .buttonStyle(.link).font(.boardSmall)
-                }
-            }
             if module.followKeyboard, showStatus {
                 Label(module.pcLinked ? "Linked to the PC: the mouse moves instantly"
                                       : "Not linked to the PC: the mouse follows within a second or two",
@@ -113,7 +113,7 @@ struct DisplaysView: View {
                     if let system { Text(system.name).font(.boardSmall).foregroundStyle(Theme.secondary) }
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: 62)
+            .frame(maxWidth: .infinity, minHeight: 72)
             .background(RoundedRectangle(cornerRadius: 12)
                 .fill(active ? Theme.dataTrack : Theme.surface))
             .overlay(RoundedRectangle(cornerRadius: 12)
@@ -137,29 +137,35 @@ struct DisplaysView: View {
         }
     }
 
-    /// A slider per setting. The value reads "–" until the monitor reports it (the HDMI link often doesn't answer).
-    /// Which set of levels the sliders change (night while Night Shift is on, day otherwise).
-    /// Tapping it shows or hides the sliders.
-    private var periodLabel: some View {
-        Button { withAnimation(.easeInOut(duration: 0.15)) { showLevels.toggle() } } label: {
-            HStack(spacing: 6) {
-            Image(systemName: module.isNight ? "moon.fill" : "sun.max.fill")
-                .foregroundStyle(Theme.secondary)
-            Text(module.isNight ? "Night levels" : "Day levels")
-            Spacer(minLength: 4)
-            Image(systemName: "chevron.down").foregroundStyle(Theme.secondary)
-                .rotationEffect(.degrees(showLevels ? 0 : -90))
+    /// Which set of levels the sliders change (night while Night Shift is on, day otherwise). Tapping it shows or hides them.
+    /// Next to it is the menu that the other sections have above them.
+    private var levelsRow: some View {
+        HStack(spacing: 4) {
+            Button { withAnimation(.easeInOut(duration: 0.15)) { showLevels.toggle() } } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: module.isNight ? "moon.fill" : "sun.max.fill").foregroundStyle(Theme.secondary)
+                    Text(module.isNight ? "Night levels" : "Day levels")
+                    Image(systemName: "chevron.down").imageScale(.small).foregroundStyle(Theme.secondary)
+                        .rotationEffect(.degrees(showLevels ? 0 : -90))
+                    Spacer(minLength: 4)
+                    if module.switching != nil { ProgressView().controlSize(.small).help("Confirming the switch") }
+                }
+                .frame(minHeight: 36).contentShape(Rectangle())
             }
-            .frame(minHeight: 32)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .help("Brightness and contrast. Night levels apply during Night Shift"
+                  + (module.nightShift == nil ? " (unavailable)." : module.nightShift?.scheduleText.map { " (\($0))." } ?? "."))
+            MoreMenu(label: "Displays options") {
+                if module.canFollow { Toggle("Follow Keyboard and Mouse", isOn: $module.followKeyboard) }
+                Button(module.workspace.isActive || module.isMember ? "Change Workspace…" : "Set Up Workspace…") { module.setUpWorkspace(true) }
+                    .disabled(module.store.isUnreadable)
+            }
         }
-        .buttonStyle(.plain)
-        .help("Brightness and contrast. Night levels apply during Night Shift"
-              + (module.nightShift == nil ? " (unavailable)." : module.nightShift?.scheduleText.map { " (\($0))." } ?? "."))
     }
 
-    /// Brightness and contrast side by side on one line; a screen with only brightness keeps the same column width.
-    private func levelsRow(_ s: ScreenInfo) -> some View {
+    /// Brightness and contrast side by side on one line; a screen with only brightness keeps the same column width. A value
+    /// reads "–" until the monitor reports it (the HDMI link often doesn't answer).
+    private func sliders(_ s: ScreenInfo) -> some View {
         let controls = LevelBackend(s).controls
         return HStack(spacing: 16) {
             ForEach(controls) { c in levelSlider(s, c) }

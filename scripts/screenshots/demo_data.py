@@ -12,6 +12,7 @@ import sys
 home = pathlib.Path.home()
 now = dt.datetime.now(dt.timezone.utc)
 rnd = random.Random(7)
+swift = lambda t: t.timestamp() - 978307200     # dates as Swift's JSONEncoder writes them: seconds since 2001
 OPUS, SONNET, HAIKU = "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"
 PROJECTS = {"atlas-web": 9, "recipe-box": 5, "tide-tables": 4, "garden-planner": 3, "paper-lantern": 2, "birdwatch": 1}
 
@@ -62,10 +63,19 @@ for project in ("recipe-box", "birdwatch"):
 
 
 # Claude Code: running sessions. Each needs a live process with its pid.
-def session(project, title, status, minutes, tool=None, reply=None, **extra):
+# `turns` are the earlier ones, as minutes ago from and to.
+history = {}
+
+
+def remember(agent, turns):
+    history[agent] = [{"start": swift(now - dt.timedelta(minutes=a)), "end": swift(now - dt.timedelta(minutes=b))} for a, b in turns]
+
+
+def session(project, title, status, minutes, turns=(), tool=None, reply=None, **extra):
     pid = subprocess.Popen(["/bin/sleep", "3600"], start_new_session=True).pid
     sid = f"00000000-0000-4000-8000-{pid:012d}"
     t = now - dt.timedelta(minutes=minutes)
+    remember(f"claude-code:{pid}", turns)
     write(home / f".claude/sessions/{pid}.json", json.dumps({
         "sessionId": sid, "cwd": f"/Users/me/{project}", "status": status, "kind": "interactive",
         "startedAt": now.timestamp() * 1000 + 1000, "statusUpdatedAt": t.timestamp() * 1000, **extra}))
@@ -77,10 +87,10 @@ def session(project, title, status, minutes, tool=None, reply=None, **extra):
         {"type": "assistant", "timestamp": iso(t), "message": {"content": content}}])))
 
 
-session("atlas-web", "Add offline maps", "waiting", 2, tool="Run the end-to-end tests", waitingFor="permission prompt")
-session("tide-tables", "Fix the time zone bug", "busy", 6, tool="Run the unit tests")
-session("recipe-box", "Import recipes from a photo", "busy", 14, tool="Build the app")
-session("garden-planner", "Write the release notes", "idle", 9, reply="The release notes are ready for you to read.")
+session("atlas-web", "Add offline maps", "waiting", 2, [(71, 63), (58, 2)], tool="Run the end-to-end tests", waitingFor="permission prompt")
+session("tide-tables", "Fix the time zone bug", "busy", 6, [(95, 70), (52, 31)], tool="Run the unit tests")
+session("recipe-box", "Import recipes from a photo", "busy", 14, [(118, 80), (74, 50)], tool="Build the app")
+session("garden-planner", "Write the release notes", "idle", 9, [(88, 9)], reply="The release notes are ready for you to read.")
 
 # Multica: two machines, with a stand-in for its command-line tool.
 runtimes = [
@@ -123,6 +133,9 @@ print(json.dumps(answers.get(key, [])))
 """, 0o755)
 write(home / ".multica/daemon.id", "d1")
 
+remember("d1|Bug hunter", [(100, 84)])
+remember("d2|Reviewer", [(110, 96), (60, 41)])
+
 # A monitor shared with a PC, with a stand-in for m1ddc.
 write(home / ".config/sidelong/displays.json", json.dumps({
     "monitor": "DELL U2723QE", "macInput": 17, "pcInput": 15, "pcHost": "127.0.0.1", "travellingKeyboard": "Keychron"}))
@@ -135,8 +148,7 @@ case "$*" in
 esac
 """, 0o755)
 
-# Settings, with plan limits as if just fetched (dates are seconds since 2001, as Swift's JSONEncoder writes them).
-swift = lambda t: t.timestamp() - 978307200
+# Settings, with plan limits as if just fetched and the agents' earlier turns.
 CLAUDE = {"id": "claude-code", "name": "Claude Code", "symbol": "sparkle"}
 CODEX = {"id": "codex", "name": "Codex", "symbol": "hexagon"}
 
@@ -153,5 +165,5 @@ def limits(tool, plan, *rows):
 plans = {"claude-code": limits(CLAUDE, "Max", ("5h", 42, 2.2, 5), ("Week", 71, 72, 168), ("Opus", 38, 72, 168)),
          "codex": limits(CODEX, "Plus", ("5h", 18, 3.5, 5), ("Week", 55, 60, 168))}
 settings = {"app.uiScale": 1.2, "usage.limits": json.dumps(plans).encode(), "usage.breakdownRange": 30,
-            "displays.askedForComputers": True}
+            "displays.askedForComputers": True, "runtimes.history": json.dumps({"turns": history}).encode()}
 subprocess.run(["defaults", "import", "io.github.emr.sidelong", "-"], input=plistlib.dumps(settings), check=True)

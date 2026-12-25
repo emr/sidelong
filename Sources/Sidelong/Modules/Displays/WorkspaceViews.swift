@@ -56,7 +56,7 @@ private struct ComputerButton: View {
                 ComputerIcon(os: os, size: 20).foregroundStyle(isCurrent ? Theme.ink : Theme.secondary).frame(height: 24)
                 Text(name).font(.system(size: 15, weight: isCurrent ? .semibold : .regular)).lineLimit(1).minimumScaleFactor(0.8)
             }
-            .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 62)
+            .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 72)
             .background(RoundedRectangle(cornerRadius: 12).fill(isCurrent ? Theme.dataTrack : Theme.surface))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(isCurrent ? Theme.data : .clear, lineWidth: 2))
             .overlay(alignment: .topTrailing) {

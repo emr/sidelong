@@ -1,80 +1,71 @@
 import SwiftUI
-import Charts
 import AppKit
 
-/// What the connected APIs cost: totals, daily chart, models, and a line to connect each service that isn't yet.
+/// What the connected APIs cost: a bar per day up to now with the totals next to it, then models, and a line to connect each
+/// service that isn't yet.
 struct APICostView: View {
     @ObservedObject var module: APICostModule
+    @State private var isOpen = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             if module.isConnected { content }
             ForEach(module.services) { s in
                 if s.hasKey == false {
                     KeyEntry(module: module, state: s)
                 } else if let e = s.error {
-                    ProblemLine(text: "\(s.service.name): \(e)")
+                    ProblemLine(text: "\(s.service.name): \(e)").hidesNowLine()
                 }
             }
         }
     }
 
     @ViewBuilder private var content: some View {
-        BigNumbers(items: [item("Today", module.today), item("7 days", module.week), item("Month", module.month)])
-        chart
-        models
-    }
-
-    private func color(_ model: String) -> Color { Theme.series(model, in: module.modelOrder) }
-
-    private func item(_ title: String, _ p: APICostModule.Period) -> BigNumbers.Item {
-        .init(title: title, value: APICostModule.usd(p.usd),
-              details: "\(Fmt.compact(p.tokens)) tokens\n\(p.requests.formatted()) requests")
-    }
-
-    /// Daily cost over 31 days.
-    private var chart: some View {
-        // The list below names the colors, except of models that weren't used this month.
-        let named = Set(module.byModel.map(\.model)).isSuperset(of: module.modelOrder)
-        return Chart(module.daily.filter { $0.usd > 0 }, id: \.key) { r in
-            BarMark(x: .value("Day", r.day, unit: .day), y: .value("USD", r.usd), width: .ratio(0.78))
-                .foregroundStyle(by: .value("Model", r.model))
-        }
-        .chartForegroundStyleScale(domain: module.modelOrder, range: module.modelOrder.map(color))
-        .chartXAxis { dayAxis() }
-        .chartYAxis { AxisMarks(values: .automatic(desiredCount: 3)) { v in
-            AxisGridLine().foregroundStyle(Theme.rule)
-            AxisValueLabel {
-                if let d = v.as(Double.self), d > 0 { Text(APICostModule.usd(d)).foregroundStyle(Theme.secondary) }
+        DaysRow(days: days, today: .init(title: "API cost today", value: APICostModule.usd(module.today.usd)),
+                others: [.init(title: "7 days", value: APICostModule.usd(module.week.usd)),
+                         .init(title: "Month", value: APICostModule.usd(module.month.usd))],
+                empty: module.lastUpdated == nil ? "Loading…" : "No API spend") { isOpen.toggle() }
+        if isOpen {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top, spacing: 12) {
+                    details("Today", module.today)
+                    details("7 days", module.week)
+                    details("Month", module.month)
+                }
+                if let most = DayBar.most(days, in: APICostModule.utc, APICostModule.usd) {
+                    Text(most).font(.boardSmall).foregroundStyle(Theme.secondary)
+                }
             }
-        } }
-        .chartLegend(named ? .hidden : .visible).chartLegend(position: .bottom, spacing: 6)
-        .frame(height: 146)
-        .overlay {
-            if module.daily.allSatisfy({ $0.usd == 0 }) {
-                Text(module.lastUpdated == nil ? "Loading…" : "No API spend").foregroundStyle(Theme.secondary)
-            }
+            .openedCard()
         }
-    }
-
-    private var models: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(spacing: 0) {
+            let most = module.byModel.first?.period.usd ?? 0
             ForEach(module.byModel) { m in
-                BarRow(parts: [BarPart(id: m.model, value: m.period.usd, color: color(m.model))],
-                       total: module.byModel.first?.period.usd ?? 0, value: APICostModule.usd(m.period.usd),
-                       nameWidth: 150) {
-                    HStack(spacing: 6) {
-                        Circle().fill(color(m.model)).frame(width: 7, height: 7)
-                        Text(m.model).lineLimit(1).truncationMode(.middle)
-                    }
+                PastBarRow(value: m.period.usd, most: most, color: color(m.model), text: APICostModule.usd(m.period.usd)) {
+                    Circle().fill(color(m.model)).frame(width: 7, height: 7)
+                    Text(m.model).truncationMode(.middle)
                 }
             }
         }
     }
-}
 
-private extension CostRow {
-    var key: String { "\(day.timeIntervalSince1970)|\(model)" }
+    /// The last 31 days, which are UTC. The list of this month's models names the colors, so others are gray.
+    private var days: [DayBar] {
+        let named = Set(module.byModel.map(\.model))
+        return DayBar.last(31, in: APICostModule.utc, module.daily.map { r in
+            (r.day, BarPart(id: r.model, value: r.usd, color: named.contains(r.model) ? color(r.model) : .gray))
+        })
+    }
+
+    private func color(_ model: String) -> Color { Theme.series(model, in: module.modelOrder) }
+
+    private func details(_ title: String, _ p: APICostModule.Period) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title).fontWeight(.semibold)
+            Text("\(Fmt.compact(p.tokens)) tokens\n\(p.requests.formatted()) requests").monospacedDigit().foregroundStyle(Theme.secondary)
+        }
+        .font(.boardSmall).frame(maxWidth: .infinity, alignment: .leading)
+    }
 }
 
 /// One line per service until a key is saved.
@@ -89,7 +80,7 @@ private struct KeyEntry: View {
     var body: some View {
         if isOpen || state.error != nil { form } else {
             Button { isOpen = true } label: {
-                Label("Connect \(service.name)…", systemImage: "key").frame(minHeight: 28).contentShape(Rectangle())
+                NowRow { Label("Connect \(service.name)…", systemImage: "key").lineLimit(1).frame(minHeight: 36) }.contentShape(Rectangle())
             }
             .buttonStyle(.plain).foregroundStyle(Theme.secondary)
         }
@@ -116,26 +107,20 @@ private struct KeyEntry: View {
     }
 }
 
-struct APICostHeader: View {
+/// Where the numbers come from, in the section's menu.
+struct APICostMenu: View {
     @ObservedObject var module: APICostModule
 
     var body: some View {
-        HStack(spacing: 8) {
-            Spinner(isOn: module.isLoading)
-            if module.isConnected {
-                MoreMenu {
-                    ForEach(module.services.filter { $0.hasKey == true }) { s in
-                        Menu(s.service.name) {
-                            if let r = s.refreshedAt { Text("Data complete to \(r.formatted(date: .abbreviated, time: .shortened))") }
-                            if let u = s.updated { Text("Updated \(u.formatted(date: .omitted, time: .shortened))") }
-                            Button("Open usage page") { NSWorkspace.shared.open(s.service.usagePage) }
-                            Button("Remove key") { module.removeKey(of: s.service) }
-                        }
-                    }
-                    Text("Days are UTC; recent days may still grow")
-                }
+        ForEach(module.services.filter { $0.hasKey == true }) { s in
+            Menu(s.service.name) {
+                if let r = s.refreshedAt { Text("Data complete to \(r.formatted(date: .abbreviated, time: .shortened))") }
+                if let u = s.updated { Text("Updated \(u.formatted(date: .omitted, time: .shortened))") }
+                Button("Open usage page") { NSWorkspace.shared.open(s.service.usagePage) }
+                Button("Remove key") { module.removeKey(of: s.service) }
             }
         }
+        Text("Days are UTC; recent days may still grow")
     }
 }
 

@@ -133,14 +133,14 @@ struct UpdateRow: View {
                     Text("Sidelong \(version)").fontWeight(.semibold).lineLimit(1)
                     Spacer(minLength: 4)
                     progress
-                    MoreMenu {
+                    MoreMenu(label: "Update options") {
                         Button("What's New") { updater.openReleaseNotes() }
                         Button("Skip This Version") { updater.skip() }.disabled(updater.flow.isBusy)
                     }
                 }
                 if case .failed(let message) = updater.flow.phase { ProblemLine(text: message) }
             }
-            .padding(.leading, 12).padding(.trailing, 6).padding(.vertical, 6)
+            .padding(.leading, 12).padding(.trailing, 12).padding(.vertical, 6)
             .background(RoundedRectangle(cornerRadius: 10).fill(Theme.surface))
         }
     }

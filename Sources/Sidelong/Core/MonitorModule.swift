@@ -10,21 +10,27 @@ enum RefreshReason {
     case user
 }
 
-/// A part of the dashboard with its own title. Sections with the same `id`, from one module or several, share one place
-/// on screen with a tab for each.
+/// A part of the dashboard. Its title shows while it's collapsed. Sections with the same `id`, from one module or several, share one place
+/// on screen; the "…" menu picks which one shows.
 struct DashboardSection: Identifiable {
     let id: String
     let title: String
-    /// What its tab says when it shares its place.
+    /// What its tab is called when it shares its place.
     var tab: String? = nil
     let content: AnyView
-    /// Trailing side of the header: spinner, menu.
-    var accessory: AnyView? = nil
+    /// Items for the "…" menu above it: facts and actions that are rarely needed.
+    var menu: AnyView? = nil
+    /// Goes left of that menu, in place of the hairline that separates it from the section before.
+    var header: AnyView? = nil
+    /// It stays at the bottom of the screen, where it's easiest to reach, while the others scroll. It has no "…" menu there.
+    var isDocked = false
     /// Its first reading isn't in yet. The shell then shows `skeleton` as tall as the content was last time. End it in any
     /// case, also when a reading fails.
     var isLoading = false
-    /// Its first reading can also bring up a banner, so what's below waits for it even while it's collapsed.
-    var bringsBanner = false
+    /// What needs the user right now. It goes on top of the content, and stays when the section is collapsed.
+    var urgent: AnyView? = nil
+    /// Its first reading can bring up something urgent, so what's below waits for it even while it's collapsed.
+    var mayBeUrgent = false
     /// Stands in for the content, and fills the height it gets.
     var skeleton = AnyView(SkeletonRows())
 }
@@ -53,7 +59,7 @@ protocol MonitorModule: AnyObject {
     /// Stable identifier: persisted (enabled/collapsed state) and used as the settings-key prefix.
     var id: String { get }
     var title: String { get }
-    /// SF Symbol name for the section header.
+    /// SF Symbol name, for the settings.
     var symbol: String { get }
     /// The one fact worth showing after the title while the section is collapsed, e.g. this month's cost.
     var subtitle: String? { get }
@@ -61,20 +67,16 @@ protocol MonitorModule: AnyObject {
     var menuBarText: String? { get }
 
     /// Fires before anything the shell reads (`subtitle`, `menuBarText`) changes, so the menu bar and
-    /// section header stay current. Provided automatically when the module is itself an ObservableObject.
+    /// collapsed sections stay current. Provided automatically when the module is itself an ObservableObject.
     var changes: AnyPublisher<Void, Never> { get }
 
-    /// The module's content in the dashboard window (below its section header).
+    /// The module's content in the dashboard window (below its "…" menu).
     func makeDashboard() -> AnyView
-    /// Trailing side of the section header: spinner, menu. Refreshing is in the settings, for all modules at once.
-    func makeHeaderAccessory() -> AnyView?
     /// The module's sections, when `makeDashboard()` under the module's title isn't enough.
     var sections: [DashboardSection] { get }
-    /// A few words for the bar at the top of the window, e.g. "2 need you".
-    func makeStatus() -> AnyView?
-    /// What needs the user right now. It goes above every section, so keep it nil unless something does.
+    /// Something for the user to go through, such as a setup. It goes above every section, so keep it nil otherwise.
     func makeBanner() -> AnyView?
-    /// What needs the user right now, for notifications: usually what `makeBanner()` shows.
+    /// What needs the user right now, for notifications: usually what a section shows as `urgent`.
     var alerts: [ModuleAlert] { get }
     /// The user clicked an alert's notification. Return false when there's nothing to open: then Sidelong itself comes up.
     func openAlert(_ ids: Set<String>) async -> Bool
@@ -96,14 +98,12 @@ protocol MonitorModule: AnyObject {
 extension MonitorModule {
     var subtitle: String? { nil }
     var menuBarText: String? { nil }
-    func makeHeaderAccessory() -> AnyView? { nil }
     func makeMenuItems() -> AnyView? { nil }
-    func makeStatus() -> AnyView? { nil }
     func makeBanner() -> AnyView? { nil }
     var alerts: [ModuleAlert] { [] }
     func openAlert(_ ids: Set<String>) async -> Bool { false }
     var sections: [DashboardSection] {
-        [DashboardSection(id: id, title: title, content: makeDashboard(), accessory: makeHeaderAccessory())]
+        [DashboardSection(id: id, title: title, content: makeDashboard())]
     }
     func start() {}
     func stop() {}

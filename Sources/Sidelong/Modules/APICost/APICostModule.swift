@@ -52,7 +52,6 @@ final class APICostModule: MonitorModule, ObservableObject {
     @Published private(set) var modelOrder: [String] = []
 
     var isConnected: Bool { services.contains { $0.hasKey == true } }
-    var isLoading: Bool { services.contains(where: \.isLoading) }
     /// Not every key was looked for yet, or a service that had one hasn't answered once. A key that's added later doesn't
     /// bring it back.
     @Published private(set) var isStarting = true
@@ -68,8 +67,8 @@ final class APICostModule: MonitorModule, ObservableObject {
     /// Shares the Usage section with the token count.
     var sections: [DashboardSection] {
         [DashboardSection(id: "usage", title: "Usage", tab: "API cost", content: makeDashboard(),
-                          accessory: AnyView(APICostHeader(module: self)), isLoading: isStarting,
-                          skeleton: AnyView(SkeletonChart()))]
+                          menu: isConnected ? AnyView(APICostMenu(module: self)) : nil, isLoading: isStarting,
+                          skeleton: AnyView(SkeletonDays()))]
     }
     func makeMenuItems() -> AnyView? { AnyView(APICostMenuItems(module: self)) }
 

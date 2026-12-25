@@ -18,5 +18,11 @@ struct AITool: Hashable, Sendable, Identifiable, Codable {
     static let goose = AITool(id: "goose", name: "Goose", symbol: "bird")
     static let kimi = AITool(id: "kimi-code", name: "Kimi Code", symbol: "moon")
 
+    /// "Claude", "Gemini": without what most of them are called.
+    var shortName: String {
+        for ending in [" Code", " CLI", " Build"] where name.hasSuffix(ending) { return String(name.dropLast(ending.count)) }
+        return name
+    }
+
     static let all = [claudeCode, codex, gemini, copilot, cursor, openCode, grok, qwen, amp, droid, goose, kimi]
 }
