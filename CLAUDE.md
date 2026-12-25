@@ -91,6 +91,9 @@ examples/    templates for the user's own config files
 3. That's it: the shell gives it a collapsible dashboard section, a menu-bar dropdown section, a slot in the
    menu-bar title (`menuBarText`), and an on/off toggle behind the settings button.
 
+A section whose data takes a moment sets `isLoading` until its first reading is in (or has failed): the shell then shows its
+`skeleton`, and at launch the sections below wait with it, so nothing on screen moves.
+
 A module can return several `sections`. Sections with the same id share one place with a tab for each: that's how
 "Usage" holds both the token count and the API cost.
 

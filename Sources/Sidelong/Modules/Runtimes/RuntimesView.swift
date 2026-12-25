@@ -29,9 +29,9 @@ struct RuntimesView: View {
                 if module.hosts.isEmpty && !module.isLoading {
                     Text("No agents running").foregroundStyle(Theme.secondary)
                 }
-                // Runtimes with nothing going on come last.
-                ForEach(module.hosts.filter { !$0.sessions.isEmpty }) { host($0, now: ctx.date) }
-                ForEach(module.hosts.filter(\.sessions.isEmpty)) { host($0, now: ctx.date) }
+                // Runtimes with nothing going on come last. Queued work, which is found later than the rest, doesn't move one.
+                ForEach(module.hosts.filter(\.isBusy)) { host($0, now: ctx.date) }
+                ForEach(module.hosts.filter { !$0.isBusy }) { host($0, now: ctx.date) }
                 ForEach(module.problems, id: \.self) { ProblemLine(text: $0) }
             }
             .font(.board).frame(maxWidth: .infinity, alignment: .leading)
@@ -238,7 +238,7 @@ struct RuntimesStatus: View {
         let waiting = module.needYou.count, running = module.count(.running)
         HStack(spacing: 10) {
             if waiting > 0 { Text("\(waiting) need\(waiting == 1 ? "s" : "") you").fontWeight(.bold) }
-            if running > 0 || waiting == 0 {
+            if running > 0 || waiting == 0 && !module.isStarting {
                 Text(running > 0 ? "\(running) running" : "Nothing running").foregroundStyle(Theme.secondary)
             }
         }

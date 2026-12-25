@@ -8,11 +8,20 @@ enum CommandLineTool {
     }
 
     private static let queue = DispatchQueue(label: "runtimes.cli", qos: .utility, attributes: .concurrent)
+    /// Each running tool blocks a thread and needs others for its pipe and timeout, so only so many run at once.
+    private static let runs: OperationQueue = {
+        let q = OperationQueue()
+        q.maxConcurrentOperationCount = 16
+        q.qualityOfService = .utility
+        return q
+    }()
 
     /// Throws when the tool can't start, exits with an error or takes longer than `timeout` (it's then stopped).
-    static func run(_ path: String, _ arguments: [String], timeout: TimeInterval = 20) async throws -> Data {
+    /// `isUrgent` is for what the user asked for: it doesn't wait for other tools.
+    static func run(_ path: String, _ arguments: [String], timeout: TimeInterval = 20, isUrgent: Bool = false) async throws -> Data {
         try await withCheckedThrowingContinuation { continuation in
-            queue.async { continuation.resume(with: Result { try runBlocking(path, arguments, timeout) }) }
+            let work: @Sendable () -> Void = { continuation.resume(with: Result { try runBlocking(path, arguments, timeout) }) }
+            if isUrgent { queue.async(execute: work) } else { runs.addOperation(work) }
         }
     }
 

@@ -17,6 +17,9 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     /// What couldn't be read, one line each. The rows then show what was read before.
     @Published private(set) var problems: [String] = []
     @Published private(set) var isLoading = false
+    /// The sources haven't all answered once yet. The dashboard shows neither rows nor cards until then, because each source
+    /// adds some and moves the others.
+    @Published private(set) var isStarting = true
     /// Sessions for which no window was found, by id.
     @Published private var windowless: Set<String> = []
     @Published private var seen = SeenSessions()
@@ -24,19 +27,22 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     @Published private(set) var showsClaudeProjects = UserDefaults.standard.bool(forKey: projectsKey)
 
     private enum OrcaServerState { case unreachable, agents([OrcaClient.Agent]) }
-    private struct Poll { var due = Date.distantPast; var isRunning = false; var last = Date.distantPast }
+    private struct Poll { var due = Date.distantPast; var isRunning = false; var hasRun = false; var last = Date.distantPast }
 
     /// Finished chats and sessions stay in the list this long (your turn), then count as idle.
     private static let recentlyDone: TimeInterval = 30 * 60
     private static let fullReadInterval: TimeInterval = 5 * 60
+    /// How long the start waits for a slow source, and for the workspace's computers, which may be off.
+    private static let startLimit: TimeInterval = 8, computersLimit: TimeInterval = 3
     private static let homesKey = "runtimes.homes", projectsKey = "runtimes.claudeProjects"
     private static let projectsName = RuntimeSession.Source.claudeProjects.rawValue
 
     private let multica = MulticaClient(), orca = OrcaClient(), claudeProjects = ClaudeProjectsClient()
     private let agents: AgentStore
     private var localSessions: [AgentSession] = []
-    private var agentUpdates: AnyCancellable?
+    private var agentUpdates: [AnyCancellable] = []
     private var timer: Timer?
+    private var startedAt = Date.distantPast
     private var multicaPoll = Poll(), orcaPoll = Poll(), serverPoll = Poll(), projectsPoll = Poll()
     private var lastFullRead = Date.distantPast, lastServerList = Date.distantPast
     private var snapshot: MulticaClient.Snapshot?
@@ -74,10 +80,11 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     func makeDashboard() -> AnyView { AnyView(RuntimesView(module: self)) }
     var sections: [DashboardSection] {
         [DashboardSection(id: id, title: "Working", content: makeDashboard(),
-                          accessory: AnyView(RuntimesHeader(module: self)))]
+                          accessory: AnyView(RuntimesHeader(module: self)), isLoading: isStarting, bringsBanner: true,
+                          skeleton: AnyView(SkeletonRows(rowHeight: 37)))]
     }
     func makeStatus() -> AnyView? { AnyView(RuntimesStatus(module: self)) }
-    func makeBanner() -> AnyView? { needYou.isEmpty ? nil : AnyView(NeedsYouCards(module: self)) }
+    func makeBanner() -> AnyView? { isStarting || needYou.isEmpty ? nil : AnyView(NeedsYouCards(module: self)) }
     func makeMenuItems() -> AnyView? { AnyView(RuntimesMenuItems(module: self)) }
     var alerts: [ModuleAlert] {
         needYou.map { w in
@@ -127,26 +134,31 @@ final class RuntimesModule: ObservableObject, MonitorModule {
 
     func start() {
         guard timer == nil else { return }
+        startedAt = Date()
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.pollIfDue() }
         }
-        agentUpdates = agents.$sessions.sink { [weak self] in
+        agentUpdates = [agents.$sessions.sink { [weak self] in
             self?.localSessions = $0
             self?.rebuild()
-        }
+        }, agents.$hasScanned.filter { $0 }.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.updateStarting() }]
         agents.start()
         workspace.start()
         struct Work: Equatable { let isConnected: Bool, sessions: [AgentSession], tools: [String] }
         workspaceUpdates = workspace.$agents.map { $0.mapValues { Work(isConnected: $0.isConnected, sessions: $0.sessions, tools: $0.tools) } }
-            .removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.rebuild() }
+            .removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in
+                self?.rebuild()
+                self?.updateStarting()
+            }
         pollIfDue()
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.computersLimit + 0.1) { [weak self] in self?.updateStarting() }
     }
 
     func stop() {
         if timer != nil { agents.stop(); workspace.stop() }
         workspaceUpdates = nil
         projectsTask?.cancel()
-        agentUpdates = nil
+        agentUpdates = []
         timer?.invalidate()
         timer = nil
     }
@@ -188,6 +200,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         run(\.orcaPoll) { await $0.readOrca() }
         run(\.serverPoll) { await $0.readOrcaServers() }
         run(\.projectsPoll) { await $0.readProjects() }
+        updateStarting()
     }
 
     /// `read` returns how long to wait before the next one.
@@ -201,10 +214,23 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         Task {
             let wait = await read(self)
             self[keyPath: poll].isRunning = false
+            self[keyPath: poll].hasRun = true
             self[keyPath: poll].due = min(self[keyPath: poll].due, Date().addingTimeInterval(wait))
             rebuild()
             updateLoading()
+            updateStarting()
         }
+    }
+
+    private func updateStarting() {
+        guard isStarting, timer != nil else { return }
+        let age = Date().timeIntervalSince(startedAt)
+        let haveComputersTold = workspace.config.computers.allSatisfy { c in
+            workspace.agents[c.id].map { !$0.tools.isEmpty || !$0.sessions.isEmpty } ?? false
+        }
+        let isRead = agents.hasScanned && [multicaPoll, orcaPoll, serverPoll, projectsPoll].allSatisfy(\.hasRun)
+            && (haveComputersTold || age >= Self.computersLimit)
+        if isRead || age >= Self.startLimit { isStarting = false }
     }
 
     private func updateLoading() {
@@ -214,13 +240,17 @@ final class RuntimesModule: ObservableObject, MonitorModule {
 
     private func readMultica() async -> TimeInterval {
         guard MulticaClient.toolPath != nil else { return 300 }
-        let full = Date().timeIntervalSince(lastFullRead) >= Self.fullReadInterval
+        // The dashboard waits for the first look, so that's a quick one, with the full one right after it. Only the very first
+        // time is it full, because the machines' names come from it.
+        let depth: MulticaClient.Depth = snapshot == nil && !homes.isEmpty ? .quick
+            : Date().timeIntervalSince(lastFullRead) >= Self.fullReadInterval ? .full : .usual
         do {
-            let new = try await multica.fetch(full: full)
+            let new = try await multica.fetch(depth)
             snapshot = new
             failures["Multica"] = nil
-            if full { lastFullRead = Date() }
+            if depth == .full { lastFullRead = Date() }
             learn(new.homes)
+            if depth == .quick { return 0 }
             return new.active.isEmpty ? 30 : 10
         } catch {
             failures["Multica"] = error.localizedDescription

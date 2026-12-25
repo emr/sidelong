@@ -20,6 +20,8 @@ final class UsageStore: ObservableObject {
     @Published private(set) var modelOrder: [String] = []
     /// Every tool's plan limits, in display order.
     @Published private(set) var limits: [ToolLimits] = []
+    /// False until it's known which tools have limits.
+    @Published private(set) var hasReadLimits = false
     /// The tools with usage or limits on this Mac, hidden ones included.
     @Published private(set) var tools: [AITool] = []
     @Published private(set) var lastUpdated: Date?
@@ -151,6 +153,11 @@ final class UsageStore: ObservableObject {
             all.insert(ToolLimits(tool: .claudeCode, limits: [estimate], error: claude?.error), at: 0)
         }
         if all != limits { limits = all }
+        if !hasReadLimits {
+            // Claude's window may still come from the logs.
+            let needsLogs = claude?.limits.isEmpty ?? true && claude?.signedOut != true && !isHidden(.claudeCode)
+            hasReadLimits = limitsStore.hasAsked { !isHidden($0) } && (!needsLogs || lastUpdated != nil)
+        }
         updateTools()
     }
 

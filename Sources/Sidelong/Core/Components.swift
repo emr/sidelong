@@ -101,6 +101,67 @@ struct BarRow<Name: View>: View {
     }
 }
 
+/// A small spinner that keeps its space while there's nothing to load, so what's next to it doesn't move.
+struct Spinner: View {
+    let isOn: Bool
+
+    var body: some View {
+        Color.clear.frame(width: 16, height: 16).overlay { if isOn { ProgressView().controlSize(.small) } }
+    }
+}
+
+/// Gray rows in place of ones that are still being read: as many as fit, or a few when nothing says how tall it should be.
+/// They stand still, because an animation would redraw the window all the time.
+struct SkeletonRows: View {
+    var rowHeight: CGFloat = 30
+    private static let widths: [CGFloat] = [0.42, 0.58, 0.35, 0.5]
+
+    var body: some View {
+        Canvas { context, size in
+            for i in 0..<max(Int((size.height - 5) / rowHeight + 0.5), 0) {   // only whole bars
+                let y = (CGFloat(i) + 0.5) * rowHeight - 5
+                let bars = [CGRect(x: 0, y: y, width: size.width * Self.widths[i % Self.widths.count], height: 10),
+                            CGRect(x: size.width - 34, y: y, width: 34, height: 10)]
+                for bar in bars { context.fill(Path(roundedRect: bar, cornerRadius: 4), with: .color(Theme.skeleton)) }
+            }
+        }
+        .frame(minHeight: 0, idealHeight: rowHeight * 5, maxHeight: .infinity)
+        .accessibilityElement().accessibilityLabel("Loading")
+    }
+}
+
+/// The skeleton of large numbers with a chart and rows below them.
+struct SkeletonChart: View {
+    private static let days: [CGFloat] = [0.35, 0.5, 0.3, 0.62, 0.7, 0.45, 0.2, 0.55, 0.8, 0.6, 0.4, 0.66, 0.3, 0.5, 0.75]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                ForEach(0..<3, id: \.self) { _ in
+                    VStack(alignment: .leading, spacing: 9) {
+                        bar(width: 44, height: 10)
+                        bar(width: 84, height: 22)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+                }
+            }
+            HStack(alignment: .bottom, spacing: 5) {
+                ForEach(Self.days.indices, id: \.self) { i in
+                    RoundedRectangle(cornerRadius: 2).fill(Theme.skeleton).frame(height: 146 * Self.days[i])
+                }
+            }
+            .frame(height: 146, alignment: .bottom)
+            bar(width: 160, height: 32)
+            SkeletonRows()
+        }
+        .accessibilityElement().accessibilityLabel("Loading")
+    }
+
+    private func bar(width: CGFloat, height: CGFloat) -> some View {
+        RoundedRectangle(cornerRadius: 4).fill(Theme.skeleton).frame(width: width, height: height)
+    }
+}
+
 /// A problem that needs a line of its own.
 struct ProblemLine: View {
     let text: String

@@ -44,12 +44,13 @@ struct DashboardView: View {
     }
 
     private var content: some View {
-        ScrollView {
+        let places = modules.places, waiting = modules.waiting(places)
+        return ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 topBar
                 ForEach(modules.enabled, id: \.id) { m in m.makeBanner() }
                 UpdateRow()
-                ForEach(modules.places) { PlaceView(place: $0) }
+                ForEach(places) { PlaceView(place: $0, isWaiting: waiting.contains($0.id)) }
                 if modules.enabled.isEmpty { Text("All modules are off.").foregroundStyle(Theme.secondary) }
             }
             .padding(Theme.margin)
@@ -128,20 +129,24 @@ struct SettingsButton: View {
     }
 }
 
-/// A place on the dashboard: a title that collapses it, tabs when several sections share it, then the content.
+/// A place on the dashboard: a title that collapses it, tabs when several sections share it, then the content, or its
+/// skeleton while it loads.
 struct PlaceView: View {
     let place: ModuleRegistry.Place
+    /// Something above it is still loading and may push it down.
+    let isWaiting: Bool
     @EnvironmentObject var modules: ModuleRegistry
     @AppStorage private var tab: String
 
-    init(place: ModuleRegistry.Place) {
+    init(place: ModuleRegistry.Place, isWaiting: Bool) {
         self.place = place
-        _tab = AppStorage(wrappedValue: "", "app.tab.\(place.id)")
+        self.isWaiting = isWaiting
+        _tab = AppStorage(wrappedValue: "", place.tabKey)
     }
 
     var body: some View {
         let collapsed = modules.isCollapsed(place.id)
-        let section = place.tabs.first { $0.tab == tab } ?? place.tabs[0]
+        let section = place.section(tab)
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 Button { modules.toggleCollapsed(place.id) } label: {
@@ -160,12 +165,47 @@ struct PlaceView: View {
                 if !collapsed {
                     if place.tabs.count > 1 {
                         TabPicker(options: place.tabs.map { ($0.tab ?? $0.title, $0.tab ?? $0.title) },
-                                  selection: Binding(get: { section.tab ?? section.title }, set: { tab = $0 }))
+                                  selection: Binding(get: { section.tab ?? section.title }, set: {
+                                      tab = $0
+                                      modules.objectWillChange.send()   // what's below may wait for another tab now
+                                  }))
                     }
                     section.accessory
                 }
             }
-            if !collapsed { section.content }
+            if !collapsed { content(section) }
+        }
+    }
+
+    @ViewBuilder private func content(_ section: DashboardSection) -> some View {
+        let key = "\(place.id).\(section.tab ?? "")"
+        if section.isLoading {
+            section.skeleton.frame(height: SectionHeights[key], alignment: .top).clipped()
+        } else {
+            // Its height is known already, so it only stays out of sight.
+            section.content
+                .frame(maxWidth: .infinity, alignment: .leading)   // the skeleton gets the full width, also over narrow content
+                .opacity(isWaiting ? 0 : 1).allowsHitTesting(!isWaiting).accessibilityHidden(isWaiting)
+                .overlay {
+                    if isWaiting { section.skeleton.frame(minHeight: 0, maxHeight: .infinity, alignment: .top).clipped() }
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { SectionHeights[key] = $0 }
+        }
+    }
+}
+
+/// How tall each section was last, so its skeleton takes the same space at the next launch.
+@MainActor
+enum SectionHeights {
+    private static let key = "app.sectionHeights"
+
+    static subscript(section: String) -> CGFloat? {
+        get { (UserDefaults.standard.dictionary(forKey: key)?[section] as? Double).map { CGFloat($0) } }
+        set {
+            guard let height = newValue?.rounded(), height > 0, height != self[section] else { return }
+            var all = UserDefaults.standard.dictionary(forKey: key) ?? [:]
+            all[section] = Double(height)
+            UserDefaults.standard.set(all, forKey: key)
         }
     }
 }

@@ -39,6 +39,10 @@ final class ModuleRegistry: ObservableObject {
         let title: String
         var tabs: [DashboardSection]
         var modules: [any MonitorModule]
+        var tabKey: String { "app.tab.\(id)" }
+        /// The section to show when `tab` was chosen last.
+        func section(_ tab: String?) -> DashboardSection { tabs.first { $0.tab == tab } ?? tabs[0] }
+
         /// Shows while it's collapsed: the first its modules have to say.
         @MainActor var subtitle: String? { modules.compactMap { $0.subtitle }.first }
     }
@@ -58,6 +62,21 @@ final class ModuleRegistry: ObservableObject {
         return places
     }
 
+    /// The first readings come in one after the other. Until this ends, what's below a place that's still loading waits with
+    /// it, so nothing that's already on screen moves.
+    @Published private(set) var isLaunching = true
+    private static let launchLimit: Duration = .seconds(10)
+
+    /// The places whose content waits for one above them.
+    func waiting(_ places: [Place]) -> Set<String> {
+        guard isLaunching else { return [] }
+        let first = places.firstIndex { p in
+            let s = p.section(UserDefaults.standard.string(forKey: p.tabKey))
+            return s.isLoading && (s.bringsBanner || !isCollapsed(p.id))
+        }
+        return first.map { Set(places[($0 + 1)...].map(\.id)) } ?? []
+    }
+
     init(_ modules: [any MonitorModule]) {
         all = modules
         // Modules keep being off after getting another id.
@@ -68,6 +87,10 @@ final class ModuleRegistry: ObservableObject {
             m.changes.sink { [weak self] in self?.objectWillChange.send() }.store(in: &subscriptions)
         }
         for m in enabled { m.start() }
+        Task { [weak self] in
+            try? await Task.sleep(for: Self.launchLimit)
+            self?.isLaunching = false
+        }
         URLRouter.attach(self)
     }
 

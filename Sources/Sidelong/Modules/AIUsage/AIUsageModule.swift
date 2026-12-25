@@ -27,10 +27,12 @@ final class AIUsageModule: MonitorModule {
     }
     var sections: [DashboardSection] {
         let limits = DashboardSection(id: "limits", title: "Limits", content: AnyView(AILimitsView().environmentObject(store)),
-                                      accessory: AnyView(TimeMarkerKey()))
+                                      accessory: AnyView(TimeMarkerKey()), isLoading: !store.hasReadLimits,
+                                      skeleton: AnyView(SkeletonRows(rowHeight: 28)))
         let usage = DashboardSection(id: "usage", title: "Usage", tab: "Tokens", content: makeDashboard(),
-                                     accessory: AnyView(AIUsageHeader().environmentObject(store)))
-        return store.limits.isEmpty ? [usage] : [limits, usage]   // API keys have no plan limits
+                                     accessory: AnyView(AIUsageHeader().environmentObject(store)),
+                                     isLoading: store.lastUpdated == nil, skeleton: AnyView(SkeletonChart()))
+        return store.limits.isEmpty && store.hasReadLimits ? [usage] : [limits, usage]   // API keys have no plan limits
     }
     func makeMenuItems() -> AnyView? {
         AnyView(AIUsageMenuItems().environmentObject(store))
@@ -55,7 +57,7 @@ struct AIUsageHeader: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            if store.isLoading { ProgressView().controlSize(.small) }
+            Spinner(isOn: store.isLoading)
             MoreMenu {
                 ForEach(store.limits.filter { $0.plan != nil }) { t in Text("\(t.tool.name) plan: \(t.plan ?? "")") }
                 Text("All time: \(Fmt.compact(store.allTime.tokens)) tokens · \(store.allTime.requests.formatted()) requests")

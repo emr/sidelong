@@ -9,6 +9,8 @@ enum Theme {
     static let surface = Color(hex: 0x1D2025)
     static let surfaceRaised = Color(hex: 0x363B44)
     static let rule = Color(hex: 0x2B2F36)
+    /// Stands in for something that's still loading.
+    static let skeleton = Color(hex: 0x24282E)
     static let ink = Color(hex: 0xF3F4F6)
     static let secondary = Color(hex: 0xA3A9B3)
 

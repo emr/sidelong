@@ -121,7 +121,7 @@ struct APICostHeader: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            if module.isLoading { ProgressView().controlSize(.small) }
+            Spinner(isOn: module.isLoading)
             if module.isConnected {
                 MoreMenu {
                     ForEach(module.services.filter { $0.hasKey == true }) { s in
