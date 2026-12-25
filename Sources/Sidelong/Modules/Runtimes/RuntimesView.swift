@@ -238,7 +238,7 @@ struct RuntimesStatus: View {
         let waiting = module.needYou.count, running = module.count(.running)
         HStack(spacing: 10) {
             if waiting > 0 { Text("\(waiting) need\(waiting == 1 ? "s" : "") you").fontWeight(.bold) }
-            if running > 0 || waiting == 0 {
+            if running > 0 || waiting == 0 && !module.isStarting {
                 Text(running > 0 ? "\(running) running" : "Nothing running").foregroundStyle(Theme.secondary)
             }
         }

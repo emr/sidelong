@@ -20,6 +20,11 @@ struct DashboardSection: Identifiable {
     let content: AnyView
     /// Trailing side of the header: spinner, menu.
     var accessory: AnyView? = nil
+    /// Its first reading isn't in yet. The shell then shows `skeleton` as tall as the content was last time. End it in any
+    /// case, also when a reading fails.
+    var isLoading = false
+    /// Stands in for the content, and fills the height it gets.
+    var skeleton = AnyView(SkeletonRows())
 }
 
 /// Something that needs the user now. The shell shows it as a notification, once, until the module no longer lists it.

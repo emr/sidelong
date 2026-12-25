@@ -51,6 +51,10 @@ final class APICostModule: MonitorModule, ObservableObject {
 
     var isConnected: Bool { services.contains { $0.hasKey == true } }
     var isLoading: Bool { services.contains(where: \.isLoading) }
+    /// Not every key was looked for yet, or a connected service hasn't answered once.
+    var isStarting: Bool {
+        services.contains { $0.hasKey == nil || $0.hasKey == true && $0.updated == nil && $0.error == nil }
+    }
     var lastUpdated: Date? { services.compactMap(\.updated).max() }
 
     private var timer: Timer?
@@ -63,7 +67,8 @@ final class APICostModule: MonitorModule, ObservableObject {
     /// Shares the Usage section with the token count.
     var sections: [DashboardSection] {
         [DashboardSection(id: "usage", title: "Usage", tab: "API cost", content: makeDashboard(),
-                          accessory: AnyView(APICostHeader(module: self)))]
+                          accessory: AnyView(APICostHeader(module: self)), isLoading: isStarting,
+                          skeleton: AnyView(SkeletonChart()))]
     }
     func makeMenuItems() -> AnyView? { AnyView(APICostMenuItems(module: self)) }
 

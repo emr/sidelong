@@ -41,6 +41,11 @@ final class LimitsStore: ObservableObject {
         }
     }
 
+    /// Whether each of these tools was asked at least once, now or before a relaunch.
+    func hasAsked(_ include: (AITool) -> Bool) -> Bool {
+        clients.allSatisfy { !include($0.tool) || states[$0.tool.id] != nil }
+    }
+
     var updated: Date? { states.values.compactMap(\.updated).max() }
 
     /// Asks for each tool's limits (one or two requests to its own service), unless the last try is newer than `minAge`

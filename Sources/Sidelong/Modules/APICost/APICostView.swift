@@ -51,8 +51,8 @@ struct APICostView: View {
         .chartLegend(named ? .hidden : .visible).chartLegend(position: .bottom, spacing: 6)
         .frame(height: 146)
         .overlay {
-            if module.daily.allSatisfy({ $0.usd == 0 }) {
-                Text(module.lastUpdated == nil ? "Loading…" : "No API spend").foregroundStyle(Theme.secondary)
+            if module.lastUpdated != nil, module.daily.allSatisfy({ $0.usd == 0 }) {
+                Text("No API spend").foregroundStyle(Theme.secondary)
             }
         }
     }

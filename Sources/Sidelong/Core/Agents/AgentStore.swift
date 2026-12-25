@@ -7,6 +7,8 @@ import SwiftUI
 @MainActor
 final class AgentStore: ObservableObject {
     @Published private(set) var sessions: [AgentSession] = []
+    /// False until the sessions were read once.
+    @Published private(set) var hasScanned = false
 
     /// Called when a tool starts or stops being busy, so usage can refresh right away instead of on its next tick.
     var onBusyChange: (() -> Void)?
@@ -73,6 +75,7 @@ final class AgentStore: ObservableObject {
                 self.scanning = false
                 let before = self.busyTools
                 if result != self.sessions { self.sessions = result }
+                if !self.hasScanned { self.hasScanned = true }
                 if self.busyTools != before { self.onBusyChange?() }
             }
         }
