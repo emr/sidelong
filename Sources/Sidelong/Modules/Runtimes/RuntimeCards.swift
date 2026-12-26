@@ -6,7 +6,7 @@ extension RuntimesModule {
         guard !isStarting else { return [] }
         var cards = hosts.flatMap { h in
             h.sessions.filter { $0.state != .queued && !isPutAway($0) }.map { s in
-                BoardCard(id: "\(id).\(s.id)", rank: rank(s), since: history.since(of: s, on: h)) { isOpen, now in
+                BoardCard(id: "\(id).\(s.id)", rank: rank(s), since: history.since(of: s, on: h), lane: laneId(s, on: h)) { isOpen, now in
                     AnyView(SessionCard(session: s, host: h, module: self, isOpen: isOpen, now: now))
                 }
             }
@@ -37,18 +37,24 @@ extension RuntimesModule {
             // the same one from run to run.
             for (s, state) in sessions where known.isDisjoint(with: s.historyIds(on: h)) {
                 let agent = history.agent(of: s, on: h)
-                known.formUnion(agent.ids.union(s.alertIds))
-                lanes.append(DayLane(id: s.source == .multica ? agent.ids.first ?? s.id : s.id, name: s.agent, place: h.id,
+                known.formUnion(agent.ids.union(s.knownIds))
+                lanes.append(DayLane(id: laneId(s, on: h), name: s.agent, place: h.id,
                                      isHere: agent.isHere, project: s.project, state: state,
-                                     since: s.since, blocks: history.all(of: s, on: h).map(DayBlock.init), icon: icon(of: h),
+                                     since: s.since, blocks: history.all(of: s, on: h).map(DayBlock.init),
+                                     waits: history.waits(of: s, on: h).map(DayBlock.init), icon: icon(of: h),
                                      details: AnyView(LaneDetails(session: s, host: h, module: self))))
             }
         }
-        lanes += history.gone(besides: known).map { agent, turns in
+        lanes += history.gone(besides: known).map { agent, turns, waits in
             DayLane(id: "gone|\(agent.ids.min() ?? agent.name)", name: agent.name, place: agent.host, isHere: agent.isHere,
-                    blocks: turns.map(DayBlock.init), icon: hosts.first { $0.id == agent.host }.flatMap(icon(of:)))
+                    blocks: turns.map(DayBlock.init), waits: waits.map(DayBlock.init), icon: hosts.first { $0.id == agent.host }.flatMap(icon(of:)))
         }
         return DayPlan(lanes: lanes)
+    }
+
+    /// All runs of a Multica agent have the same one.
+    private func laneId(_ s: RuntimeSession, on h: RuntimeHost) -> String {
+        s.source == .multica ? s.historyIds(on: h).first ?? s.id : s.id
     }
 
     private func laneState(_ s: RuntimeSession) -> DayLane.State {
@@ -65,7 +71,7 @@ extension RuntimesModule {
 }
 
 private extension DayBlock {
-    init(_ t: AgentHistory.Turn) { self.init(start: t.start, end: t.end, title: t.title, projects: t.projects ?? []) }
+    init(_ t: AgentHistory.Turn) { self.init(start: t.start, end: t.end, title: t.title, projects: t.projects ?? [], said: t.said) }
 }
 
 /// An agent's card: who, what it works on, how long, and when it worked in the last two hours. Opened, it has what the agent

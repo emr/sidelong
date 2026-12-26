@@ -10,8 +10,8 @@ enum Theme {
     static let surfaceRaised = color(light: 0xDFE3EA, dark: 0x363B44)
     /// Laid on Liquid Glass. In dark it's lighter than `surface`, so that the dock still stands out on the side panel.
     static let glass = color(light: 0xFFFFFF, dark: 0x363C46).opacity(0.6)
-    /// The cards of the Stack view, from the one in front to the last one.
-    static let card = color(light: 0xFFFFFF, dark: 0x2A2E35), cardBack = color(light: 0xE4E8EE, dark: 0x15181C)
+    /// The cards of the Stack view.
+    static let card = color(light: 0xFFFFFF, dark: 0x2A2E35)
     static let rule = color(light: 0xD9DCE2, dark: 0x2B2F36, strongLight: 0x8A909B, strongDark: 0x6B7280)
     /// Stands in for something that's still loading.
     static let skeleton = color(light: 0xE2E5EB, dark: 0x24282E)

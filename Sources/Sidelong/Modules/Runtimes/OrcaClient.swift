@@ -8,7 +8,7 @@ actor OrcaClient {
     struct Server: Equatable, Sendable { let id: String, name: String, host: String, port: UInt16 }
     struct Agent: Sendable {
         let id: String, name: String
-        let title: String?, activity: String?, folder: String?
+        let title: String?, activity: String?, said: String?, folder: String?
         /// Orca's own: working, blocked, waiting or done.
         let state: String
         let since: Date?
@@ -64,7 +64,7 @@ actor OrcaClient {
                 let activity = a.state == "working" ? a.toolName.map { "Using \($0)" } ?? asked : said ?? asked
                 return Agent(id: a.orcaSessionId ?? a.paneKey, name: name,
                              title: a.conversationName.flatMap { $0 == name || $0.isEmpty ? nil : $0 },
-                             activity: activity, folder: w.path, state: a.state,
+                             activity: activity, said: said, folder: w.path, state: a.state,
                              since: (a.stateStartedAt ?? a.updatedAt).map { Date(timeIntervalSince1970: $0 / 1000) },
                              show: server == nil ? Self.showCommand(bot: w.bot, session: a.orcaSessionId, path: w.path,
                                                                     kind: w.workspaceKind) : nil)

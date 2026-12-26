@@ -1,11 +1,11 @@
 import Foundation
 
-/// When each agent worked in the last day. No tool tells this, so it's put together from what the sessions report while
-/// Sidelong runs.
+/// When each agent worked in the last week, and when it waited for the user. No tool tells this, so it's put together from
+/// what the sessions report while Sidelong runs.
 struct AgentHistory: Equatable, Codable {
     /// What the left side of the Line view's line shows.
     static let span: TimeInterval = 2 * 3600
-    private static let kept: TimeInterval = 24 * 3600
+    static let kept: TimeInterval = 7 * 24 * 3600
 
     struct Turn: Equatable, Codable {
         var start: Date
@@ -14,6 +14,8 @@ struct AgentHistory: Equatable, Codable {
         /// What it worked on, and in which projects.
         var title: String?
         var projects: Set<String>?
+        /// What the agent said at the end. It goes once the agent works on under the same title.
+        var said: String?
     }
 
     /// Who had the turns, for when the agent isn't there anymore.
@@ -27,15 +29,21 @@ struct AgentHistory: Equatable, Codable {
     }
 
     private var turns: [String: [Turn]] = [:]
+    /// The times it needed the user.
+    private var waits: [String: [Turn]] = [:]
     private var agents: [String: Agent] = [:]
+    /// The sessions behind Multica's runs, and until when they're no agents of their own. A process can outlive its run a little.
+    private var runs: [String: Date] = [:]
+    private enum CodingKeys: CodingKey { case turns, waits, agents }
     fileprivate static let cloud = "cloud|"
 
     init() {}
 
-    /// Before there was a day of history, there were no agents in it.
+    /// Earlier versions kept no agents, and no waits.
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         turns = try values.decode([String: [Turn]].self, forKey: .turns)
+        waits = try values.decodeIfPresent([String: [Turn]].self, forKey: .waits) ?? [:]
         agents = try values.decodeIfPresent([String: Agent].self, forKey: .agents) ?? [:]
     }
 
@@ -64,33 +72,46 @@ struct AgentHistory: Equatable, Codable {
         guard host.isCloud else { return Agent(name: s.agent, host: host.id, isHere: host.isCurrent, ids: ids) }
         let before = ids.compactMap { agents[$0] }
         return Agent(name: s.agent, host: host.id, isHere: s.local != nil || before.contains(where: \.isHere),
-                     ids: before.reduce(ids.union(s.alertIds)) { $0.union($1.ids) })
+                     ids: before.reduce(ids.union(s.knownIds)) { $0.union($1.ids) })
     }
 
     /// The agents that worked but aren't among the ones with these ids now.
-    func gone(besides ids: Set<String>) -> [(agent: Agent, turns: [Turn])] {
-        var taken = ids, gone: [(agent: Agent, turns: [Turn])] = []
-        // Of an agent's ids, the one known longest has all its turns.
-        for (id, known) in turns.sorted(by: { ($0.value.first?.start ?? .distantFuture, $0.key) < ($1.value.first?.start ?? .distantFuture, $1.key) }) {
+    func gone(besides ids: Set<String>) -> [(agent: Agent, turns: [Turn], waits: [Turn])] {
+        var taken = ids, gone: [(agent: Agent, turns: [Turn], waits: [Turn])] = []
+        // An agent can get another id while it's there, so the one that had the last turn, and of those the one known longest,
+        // has all its turns.
+        func key(_ t: [Turn]) -> (Date, Date) { (t.last.map { $0.end ?? .distantFuture } ?? .distantPast, t.first?.start ?? .distantFuture) }
+        for (id, known) in turns.sorted(by: { a, b in
+            let (x, y) = (key(a.value), key(b.value))
+            return x.0 != y.0 ? x.0 > y.0 : (x.1, a.key) < (y.1, b.key)
+        }) {
             guard let agent = agents[id], agent.ids.isDisjoint(with: taken) else { continue }
             taken.formUnion(agent.ids)
-            gone.append((agent, known))
+            gone.append((agent, known, waits[id] ?? []))
         }
         return gone
     }
 
     /// All turns, oldest first, also the one that runs.
-    func all(of s: RuntimeSession, on host: RuntimeHost) -> [Turn] {
-        // Each id got the same turns since it became known, so the one known longest has them all.
-        s.historyIds(on: host).compactMap { turns[$0] }.min { ($0.first?.start ?? .distantFuture) < ($1.first?.start ?? .distantFuture) } ?? []
+    func all(of s: RuntimeSession, on host: RuntimeHost) -> [Turn] { Self.longest(turns, s.historyIds(on: host)) }
+
+    /// The times it needed the user, oldest first, also the one that goes on.
+    func waits(of s: RuntimeSession, on host: RuntimeHost) -> [Turn] { Self.longest(waits, s.historyIds(on: host)) }
+
+    /// Each id got the same turns since it became known, so the one known longest has them all.
+    private static func longest(_ all: [String: [Turn]], _ ids: Set<String>) -> [Turn] {
+        ids.compactMap { all[$0] }.min { ($0.first?.start ?? .distantFuture) < ($1.first?.start ?? .distantFuture) } ?? []
     }
 
     /// What's kept when Sidelong quits. A turn that runs then is found again, or it's not known when it ended. What's known
     /// of Claude Projects never leaves the memory.
     var finished: AgentHistory {
+        func ended(_ all: [String: [Turn]]) -> [String: [Turn]] {
+            all.filter { !$0.key.hasPrefix(Self.cloud) }.mapValues { $0.filter { $0.end != nil } }.filter { !$0.value.isEmpty }
+        }
         var history = AgentHistory()
-        history.turns = turns.filter { !$0.key.hasPrefix(Self.cloud) }.mapValues { $0.filter { $0.end != nil } }
-            .filter { !$0.value.isEmpty }
+        history.turns = ended(turns)
+        history.waits = ended(waits)
         history.agents = agents.filter { history.turns[$0.key] != nil }
         return history
     }
@@ -98,6 +119,7 @@ struct AgentHistory: Equatable, Codable {
     /// The user turned Claude Projects off.
     mutating func forgetClaudeProjects() {
         turns = turns.filter { !$0.key.hasPrefix(Self.cloud) }
+        waits = waits.filter { !$0.key.hasPrefix(Self.cloud) }
         agents = agents.filter { turns[$0.key] != nil }
     }
 
@@ -112,9 +134,12 @@ struct AgentHistory: Equatable, Codable {
 
     /// Call it with all rows whenever they're made.
     mutating func update(_ hosts: [RuntimeHost], now: Date) {
-        var working: [String: Work] = [:], stopped: [String: Date] = [:]
+        var working: [String: Work] = [:], stopped: [String: Date] = [:], said: [String: String] = [:], asking: [String: Work] = [:]
+        let merged = Set(hosts.flatMap(\.sessions).compactMap { $0.source == .multica ? $0.local?.historyId : nil })
+        for (id, until) in runs where !merged.contains(id) { runs[id] = until == .distantFuture ? now + 60 : until > now ? until : nil }
+        for id in merged { runs[id] = .distantFuture }
         for h in hosts {
-            for s in h.sessions where s.state != .queued {
+            for s in h.sessions where s.state != .queued && (s.source != .local || s.historyIds(on: h).isDisjoint(with: runs.keys)) {
                 let agent = self.agent(of: s, on: h)
                 for id in s.historyIds(on: h) {
                     agents[id] = agent
@@ -128,20 +153,43 @@ struct AgentHistory: Equatable, Codable {
                         working[id]?.projects = all.reduce(nil) { Self.both($0, $1.projects) }
                     } else {
                         stopped[id] = s.since
+                        said[id] = s.lastWords
+                    }
+                    if s.state == .needsYou {
+                        // Again, the thread only tells of its last reply.
+                        asking[id] = Work(since: s.source == .claudeProjects ? nil : s.since, title: nil, projects: nil, isRun: false)
                     }
                 }
             }
         }
+        // Until Multica's line for a run is there, its session looks like an agent of its own.
+        for s in hosts.flatMap(\.sessions) where s.source == .multica && s.state == .running {
+            guard let since = s.since, let id = s.local?.historyId, working[id] == nil else { continue }
+            let left = turns[id]?.filter { $0.start < since - 60 } ?? []
+            turns[id] = left.isEmpty ? nil : left
+        }
         for (id, work) in working { Self.go(on: work, &turns[id, default: []], now: now) }
         for (id, var known) in turns where working[id] == nil {
             Self.stop(&known, at: stopped[id], now: now)
+            // Not if there was another turn that Sidelong didn't see.
+            if let words = said[id], let end = known.last?.end, (stopped[id] ?? end).timeIntervalSince(end) < 60 { known[known.count - 1].said = words }
             turns[id] = known
         }
-        for (id, known) in turns {
-            let left = known.filter { t in t.end.map { now.timeIntervalSince($0) < Self.kept } ?? true }
-            if left.count != known.count { turns[id] = left.isEmpty ? nil : left }
+        for (id, work) in asking { Self.go(on: work, &waits[id, default: []], now: now) }
+        for (id, var known) in waits where asking[id] == nil {
+            Self.stop(&known, at: nil, now: now)
+            waits[id] = known
         }
+        Self.forgetOld(&turns, now: now)
+        Self.forgetOld(&waits, now: now)
         agents = agents.filter { turns[$0.key] != nil }
+    }
+
+    private static func forgetOld(_ all: inout [String: [Turn]], now: Date) {
+        for (id, known) in all {
+            let left = known.filter { t in t.end.map { now.timeIntervalSince($0) < kept } ?? true }
+            if left.count != known.count { all[id] = left.isEmpty ? nil : left }
+        }
     }
 
     /// An agent that was at work the last time too is still in the same turn: `since` can be its last sign of life, when a tool
@@ -149,6 +197,7 @@ struct AgentHistory: Equatable, Codable {
     private static func go(on work: Work, _ turns: inout [Turn], now: Date) {
         let start = min(work.since ?? now, now), new = Turn(start: start, title: work.title, projects: work.projects)
         guard let i = turns.indices.last else { return turns.append(new) }
+        if let title = work.title, title == turns[i].title { turns[i].said = nil }
         guard turns[i].end.map({ work.since == nil ? now.timeIntervalSince($0) < 15 : start < $0 }) ?? true else { return turns.append(new) }
         turns[i].end = nil
         if work.isRun, start > turns[i].start, let title = work.title, let before = turns[i].title, title != before {
@@ -168,12 +217,28 @@ struct AgentHistory: Equatable, Codable {
 }
 
 extension RuntimeSession {
+    /// What the agent said when it was done.
+    fileprivate var lastWords: String? {
+        guard state == .done || state == .background else { return nil }
+        return (local?.lastReply ?? said).map { String($0.prefix(300)) }
+    }
+
+    /// Whatever it may have been known by before its line was complete.
+    var knownIds: Set<String> { Set([source == .local ? nil : id, local?.historyId].compactMap { $0 }) }
+
     /// What its agent is known by from one turn to the next. Each run of a Multica agent has an id of its own.
     func historyIds(on host: RuntimeHost) -> Set<String> {
         switch source {
         case .multica: ["\(host.id)|\(agent)"]
         case .claudeProjects: [AgentHistory.cloud + id]
-        case .local, .orca: alertIds
+        case .local, .orca: local == nil ? [id] : knownIds
         }
+    }
+}
+
+private extension AgentSession {
+    /// A session known by its process id gets another one here, because a later process can have the same id.
+    var historyId: String {
+        started.map { "\(id)|\(Int($0.timeIntervalSince1970))" } ?? sessionId.map { "\(tool.id):\($0)" } ?? id
     }
 }

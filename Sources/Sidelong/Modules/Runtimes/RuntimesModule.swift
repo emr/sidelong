@@ -57,6 +57,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     private var projectAlerts = ClaudeCloud.Alerts()
     /// Set after Claude's service asked to wait: no calls until then, not even for the refresh button.
     private var projectsBreak = Date.distantPast
+    private var historySaving: Task<Void, Never>?
     private var projectsTask: Task<ClaudeProjectsClient.Reading, Error>?
     private var failures: [String: String] = [:]
     /// Home folder by Multica daemon or Orca server id, learned from the folders their agents worked in. Kept, so
@@ -81,10 +82,20 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         var new = history
         new.update(hosts, now: Date())
         guard new != history else { return }
-        if new.finished != history.finished {
-            UserDefaults.standard.set(try? JSONEncoder().encode(new.finished), forKey: Self.historyKey)
-        }
         history = new
+        guard historySaving == nil else { return }
+        // It's a whole week, so not at every change.
+        historySaving = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(15))
+            if !Task.isCancelled { self?.saveHistory() }
+        }
+    }
+
+    private func saveHistory() {
+        guard historySaving != nil else { return }
+        historySaving?.cancel()
+        historySaving = nil
+        UserDefaults.standard.set(try? JSONEncoder().encode(history.finished), forKey: Self.historyKey)
     }
 
     // MARK: Shell
@@ -166,7 +177,8 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         agentUpdates = [agents.$sessions.sink { [weak self] in
             self?.localSessions = $0
             self?.rebuild()
-        }, agents.$hasScanned.filter { $0 }.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.updateStarting() }]
+        }, agents.$hasScanned.filter { $0 }.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.updateStarting() },
+            NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification).sink { [weak self] _ in self?.saveHistory() }]
         agents.start()
         workspace.start()
         struct Work: Equatable { let isConnected: Bool, sessions: [AgentSession], tools: [String] }
@@ -180,6 +192,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     }
 
     func stop() {
+        saveHistory()
         if timer != nil { agents.stop(); workspace.stop() }
         workspaceUpdates = nil
         projectsTask?.cancel()
@@ -493,7 +506,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
             }
             if let state {
                 row.sessions.append(RuntimeSession(id: a.id, source: .orca, agent: a.name, title: a.title, state: state,
-                                                   since: a.since, activity: a.activity, folder: a.folder))
+                                                   since: a.since, activity: a.activity, said: a.said, folder: a.folder))
             } else if (idle[a.name]?.lastActive ?? .distantPast) <= a.since ?? .distantPast {
                 idle[a.name] = IdleAgent(id: a.id, name: a.name, origin: "Orca", folder: a.folder,
                                          lastActive: a.since)

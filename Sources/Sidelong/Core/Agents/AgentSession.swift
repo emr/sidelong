@@ -66,6 +66,8 @@ struct AgentSession: Identifiable, Equatable, Sendable {
     var ancestors: [String] = []
     /// Another session started it.
     var isNested = false
+    /// When its process started, for one whose id is made from the process id.
+    var started: Date? = nil
     let status: Status
     /// When `status` last changed.
     var since: Date? = nil

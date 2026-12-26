@@ -43,7 +43,8 @@ push the tag `vX.Y.Z`. `.github/workflows/release.yml` builds and publishes it. 
 ```
 Sources/Sidelong/
   App/       shell: @main app, dashboard window, menu bar, ModuleRegistry + ModuleCatalog. DashboardView has three views, picked
-             at the top (`BoardView`): Line (the modules' `sections`), DayView (their `day`) and StackView (their `cards`).
+             at the top (`BoardView`): Line (the modules' `sections`), DayView (their `day`) and StackView (their `cards`, and
+             behind them what's over, which StackHistory makes from the same `day`s).
              SidePanel shows the same DashboardView at the screen's edge; StatusItem is the menu-bar icon that opens it; AlertCenter shows the
              modules' `alerts` as notifications. Updater installs new releases with Sparkle, only in release builds
              (docs/releasing.md); UpdateFlow is its logic
@@ -76,7 +77,8 @@ Sources/Sidelong/
                     the user's Claude Projects (cloud) from an undocumented service; off until the user turns it on.
                     SessionWindow opens the window a session runs in: a tap on a card that needs you, which
                     then moves to the list (SeenSessions). AgentHistory remembers when each agent worked in the last
-                    day, and on what, because no tool tells: it only knows what happened while Sidelong ran.
+                    week, on what, what it said at the end and when it waited for the user, because no tool tells: it only
+                    knows what happened while Sidelong ran.
                     UsageStore.worked fills in the rest for this Mac, from the logs
     AIUsage/        tokens and plan limits of the AI coding tools. Logs/: one UsageLog per tool, reading its own files;
                     Limits/: one LimitsClient per tool with a plan. Projects with a running agent are highlighted
@@ -99,7 +101,8 @@ examples/    templates for the user's own config files
 
 For the other two views, return `cards` (`Core/BoardCard.swift`: what's in front is decided by a card's rank) and `day`
 (`Core/DayPlan.swift`: columns with blocks of work, and events to come). Both are optional, and the views know nothing of
-the modules behind them.
+the modules behind them. A card with the `lane` of such a column shows its earlier work when it's opened
+(`Core/WorkHistory.swift`).
 
 A section whose data takes a moment sets `isLoading` until its first reading is in (or has failed): the shell then shows its
 `skeleton`, and at launch the sections below wait with it, so nothing on screen moves.

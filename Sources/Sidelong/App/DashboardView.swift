@@ -69,7 +69,8 @@ struct DashboardView: View {
             board(places, waiting: waiting, height: height, dockHeight: dockHeight)
                 .mask {
                     VStack(spacing: 0) {
-                        LinearGradient(colors: [.clear, .black], startPoint: UnitPoint(x: 0.5, y: 0.3), endPoint: .bottom)
+                        // The pile always goes on up there, so it ends below the buttons.
+                        LinearGradient(colors: [.clear, .black], startPoint: UnitPoint(x: 0.5, y: view == .stack ? 0.8 : 0.3), endPoint: .bottom)
                             .frame(height: Self.topBarHeight)
                         Color.black
                         LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: dockHeight / 2)
@@ -102,32 +103,30 @@ struct DashboardView: View {
         .background { tapStop }
     }
 
+    @ViewBuilder
     private func board(_ places: [ModuleRegistry.Place], waiting: Set<String>, height: CGFloat, dockHeight: CGFloat) -> some View {
         let bottom = (dockHeight == 0 ? 0 : dockHeight + Theme.dockMargin) + Theme.margin
-        let free = max(height - Self.topBarHeight - bottom, 0)
         let banners = modules.enabled.compactMap { m in m.makeBanner().map { (id: m.id, view: $0) } }
-        // The pile's front is at the bottom. A setup goes above it all, and the user has just asked for it.
-        let isFromBottom = view == .stack && banners.isEmpty
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(banners, id: \.id) { $0.view.padding(.bottom, 8) }
-                if modules.enabled.isEmpty {
-                    Text("All modules are off.").foregroundStyle(Theme.secondary).hidesNowLine().frame(maxWidth: .infinity).padding(.top, 20)
-                } else {
-                    switch view {
-                    case .line: sections(places.filter { !$0.isDocked }, waiting: waiting)
-                    case .day: DayView(height: free, isReady: modules.isReady(places))
-                    case .stack: StackView(height: free, isReady: modules.isReady(places))
+        if view == .stack, !modules.enabled.isEmpty {
+            StackView(top: Self.topBarHeight, bottom: bottom, height: height, isReady: modules.isReady(places), banners: banners)
+        } else {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(banners, id: \.id) { $0.view.padding(.bottom, 8) }
+                    if modules.enabled.isEmpty {
+                        Text("All modules are off.").foregroundStyle(Theme.secondary).hidesNowLine().frame(maxWidth: .infinity).padding(.top, 20)
+                    } else if view == .day {
+                        DayView(height: max(height - Self.topBarHeight - bottom, 0), isReady: modules.isReady(places))
+                    } else {
+                        sections(places.filter { !$0.isDocked }, waiting: waiting)
                     }
                 }
+                .padding(.horizontal, Theme.margin).padding(.top, Self.topBarHeight).padding(.bottom, bottom)
             }
-            .padding(.horizontal, view == .stack ? Theme.dockMargin : Theme.margin)
-            .padding(.top, Self.topBarHeight).padding(.bottom, bottom)
+            // Touchscreen: scrolling is by swipe, so the scroll bar only takes width.
+            .scrollIndicators(.never)
+            .id(view)
         }
-        // Touchscreen: scrolling is by swipe, so the scroll bar only takes width.
-        .scrollIndicators(.never)
-        .defaultScrollAnchor(isFromBottom ? .bottom : .top)
-        .id("\(view) \(isFromBottom)")
     }
 
     private func sections(_ places: [ModuleRegistry.Place], waiting: Set<String>) -> some View {

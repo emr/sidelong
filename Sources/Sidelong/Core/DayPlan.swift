@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// What a module knows of the day, for the Day view: who worked when, and what's coming up.
+/// What a module knows of the last days, for the Day and Stack views: who worked when, and what's coming up.
 struct DayPlan {
     var lanes: [DayLane] = []
     /// When someone worked in a project on this Mac, as the tools' own logs tell. It fills in what Sidelong didn't see, such
@@ -17,22 +17,30 @@ struct DayBlock: Equatable, Sendable {
     /// What it worked on, and in which projects. None if that isn't known.
     var title: String? = nil
     var projects: Set<String> = []
+    /// What the agent said at the end.
+    var said: String? = nil
+    /// The times it then waited for the user.
+    var waits: [DateInterval] = []
 
     func length(since start: Date = .distantPast, now: Date) -> TimeInterval {
         max((end ?? now).timeIntervalSince(max(self.start, start)), 0)
     }
 
-    /// What's left of it without the times that are known already. Slivers aren't worth a block.
-    func without(_ known: [DayBlock], now: Date) -> [DayBlock] {
-        known.reduce([self]) { left, k in
+    /// How much of it lies in the other one.
+    func shared(with other: DayBlock, now: Date) -> TimeInterval {
+        max(min(end ?? now, other.end ?? now).timeIntervalSince(max(start, other.start)), 0)
+    }
+
+    /// What's left of it without other times. Of what's cut, only pieces of some length.
+    func without(_ others: [DayBlock], atLeast: TimeInterval, now: Date) -> [DayBlock] {
+        others.filter { $0.start <= end ?? now && $0.end ?? now >= start }.reduce([self]) { left, k in
             left.flatMap { b -> [DayBlock] in
                 let from = k.start, to = k.end ?? now, end = b.end ?? now
                 guard from <= end, to >= b.start else { return [b] }
                 var before = b, after = b
                 before.end = min(end, from)
                 after.start = max(b.start, to)
-                after.end = end
-                return [before, after].filter { $0.length(now: now) >= 120 }
+                return [before, after].filter { $0.length(now: now) >= atLeast }
             }
         }
     }
@@ -44,7 +52,7 @@ struct DayLane: Identifiable {
     enum State: Int { case needsYou, later, working, background, done }
 
     let id: String
-    let name: String
+    var name: String
     /// Which computer it's on. The same name on the same one is the same agent.
     var place = ""
     /// Whether that's this Mac, whose logs then know its work by the project.
@@ -56,6 +64,8 @@ struct DayLane: Identifiable {
     /// Since when it needs the user.
     var since: Date? = nil
     var blocks: [DayBlock] = []
+    /// The times it needed the user. `DayPlan.lanes` hands them to the blocks.
+    var waits: [DayBlock] = []
     /// The logo of its computer.
     var icon: AnyView? = nil
     /// What it's doing, for when its column is opened.
@@ -75,7 +85,7 @@ struct DayEvent: Identifiable, Equatable {
 extension DayPlan {
     /// One lane per agent, from what every module knows. Those that need the user come first, those that are gone last.
     static func lanes(of plans: [DayPlan], now: Date) -> [DayLane] {
-        let all = plans.flatMap(\.lanes)
+        let all = plans.flatMap(\.lanes).map { $0.settled(now: now) }
         var lanes = all.filter { $0.state != nil }
         // Earlier sessions with the same name are the same agent to the user.
         for l in all where l.state == nil {
@@ -84,14 +94,21 @@ extension DayPlan {
         for (project, blocks) in plans.flatMap(\.logged).sorted(by: { $0.key < $1.key }) {
             let here = lanes.indices.filter { lanes[$0].isHere }
             let known = here.flatMap { i in lanes[i].blocks.filter { $0.projects.isEmpty ? lanes[i].project == project : $0.projects.contains(project) } }
-            let new = blocks.flatMap { $0.without(known, now: now) }
-            guard !new.isEmpty else { continue }
-            let same = here.filter { i in lanes[i].project == project || lanes[i].blocks.contains { $0.projects.contains(project) } }
-            if let i = same.first(where: { lanes[$0].name == project }) ?? same.first {
-                lanes[i].blocks += new
-            } else {
-                lanes.append(DayLane(id: "logged|\(project)", name: project, project: project, blocks: new))
+            // The logs don't tell which agent it was: the one named after the project, or one that was there within a day.
+            let there = here.map { i in
+                (lane: i, times: lanes[i].blocks.filter { $0.projects.contains(project) }.map(\.start) + (lanes[i].project == project ? [now] : []))
+            }.filter { !$0.times.isEmpty }
+            let named = there.first { lanes[$0.lane].name == project }
+            var other: [DayBlock] = []
+            // Requests less than ten minutes apart are one block in the logs, so a shorter rest may be no work at all.
+            for b in blocks.flatMap({ $0.without(known, atLeast: 600, now: now) }) {
+                if let near = named ?? there.first(where: { $0.times.contains { abs($0.timeIntervalSince(b.start)) < 24 * 3600 } }) {
+                    lanes[near.lane].blocks.append(b)
+                } else {
+                    other.append(b)
+                }
             }
+            if !other.isEmpty { lanes.append(DayLane(id: "logged|\(project)", name: project, project: project, blocks: other)) }
         }
         for i in lanes.indices { lanes[i].blocks.sort { $0.start < $1.start } }
         func rank(_ l: DayLane) -> Int { l.state?.rawValue ?? .max }

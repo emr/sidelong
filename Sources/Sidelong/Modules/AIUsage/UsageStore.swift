@@ -20,7 +20,7 @@ final class UsageStore: ObservableObject {
     @Published private(set) var byTool: [Breakdown] = []
     /// Models in the selected range, most-used first; drives consistent colors.
     @Published private(set) var modelOrder: [String] = []
-    /// When someone worked in each project in the last day.
+    /// When someone worked in each project in the last week.
     @Published private(set) var worked: [String: [DayBlock]] = [:]
     /// Every tool's plan limits, in display order.
     @Published private(set) var limits: [ToolLimits] = []
@@ -270,8 +270,8 @@ final class UsageStore: ObservableObject {
         byTool = perTool.map { Breakdown(name: $0.key.name, totals: $0.value) }.sorted { $0.totals.tokens > $1.totals.tokens }
         byProject = projects.map { Breakdown(name: $0.key, totals: $0.value, lastUsed: projectLast[$0.key]) }
             .sorted { ($0.lastUsed ?? .distantPast) > ($1.lastUsed ?? .distantPast) }   // most recent first
-        let lastDay = entries.reversed().prefix { $0.timestamp > Date().addingTimeInterval(-24 * 3600) }.reversed()
-        worked = Self.worked(lastDay.filter { !hidden.contains($0.tool) })
+        let lastWeek = entries.reversed().prefix { $0.timestamp > Date().addingTimeInterval(-7 * 24 * 3600) }.reversed()
+        worked = Self.worked(lastWeek.filter { !hidden.contains($0.tool) })
         updateLimits()
     }
 

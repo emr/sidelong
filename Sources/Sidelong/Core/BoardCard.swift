@@ -4,7 +4,7 @@ import SwiftUI
 /// screen.
 struct BoardCard: Identifiable {
     /// From the back of the pile to the front.
-    enum Rank: Int { case facts, working, later, warning, finished, needsYou }
+    enum Rank: Int { case past, facts, working, later, warning, finished, needsYou }
 
     let id: String
     let rank: Rank
@@ -12,6 +12,8 @@ struct BoardCard: Identifiable {
     var since: Date? = nil
     /// The Day view shows it too, below what's coming up. It has its own way to show agents and limits.
     var isInDay = false
+    /// The agent's lane in the module's `day`, whose history the card shows when it's opened.
+    var lane: String? = nil
     /// What it shows with others on top of it, which is its first lines, or opened. It brings its own padding.
     let content: @MainActor (_ isOpen: Bool, _ now: Date) -> AnyView
 
@@ -28,15 +30,14 @@ struct BoardCard: Identifiable {
 }
 
 extension View {
-    /// The card around a `BoardCard`'s content. `depth` is 0 for the one in front and 1 for the last one.
-    func boardCard(_ rank: BoardCard.Rank, depth: Double = 0) -> some View {
+    /// The card around a `BoardCard`'s content.
+    func boardCard(_ rank: BoardCard.Rank) -> some View {
         let shape = RoundedRectangle(cornerRadius: Theme.Radius.dock, style: .continuous), needsYou = rank == .needsYou
         return foregroundStyle(needsYou ? Theme.attentionInk : Theme.ink)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .background {
                 ZStack {
-                    shape.fill(needsYou ? Theme.attention : Theme.cardBack).shadow(color: .black.opacity(0.18), radius: 7, y: -2)
-                    if !needsYou { shape.fill(Theme.card.opacity(1 - depth)) }
+                    shape.fill(needsYou ? Theme.attention : Theme.card).shadow(color: .black.opacity(0.18), radius: 7, y: -2)
                     shape.strokeBorder(needsYou ? Theme.attentionInk.opacity(0.18) : Theme.rule, lineWidth: 1)
                 }
             }
@@ -95,18 +96,21 @@ struct TotalsCard<Rows: View>: View {
 /// A name and its number, on a bar as long as its share of the largest.
 struct ShareRow: View {
     let name: String
+    var icon: AnyView? = nil
     let text: String
     let value: Double
     /// What the longest bar stands for.
     let most: Double
+    var height: CGFloat = 34
 
     var body: some View {
         HStack(spacing: 8) {
             Text(name).truncationMode(.middle)
+            icon
             Spacer(minLength: 4)
             Text(text).monospacedDigit().fixedSize()
         }
-        .font(.system(size: 14)).lineLimit(1).padding(.horizontal, 10).frame(minHeight: 34)
+        .font(.system(size: 14)).lineLimit(1).padding(.horizontal, 10).frame(minHeight: height)
         .background(alignment: .leading) {
             GeometryReader { g in
                 RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.dataTrack)

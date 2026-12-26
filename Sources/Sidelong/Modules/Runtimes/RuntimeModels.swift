@@ -55,6 +55,8 @@ struct RuntimeSession: Identifiable, Equatable, Sendable {
     var since: Date?
     /// What it's doing now, or the last thing it said.
     var activity: String?
+    /// The last thing it said, when a tool other than its own tells that.
+    var said: String? = nil
     let folder: String?
     /// The coding tool's session behind it, when it runs in this account.
     var local: AgentSession? = nil
