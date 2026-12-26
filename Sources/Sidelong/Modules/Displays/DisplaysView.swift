@@ -138,7 +138,7 @@ struct DisplaysView: View {
     }
 
     /// Which set of levels the sliders change (night while Night Shift is on, day otherwise). Tapping it shows or hides them.
-    /// Next to it is the menu that the other sections have above them.
+    /// Next to it is the menu with what's rarely needed.
     private var levelsRow: some View {
         HStack(spacing: 4) {
             Button { withAnimation(.easeInOut(duration: 0.15)) { showLevels.toggle() } } label: {

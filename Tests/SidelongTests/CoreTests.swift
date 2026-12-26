@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Sidelong
 
@@ -34,7 +35,7 @@ final class CoreTests: XCTestCase {
         let rows = OpenAICost.rows(
             usage: [JSONFile.object(#"{\#(day),"results":[{"model":"gpt-6-2026-01-01","input_tokens":100,"input_cached_tokens":60,"output_tokens":5,"num_model_requests":2}]}"#)!],
             cost: [JSONFile.object(#"{\#(day),"results":[{"line_item":"gpt-6-2026-01-01, input_tokens","amount":{"value":"0.25","currency":"usd"}},{"line_item":"gpt-6-2026-01-01, output_tokens","amount":{"value":0.5}}]}"#)!])
-        XCTAssertEqual(rows, [CostRow(day: utc("2026-01-02T00:00:00Z"), model: "GPT-6", usd: 0.75, tokens: 105, cacheRead: 60, output: 5, requests: 2)])
+        XCTAssertEqual(rows, [CostRow(day: utc("2026-01-02T00:00:00Z"), model: "GPT-6", usd: 0.75, tokens: 105)])
     }
 
     func testAnthropicCost() {
@@ -47,6 +48,21 @@ final class CoreTests: XCTestCase {
 
     func testOpenRouterCost() {
         let rows = OpenRouterCost.rows([JSONFile.object(#"{"date":"2026-01-02","model":"openai/gpt-6","usage":1.5,"requests":3,"prompt_tokens":10,"completion_tokens":2,"cached_tokens":4}"#)!])
-        XCTAssertEqual(rows, [CostRow(day: utc("2026-01-02T00:00:00Z"), model: "GPT-6", usd: 1.5, tokens: 12, cacheRead: 4, output: 2, requests: 3)])
+        XCTAssertEqual(rows, [CostRow(day: utc("2026-01-02T00:00:00Z"), model: "GPT-6", usd: 1.5, tokens: 12)])
+    }
+
+    @MainActor
+    func testDaysWithoutUseKeepTheirPlace() {
+        func part(_ value: Double) -> BarPart { BarPart(value: value, color: .blue) }
+        let days = DayBar.last(4, until: utc("2026-01-02T12:00:00Z"), in: APICostModule.utc, [
+            (utc("2026-01-02T01:00:00Z"), part(1)), (utc("2026-01-02T02:00:00Z"), part(2)), (utc("2025-12-31T23:00:00Z"), part(3)),
+            (utc("2025-12-29T23:00:00Z"), part(4)), (utc("2026-01-03T00:00:00Z"), part(5)),
+        ])
+        XCTAssertEqual(days.map(\.total), [0, 3, 0, 3])
+        XCTAssertEqual(days[3].parts.map(\.value), [1, 2])
+    }
+
+    func testShortToolNames() {
+        XCTAssertEqual([AITool.claudeCode, .codex, .gemini, .grok, .openCode].map(\.shortName), ["Claude", "Codex", "Gemini", "Grok", "OpenCode"])
     }
 }

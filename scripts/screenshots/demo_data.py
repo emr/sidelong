@@ -78,7 +78,7 @@ def requests(project, day):
     return [now - dt.timedelta(days=day, minutes=rnd.randint(5, 600)) for _ in range(int(PROJECTS[project] * quiet * rnd.uniform(1, 9)))]
 
 
-# Claude Code: a month of usage per project. Today's shows in the Day view too.
+# Claude Code: a month of usage per project, with today's in pieces of work.
 TODAY = {"atlas-web": [(455, 380), (260, 205)], "tide-tables": [(300, 240)], "recipe-box": [(420, 330)], "garden-planner": [(190, 130)],
          "paper-lantern": [(350, 290)], "birdwatch": []}
 n = 0
@@ -222,6 +222,6 @@ def limits(tool, plan, *rows):
 
 plans = {"claude-code": limits(CLAUDE, "Max", ("5h", 42, 2.2, 5), ("Week", 71, 72, 168), ("Opus", 38, 72, 168)),
          "codex": limits(CODEX, "Plus", ("5h", 18, 3.5, 5), ("Week", 55, 60, 168))}
-settings = {"app.uiScale": 1.2, "usage.limits": json.dumps(plans).encode(), "usage.breakdownRange": 30,
+settings = {"app.uiScale": 1.2, "usage.limits": json.dumps(plans).encode(),
             "displays.askedForComputers": True, "runtimes.history": json.dumps({"turns": history, "waits": waited, "agents": agents_of}).encode()}
 subprocess.run(["defaults", "import", "io.github.emr.sidelong", "-"], input=plistlib.dumps(settings), check=True)

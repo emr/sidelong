@@ -3,7 +3,7 @@ import Foundation
 /// When each agent worked in the last week, and when it waited for the user. No tool tells this, so it's put together from
 /// what the sessions report while Sidelong runs.
 struct AgentHistory: Equatable, Codable {
-    /// What the left side of the Line view's line shows.
+    /// What an agent's bar on its card shows.
     static let span: TimeInterval = 2 * 3600
     static let kept: TimeInterval = 7 * 24 * 3600
 

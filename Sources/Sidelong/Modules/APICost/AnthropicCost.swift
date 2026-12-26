@@ -31,9 +31,6 @@ struct AnthropicCost: CostService {
             guard let day = r.date("starting_at"), let u = r.object("usage") else { continue }
             rows.update(day, r.object("group")?.string("model")) {
                 $0.tokens += u.count("total_tokens")
-                $0.cacheRead += u.count("cache_read_input_tokens")
-                $0.output += u.count("output_tokens")
-                $0.requests += u.count("requests")
             }
         }
         for r in cost {

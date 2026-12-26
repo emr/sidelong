@@ -11,7 +11,6 @@ struct AgentSessionDetails: View {
             commandList
             details
         }
-        // No colors of its own: it's shown on the background and on the yellow cards.
         .font(.boardSmall)
     }
 

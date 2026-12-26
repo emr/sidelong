@@ -5,33 +5,25 @@ import Combine
 /// Token usage and plan limits of every AI coding tool used in this account.
 @MainActor
 final class UsageStore: ObservableObject {
-    /// `week` is the last 7 days, today included: the tools' own weeks reset at different times.
-    @Published private(set) var today = Totals()
-    @Published private(set) var week = Totals()
-    @Published private(set) var month = Totals()
-    @Published private(set) var allTime = Totals()
-    /// When set, totals, chart and the model and tool breakdowns only count this project.
-    @Published var selectedProject: String? = nil { didSet { recompute() } }
+    /// Tokens. The week is the last 7 days, today included: the tools' own weeks reset at different times.
+    @Published private(set) var today = 0
+    @Published private(set) var week = 0
+    @Published private(set) var month = 0
+    /// The last 30 days, by model, project and tool, the most used first.
     @Published private(set) var daily: [DayBucket] = []
-    /// The tokens of all projects, whatever is selected.
-    @Published private(set) var everything = (today: 0, week: 0, month: 0, days: [Date: Int]())
     @Published private(set) var byModel: [Breakdown] = []
     @Published private(set) var byProject: [Breakdown] = []
     @Published private(set) var byTool: [Breakdown] = []
-    /// Models in the selected range, most-used first; drives consistent colors.
-    @Published private(set) var modelOrder: [String] = []
     /// When someone worked in each project in the last week.
-    @Published private(set) var worked: [String: [DayBlock]] = [:]
+    @Published private(set) var worked: [String: [WorkBlock]] = [:]
     /// Every tool's plan limits, in display order.
     @Published private(set) var limits: [ToolLimits] = []
     /// False until it's known which tools have limits.
     @Published private(set) var hasReadLimits = false
     /// The tools with usage or limits on this Mac, hidden ones included.
     @Published private(set) var tools: [AITool] = []
-    @Published private(set) var lastUpdated: Date?
-    @Published private(set) var isLoading = false
+    @Published private(set) var hasReadLogs = false
 
-    @AppStorage("usage.breakdownRange") var breakdownRange: Int = 30 { didSet { recompute() } }
     /// Ids of tools the user turned off: neither their logs nor their logins are read.
     @AppStorage("usage.hiddenTools") private var hiddenTools = ""
 
@@ -40,6 +32,7 @@ final class UsageStore: ObservableObject {
     private let limitsStore = LimitsStore()
     private let scanner = UsageScanner()
     private var entries: [UsageEntry] = []
+    private var isReading = false
     private var timer: Timer?
     private var busyBefore: Set<AITool> = []
     private var lastFullScan = Date.distantPast
@@ -101,8 +94,6 @@ final class UsageStore: ObservableObject {
         scan(nil)
     }
 
-    var limitsUpdated: Date? { limitsStore.updated }
-
     // MARK: Tools
 
     func isHidden(_ tool: AITool) -> Bool { hiddenTools.split(separator: ",").contains(Substring(tool.id)) }
@@ -121,19 +112,19 @@ final class UsageStore: ObservableObject {
     private func scan(_ only: Set<AITool>?) {
         let all = Set(UsageLogs.all.map(\.tool))
         let wanted = (only ?? all).intersection(all).filter { !isHidden($0) }
-        guard !isLoading else {
+        guard !isReading else {
             scanAgain = (scanAgain ?? []).union(wanted)
             return
         }
-        isLoading = true
+        isReading = true
         if only == nil { lastFullScan = Date() }
         let scanner = scanner
         Task.detached(priority: .utility) {
             let entries = scanner.scan(wanted)
             await MainActor.run {
-                self.isLoading = false
+                self.isReading = false
                 self.entries = entries
-                self.lastUpdated = Date()
+                self.hasReadLogs = true
                 self.recompute()
                 if let next = self.scanAgain {
                     self.scanAgain = nil
@@ -160,7 +151,7 @@ final class UsageStore: ObservableObject {
         if !hasReadLimits {
             // Claude's window may still come from the logs.
             let needsLogs = claude?.limits.isEmpty ?? true && claude?.signedOut != true && !isHidden(.claudeCode)
-            hasReadLimits = limitsStore.hasAsked { !isHidden($0) } && (!needsLogs || lastUpdated != nil)
+            hasReadLimits = limitsStore.hasAsked { !isHidden($0) } && (!needsLogs || hasReadLogs)
         }
         updateTools()
     }
@@ -208,81 +199,55 @@ final class UsageStore: ObservableObject {
 
     // MARK: Totals
 
+    static let days = 30
+
     private func recompute() {
         let cal = Calendar.current
         let startToday = cal.startOfDay(for: Date())
         func daysAgo(_ n: Int) -> Date { cal.date(byAdding: .day, value: -n, to: startToday)! }
         let startWeek = daysAgo(6), startMonth = cal.dateInterval(of: .month, for: startToday)?.start ?? startToday
-        let rangeStart = daysAgo(breakdownRange - 1)
+        let startDays = daysAgo(Self.days - 1)
 
-        var t = Totals(), w = Totals(), m = Totals(), a = Totals()
-        var dayModel: [Date: [String: Int]] = [:]
-        var everything = (today: 0, week: 0, month: 0, days: [Date: Int]())
-        var models: [String: Totals] = [:]
-        var perTool: [AITool: Totals] = [:], projects: [String: Totals] = [:]
-        var projectLast: [String: Date] = [:]
-        var allModels: [String: Int] = [:]   // unfiltered: keeps model colors stable when a project is selected
-        var names: [String: String] = [:]
+        var totals = (today: 0, week: 0, month: 0), days: [Date: [String: Int]] = [:], names: [String: String] = [:]
+        var models: [String: Int] = [:], projects: [String: Int] = [:], perTool: [String: Int] = [:]
         let hidden = Set(tools.filter(isHidden))
-
-        // A selected project that isn't in the range has no row to deselect it with.
-        if let selected = selectedProject,
-           !entries.contains(where: { $0.project == selected && $0.timestamp >= rangeStart && !hidden.contains($0.tool) }) {
-            selectedProject = nil   // recomputes
-            return
-        }
-
         for e in entries where !hidden.contains(e.tool) {
-            let name = names[e.model] ?? ModelName.display(e.model)
-            names[e.model] = name
-            let day = e.timestamp >= rangeStart ? cal.startOfDay(for: e.timestamp) : .distantPast
-            if e.timestamp >= startMonth { everything.month += e.totalTokens }
-            if e.timestamp >= startWeek { everything.week += e.totalTokens }
-            if e.timestamp >= startToday { everything.today += e.totalTokens }
-            if e.timestamp >= rangeStart {
-                everything.days[day, default: 0] += e.totalTokens
-                allModels[name, default: 0] += e.totalTokens
-                // Every project in the range, so you can switch between them.
-                projects[e.project, default: Totals()].add(e)
-                projectLast[e.project] = max(projectLast[e.project] ?? e.timestamp, e.timestamp)
-            }
-            if let selectedProject, e.project != selectedProject { continue }
-            a.add(e)
-            if e.timestamp >= startMonth { m.add(e) }
-            if e.timestamp >= startWeek { w.add(e) }
-            if e.timestamp >= startToday { t.add(e) }
-            if e.timestamp >= rangeStart {
-                dayModel[day, default: [:]][name, default: 0] += e.totalTokens
-                models[name, default: Totals()].add(e)
-                perTool[e.tool, default: Totals()].add(e)
-            }
+            if e.timestamp >= startMonth { totals.month += e.totalTokens }
+            if e.timestamp >= startWeek { totals.week += e.totalTokens }
+            if e.timestamp >= startToday { totals.today += e.totalTokens }
+            guard e.timestamp >= startDays else { continue }
+            let model = names[e.model] ?? ModelName.display(e.model)
+            names[e.model] = model
+            days[cal.startOfDay(for: e.timestamp), default: [:]][model, default: 0] += e.totalTokens
+            models[model, default: 0] += e.totalTokens
+            projects[e.project, default: 0] += e.totalTokens
+            perTool[e.tool.name, default: 0] += e.totalTokens
         }
 
-        today = t; week = w; month = m; allTime = a
-        self.everything = everything
-        let order = allModels.sorted { $0.value > $1.value }.map(\.key)
-        modelOrder = order
-        // The chart stacks a day's models in this order, so each color keeps its place.
-        daily = dayModel.sorted { $0.key < $1.key }.flatMap { day, tokens in
-            order.compactMap { m in tokens[m].map { DayBucket(day: day, model: m, tokens: $0) } }
+        (today, week, month) = totals
+        func sorted(_ all: [String: Int]) -> [Breakdown] {
+            all.map { Breakdown(name: $0.key, tokens: $0.value) }.sorted { ($0.tokens, $1.name) > ($1.tokens, $0.name) }
         }
-        byModel = models.map { Breakdown(name: $0.key, totals: $0.value) }.sorted { $0.totals.tokens > $1.totals.tokens }
-        byTool = perTool.map { Breakdown(name: $0.key.name, totals: $0.value) }.sorted { $0.totals.tokens > $1.totals.tokens }
-        byProject = projects.map { Breakdown(name: $0.key, totals: $0.value, lastUsed: projectLast[$0.key]) }
-            .sorted { ($0.lastUsed ?? .distantPast) > ($1.lastUsed ?? .distantPast) }   // most recent first
+        byModel = sorted(models)
+        byProject = sorted(projects)
+        byTool = sorted(perTool)
+        // The chart stacks a day's models in this order, so each color keeps its place.
+        daily = days.sorted { $0.key < $1.key }.flatMap { day, tokens in
+            byModel.compactMap { m in tokens[m.name].map { DayBucket(day: day, model: m.name, tokens: $0) } }
+        }
         let lastWeek = entries.reversed().prefix { $0.timestamp > Date().addingTimeInterval(-7 * 24 * 3600) }.reversed()
         worked = Self.worked(lastWeek.filter { !hidden.contains($0.tool) })
         updateLimits()
     }
 
     /// Requests that follow each other within ten minutes are one block. Entries are sorted by time.
-    nonisolated static func worked(_ entries: [UsageEntry]) -> [String: [DayBlock]] {
-        var worked: [String: [DayBlock]] = [:]
+    nonisolated static func worked(_ entries: [UsageEntry]) -> [String: [WorkBlock]] {
+        var worked: [String: [WorkBlock]] = [:]
         for e in entries {
             if let last = worked[e.project]?.last?.end, e.timestamp.timeIntervalSince(last) < 10 * 60 {
                 worked[e.project]![worked[e.project]!.count - 1].end = e.timestamp
             } else {
-                worked[e.project, default: []].append(DayBlock(start: e.timestamp, end: e.timestamp))
+                worked[e.project, default: []].append(WorkBlock(start: e.timestamp, end: e.timestamp))
             }
         }
         return worked

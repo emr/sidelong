@@ -28,38 +28,25 @@ Or build it yourself with Xcode 16 or later: `./build.sh --install`. That copy d
 
 ## What it shows
 
-Switch between three views at the top. They show the same things in different ways, and the buttons for your computers and the brightness stay at the bottom of each.
+A pile of cards, with what matters most in front, at the bottom of the screen where it's easiest to reach.
 
 <p align="center">
-  <img src="docs/images/dashboard.png" alt="The Line view" width="32%">
-  <img src="docs/images/day.png" alt="The Day view" width="32%">
-  <img src="docs/images/stack.png" alt="The Stack view" width="32%">
+  <img src="docs/images/dashboard.png" alt="The dashboard in dark" width="45%">
+  <img src="docs/images/dashboard-light.png" alt="The dashboard in light" width="45%">
 </p>
 
-### Line
-
-The line down the middle is now. Left of it is what has been: when each agent worked in the last two hours, and what you used day by day. Right of it is what's happening and what's left.
-
-- **Agents** that need you come first, in yellow: tap one to open the window it runs in, and it goes back into the list until it needs you again. In the Claude app, Warp and Orca's bots that's the exact session, in other apps the window you used last. A green bar that touches the line is an agent at work. Sidelong only knows what happened while it ran, so the left side fills up as you go. An agent that finished leaves the list after half an hour.
-- **Limits:** each bar is the whole time until the reset, and slides left as it passes. What you used fills it from the left. Past the line, you're using it up faster than time passes: the bar turns coral there if it would run out before the reset.
-- **Usage:** a bar per day, then your projects. Tap the chart for models, tools and other ranges, or a project to count only that one. The API cost is in the … menu above it.
+- **What needs you** is in front, in yellow. Open brings you to the window the agent runs in, and Later puts the next card in front. In the Claude app, Warp and Orca's bots that's the exact session, in other apps the window you used last.
+- **Agents:** next come the ones that finished in the last half hour, which you can put away once you've read them, then the ones at work. The bar on a card shows when the agent worked in the last two hours. Sidelong only knows what happened while it ran, so the bars fill up as you go.
+- **Limits:** each bar fills up as you use your plan, and the mark on it is how much of the time has gone. Past the mark, you're using it up faster than time passes: the bar turns coral there if it would run out before the reset.
+- **Usage:** tokens by day, with your projects, models and tools, and what your API accounts cost.
+- **Machines**, if your agents run on several: who's offline, what's in the queue, and which agents are idle.
 - **Computers and brightness** are the buttons at the bottom. The … menu there sets up your workspace.
 
-Tap a row for its details. Each section's … menu has its options, and Collapse.
+Scroll up to go back in time. Card after card slides out of the pile and opens on its way down, and closes when you scroll back. At the back are today's other agents, with what they said at the end if their tool tells, then a card for each of the last six days. A tap on a card scrolls to it. An agent's card shows each piece of its work, how long it took, and how long it waited for you. A day's card shows who worked, and a tap on one of them shows on what. The arrow at the bottom right brings you back to now, and it's yellow when something there needs you. Three minutes after you last touched it, the pile goes back by itself.
 
-### Day
+Sidelong is light or dark, as you set your Mac. On macOS 26 and later the buttons are Liquid Glass, and the side panel is a sheet of it, through which your desktop shows.
 
-A calendar, in which the line across is now. Above it is a column per agent: green while it works, darker once a turn is over, yellow while it waits for you. Choose the last 3 hours, the last 8, or the whole day. Tap a column to see what the agent worked on and for how long. For this Mac, the tools' own logs fill in what happened before Sidelong was opened. Below the line is what needs you, and then when each limit starts over or runs out.
-
-### Stack
-
-A pile of cards, with what needs you in front: open it, or press Later and the next card is in front. Behind it are the agents that finished in the last half hour, which you can put away once you've read them, then the ones at work, and then your limits and usage.
-
-Scroll up to go back in time. Card after card slides out of the pile and opens on its way down, and closes when you scroll back. Behind the usage are today's other agents, with what they said at the end if their tool tells, then a card for each of the last six days. A tap on a card scrolls to it. An agent's card shows each piece of its work, how long it took, and how long it waited for you. A day's card shows who worked, and a tap on one of them shows on what. The arrow at the bottom right brings you back to now, and it's yellow when something there needs you. Three minutes after you last touched it, the pile goes back by itself.
-
-Sidelong is light or dark, as you set your Mac. On macOS 26 and later the buttons are Liquid Glass.
-
-Turn modules on or off with the button at the top right.
+The button at the top right has the settings. Turn modules on or off there, add API keys, choose which AI tools count, and turn on your Claude Projects.
 
 | Module | Needs |
 |---|---|
@@ -83,7 +70,7 @@ Sidelong finds the AI tools you use by itself:
 
 Only Claude Code tells when a session is waiting for your permission. The other tools show as working or done.
 
-The threads of your [Claude Projects](https://code.claude.com/docs/en/claude-projects) run in Claude's cloud. To add them to the list, turn on Claude Projects in the … menu above the agents in the Line view. It's off by default, because it sends Claude Code's login to a service that Anthropic hasn't documented and that can stop working at any time, and [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) reserve that login for its own apps. The login runs out after a while and only Claude Code renews it, so use Claude Code now and then.
+The threads of your [Claude Projects](https://code.claude.com/docs/en/claude-projects) run in Claude's cloud. To add them to the list, turn on Claude Projects with the button at the top right, under Agent Runtimes. It's off by default, because it sends Claude Code's login to a service that Anthropic hasn't documented and that can stop working at any time, and [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) reserve that login for its own apps. The login runs out after a while and only Claude Code renews it, so use Claude Code now and then.
 
 ## Several computers at one desk
 
@@ -106,7 +93,7 @@ The panel doesn't replace macOS's Notification Center, which no app can. To open
 
 ## Privacy
 
-There is no tracking and no Sidelong server. Once a day and at launch, Sidelong asks GitHub whether there's a new version; you can turn that off in the settings. Sessions and tokens are read from the tools' own files on your Mac. Plan limits use the login each tool already keeps, which is sent only to that tool's own service, mostly through undocumented endpoints that may change. So does the Claude Projects list, if you turn it on; its answers include what you wrote in the threads, but Sidelong keeps only titles, states and times, in memory. For the Day and Stack views, Sidelong saves on your Mac which agents worked in the last 7 days, when, in which projects, the titles of what they worked on, how long they waited for you, and what they said last (at most 300 characters), but nothing that the Claude Projects service answered. With notifications on, macOS gets the title and what the agent asks, and shows them in Notification Center. In a [workspace](#several-computers-at-one-desk), your Mac and your other computers connect directly over your own network, encrypted. They send the names of monitors, keyboards and mice, and titles, folders and one-line summaries of AI sessions, but never whole conversations or which keys you press. To turn a tool off, use the … menu above the usage. API keys you add stay in your Keychain and are sent only to their provider.
+There is no tracking and no Sidelong server. Once a day and at launch, Sidelong asks GitHub whether there's a new version; you can turn that off in the settings. Sessions and tokens are read from the tools' own files on your Mac. Plan limits use the login each tool already keeps, which is sent only to that tool's own service, mostly through undocumented endpoints that may change. So does the Claude Projects list, if you turn it on; its answers include what you wrote in the threads, but Sidelong keeps only titles, states and times, in memory. For the history, Sidelong saves on your Mac which agents worked in the last 7 days, when, in which projects, the titles of what they worked on, how long they waited for you, and what they said last (at most 300 characters), but nothing that the Claude Projects service answered. With notifications on, macOS gets the title and what the agent asks, and shows them in Notification Center. In a [workspace](#several-computers-at-one-desk), your Mac and your other computers connect directly over your own network, encrypted. They send the names of monitors, keyboards and mice, and titles, folders and one-line summaries of AI sessions, but never whole conversations or which keys you press. To turn a tool off, use the button at the top right. API keys you add stay in your Keychain and are sent only to their provider.
 
 ## License
 

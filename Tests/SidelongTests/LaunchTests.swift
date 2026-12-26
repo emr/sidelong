@@ -3,22 +3,14 @@ import SwiftUI
 import XCTest
 @testable import Sidelong
 
-/// What the dashboard shows while the first readings come in.
+/// When the dashboard shows its cards.
 @MainActor
 final class LaunchTests: XCTestCase {
     private final class FakeModule: ObservableObject, MonitorModule {
         let id: String, title = "Fake", symbol = "circle"
-        @Published var loading: [String: Bool]
-        var mayBeUrgent = false, isDocked = false
-        /// Tabs with whether they load; "" is a section without a tab.
-        init(_ id: String, _ loading: [String: Bool]) { self.id = id; self.loading = loading }
-        func makeDashboard() -> AnyView { AnyView(EmptyView()) }
-        var sections: [DashboardSection] {
-            loading.sorted { $0.key < $1.key }.map { tab, isLoading in
-                DashboardSection(id: id, title: title, tab: tab.isEmpty ? nil : tab, content: makeDashboard(), isDocked: isDocked,
-                                 isLoading: isLoading, mayBeUrgent: mayBeUrgent)
-            }
-        }
+        @Published var isLoading: Bool
+        init(_ id: String, isLoading: Bool) { self.id = id; self.isLoading = isLoading }
+        var cards: [BoardCard] { [BoardCard(id: id, rank: .facts) { _, _ in AnyView(EmptyView()) }] }
     }
 
     private struct NoSessions: AgentSessionSource {
@@ -26,55 +18,19 @@ final class LaunchTests: XCTestCase {
         func scan(_ processes: ProcessTable) -> [AgentSession] { [] }
     }
 
-    func testWhatsBelowALoadingPlaceWaits() {
-        let top = FakeModule("test.top", ["": false]), middle = FakeModule("test.middle", ["": true])
-        let bottom = FakeModule("test.bottom", ["": false])
-        let modules = ModuleRegistry([top, middle, bottom])
-        XCTAssertEqual(modules.waiting(modules.places), ["test.bottom"])
-        middle.loading = ["": false]
-        XCTAssertEqual(modules.waiting(modules.places), [])
-        top.loading = ["": true]
-        XCTAssertEqual(modules.waiting(modules.places), ["test.middle", "test.bottom"])
+    func testTheCardsWaitForEveryModuleThatIsOn() {
+        let read = FakeModule("test.read", isLoading: false), reads = FakeModule("test.reads", isLoading: true)
+        let modules = ModuleRegistry([read, reads])
+        XCTAssertFalse(modules.isReady)
+        modules.setEnabled(false, "test.reads")
+        XCTAssertTrue(modules.isReady)
+        modules.setEnabled(true, "test.reads")
+        XCTAssertFalse(modules.isReady)
+        reads.isLoading = false
+        XCTAssertTrue(modules.isReady)
     }
 
-    func testTheDockWaitsForNothing() {
-        let top = FakeModule("test.top", ["": true]), dock = FakeModule("test.dock", ["": false])
-        dock.isDocked = true
-        let modules = ModuleRegistry([top, dock])
-        XCTAssertEqual(modules.waiting(modules.places), [])
-        XCTAssertEqual(modules.places.filter(\.isDocked).map(\.id), ["test.dock"])
-    }
-
-    func testOnlyTheTabOnScreenCounts() {
-        let tabs = FakeModule("test.tabs", ["A": false, "B": true]), bottom = FakeModule("test.bottom", ["": false])
-        let modules = ModuleRegistry([tabs, bottom])
-        defer { UserDefaults.standard.removeObject(forKey: "app.tab.test.tabs") }
-        XCTAssertEqual(modules.waiting(modules.places), [])
-        UserDefaults.standard.set("B", forKey: "app.tab.test.tabs")
-        XCTAssertEqual(modules.waiting(modules.places), ["test.bottom"])
-    }
-
-    func testACollapsedPlaceHoldsNothingUpUnlessItMayBeUrgent() {
-        let top = FakeModule("test.top", ["": true]), bottom = FakeModule("test.bottom", ["": false])
-        let modules = ModuleRegistry([top, bottom])
-        modules.toggleCollapsed("test.top")
-        defer { modules.toggleCollapsed("test.top") }
-        XCTAssertEqual(modules.waiting(modules.places), [])
-        top.mayBeUrgent = true
-        XCTAssertEqual(modules.waiting(modules.places), ["test.bottom"])
-    }
-
-    func testHeightsAreKept() {
-        defer { UserDefaults.standard.removeObject(forKey: "app.sectionHeights") }
-        XCTAssertNil(SectionHeights["test"])
-        SectionHeights["test"] = 120.4
-        SectionHeights["other"] = 30
-        SectionHeights["test"] = 0
-        XCTAssertEqual(SectionHeights["test"], 120)
-        XCTAssertEqual(SectionHeights["other"], 30)
-    }
-
-    /// No sessions is a reading too: the skeleton must not wait for the first one.
+    /// No sessions is a reading too: the cards must not wait for the first one.
     func testAnEmptyScanCounts() async throws {
         let agents = AgentStore(sources: [NoSessions()])
         XCTAssertFalse(agents.hasScanned)

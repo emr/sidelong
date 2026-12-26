@@ -23,7 +23,7 @@ struct CountBadge: View {
 
 /// A "…" button for facts and actions that are rarely needed. The dots are at its right edge, where the row ends.
 struct MoreMenu<Items: View>: View {
-    /// What it's for, for VoiceOver: "Limits options".
+    /// What it's for, for VoiceOver: "Displays options".
     let label: String
     @ViewBuilder let items: Items
 

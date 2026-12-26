@@ -46,8 +46,6 @@ final class LimitsStore: ObservableObject {
         clients.allSatisfy { !include($0.tool) || states[$0.tool.id] != nil }
     }
 
-    var updated: Date? { states.values.compactMap(\.updated).max() }
-
     /// Asks for each tool's limits (one or two requests to its own service), unless the last try is newer than `minAge`
     /// seconds or it asked us to wait.
     func refresh(minAge: TimeInterval, _ reason: Reason = .background, _ include: (AITool) -> Bool) {

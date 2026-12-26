@@ -20,9 +20,6 @@ struct OpenRouterCost: CostService {
             rows.update(day, r.string("model")) {
                 $0.usd += r.double("usage") ?? 0
                 $0.tokens += r.count("prompt_tokens") + r.count("completion_tokens")
-                $0.cacheRead += r.count("cached_tokens")
-                $0.output += r.count("completion_tokens")
-                $0.requests += r.count("requests")
             }
         }
         return rows.sorted

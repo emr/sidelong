@@ -37,9 +37,6 @@ struct CostRow: Sendable, Equatable {
     let model: String
     var usd = 0.0
     var tokens = 0
-    var cacheRead = 0
-    var output = 0
-    var requests = 0
 }
 
 /// Adds up a service's rows by day and model.
@@ -57,9 +54,6 @@ struct CostRows {
         let key = Key(day: r.day, model: r.model)
         rows[key, default: CostRow(day: r.day, model: r.model)].usd += r.usd
         rows[key]!.tokens += r.tokens
-        rows[key]!.cacheRead += r.cacheRead
-        rows[key]!.output += r.output
-        rows[key]!.requests += r.requests
     }
 
     var sorted: [CostRow] { rows.values.sorted { ($0.day, $0.model) < ($1.day, $1.model) } }

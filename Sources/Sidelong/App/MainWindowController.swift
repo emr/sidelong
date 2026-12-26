@@ -44,9 +44,10 @@ final class MainWindowController: ObservableObject {
 
         // Read before observing: SwiftUI's initial placement would otherwise overwrite it.
         let d = UserDefaults.standard
-        let edge = Self.wasUsed ? nil : Self.edge
-        let savedFrame = edge?.visibleFrame ?? d.string(forKey: Self.frameKey).map(NSRectFromString)
-        let restoreFullScreen = edge != nil || d.bool(forKey: Self.fullScreenKey)
+        let isFirstOnEdge = !Self.wasUsed && Self.edge != nil
+        // A window that has always been full screen has no frame of its own. Without one, macOS may take another display.
+        let savedFrame = d.string(forKey: Self.frameKey).map(NSRectFromString) ?? Self.edge?.visibleFrame
+        let restoreFullScreen = isFirstOnEdge || d.bool(forKey: Self.fullScreenKey)
 
         let nc = NotificationCenter.default
         func on(_ name: Notification.Name, _ action: @escaping (MainWindowController) -> Void) {

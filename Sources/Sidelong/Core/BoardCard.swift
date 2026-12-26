@@ -1,18 +1,16 @@
 import SwiftUI
 
-/// Something a module knows, as a card for the Stack view. The card that matters most lies in front, at the bottom of the
-/// screen.
+/// Something a module knows, as a card for the dashboard's pile. The card that matters most lies in front, at the bottom of
+/// the screen.
 struct BoardCard: Identifiable {
     /// From the back of the pile to the front.
-    enum Rank: Int { case past, facts, working, later, warning, finished, needsYou }
+    enum Rank: Int { case past, rare, facts, working, later, warning, finished, needsYou }
 
     let id: String
     let rank: Rank
     /// Within a rank the latest lies in front. Of the cards that need the user, it's the one that has waited longest.
     var since: Date? = nil
-    /// The Day view shows it too, below what's coming up. It has its own way to show agents and limits.
-    var isInDay = false
-    /// The agent's lane in the module's `day`, whose history the card shows when it's opened.
+    /// The agent's lane in the module's `work`, whose history the card shows when it's opened.
     var lane: String? = nil
     /// What it shows with others on top of it, which is its first lines, or opened. It brings its own padding.
     let content: @MainActor (_ isOpen: Bool, _ now: Date) -> AnyView
@@ -31,14 +29,27 @@ struct BoardCard: Identifiable {
 
 extension View {
     /// The card around a `BoardCard`'s content. Its `tail` goes on below it, under the card in front of it.
-    func boardCard(_ rank: BoardCard.Rank, tail: CGFloat = 0) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.Radius.dock, style: .continuous), needsYou = rank == .needsYou
-        return foregroundStyle(needsYou ? Theme.attentionInk : Theme.ink)
+    func boardCard(_ rank: BoardCard.Rank, tail: CGFloat = 0) -> some View { modifier(CardShape(needsYou: rank == .needsYou, tail: tail)) }
+}
+
+private struct CardShape: ViewModifier {
+    let needsYou: Bool
+    let tail: CGFloat
+    @Environment(\.isOnGlass) private var isOnGlass
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.dock, style: .continuous)
+        content.foregroundStyle(needsYou ? Theme.attentionInk : Theme.ink)
             .frame(maxWidth: .infinity, alignment: .top)
             .background {
                 ZStack {
                     shape.fill(needsYou ? Theme.attention : Theme.card).shadow(color: .black.opacity(0.18), radius: 7, y: -2)
-                    shape.strokeBorder(needsYou ? Theme.attentionInk.opacity(0.18) : Theme.rule, lineWidth: 1)
+                    if isOnGlass, !needsYou {
+                        // A see-through card shows the glass, but not the cards behind it.
+                        shape.fill(.black).blendMode(.destinationOut)
+                        shape.fill(Theme.onGlass)
+                    }
+                    shape.strokeBorder(needsYou ? Theme.attentionInk.opacity(0.18) : isOnGlass ? Theme.ink.opacity(0.08) : Theme.rule, lineWidth: 1)
                 }
                 .padding(.bottom, -tail)
             }
@@ -63,11 +74,14 @@ struct CardButtonStyle: ButtonStyle {
     }
 }
 
+/// A number of a `TotalsCard`, with its name.
+struct Total { let title: String, value: String }
+
 /// A card with what was used today and the days before it as bars. Opened, it has more totals, and rows.
 struct TotalsCard<Rows: View>: View {
-    let today: DaysRow.Number
+    let today: Total
     let days: [DayBar]
-    let others: [DaysRow.Number]
+    let others: [Total]
     let isOpen: Bool
     @ViewBuilder let rows: Rows
 
@@ -85,7 +99,7 @@ struct TotalsCard<Rows: View>: View {
         .padding(18)
     }
 
-    private func number(_ n: DaysRow.Number, size: CGFloat) -> some View {
+    private func number(_ n: Total, size: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(n.title).font(.board).foregroundStyle(Theme.secondary)
             Text(n.value).font(.system(size: size, weight: .bold)).monospacedDigit()
@@ -97,6 +111,8 @@ struct TotalsCard<Rows: View>: View {
 /// A name and its number, on a bar as long as its share of the largest.
 struct ShareRow: View {
     let name: String
+    /// Its color in the chart above.
+    var color: Color? = nil
     var icon: AnyView? = nil
     let text: String
     let value: Double
@@ -106,6 +122,7 @@ struct ShareRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
+            if let color { Circle().fill(color).frame(width: 8, height: 8) }
             Text(name).truncationMode(.middle)
             icon
             Spacer(minLength: 4)

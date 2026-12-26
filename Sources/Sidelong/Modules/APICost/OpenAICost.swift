@@ -20,9 +20,6 @@ struct OpenAICost: CostService {
             for r in bucket.objects("results") {
                 rows.update(day, r.string("model")) {
                     $0.tokens += r.count("input_tokens") + r.count("output_tokens")
-                    $0.cacheRead += r.count("input_cached_tokens")
-                    $0.output += r.count("output_tokens")
-                    $0.requests += r.count("num_model_requests")
                 }
             }
         }

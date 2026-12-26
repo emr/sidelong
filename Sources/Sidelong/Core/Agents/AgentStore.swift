@@ -25,11 +25,6 @@ final class AgentStore: ObservableObject {
     var busyTools: Set<AITool> { Set(sessions.filter { $0.status == .busy }.map(\.tool)) }
     var activeCount: Int { sessions.filter(\.isActive).count }
 
-    /// Active agents per project, most urgent status first.
-    var activeByProject: [String: [AgentSession]] {
-        Dictionary(grouping: sessions.filter(\.isActive), by: \.project)
-    }
-
     /// Call `stop()` once for every `start()`.
     func start() {
         users += 1

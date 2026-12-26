@@ -17,9 +17,9 @@ struct WorkPiece: Identifiable, Equatable {
     var id: String { "\(start.timeIntervalSinceReferenceDate)|\(title ?? "")" }
 }
 
-extension DayBlock {
+extension WorkBlock {
     /// What of it, and of the waits after it, was in that time. Without any work it has no length.
-    func part(from: Date, to: Date, now: Date) -> DayBlock? {
+    func part(from: Date, to: Date, now: Date) -> WorkBlock? {
         var part = self
         let end = min(end ?? now, to)
         part.waits = waits.compactMap { $0.end > from && $0.start < to ? DateInterval(start: max($0.start, from), end: min($0.end, to)) : nil }
@@ -36,10 +36,10 @@ extension DayBlock {
     var waited: TimeInterval { waits.reduce(0) { $0 + $1.duration } }
 }
 
-extension DayLane {
+extension WorkLane {
     /// Hands the waits to the work they came after. It has to be done before several sessions share a lane, because one can
     /// work while another one waits.
-    func settled(now: Date) -> DayLane {
+    func settled(now: Date) -> WorkLane {
         guard !waits.isEmpty else { return self }
         var lane = self
         lane.waits = []
@@ -75,13 +75,13 @@ extension DayLane {
     }
 }
 
-/// One of the last days, with who worked then. It begins at four in the morning, as in the Day view.
+/// One of the last days, with who worked then. It begins at four in the morning, so a night that goes on past twelve stays whole.
 struct WorkDay: Identifiable {
     /// How many days ago it was. Yesterday is 1.
     let id: Int
     let start: Date
     /// With only their work of that day, the one that worked most first.
-    let lanes: [DayLane]
+    let lanes: [WorkLane]
     let worked: TimeInterval
     let waited: TimeInterval
 
@@ -98,10 +98,10 @@ struct WorkDay: Identifiable {
     static func ago(_ date: Date, _ starts: [Date]) -> Int { starts.firstIndex { date >= $0 } ?? starts.count }
 
     /// The days before today on which someone worked, the latest first.
-    static func past(_ lanes: [DayLane], now: Date, in calendar: Calendar = .current) -> [WorkDay] {
+    static func past(_ lanes: [WorkLane], now: Date, in calendar: Calendar = .current) -> [WorkDay] {
         let starts = starts(now: now, in: calendar)
         return (1..<starts.count).compactMap { day in
-            let there = lanes.compactMap { l -> DayLane? in
+            let there = lanes.compactMap { l -> WorkLane? in
                 var lane = l
                 lane.blocks = l.blocks.compactMap { $0.part(from: starts[day], to: starts[day - 1], now: now) }
                 return lane.blocks.isEmpty ? nil : lane
@@ -117,7 +117,7 @@ struct WorkDay: Identifiable {
     var halfHours: [Double] {
         let end = start.addingTimeInterval(24 * 3600), blocks = lanes.flatMap(\.blocks)
         return (0..<48).map { i in
-            let part = DayBlock(start: start.addingTimeInterval(Double(i) * 1800), end: start.addingTimeInterval(Double(i + 1) * 1800))
+            let part = WorkBlock(start: start.addingTimeInterval(Double(i) * 1800), end: start.addingTimeInterval(Double(i + 1) * 1800))
             return blocks.reduce(0) { $0 + $1.shared(with: part, now: end) } / 1800
         }
     }

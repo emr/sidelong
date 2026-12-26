@@ -1,6 +1,5 @@
 #!/bin/bash
-# Photographs build/Sidelong.app with made-up data into docs/images: dashboard.png in dark, dashboard-light.png in light,
-# and the other two views.
+# Photographs build/Sidelong.app with made-up data into docs/images: dashboard.png in dark and dashboard-light.png in light.
 # Only runs on a GitHub Actions runner, because it fills the home folder with that data (see demo_data.py).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -24,19 +23,16 @@ sleep 5
 [[ -s "$tmp/display-id" ]]
 system_profiler SPDisplaysDataType
 
-# photograph <dark: true or false> <view> <file>. Each time as at the first launch, when the window opens on the XENEON EDGE.
+# photograph <dark: true or false> <file>. Each time as at the first launch, when the window opens on the XENEON EDGE.
 photograph() {
   osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $1"
   defaults delete "$app"
   defaults import "$app" "$tmp/settings.plist"
-  defaults write "$app" app.view "$2"
   open build/Sidelong.app
   sleep 30
-  screencapture -x -D 2 "$3"
+  screencapture -x -D 2 "$2"
   pkill -x Sidelong
-  sips -g pixelWidth -g pixelHeight "$3"
+  sips -g pixelWidth -g pixelHeight "$2"
 }
-photograph false line docs/images/dashboard-light.png
-photograph true line docs/images/dashboard.png
-photograph true day docs/images/day.png
-photograph true stack docs/images/stack.png
+photograph false docs/images/dashboard-light.png
+photograph true docs/images/dashboard.png

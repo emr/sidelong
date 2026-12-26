@@ -12,15 +12,12 @@ final class APICostModule: MonitorModule, ObservableObject {
     struct Period {
         var usd = 0.0
         var tokens = 0
-        var requests = 0
-        mutating func add(_ r: CostRow) { usd += r.usd; tokens += r.tokens; requests += r.requests }
+        mutating func add(_ r: CostRow) { usd += r.usd; tokens += r.tokens }
     }
 
     struct ModelTotal: Identifiable {
         let model: String
         var period = Period()
-        var output = 0
-        var cacheRead = 0
         var id: String { model }
     }
 
@@ -54,22 +51,14 @@ final class APICostModule: MonitorModule, ObservableObject {
     var isConnected: Bool { services.contains { $0.hasKey == true } }
     /// Not every key was looked for yet, or a service that had one hasn't answered once. A key that's added later doesn't
     /// bring it back.
-    @Published private(set) var isStarting = true
+    @Published private(set) var isLoading = true
     var lastUpdated: Date? { services.compactMap(\.updated).max() }
 
     private var timer: Timer?
     /// The data only refreshes every few hours, so there's no point asking often.
     private static let pollInterval: TimeInterval = 30 * 60
 
-    var subtitle: String? { isConnected && lastUpdated != nil ? "\(Self.usd(month.usd)) this month" : nil }
-
-    func makeDashboard() -> AnyView { AnyView(APICostView(module: self)) }
-    /// Shares the Usage section with the token count.
-    var sections: [DashboardSection] {
-        [DashboardSection(id: "usage", title: "Usage", tab: "API cost", content: makeDashboard(),
-                          menu: isConnected ? AnyView(APICostMenu(module: self)) : nil, isLoading: isStarting,
-                          skeleton: AnyView(SkeletonDays()))]
-    }
+    func makeSettings() -> AnyView? { AnyView(APICostSettings(module: self)) }
     func makeMenuItems() -> AnyView? { AnyView(APICostMenuItems(module: self)) }
 
     func start() {
@@ -118,7 +107,7 @@ final class APICostModule: MonitorModule, ObservableObject {
 
     private func update(_ id: String, _ change: (inout ServiceState) -> Void) {
         if let i = services.firstIndex(where: { $0.id == id }) { change(&services[i]) }
-        if isStarting, services.allSatisfy(\.isKnown) { isStarting = false }
+        if isLoading, services.allSatisfy(\.isKnown) { isLoading = false }
     }
 
     private func loadAll(force: Bool = false) {
@@ -177,8 +166,6 @@ final class APICostModule: MonitorModule, ObservableObject {
             if r.day >= monthStart {
                 m.add(r)
                 models[r.model, default: ModelTotal(model: r.model)].period.add(r)
-                models[r.model]!.output += r.output
-                models[r.model]!.cacheRead += r.cacheRead
             }
         }
         daily = days.sorted

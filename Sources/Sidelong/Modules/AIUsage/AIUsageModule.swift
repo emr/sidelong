@@ -10,7 +10,7 @@ final class AIUsageModule: MonitorModule {
     let symbol = "sparkles"
     let store: UsageStore
 
-    /// Usage is re-read while an agent works, and projects with one are highlighted.
+    /// Usage is re-read while an agent works.
     init(agents: AgentStore) { store = UsageStore(agents: agents) }
 
     var changes: AnyPublisher<Void, Never> {
@@ -19,23 +19,12 @@ final class AIUsageModule: MonitorModule {
 
     var menuBarText: String? {
         let limits = store.menuBarLimits.compactMap(\.usedPercent)
-        return limits.isEmpty ? Fmt.compact(store.today.tokens) : limits.map { "\(Int($0.rounded()))%" }.joined(separator: " · ")
+        return limits.isEmpty ? Fmt.compact(store.today) : limits.map { "\(Int($0.rounded()))%" }.joined(separator: " · ")
     }
 
-    func makeDashboard() -> AnyView {
-        AnyView(AIUsageView().environmentObject(store).environmentObject(store.agents))
-    }
-    var sections: [DashboardSection] {
-        let menu = AnyView(AIUsageMenu().environmentObject(store))
-        let limits = DashboardSection(id: "limits", title: "Limits", content: AnyView(AILimitsView().environmentObject(store)),
-                                      menu: menu, isLoading: !store.hasReadLimits, skeleton: AnyView(SkeletonRows(rowHeight: 58)))
-        let usage = DashboardSection(id: "usage", title: "Usage", tab: "Tokens", content: makeDashboard(), menu: menu,
-                                     isLoading: store.lastUpdated == nil, skeleton: AnyView(SkeletonDays()))
-        return store.limits.isEmpty && store.hasReadLimits ? [usage] : [limits, usage]   // API keys have no plan limits
-    }
-    func makeMenuItems() -> AnyView? {
-        AnyView(AIUsageMenuItems().environmentObject(store))
-    }
+    var isLoading: Bool { !store.hasReadLimits || !store.hasReadLogs }
+    func makeSettings() -> AnyView? { AnyView(AIUsageSettings(store: store)) }
+    func makeMenuItems() -> AnyView? { AnyView(AIUsageMenuItems(store: store)) }
 
     func start() { store.start() }
     func stop() { store.stop() }
@@ -50,32 +39,27 @@ final class AIUsageModule: MonitorModule {
     }
 }
 
-/// The rarely needed facts, and which tools count.
-struct AIUsageMenu: View {
-    @EnvironmentObject var store: UsageStore
+/// Which tools count.
+private struct AIUsageSettings: View {
+    @ObservedObject var store: UsageStore
 
     var body: some View {
-        ForEach(store.limits.filter { $0.plan != nil }) { t in Text("\(t.tool.name) plan: \(t.plan ?? "")") }
-        Text("All time: \(Fmt.compact(store.allTime.tokens)) tokens · \(store.allTime.requests.formatted()) requests")
-        if let u = store.lastUpdated { Text("Usage as of \(u.formatted(date: .omitted, time: .shortened))") }
-        if let u = store.limitsUpdated { Text("Limits as of \(u.formatted(date: .omitted, time: .shortened))") }
-        Menu("Tools") {
-            ForEach(store.tools) { tool in
-                Toggle(tool.name, isOn: Binding { !store.isHidden(tool) } set: { store.setHidden(!$0, tool) })
-            }
+        ForEach(store.tools) { tool in
+            let plan = store.limits.first { $0.tool == tool }?.plan
+            Toggle([tool.name, plan].compactMap { $0 }.joined(separator: " · "), isOn: Binding { !store.isHidden(tool) } set: { store.setHidden(!$0, tool) })
         }
     }
 }
 
 /// Menu-bar dropdown items: plan limits and today's tokens.
-struct AIUsageMenuItems: View {
-    @EnvironmentObject var store: UsageStore
+private struct AIUsageMenuItems: View {
+    @ObservedObject var store: UsageStore
 
     var body: some View {
         ForEach(store.limits) { t in
             let known = t.limits.compactMap { l in l.usedPercent.map { "\(l.label) \(Int($0.rounded()))%" } }
             if !known.isEmpty { Text("\(t.tool.name): \(known.joined(separator: " · "))") }
         }
-        Text("Today: \(Fmt.compact(store.today.tokens)) tokens")
+        Text("Today: \(Fmt.compact(store.today)) tokens")
     }
 }

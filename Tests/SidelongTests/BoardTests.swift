@@ -2,7 +2,7 @@ import SwiftUI
 import XCTest
 @testable import Sidelong
 
-/// The order and place of the cards in the Stack view.
+/// The order and place of the cards.
 @MainActor
 final class BoardCardTests: XCTestCase {
     private let now = utc("2026-01-02T12:00:00Z")
@@ -100,7 +100,7 @@ final class BoardCardTests: XCTestCase {
     }
 }
 
-/// The agents' earlier work, as the Stack view shows it.
+/// The agents' earlier work, as the cards show it.
 final class WorkHistoryTests: XCTestCase {
     private let now = utc("2026-01-05T12:00:00Z")
     private let calendar = {
@@ -110,12 +110,12 @@ final class WorkHistoryTests: XCTestCase {
     }()
 
     /// Minutes ago from and to; nil goes on.
-    private func block(_ from: Double, _ to: Double?, _ title: String? = nil, said: String? = nil) -> DayBlock {
-        DayBlock(start: now - from * 60, end: to.map { now - $0 * 60 }, title: title, said: said)
+    private func block(_ from: Double, _ to: Double?, _ title: String? = nil, said: String? = nil) -> WorkBlock {
+        WorkBlock(start: now - from * 60, end: to.map { now - $0 * 60 }, title: title, said: said)
     }
 
-    private func lane(_ id: String, _ blocks: [DayBlock], waits: [DayBlock] = [], state: DayLane.State? = nil) -> DayLane {
-        DayLane(id: id, name: id, state: state, blocks: blocks, waits: waits)
+    private func lane(_ id: String, _ blocks: [WorkBlock], waits: [WorkBlock] = [], isThere: Bool = false) -> WorkLane {
+        WorkLane(id: id, name: id, isThere: isThere, blocks: blocks, waits: waits)
     }
 
     func testTurnsWithTheSameTitleAreOnePiece() {
@@ -134,7 +134,7 @@ final class WorkHistoryTests: XCTestCase {
     func testOneSessionWorksWhileAnotherOneWaits() {
         var asks = lane("a", [block(130, 120, "Maps")], waits: [block(120, 30)]), works = lane("b", [block(110, 50, "Tests")])
         (asks.name, works.name) = ("atlas-web", "atlas-web")
-        let lanes = DayPlan.lanes(of: [DayPlan(lanes: [asks, works])], now: now)
+        let lanes = WorkLog.lanes(of: [WorkLog(lanes: [asks, works])], now: now)
         XCTAssertEqual(lanes.count, 1)
         let pieces = lanes.first?.pieces(now: now, in: calendar) ?? []
         XCTAssertEqual(pieces.map(\.title), ["Tests", "Maps"])
@@ -181,7 +181,7 @@ final class WorkHistoryTests: XCTestCase {
     @MainActor
     func testWhatIsOverLiesAtTheBack() {
         let day = 24 * 60.0
-        let lanes = [lane("works", [block(day + 60, day), block(20, nil)], state: .working), lane("put away", [block(50, 40)], state: .done),
+        let lanes = [lane("works", [block(day + 60, day), block(20, nil)], isThere: true), lane("put away", [block(50, 40)], isThere: true),
                      lane("before", [block(300, 200)]), lane("one request", [block(100, 100)]), lane("gone since yesterday", [block(day + 200, day + 100), block(90, 90)])]
         let limits = BoardCard(id: "limits", rank: .facts) { _, _ in AnyView(EmptyView()) }
         let pile = BoardCard.pile([limits] + BoardCard.past(lanes, shown: ["works"], now: now, in: calendar))
@@ -189,114 +189,56 @@ final class WorkHistoryTests: XCTestCase {
     }
 }
 
-/// What the Day view makes of what the modules know.
-final class DayPlanTests: XCTestCase {
+/// Who worked when, from everything the modules know.
+final class WorkLogTests: XCTestCase {
     private let now = utc("2026-01-02T12:00:00Z")
-    private let calendar = {
-        var c = Calendar(identifier: .gregorian)
-        c.timeZone = TimeZone(identifier: "UTC")!
-        return c
-    }()
 
     /// Minutes ago from and to; nil goes on.
-    private func block(_ from: Double, _ to: Double?, _ title: String? = nil) -> DayBlock {
-        DayBlock(start: now - from * 60, end: to.map { now - $0 * 60 }, title: title)
+    private func block(_ from: Double, _ to: Double?, _ title: String? = nil) -> WorkBlock {
+        WorkBlock(start: now - from * 60, end: to.map { now - $0 * 60 }, title: title)
     }
 
     func testLogsFillInWhatWasntSeen() {
-        let seen = DayLane(id: "a", name: "atlas-web", project: "atlas-web", state: .working, blocks: [block(60, 40), block(10, nil)])
-        let bot = DayLane(id: "b", name: "Bot", project: "birdwatch", state: .done, blocks: [])
-        let away = DayLane(id: "c", name: "Bot", place: "PC", isHere: false, project: "tide-tables", state: .working)
+        let seen = WorkLane(id: "a", name: "atlas-web", project: "atlas-web", isThere: true, blocks: [block(60, 40), block(10, nil)])
+        let bot = WorkLane(id: "b", name: "Bot", project: "birdwatch", isThere: true, blocks: [])
+        let away = WorkLane(id: "c", name: "Bot", place: "PC", isHere: false, project: "tide-tables", isThere: true)
         let logged = ["atlas-web": [block(120, 30), block(9, 1)], "birdwatch": [block(200, 190)], "tide-tables": [block(300, 300)]]
-        let lanes = DayPlan.lanes(of: [DayPlan(lanes: [seen, bot, away]), DayPlan(logged: logged)], now: now)
-        XCTAssertEqual(lanes.map(\.id), ["a", "c", "b", "logged|tide-tables"])
+        let lanes = WorkLog.lanes(of: [WorkLog(lanes: [seen, bot, away]), WorkLog(logged: logged)], now: now)
+        XCTAssertEqual(lanes.map(\.id), ["a", "b", "c", "logged|tide-tables"])
         XCTAssertEqual(lanes[0].blocks, [block(120, 60), block(60, 40), block(40, 30), block(10, nil)])
-        XCTAssertEqual(lanes[2].blocks, logged["birdwatch"])
+        XCTAssertEqual(lanes[1].blocks, logged["birdwatch"])
         XCTAssertEqual(lanes[3].blocks, logged["tide-tables"], "a single request counts too")
     }
 
     func testLogsOfAnEarlierProjectAreTheSameWork() {
         var before = block(100, 60, "Import the birds")
         before.projects = ["birdwatch", "tide-tables"]
-        let agent = DayLane(id: "a", name: "Bot", project: "atlas-web", state: .working, blocks: [before, block(20, nil)])
+        let agent = WorkLane(id: "a", name: "Bot", project: "atlas-web", isThere: true, blocks: [before, block(20, nil)])
         let logged = ["birdwatch": [block(99, 61)], "atlas-web": [block(19, 5)]]
-        let lanes = DayPlan.lanes(of: [DayPlan(lanes: [agent]), DayPlan(logged: logged)], now: now)
+        let lanes = WorkLog.lanes(of: [WorkLog(lanes: [agent]), WorkLog(logged: logged)], now: now)
         XCTAssertEqual(lanes.map(\.id), ["a"])
         XCTAssertEqual(lanes.first?.blocks, agent.blocks)
-        let more = DayPlan.lanes(of: [DayPlan(lanes: [agent]), DayPlan(logged: ["birdwatch": [block(200, 180)]])], now: now)
+        let more = WorkLog.lanes(of: [WorkLog(lanes: [agent]), WorkLog(logged: ["birdwatch": [block(200, 180)]])], now: now)
         XCTAssertEqual(more.map(\.blocks.count), [3], "it was there")
         let longAgo = ["birdwatch": [block(3000, 2900)], "atlas-web": [block(3000, 2900)]]
-        let own = DayPlan.lanes(of: [DayPlan(lanes: [agent]), DayPlan(logged: longAgo)], now: now)
+        let own = WorkLog.lanes(of: [WorkLog(lanes: [agent]), WorkLog(logged: longAgo)], now: now)
         XCTAssertEqual(own.map(\.id), ["a", "logged|atlas-web", "logged|birdwatch"], "that was someone else")
     }
 
     /// Its turns were a few minutes apart, but in the logs that's one block.
     func testShortRestsAreNoWork() {
-        let agent = DayLane(id: "a", name: "atlas-web", project: "atlas-web", state: .done, blocks: [block(100, 60), block(52, 30)])
-        let lanes = DayPlan.lanes(of: [DayPlan(lanes: [agent]), DayPlan(logged: ["atlas-web": [block(130, 31)]])], now: now)
+        let agent = WorkLane(id: "a", name: "atlas-web", project: "atlas-web", isThere: true, blocks: [block(100, 60), block(52, 30)])
+        let lanes = WorkLog.lanes(of: [WorkLog(lanes: [agent]), WorkLog(logged: ["atlas-web": [block(130, 31)]])], now: now)
         XCTAssertEqual(lanes.first?.blocks, [block(130, 100)] + agent.blocks)
     }
 
-    func testTheOneThatWaitedLongestIsFirst() {
-        func lane(_ id: String, _ state: DayLane.State, since minutes: Double, _ blocks: [DayBlock]) -> DayLane {
-            DayLane(id: id, name: id, state: state, since: now - minutes * 60, blocks: blocks)
-        }
-        let lanes = DayPlan.lanes(of: [DayPlan(lanes: [
-            lane("b", .working, since: 3, [block(3, nil)]), lane("a", .working, since: 9, [block(9, nil)]), lane("done", .done, since: 5, [block(30, 5)]),
-            DayLane(id: "asked once", name: "asked once", state: .needsYou), lane("asked now", .needsYou, since: 1, [block(40, 1)]), lane("asked before", .needsYou, since: 20, [block(30, 20)]),
-        ])], now: now)
-        XCTAssertEqual(lanes.map(\.id), ["asked once", "asked before", "asked now", "a", "b", "done"])
-    }
-
-    func testEarlierSessionsOfAnAgentShareItsColumn() {
-        let live = DayLane(id: "a", name: "atlas-web", place: "mac", state: .needsYou, blocks: [block(10, 2)])
-        let earlier = DayLane(id: "b", name: "atlas-web", place: "mac", blocks: [block(90, 70)])
-        let elsewhere = DayLane(id: "c", name: "atlas-web", place: "pc", blocks: [block(50, 40)])
-        let lanes = DayPlan.lanes(of: [DayPlan(lanes: [elsewhere, earlier, live])], now: now)
+    func testEarlierSessionsOfAnAgentShareItsLane() {
+        let live = WorkLane(id: "a", name: "atlas-web", place: "mac", isThere: true, blocks: [block(10, 2)])
+        let earlier = WorkLane(id: "b", name: "atlas-web", place: "mac", blocks: [block(90, 70)])
+        let elsewhere = WorkLane(id: "c", name: "atlas-web", place: "pc", blocks: [block(50, 40)])
+        let lanes = WorkLog.lanes(of: [WorkLog(lanes: [elsewhere, earlier, live])], now: now)
         XCTAssertEqual(lanes.map(\.id), ["a", "c"])
         XCTAssertEqual(lanes[0].blocks, [block(90, 70), block(10, 2)])
-    }
-
-    func testTheDayBeginsWithTheFirstWork() {
-        func hours(_ range: DayScale.Range, _ blocks: [DayBlock], at now: Date) -> Double {
-            now.timeIntervalSince(DayScale(range, blocks, now: now, in: calendar).start) / 3600
-        }
-        XCTAssertEqual(hours(.short, [], at: now), 3)
-        XCTAssertEqual(hours(.medium, [block(600, 590)], at: now), 8)
-        XCTAssertEqual(hours(.day, [], at: now), 3)
-        XCTAssertEqual(hours(.day, [block(290, 280)], at: now), 5, "from the full hour")
-        XCTAssertEqual(hours(.day, [block(700, 100)], at: now), 8, "the night before isn't part of it")
-        XCTAssertEqual(hours(.day, [block(120, 100)], at: utc("2026-01-03T02:00:00Z")), 16, "the evening goes on past midnight")
-    }
-
-    func testHoursAreFarEnoughApart() {
-        func hours(_ range: DayScale.Range, _ gap: Double) -> [Double] {
-            DayScale(range, [], now: now + 600, in: calendar).hours(gap: gap, in: calendar).map { now.timeIntervalSince($0) / 3600 }
-        }
-        XCTAssertEqual(hours(.short, 0.1), [2.5, 2, 1.5, 1, 0.5, 0])
-        XCTAssertEqual(hours(.medium, 0.1), [7, 6, 5, 4, 3, 2, 1])
-        XCTAssertEqual(hours(.medium, 0.2), [6, 4, 2])
-        XCTAssertEqual(hours(.medium, 50), [], "no room at all")
-    }
-
-    func testTurnsCloseTogetherAreOneBar() {
-        let scale = DayScale(.short, [], now: now)      // 180 minutes
-        let bars = scale.bars([block(400, 200), block(200, 170, "Old"), block(100, 80, "Long"), block(79, 78, "Short"), block(30, 30), block(1, nil, "Now")], height: 180)
-            .map { DayScale.Bar(from: $0.from.rounded(), to: $0.to.rounded(), title: $0.title, isOpen: $0.isOpen) }
-        XCTAssertEqual(bars, [.init(from: 0, to: 10, title: "Old"), .init(from: 80, to: 102, title: "Long"), .init(from: 146, to: 150),
-                              .init(from: 176, to: 180, title: "Now", isOpen: true)])
-    }
-
-    func testLimitsThatStartOverTogetherAreOneEvent() {
-        func limit(_ label: String, _ used: Double, from start: Double, to end: Double) -> UsageLimit {
-            UsageLimit(id: label, tool: .claudeCode, label: label, usedPercent: used, windowStart: now + start * 3600, resetsAt: now + end * 3600)
-        }
-        let events = UsageEvents.events(ToolLimits(tool: .claudeCode, limits: [limit("5h", 10, from: -3, to: 2), limit("Week", 80, from: -96, to: 72),
-                                                                             limit("Opus", 20, from: -96, to: 72.01)]), now: now)
-        XCTAssertEqual(events.map(\.title), ["Claude starts over", "Claude starts over", "Claude runs out"])
-        XCTAssertEqual(events.map(\.detail), ["5h: 10% used", "Week: 80% used · Opus: 20% used", "Week: 80% used"])
-        XCTAssertEqual(events.map(\.isWarning), [false, false, true])
-        XCTAssertEqual(events[2].date.timeIntervalSince(now), 24 * 3600, accuracy: 1)
     }
 
     func testRequestsCloseTogetherAreOneBlock() {

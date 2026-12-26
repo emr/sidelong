@@ -10,31 +10,6 @@ enum RefreshReason {
     case user
 }
 
-/// A part of the dashboard. Its title shows while it's collapsed. Sections with the same `id`, from one module or several, share one place
-/// on screen; the "…" menu picks which one shows.
-struct DashboardSection: Identifiable {
-    let id: String
-    let title: String
-    /// What its tab is called when it shares its place.
-    var tab: String? = nil
-    let content: AnyView
-    /// Items for the "…" menu above it: facts and actions that are rarely needed.
-    var menu: AnyView? = nil
-    /// Goes left of that menu, in place of the hairline that separates it from the section before.
-    var header: AnyView? = nil
-    /// It stays at the bottom of the screen, where it's easiest to reach, while the others scroll. It has no "…" menu there.
-    var isDocked = false
-    /// Its first reading isn't in yet. The shell then shows `skeleton` as tall as the content was last time. End it in any
-    /// case, also when a reading fails.
-    var isLoading = false
-    /// What needs the user right now. It goes on top of the content, and stays when the section is collapsed.
-    var urgent: AnyView? = nil
-    /// Its first reading can bring up something urgent, so what's below waits for it even while it's collapsed.
-    var mayBeUrgent = false
-    /// Stands in for the content, and fills the height it gets.
-    var skeleton = AnyView(SkeletonRows())
-}
-
 /// Something that needs the user now. The shell shows it as a notification, once, until the module no longer lists it.
 struct ModuleAlert: Equatable {
     /// Everything it's known by. It stays the same alert as long as one of them does.
@@ -48,39 +23,39 @@ struct ModuleAlert: Equatable {
 
 /// One self-contained feature of the monitor (Claude usage, and whatever comes next).
 ///
-/// A module owns its data, background work and views. For each enabled module the app shell shows
-/// a collapsible section in the dashboard window, a section in the menu-bar dropdown, and its
-/// `menuBarText` in the menu-bar title. Only the identity, `changes` and `makeDashboard()` are required.
+/// A module owns its data, background work and views. For each enabled module the app shell shows its cards in the
+/// dashboard's pile, a section in the menu-bar dropdown, and its `menuBarText` in the menu-bar title. Only the identity and
+/// `changes` are required.
 ///
 /// To add one: create `Modules/<Name>/`, conform a class to this protocol, and list it in `ModuleCatalog`.
 /// Prefix the module's UserDefaults / @AppStorage keys with "<id>." so modules never collide.
 @MainActor
 protocol MonitorModule: AnyObject {
-    /// Stable identifier: persisted (enabled/collapsed state) and used as the settings-key prefix.
+    /// Stable identifier: persisted (enabled state) and used as the settings-key prefix.
     var id: String { get }
     var title: String { get }
     /// SF Symbol name, for the settings.
     var symbol: String { get }
-    /// The one fact worth showing after the title while the section is collapsed, e.g. this month's cost.
-    var subtitle: String? { get }
     /// Short status for the menu-bar title, e.g. "12% · 40%". Nil shows nothing.
     var menuBarText: String? { get }
 
-    /// Fires before anything the shell reads (`subtitle`, `menuBarText`) changes, so the menu bar and
-    /// collapsed sections stay current. Provided automatically when the module is itself an ObservableObject.
+    /// Fires before anything the shell reads (`cards`, `menuBarText`) changes, so the dashboard and the menu bar stay
+    /// current. Provided automatically when the module is itself an ObservableObject.
     var changes: AnyPublisher<Void, Never> { get }
 
-    /// The module's content in the dashboard window (below its "…" menu).
-    func makeDashboard() -> AnyView
-    /// The module's sections, when `makeDashboard()` under the module's title isn't enough.
-    var sections: [DashboardSection] { get }
-    /// The module in the Stack view. That one shows nothing else of it but the docked sections and the banner.
+    /// What the module has to show, as cards for the dashboard's pile.
     var cards: [BoardCard] { get }
-    /// The module in the Day view, along with the cards that are `isInDay` or need the user.
-    var day: DayPlan { get }
-    /// Something for the user to go through, such as a setup. It goes above every section, so keep it nil otherwise.
+    /// Who worked when in the last days. The shell makes the cards of what's over from it, and the history on the others.
+    var work: WorkLog { get }
+    /// The first readings aren't in yet. The pile waits for them, so end it in any case, also when a reading fails.
+    var isLoading: Bool { get }
+    /// What stays at the bottom of the screen, where it's easiest to reach, while the cards scroll.
+    func makeDock() -> AnyView?
+    /// Something for the user to go through, such as a setup. It goes above the cards, so keep it nil otherwise.
     func makeBanner() -> AnyView?
-    /// What needs the user right now, for notifications: usually what a section shows as `urgent`.
+    /// The module's own settings, under its switch behind the settings button.
+    func makeSettings() -> AnyView?
+    /// What needs the user right now, for notifications: usually the cards that are `needsYou`.
     var alerts: [ModuleAlert] { get }
     /// The user clicked an alert's notification. Return false when there's nothing to open: then Sidelong itself comes up.
     func openAlert(_ ids: Set<String>) async -> Bool
@@ -100,17 +75,16 @@ protocol MonitorModule: AnyObject {
 }
 
 extension MonitorModule {
-    var subtitle: String? { nil }
     var menuBarText: String? { nil }
-    func makeMenuItems() -> AnyView? { nil }
-    func makeBanner() -> AnyView? { nil }
     var cards: [BoardCard] { [] }
-    var day: DayPlan { DayPlan() }
+    var work: WorkLog { WorkLog() }
+    var isLoading: Bool { false }
+    func makeDock() -> AnyView? { nil }
+    func makeBanner() -> AnyView? { nil }
+    func makeSettings() -> AnyView? { nil }
     var alerts: [ModuleAlert] { [] }
     func openAlert(_ ids: Set<String>) async -> Bool { false }
-    var sections: [DashboardSection] {
-        [DashboardSection(id: id, title: title, content: makeDashboard())]
-    }
+    func makeMenuItems() -> AnyView? { nil }
     func start() {}
     func stop() {}
     func refresh(_ reason: RefreshReason) {}

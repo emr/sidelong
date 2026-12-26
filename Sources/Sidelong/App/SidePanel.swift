@@ -346,7 +346,8 @@ struct SidePanelView: View {
     var body: some View {
         let radius = Theme.Radius.panel * min(max(uiScale, UIScale.min), UIScale.max)   // the dock's corners grow too
         DashboardView(isPanel: true)
-            .background { FrostedBackground(radius: radius) }
+            .environment(\.isOnGlass, true)
+            .background { GlassSheet(radius: radius) }
             .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
             .onChange(of: uiScale) { panel.place() }
     }

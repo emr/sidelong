@@ -130,8 +130,6 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     /// Devices to follow are set up.
     var canFollow: Bool { usesSetupFile && DisplaysSetup.current?.follows ?? false }
 
-    var subtitle: String? { isMember ? member.computers.first { $0.id == member.workspace?.current }.map(name) : workspace.isActive ? workspace.current.map(store.name) : current?.name }
-
     /// What to call a computer of the workspace that this Mac joined.
     func name(_ c: AgentMessage.Workspace.Computer) -> String { member.isThisMac(c.id) ? "This Mac" : c.name }
 
@@ -160,8 +158,7 @@ final class DisplaysModule: MonitorModule, ObservableObject {
         }
     }
 
-    func makeDashboard() -> AnyView { AnyView(DisplaysView(module: self)) }
-    var sections: [DashboardSection] { [DashboardSection(id: id, title: title, content: makeDashboard(), isDocked: true)] }
+    func makeDock() -> AnyView? { AnyView(DisplaysView(module: self)) }
     func makeMenuItems() -> AnyView? { AnyView(DisplaysMenuItems(module: self)) }
 
     func start() {

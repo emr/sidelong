@@ -3,7 +3,7 @@ import SwiftUI
 extension BoardCard {
     /// What's over, for the back of the pile: today's agents that have no card of their own (`shown` are the lanes that do),
     /// and a card for each day before.
-    static func past(_ lanes: [DayLane], shown: Set<String>, now: Date, in calendar: Calendar = .current) -> [BoardCard] {
+    static func past(_ lanes: [WorkLane], shown: Set<String>, now: Date, in calendar: Calendar = .current) -> [BoardCard] {
         let today = WorkDay.starts(now: now, in: calendar)[0]
         let agents = lanes.compactMap { lane -> BoardCard? in
             guard !shown.contains(lane.id), (lane.blocks.map { $0.end ?? now }.max() ?? .distantPast) >= today else { return nil }
@@ -22,7 +22,7 @@ extension BoardCard {
 
 /// An agent that worked today: the last thing it did, and what came of it. Opened, everything it did.
 private struct PastAgent: View {
-    let lane: DayLane
+    let lane: WorkLane
     let pieces: [WorkPiece]
     let isOpen: Bool
     let now: Date

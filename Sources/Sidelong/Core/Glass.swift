@@ -1,30 +1,50 @@
 import SwiftUI
 import AppKit
 
-extension View {
-    /// Liquid Glass, for the few things that float over the dashboard and are pressed: the dock, and the switch and round
-    /// buttons at the top. Not for content, which has to be readable from across the desk, and not on other glass. Before
-    /// macOS 26 it's a solid shape.
-    @ViewBuilder func glass(in shape: some InsettableShape, isButton: Bool = false) -> some View {
-        #if compiler(>=6.2)   // Xcode 26, the first that knows it
-        if #available(macOS 26.0, *) {
-            // Glass turns gray while another app is in front, which is nearly always, and a tint makes that worse.
-            background { shape.fill(Theme.glass) }
-                .glassEffect(isButton ? .regular.interactive() : .regular, in: shape)
+extension EnvironmentValues {
+    /// On the side panel everything lies on one sheet of Liquid Glass (`GlassSheet`). Glass on glass doesn't work, so what's
+    /// on it is see-through instead.
+    @Entry var isOnGlass = false
+}
+
+private struct GlassShape<S: InsettableShape>: ViewModifier {
+    let shape: S
+    let isButton: Bool
+    @Environment(\.isOnGlass) private var isOnGlass
+
+    func body(content: Content) -> some View {
+        if isOnGlass {
+            content.background {
+                shape.fill(Theme.onGlass)
+                shape.strokeBorder(Theme.ink.opacity(0.08), lineWidth: 1)
+            }
         } else {
-            solid(in: shape)
+            #if compiler(>=6.2)   // Xcode 26, the first that knows it
+            if #available(macOS 26.0, *) {
+                // Glass turns gray while another app is in front, which is nearly always, and a tint makes that worse.
+                content.background { shape.fill(Theme.glass) }
+                    .glassEffect(isButton ? .regular.interactive() : .regular, in: shape)
+            } else {
+                solid(content)
+            }
+            #else
+            solid(content)
+            #endif
         }
-        #else
-        solid(in: shape)
-        #endif
     }
 
-    private func solid(in shape: some InsettableShape) -> some View {
-        background {
+    private func solid(_ content: Content) -> some View {
+        content.background {
             shape.fill(Theme.surface).shadow(color: .black.opacity(0.12), radius: 10, y: 3)
             shape.strokeBorder(Theme.rule, lineWidth: 1)
         }
     }
+}
+
+extension View {
+    /// Liquid Glass, for the few things that float over the dashboard and are pressed: the dock and the round buttons. Not for
+    /// content, which has to be readable from across the desk. Before macOS 26 it's a solid shape.
+    func glass(in shape: some InsettableShape, isButton: Bool = false) -> some View { modifier(GlassShape(shape: shape, isButton: isButton)) }
 
     /// The label of a round button at the top.
     func roundButton() -> some View {
@@ -44,17 +64,29 @@ extension View {
     func besideDockKeys() -> some View { padding(.horizontal, 8) }
 }
 
-/// The side panel's background: what's behind the panel shines through a little. macOS makes it solid for who turned on
-/// Reduce Transparency.
-struct FrostedBackground: View {
+/// The side panel's background: a sheet of Liquid Glass, through which the desktop and the other apps show. Before macOS 26
+/// it's frosted. macOS makes both solid for who turned on Reduce Transparency.
+struct GlassSheet: View {
     let radius: CGFloat
 
     var body: some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            // The regular one is nearly white or black over other windows.
+            Color.clear.glassEffect(.clear, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+        } else {
+            frosted
+        }
+        #else
+        frosted
+        #endif
+    }
+
+    private var frosted: some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        ZStack {
+        return ZStack {
             Frost(radius: radius)
-            // Bright windows and wallpapers would wash out the text.
-            shape.fill(Theme.background.opacity(0.65))
+            shape.fill(Theme.background.opacity(0.25))
             shape.strokeBorder(Theme.ink.opacity(0.12), lineWidth: 1)
         }
     }

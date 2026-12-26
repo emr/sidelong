@@ -14,12 +14,11 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     let symbol = "server.rack"
 
     @Published private(set) var hosts: [RuntimeHost] = []
-    /// What couldn't be read, one line each. The rows then show what was read before.
+    /// What couldn't be read, one line each. The cards then show what was read before.
     @Published private(set) var problems: [String] = []
-    @Published private(set) var isLoading = false
-    /// The sources haven't all answered once yet. The dashboard shows neither rows nor cards until then, because each source
-    /// adds some and moves the others.
-    @Published private(set) var isStarting = true
+    /// The sources haven't all answered once yet. There are no cards until then, because each source adds some and moves the
+    /// others.
+    @Published private(set) var isLoading = true
     /// When the agents worked before what they do now.
     @Published private(set) var history = savedHistory
     /// Sessions for which no window was found, by id.
@@ -73,7 +72,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         self.workspace = workspace
     }
 
-    /// Kept, so a restart of Sidelong doesn't empty the left side of the line.
+    /// Kept, so a restart of Sidelong doesn't empty the agents' bars.
     private static var savedHistory: AgentHistory {
         UserDefaults.standard.data(forKey: historyKey).flatMap { try? JSONDecoder().decode(AgentHistory.self, from: $0) } ?? AgentHistory()
     }
@@ -102,53 +101,40 @@ final class RuntimesModule: ObservableObject, MonitorModule {
 
     /// Without Claude's cloud.
     var machines: [RuntimeHost] { hosts.filter { !$0.isCloud } }
-    var subtitle: String? { machines.isEmpty ? nil : "\(machines.filter(\.isOnline).count) of \(machines.count) online" }
     /// Agents waiting for you, so they're seen from anywhere.
     var menuBarText: String? {
         let waiting = needYou.count
         return waiting > 0 ? "✋\(waiting)" : nil
     }
-    func makeDashboard() -> AnyView { AnyView(RuntimesView(module: self)) }
-    var sections: [DashboardSection] {
-        [DashboardSection(id: id, title: "Working", content: makeDashboard(), menu: AnyView(RuntimesMenu(module: self)),
-                          header: AnyView(TurnTicks()), isLoading: isStarting,
-                          urgent: isStarting || needYou.isEmpty ? nil : AnyView(NeedsYouCards(module: self)), mayBeUrgent: true,
-                          skeleton: AnyView(SkeletonRows(rowHeight: AgentRow.height)))]
-    }
+    func makeSettings() -> AnyView? { AnyView(RuntimesSettings(module: self)) }
     func makeMenuItems() -> AnyView? { AnyView(RuntimesMenuItems(module: self)) }
     var alerts: [ModuleAlert] {
-        needYou.map { w in
-            ModuleAlert(ids: w.session.alertIds, title: w.session.agent, subtitle: w.session.title,
-                        body: AgentText.clean(w.session.activity ?? "Waiting for you"),
-                        since: w.session.needsYouSince(projects: projectAlerts))
+        needYou.map { s in
+            ModuleAlert(ids: s.alertIds, title: s.agent, subtitle: s.title, body: AgentText.clean(s.activity ?? "Waiting for you"),
+                        since: s.needsYouSince(projects: projectAlerts))
         }
     }
     func openAlert(_ ids: Set<String>) async -> Bool {
-        guard let s = needYou.first(where: { !$0.session.alertIds.isDisjoint(with: ids) })?.session,
+        guard let s = needYou.first(where: { !$0.alertIds.isDisjoint(with: ids) }),
               SessionWindow.isKnown(for: s) else { return false }
         return await openWindow(of: s)
     }
 
-    struct Waiting: Identifiable {
-        let host: RuntimeHost, session: RuntimeSession
-        var id: String { session.id }
-    }
-
-    /// Whether the user has opened or read a session that needs them. It's then a line in its runtime instead of a card.
+    /// Whether the user has opened or read a session that needs them. Its card is then no longer yellow, nor in front.
     func isSeen(_ s: RuntimeSession) -> Bool {
         s.state == .needsYou && (s.isRead || seen.contains(s.question(projects: projectAlerts)))
     }
 
     /// Sessions that need the user and that they haven't opened yet, longest wait first.
-    var needYou: [Waiting] {
-        hosts.flatMap { h in h.sessions.filter { $0.state == .needsYou && !isSeen($0) }.map { Waiting(host: h, session: $0) } }
-            .sorted { ($0.session.since ?? .distantPast) < ($1.session.since ?? .distantPast) }
+    var needYou: [RuntimeSession] {
+        hosts.flatMap(\.sessions).filter { $0.state == .needsYou && !isSeen($0) }
+            .sorted { ($0.since ?? .distantPast) < ($1.since ?? .distantPast) }
     }
 
     /// The user will see to it later: like one that was opened, it's no longer a yellow card until it needs them again.
     func putOff(_ s: RuntimeSession) { seen.insert(s.question(projects: projectAlerts)) }
 
-    /// Off the pile of the Stack view, until it finishes something again.
+    /// It has no card of its own until it finishes something again.
     func putAway(_ s: RuntimeSession) { cleared[s.id] = s.since ?? .distantPast }
 
     func isPutAway(_ s: RuntimeSession) -> Bool { s.state == .done && cleared[s.id] == s.since ?? .distantPast }
@@ -177,7 +163,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         agentUpdates = [agents.$sessions.sink { [weak self] in
             self?.localSessions = $0
             self?.rebuild()
-        }, agents.$hasScanned.filter { $0 }.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.updateStarting() },
+        }, agents.$hasScanned.filter { $0 }.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.updateLoading() },
             NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification).sink { [weak self] _ in self?.saveHistory() }]
         agents.start()
         workspace.start()
@@ -185,10 +171,10 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         workspaceUpdates = workspace.$agents.map { $0.mapValues { Work(isConnected: $0.isConnected, sessions: $0.sessions, tools: $0.tools) } }
             .removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in
                 self?.rebuild()
-                self?.updateStarting()
+                self?.updateLoading()
             }
         pollIfDue()
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.computersLimit + 0.1) { [weak self] in self?.updateStarting() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.computersLimit + 0.1) { [weak self] in self?.updateLoading() }
     }
 
     func stop() {
@@ -239,7 +225,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         run(\.orcaPoll) { await $0.readOrca() }
         run(\.serverPoll) { await $0.readOrcaServers() }
         run(\.projectsPoll) { await $0.readProjects() }
-        updateStarting()
+        updateLoading()
     }
 
     /// `read` returns how long to wait before the next one.
@@ -249,7 +235,6 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         self[keyPath: poll].isRunning = true
         self[keyPath: poll].due = .distantFuture      // a refresh asked for meanwhile moves this back
         self[keyPath: poll].last = Date()
-        updateLoading()
         Task {
             let wait = await read(self)
             self[keyPath: poll].isRunning = false
@@ -257,24 +242,18 @@ final class RuntimesModule: ObservableObject, MonitorModule {
             self[keyPath: poll].due = min(self[keyPath: poll].due, Date().addingTimeInterval(wait))
             rebuild()
             updateLoading()
-            updateStarting()
         }
     }
 
-    private func updateStarting() {
-        guard isStarting, timer != nil else { return }
+    private func updateLoading() {
+        guard isLoading, timer != nil else { return }
         let age = Date().timeIntervalSince(startedAt)
         let haveComputersTold = workspace.config.computers.allSatisfy { c in
             workspace.agents[c.id].map { !$0.tools.isEmpty || !$0.sessions.isEmpty } ?? false
         }
         let isRead = agents.hasScanned && [multicaPoll, orcaPoll, serverPoll, projectsPoll].allSatisfy(\.hasRun)
             && (haveComputersTold || age >= Self.computersLimit)
-        if isRead || age >= Self.startLimit { isStarting = false }
-    }
-
-    private func updateLoading() {
-        let loading = multicaPoll.isRunning && snapshot == nil
-        if loading != isLoading { isLoading = loading }
+        if isRead || age >= Self.startLimit { isLoading = false }
     }
 
     private func readMultica() async -> TimeInterval {

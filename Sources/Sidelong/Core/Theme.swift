@@ -8,13 +8,13 @@ enum Theme {
     static let background = color(light: 0xF4F5F8, dark: 0x0F1114)
     static let surface = color(light: 0xFFFFFF, dark: 0x1D2025)
     static let surfaceRaised = color(light: 0xDFE3EA, dark: 0x363B44)
-    /// Laid on Liquid Glass. In dark it's lighter than `surface`, so that the dock still stands out on the side panel.
+    /// Laid on Liquid Glass. In dark it's lighter than `surface`, so that the dock stands out.
     static let glass = color(light: 0xFFFFFF, dark: 0x363C46).opacity(0.6)
-    /// The cards of the Stack view.
+    /// The cards of the pile.
     static let card = color(light: 0xFFFFFF, dark: 0x2A2E35)
+    /// A card on the side panel's glass: just solid enough to read it over any window or wallpaper.
+    static let onGlass = color(light: 0xFFFFFF, dark: 0x2A2E35, opacity: (light: 0.75, dark: 0.6))
     static let rule = color(light: 0xD9DCE2, dark: 0x2B2F36, strongLight: 0x8A909B, strongDark: 0x6B7280)
-    /// Stands in for something that's still loading.
-    static let skeleton = color(light: 0xE2E5EB, dark: 0x24282E)
     static let ink = color(light: 0x15171C, dark: 0xF3F4F6)
     static let secondary = color(light: 0x5C636F, dark: 0xA3A9B3, strongLight: 0x3A3F48, strongDark: 0xD0D4DB)
 
@@ -24,11 +24,7 @@ enum Theme {
     /// A symbol or a thin bar in the place of a yellow block. Yellow itself is too bright for that on a light background.
     static let attentionMark = color(light: 0xB87E00, dark: 0xFFCB1F)
     static let warning = color(light: 0xD8431C, dark: 0xFF8361)
-    /// Text on `warning`.
-    static let warningInk = color(light: 0xFFFFFF, dark: 0x2A0B03)
     static let running = color(light: 0x1B9A4B, dark: 0x3ECF6E)
-    /// Text on `running`.
-    static let runningInk = Color(hex: 0x0F1114)
     /// Work that's over.
     static let ran = color(light: 0x79C595, dark: 0x28744A, strongLight: 0x4FA672, strongDark: 0x35945F)
 
@@ -69,13 +65,14 @@ enum Theme {
     static let dockMargin: CGFloat = 10, dockPadding: CGFloat = 8
 
     /// `strong` is for who turned on Increase Contrast.
-    private static func color(light: UInt32, dark: UInt32, strongLight: UInt32? = nil, strongDark: UInt32? = nil) -> Color {
+    private static func color(light: UInt32, dark: UInt32, strongLight: UInt32? = nil, strongDark: UInt32? = nil,
+                              opacity: (light: CGFloat, dark: CGFloat) = (1, 1)) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
             switch appearance.bestMatch(from: [.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua]) ?? .aqua {
-            case .darkAqua: NSColor(hex: dark)
-            case .accessibilityHighContrastAqua: NSColor(hex: strongLight ?? light)
-            case .accessibilityHighContrastDarkAqua: NSColor(hex: strongDark ?? dark)
-            default: NSColor(hex: light)
+            case .darkAqua: NSColor(hex: dark).withAlphaComponent(opacity.dark)
+            case .accessibilityHighContrastAqua: NSColor(hex: strongLight ?? light).withAlphaComponent(opacity.light)
+            case .accessibilityHighContrastDarkAqua: NSColor(hex: strongDark ?? dark).withAlphaComponent(opacity.dark)
+            default: NSColor(hex: light).withAlphaComponent(opacity.light)
             }
         })
     }

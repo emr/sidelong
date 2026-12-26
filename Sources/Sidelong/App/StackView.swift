@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The dashboard as a pile of cards, which scrolls. What needs the user lies in front, at the bottom of the screen where
+/// The dashboard's cards as a pile, which scrolls. What needs the user lies in front, at the bottom of the screen where
 /// it's easiest to reach, and opened. Behind it is what's finished, then who works, then limits and usage. From there on up
 /// is what's over: today's other agents, then a card for each day before. Scrolling draws one card after the other out of
 /// the pile, and each opens on its way down (`PilePlan`). Scrolled back, they're a pile again. A tap on a card scrolls to
@@ -34,13 +34,13 @@ struct StackView: View {
     private func pile(height: CGFloat, top: CGFloat) -> some View {
         TimelineView(.periodic(from: .now, by: 30)) { ctx in
             // While the first readings come in, there would be more past than there is.
-            let cards = isReady ? modules.enabled.flatMap(\.cards) : [], lanes = isReady ? DayPlan.lanes(of: modules.enabled.map(\.day), now: ctx.date) : []
+            let cards = isReady ? modules.enabled.flatMap(\.cards) : [], lanes = isReady ? WorkLog.lanes(of: modules.enabled.map(\.work), now: ctx.date) : []
             pile(BoardCard.pile(cards + BoardCard.past(lanes, shown: Set(cards.compactMap(\.lane)), now: ctx.date)),
                  lanes: Dictionary(lanes.map { ($0.id, $0) }) { first, _ in first }, height: height, top: top, now: ctx.date)
         }
     }
 
-    private func pile(_ cards: [BoardCard], lanes: [String: DayLane], height: CGFloat, top: CGFloat, now: Date) -> some View {
+    private func pile(_ cards: [BoardCard], lanes: [String: WorkLane], height: CGFloat, top: CGFloat, now: Date) -> some View {
         let front = cards.last, needsYou = cards.filter { $0.rank == .needsYou }.count
         return ScrollViewReader { scroll in
             ScrollView {
@@ -79,6 +79,7 @@ struct StackView: View {
             .scrollIndicators(.never)
             // The pile's front is at the bottom.
             .defaultScrollAnchor(.bottom)
+            .overlay { if isReady, cards.isEmpty { NothingCard("Nothing to show").padding(.horizontal, Theme.dockMargin) } }
             .overlay(alignment: .bottomTrailing) {
                 BackToNow(place: place, needsYou: needsYou) { withAnimation(.snappy) { scroll.scrollTo(Self.end, anchor: .bottom) } }
                     .padding(.trailing, Theme.margin).padding(.bottom, bottom)
@@ -99,6 +100,16 @@ struct StackView: View {
             guard place.isNearlyAtEnd else { return }
             withAnimation(.snappy) { scroll.scrollTo(Self.end, anchor: .bottom) }
         }
+    }
+}
+
+/// Instead of the pile, when there is none. A card, because text right on the side panel's glass is hard to read.
+struct NothingCard: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text).foregroundStyle(Theme.secondary).padding(.vertical, 22).boardCard(.facts)
     }
 }
 
@@ -142,6 +153,7 @@ private struct BackToNow: View {
     @ObservedObject var place: PilePlace
     let needsYou: Int
     let action: () -> Void
+    @Environment(\.isOnGlass) private var isOnGlass
 
     var body: some View {
         // Not a Group: an empty one runs no task.
@@ -171,7 +183,8 @@ private struct BackToNow: View {
             .foregroundStyle(Theme.attentionInk).padding(.horizontal, 20).frame(height: 54)
             .background(Capsule().fill(Theme.attention).shadow(color: .black.opacity(0.25), radius: 10, y: 3)).contentShape(Capsule())
         } else {
-            arrow.frame(width: 54, height: 54).glass(in: Circle(), isButton: true).contentShape(Circle())
+            // It lies over cards, which mustn't show through it.
+            arrow.frame(width: 54, height: 54).glass(in: Circle(), isButton: true).background { if isOnGlass { Circle().fill(Theme.card) } }.contentShape(Circle())
         }
     }
 }
@@ -191,7 +204,7 @@ private struct ScrolledPile<Cards: View>: View {
 /// A card of the pile, as tall as the pile lets it be. What it shows when it's open comes out from under the next card.
 private struct PileCard: View {
     let card: BoardCard
-    let lane: DayLane?
+    let lane: WorkLane?
     let isFront: Bool
     let now: Date
     let tap: () -> Void
@@ -228,7 +241,7 @@ private struct PileCard: View {
     }
 
     /// What the agent did before. The card itself already tells of a single piece, and what the agent said last.
-    @ViewBuilder private func earlier(_ lane: DayLane) -> some View {
+    @ViewBuilder private func earlier(_ lane: WorkLane) -> some View {
         let pieces = lane.pieces(now: now).enumerated().map { i, piece in
             var piece = piece
             if i == 0 { piece.said = nil }
@@ -244,16 +257,36 @@ private struct PileCard: View {
     }
 }
 
-private extension View {
-    /// Further up on the screen, a card is further back in the pile: a little smaller and darker. It comes nearer as the
-    /// pile scrolls, and as it opens.
-    func inPile(closedHeight: CGFloat = .infinity, needsYou: Bool = false) -> some View {
-        visualEffect { card, place in
-            let height = max(place.bounds(of: .scrollView)?.height ?? 0, 1) * 0.85
-            let open = min(max((place.size.height - closedHeight) / 80, 0), 1)
-            let depth = min(max(1 - place.frame(in: .scrollView).maxY / height, 0), 1) * (1 - open)
-            return card.scaleEffect(1 - 0.07 * depth, anchor: .top).brightness(needsYou ? 0 : -0.08 * depth)
+/// Further up on the screen, a card is further back in the pile: a little smaller and darker. It comes nearer as the pile
+/// scrolls, and as it opens.
+private struct InPile: ViewModifier {
+    let closedHeight: CGFloat
+    let needsYou: Bool
+    @Environment(\.isOnGlass) private var isOnGlass
+
+    func body(content: Content) -> some View {
+        let closedHeight = closedHeight, needsYou = needsYou
+        if isOnGlass {
+            // Not darker: with a filter, a see-through card would no longer hide the ones behind it.
+            content.visualEffect { card, place in card.scaleEffect(1 - 0.07 * Self.depth(place, closedHeight), anchor: .top) }
+        } else {
+            content.visualEffect { card, place in
+                let depth = Self.depth(place, closedHeight)
+                return card.scaleEffect(1 - 0.07 * depth, anchor: .top).brightness(needsYou ? 0 : -0.08 * depth)
+            }
         }
+    }
+
+    nonisolated private static func depth(_ place: GeometryProxy, _ closedHeight: CGFloat) -> CGFloat {
+        let height = max(place.bounds(of: .scrollView)?.height ?? 0, 1) * 0.85
+        let open = min(max((place.size.height - closedHeight) / 80, 0), 1)
+        return min(max(1 - place.frame(in: .scrollView).maxY / height, 0), 1) * (1 - open)
+    }
+}
+
+private extension View {
+    func inPile(closedHeight: CGFloat = .infinity, needsYou: Bool = false) -> some View {
+        modifier(InPile(closedHeight: closedHeight, needsYou: needsYou))
     }
 
     /// One of a card's two contents. Both are always there, because the pile has to know their heights.
