@@ -55,7 +55,7 @@ A calendar, in which the line across is now. Above it is a column per agent: gre
 
 A pile of cards, with what needs you in front: open it, or press Later and the next card is in front. Behind it are the agents that finished in the last half hour, which you can put away once you've read them, then the ones at work, and then your limits and usage.
 
-Scroll up to go back in time: today's other agents, with what they said at the end if their tool tells, then a card for each of the last six days. Tap any card to open it, and as many as you like. An agent's card shows each piece of its work, how long it took, and how long it waited for you. A day's card shows who worked, and a tap on one of them shows on what. The arrow at the bottom right brings you back to now, and it's yellow when something there needs you. Three minutes after you last touched it, the pile goes back by itself.
+Scroll up to go back in time. Card after card slides out of the pile and opens on its way down, and closes when you scroll back. Behind the usage are today's other agents, with what they said at the end if their tool tells, then a card for each of the last six days. A tap on a card scrolls to it. An agent's card shows each piece of its work, how long it took, and how long it waited for you. A day's card shows who worked, and a tap on one of them shows on what. The arrow at the bottom right brings you back to now, and it's yellow when something there needs you. Three minutes after you last touched it, the pile goes back by itself.
 
 Sidelong is light or dark, as you set your Mac. On macOS 26 and later the buttons are Liquid Glass.
 

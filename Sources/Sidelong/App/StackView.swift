@@ -2,102 +2,101 @@ import SwiftUI
 
 /// The dashboard as a pile of cards, which scrolls. What needs the user lies in front, at the bottom of the screen where
 /// it's easiest to reach, and opened. Behind it is what's finished, then who works, then limits and usage. From there on up
-/// is what's over: today's other agents, then a card for each day before. A tap opens a card where it lies, another one
-/// closes it. Once the user has dealt with the front card, the next one is in front.
+/// is what's over: today's other agents, then a card for each day before. Scrolling draws one card after the other out of
+/// the pile, and each opens on its way down (`PilePlan`). Scrolled back, they're a pile again. A tap on a card scrolls to
+/// where it's open. Once the user has dealt with the front card, the next one is in front.
 struct StackView: View {
     /// What covers its upper and lower end, behind which the cards scroll.
     let top: CGFloat, bottom: CGFloat
     let height: CGFloat
     let isReady: Bool
-    /// Setups, which go above it all.
+    /// Setups, which go above the pile. They get as much of its height as they need.
     let banners: [(id: String, view: AnyView)]
     @EnvironmentObject var modules: ModuleRegistry
-    @State private var opened: Set<String> = []
-    /// The front card is open unless the user closed it.
-    @State private var closedFront: String?
     @State private var place = PilePlace()
+    @State private var bannerHeight: CGFloat = 0
 
     var body: some View {
+        let banner = banners.isEmpty ? 0 : min(bannerHeight, max(height - bottom, 0))
+        VStack(spacing: 0) {
+            if !banners.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) { ForEach(banners, id: \.id) { $0.view } }
+                        .padding(.horizontal, Theme.dockMargin).padding(.top, top).padding(.bottom, 8)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bannerHeight = $0 }
+                }
+                .scrollIndicators(.never).frame(height: banner)
+            }
+            pile(height: height - banner, top: banners.isEmpty ? top : 0)
+        }
+    }
+
+    private func pile(height: CGFloat, top: CGFloat) -> some View {
         TimelineView(.periodic(from: .now, by: 30)) { ctx in
             // While the first readings come in, there would be more past than there is.
             let cards = isReady ? modules.enabled.flatMap(\.cards) : [], lanes = isReady ? DayPlan.lanes(of: modules.enabled.map(\.day), now: ctx.date) : []
             pile(BoardCard.pile(cards + BoardCard.past(lanes, shown: Set(cards.compactMap(\.lane)), now: ctx.date)),
-                 lanes: Dictionary(lanes.map { ($0.id, $0) }) { first, _ in first }, now: ctx.date)
+                 lanes: Dictionary(lanes.map { ($0.id, $0) }) { first, _ in first }, height: height, top: top, now: ctx.date)
         }
     }
 
-    private func pile(_ cards: [BoardCard], lanes: [String: DayLane], now: Date) -> some View {
+    private func pile(_ cards: [BoardCard], lanes: [String: DayLane], height: CGFloat, top: CGFloat, now: Date) -> some View {
         let front = cards.last, needsYou = cards.filter { $0.rank == .needsYou }.count
         return ScrollViewReader { scroll in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(banners, id: \.id) { $0.view.padding(.bottom, 8) }
-                    if isReady {
-                        Pile(height: height - top - bottom) {
+                    ScrolledPile(height: height, top: top, bottom: bottom) {
+                        if isReady {
                             ForEach(cards) { card in
-                                let isOpen = opened.contains(card.id) || card.id == front?.id && closedFront != card.id
-                                PileCard(card: card, lane: card.lane.flatMap { lanes[$0] }, isOpen: isOpen, now: now) {
-                                    toggle(card.id, isOpen: isOpen, isFront: card.id == front?.id, scroll)
+                                let isFront = card.id == front?.id
+                                PileCard(card: card, lane: card.lane.flatMap { lanes[$0] }, isFront: isFront, now: now) {
+                                    place.touches += 1
+                                    withAnimation(.snappy) { scroll.scrollTo(Self.stop(card.id), anchor: .top) }
                                 }
-                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView) } action: { place.frames[card.id] = $0 }
+                                // By then the dock covers its buttons.
+                                .onGeometryChange(for: Bool?.self) {
+                                    isFront ? $0.frame(in: .scrollView).maxY - (height - bottom) > min($0.size.height / 2, 100) : nil
+                                } action: { if let isHidden = $0 { place.isFrontHidden = isHidden } }
+                            }
+                            ForEach(cards) { Color.clear.frame(height: 1).id(Self.stop($0.id)).layoutValue(key: Pile.IsStop.self, value: true) }
+                        } else {
+                            ForEach(0..<7, id: \.self) { i in
+                                Color.clear.frame(height: 64).boardCard(.facts, tail: Pile.tail).inPile()
+                                    .accessibilityElement().accessibilityLabel("Loading").accessibilityHidden(i > 0)
                             }
                         }
-                        .animation(.snappy, value: cards.map(\.id))
-                    } else {
-                        Pile(height: height - top - bottom) {
-                            ForEach(0..<7, id: \.self) { _ in Color.clear.frame(height: 64).boardCard(.facts).inPile() }
-                        }
-                        .accessibilityElement().accessibilityLabel("Loading")
                     }
-                    Color.clear.frame(height: bottom).id(Self.end)
+                    .animation(.snappy, value: cards.map(\.id))
+                    Color.clear.frame(height: 0).id(Self.end)
                 }
-                .padding(.horizontal, Theme.dockMargin).padding(.top, top)
+                .padding(.horizontal, Theme.dockMargin)
                 .onGeometryChange(for: PilePlace.Spot.self) {
                     .init(below: max($0.frame(in: .scrollView).maxY - height, 0), length: $0.size.height)
-                } action: { if place.move(to: $0), banners.isEmpty { stayAtEnd(scroll) } }
+                } action: { if place.move(to: $0) { stayAtEnd(scroll) } }
             }
             .simultaneousGesture(TapGesture().onEnded { place.touches += 1 })
             // Touchscreen: scrolling is by swipe, so the scroll bar only takes width.
             .scrollIndicators(.never)
-            // The pile's front is at the bottom. But the user has just asked for a setup.
-            .defaultScrollAnchor(banners.isEmpty ? .bottom : .top).id(banners.isEmpty)
+            // The pile's front is at the bottom.
+            .defaultScrollAnchor(.bottom)
             .overlay(alignment: .bottomTrailing) {
-                if banners.isEmpty {
-                    BackToNow(place: place, needsYou: needsYou) { isAlone in
-                        withAnimation(.snappy) { scroll.scrollTo(Self.end, anchor: .bottom) } completion: {
-                            if isAlone { withAnimation(.snappy) { opened = [] } }
-                        }
-                    }
+                BackToNow(place: place, needsYou: needsYou) { withAnimation(.snappy) { scroll.scrollTo(Self.end, anchor: .bottom) } }
                     .padding(.trailing, Theme.margin).padding(.bottom, bottom)
-                }
             }
         }
-        // Another one opens again, and so does a new question.
-        .onChange(of: front.map { "\($0.id) \($0.rank)" }) { closedFront = nil }
     }
 
     private static let end = "end of the pile"
 
-    private func toggle(_ id: String, isOpen: Bool, isFront: Bool, _ scroll: ScrollViewProxy) {
-        place.touches += 1
-        withAnimation(.snappy) {
-            if isOpen { opened.remove(id) } else if !isFront { opened.insert(id) }
-            if isFront { closedFront = isOpen ? id : nil }
-        } completion: {
-            // The pile stands on its end, so an opened card grows upwards. Its name has to stay on the screen.
-            guard !isOpen, let card = place.frames[id], card.minY < top, abs(height - card.height) > 1 else { return }
-            place.shown = Date()
-            withAnimation(.snappy) { scroll.scrollTo(id, anchor: UnitPoint(x: 0.5, y: top / (height - card.height))) }
-        }
-    }
+    /// Where a card is open.
+    private static func stop(_ id: String) -> String { "stop|\(id)" }
 
-    /// A pile that lay at its end stays there while its cards grow and shrink. SwiftUI sees to that, but can miss by a few
-    /// points when several things change at once.
+    /// A pile that lay at its end stays there when its cards change. SwiftUI sees to that, but can miss by a few points when
+    /// several things change at once.
     private func stayAtEnd(_ scroll: ScrollViewProxy) {
-        let start = Date()
         Task {
             try? await Task.sleep(for: .milliseconds(700))
-            guard place.isNearlyAtEnd, place.shown < start else { return }
+            guard place.isNearlyAtEnd else { return }
             withAnimation(.snappy) { scroll.scrollTo(Self.end, anchor: .bottom) }
         }
     }
@@ -114,12 +113,13 @@ private final class PilePlace: ObservableObject {
         var length: CGFloat = 0
     }
 
-    @Published private(set) var isAway = false
+    /// The front card is off the screen, or most of it.
+    @Published var isFrontHidden = false
+    @Published private(set) var isAtEnd = true
+    /// A card that just left the front may still have said that it's hidden.
+    var isAway: Bool { isFrontHidden && !isAtEnd }
     /// Goes up whenever the user scrolls or taps.
     @Published var touches = 0
-    var frames: [String: CGRect] = [:]
-    /// When the pile last moved to show an opened card.
-    var shown = Date.distantPast
     private var spot = Spot()
 
     var isNearlyAtEnd: Bool { (1..<40).contains(spot.below) }
@@ -128,36 +128,36 @@ private final class PilePlace: ObservableObject {
     func move(to new: Spot) -> Bool {
         let old = spot
         spot = new
-        // The end also moves when a card grows by itself.
+        // The end also moves when the cards change.
         if Int(new.below / Self.step) != Int(old.below / Self.step), new.length == old.length { touches += 1 }
-        let isAway = new.below >= 2 * Self.step
-        if self.isAway != isAway { self.isAway = isAway }
+        let isAtEnd = new.below < 1
+        if self.isAtEnd != isAtEnd { self.isAtEnd = isAtEnd }
         return new.length != old.length && old.below < 1
     }
 }
 
 /// The way back from the past, at the lower right. It's yellow when something down there needs the user. After a few
-/// minutes the pile goes back by itself and closes its cards, because the dashboard is there to show what's going on now.
+/// minutes the pile goes back by itself, because the dashboard is there to show what's going on now.
 private struct BackToNow: View {
     @ObservedObject var place: PilePlace
     let needsYou: Int
-    /// Told whether it goes back by itself.
-    let action: (Bool) -> Void
+    let action: () -> Void
 
     var body: some View {
-        Group {
+        // Not a Group: an empty one runs no task.
+        ZStack {
             if place.isAway {
-                Button { action(false) } label: { label }
+                Button(action: action) { label }
                     .buttonStyle(.plain).opensOnFirstClick()
                     .accessibilityLabel(needsYou > 0 ? "Back to now, \(needsYou) need you" : "Back to now")
                     .transition(.opacity)
             }
         }
         .animation(.snappy, value: place.isAway)
-        .task(id: place.isAway ? place.touches : -1) {
-            guard place.isAway else { return }
+        .task(id: place.isAtEnd ? -1 : place.touches) {
+            guard !place.isAtEnd else { return }
             try? await Task.sleep(for: .seconds(180))
-            if !Task.isCancelled { action(true) }
+            if !Task.isCancelled { action() }
         }
     }
 
@@ -176,28 +176,54 @@ private struct BackToNow: View {
     }
 }
 
+/// The pile, and how far it's scrolled. A view of its own, so that scrolling doesn't make all the cards anew.
+private struct ScrolledPile<Cards: View>: View {
+    let height: CGFloat, top: CGFloat, bottom: CGFloat
+    @ViewBuilder let cards: Cards
+    @State private var below: CGFloat = 0
+
+    var body: some View {
+        Pile(height: height, top: top, bottom: bottom, below: below) { cards }
+            .onGeometryChange(for: CGFloat.self) { [height] in $0.frame(in: .scrollView).maxY - height } action: { below = $0 }
+    }
+}
+
+/// A card of the pile, as tall as the pile lets it be. What it shows when it's open comes out from under the next card.
 private struct PileCard: View {
     let card: BoardCard
     let lane: DayLane?
-    let isOpen: Bool
+    let isFront: Bool
     let now: Date
     let tap: () -> Void
+    @State private var closedHeight = CGFloat.infinity
+    @State private var openHeight = CGFloat.infinity
+    @State private var state = Opening.closed
+
+    private enum Opening { case closed, partly, open }
 
     var body: some View {
-        Group {
+        let isOpen = isFront || state != .closed, tail = isFront ? 0 : Pile.tail
+        Fold(isOpen: isFront) {
+            Button(action: tap) { card.content(false, now).padding(.bottom, tail).contentShape(Rectangle()) }
+                .buttonStyle(.plain).opensOnFirstClick().accessibilityHint("Open").padding(.bottom, -tail)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { closedHeight = $0 }
+                .shown(!isOpen)
             // Buttons in a button don't work, so an opened card isn't one.
-            if isOpen {
-                VStack(alignment: .leading, spacing: 0) {
-                    card.content(true, now)
-                    if card.rank != .needsYou, let lane { earlier(lane) }
-                }
-                .boardCard(card.rank).onTapGesture(perform: tap)
-            } else {
-                Button(action: tap) { card.content(false, now).boardCard(card.rank) }
-                    .buttonStyle(.plain).opensOnFirstClick().accessibilityHint("Open")
+            VStack(alignment: .leading, spacing: 0) {
+                card.content(true, now)
+                if card.rank != .needsYou, let lane { earlier(lane) }
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { openHeight = $0 }
+            .shown(isOpen)
         }
-        .inPile(isOpen: isOpen, needsYou: card.rank == .needsYou)
+        .onGeometryChange(for: Opening.self) { [closedHeight, openHeight] in
+            $0.size.height > openHeight - 4 ? .open : $0.size.height > closedHeight + 4 ? .partly : .closed
+        } action: { state = $0 }
+        // The next card still covers a part of it. The front one may be half off the screen.
+        .contentShape(Rectangle()).onTapGesture { if isFront || state == .partly { tap() } }.opensOnFirstClick()
+        .mask { RoundedRectangle(cornerRadius: Theme.Radius.dock, style: .continuous).padding(.bottom, -tail) }
+        .boardCard(card.rank, tail: tail)
+        .inPile(closedHeight: isFront ? 0 : closedHeight, needsYou: card.rank == .needsYou)
         .transition(.opacity)
     }
 
@@ -220,48 +246,127 @@ private struct PileCard: View {
 
 private extension View {
     /// Further up on the screen, a card is further back in the pile: a little smaller and darker. It comes nearer as the
-    /// pile scrolls. An opened card is taken out of it.
-    func inPile(isOpen: Bool = false, needsYou: Bool = false) -> some View {
+    /// pile scrolls, and as it opens.
+    func inPile(closedHeight: CGFloat = .infinity, needsYou: Bool = false) -> some View {
         visualEffect { card, place in
             let height = max(place.bounds(of: .scrollView)?.height ?? 0, 1) * 0.85
-            let depth = isOpen ? 0 : min(max(1 - place.frame(in: .scrollView).maxY / height, 0), 1)
+            let open = min(max((place.size.height - closedHeight) / 80, 0), 1)
+            let depth = min(max(1 - place.frame(in: .scrollView).maxY / height, 0), 1) * (1 - open)
             return card.scaleEffect(1 - 0.07 * depth, anchor: .top).brightness(needsYou ? 0 : -0.08 * depth)
         }
     }
+
+    /// One of a card's two contents. Both are always there, because the pile has to know their heights.
+    func shown(_ isShown: Bool) -> some View {
+        opacity(isShown ? 1 : 0).allowsHitTesting(isShown).accessibilityHidden(!isShown)
+    }
 }
 
-/// Lays cards on top of each other, the last one in front and whole. Of the others, the content stays visible: they're
-/// longer than it by what the next one covers. Free height goes between them first, and then above.
-struct Pile: Layout {
-    let height: CGFloat
-    /// A little more than a card's corner.
-    static let overlap: CGFloat = 34
-    private static let gaps: ClosedRange<CGFloat> = 10...26
+/// A card's two contents, closed and open, on top of each other. It's as tall as it's told to be, from the one to the other.
+private struct Fold: Layout {
+    /// It's always open.
+    let isOpen: Bool
 
-    /// The cards' frames, from their heights.
-    static func frames(_ heights: [CGFloat], width: CGFloat, height: CGFloat) -> [CGRect] {
-        let last = heights.count - 1
-        guard last >= 0 else { return [] }
-        let free = height - heights.reduce(0, +), gap = last > 0 ? min(max(free / CGFloat(last), gaps.lowerBound), gaps.upperBound) : 0
-        var y = max(free - gap * CGFloat(last), 0)
-        return heights.enumerated().map { i, h in
-            defer { y += h + gap }
-            return CGRect(x: 0, y: y, width: width, height: h + (i == last ? 0 : gap + overlap))
-        }
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.replacingUnspecifiedDimensions().width
+        let heights = subviews.map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)).height }
+        let open = heights.max() ?? 0, closed = isOpen ? open : heights.first ?? 0
+        return CGSize(width: width, height: min(max(proposal.height ?? closed, closed), open))
     }
 
-    private func frames(_ subviews: Subviews, width: CGFloat) -> [CGRect] {
-        Self.frames(subviews.map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)).height }, width: width, height: height)
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for content in subviews { content.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: nil)) }
+    }
+}
+
+/// Lays cards on top of each other, the last one in front and whole, as `PilePlan` says. It's as long as it scrolls.
+struct Pile: Layout {
+    /// Of the screen, and what's covered of it.
+    let height: CGFloat, top: CGFloat, bottom: CGFloat
+    /// How far the pile's end is below the screen.
+    let below: CGFloat
+    /// How far a card goes on under the next one: over the gap and a little more than a corner.
+    static let tail: CGFloat = 60
+
+    /// Not a card, but the place to scroll to for the card with the same number.
+    struct IsStop: LayoutValueKey { static let defaultValue = false }
+
+    private func layOut(_ cards: [LayoutSubview], width: CGFloat) -> PilePlan {
+        func heights(_ height: CGFloat) -> [CGFloat] { cards.map { $0.sizeThatFits(ProposedViewSize(width: width, height: height)).height } }
+        return PilePlan(closed: heights(0), open: heights(.infinity), space: height - top - bottom)
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.replacingUnspecifiedDimensions().width
-        return CGSize(width: width, height: max(frames(subviews, width: width).last?.maxY ?? 0, height))
+        return CGSize(width: width, height: height + layOut(subviews.filter { !$0[IsStop.self] }, width: width).length)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for (card, frame) in zip(subviews, frames(subviews, width: bounds.width)) {
-            card.place(at: CGPoint(x: bounds.minX, y: bounds.minY + frame.minY), proposal: ProposedViewSize(frame.size))
+        let cards = subviews.filter { !$0[IsStop.self] }, plan = layOut(cards, width: bounds.width)
+        for (card, place) in zip(cards, plan.places(below: below)) {
+            card.place(at: CGPoint(x: bounds.minX, y: bounds.minY + top + place.lowerBound),
+                       proposal: ProposedViewSize(width: bounds.width, height: place.upperBound - place.lowerBound))
         }
+        for (i, stop) in subviews.filter({ $0[IsStop.self] }).enumerated() where i < cards.count {
+            stop.place(at: CGPoint(x: bounds.minX, y: bounds.minY + plan.length - plan.stop(i)), proposal: .unspecified)
+        }
+    }
+}
+
+/// Where the cards of a pile lie, the last one in front. It's a pile while its end is on the screen. From there on the cards
+/// open one after the other as it scrolls, the next behind the front first, so at the other end all are open. The one that
+/// opens is further up on the screen the further it's scrolled, and those above it hardly move. It's fully open before its
+/// lower end leaves the screen.
+struct PilePlan {
+    private static let gaps: ClosedRange<CGFloat> = 10...26
+    private let closed: [CGFloat], open: [CGFloat], space: CGFloat, gap: CGFloat
+    /// How far it scrolls.
+    let length: CGFloat
+    /// How much more than the space all of the opened cards need.
+    private let excess: CGFloat
+    /// The parts of the way on which each card opens.
+    private var ways: [ClosedRange<CGFloat>]
+
+    /// The cards' heights, and the space on the screen. Free height goes between the closed cards first, and then above.
+    init(closed: [CGFloat], open: [CGFloat], space: CGFloat) {
+        // The front one is always open.
+        let closed = closed.dropLast() + open.suffix(1), last = CGFloat(max(open.count - 1, 0))
+        let height = closed.reduce(0, +), openHeight = open.reduce(0, +)
+        let gap = last > 0 ? min(max((space - height) / last, Self.gaps.lowerBound), Self.gaps.upperBound) : 0
+        let excess = max(openHeight + gap * last - space, 0)
+        ways = Array(repeating: 0...1, count: open.count)
+        var end: CGFloat = 0, inFront = open.last ?? 0, behind: CGFloat = 0
+        for i in open.indices.dropLast().reversed() {
+            behind += open[i]
+            inFront += gap
+            let start = end
+            // In step with the way, but no later than when its lower end leaves the screen.
+            let inStep = behind / max(openHeight - (open.last ?? 0), 1), leaves = excess > 0 ? inFront / excess : 1
+            end = max(min(inStep, leaves, 1), start)
+            ways[i] = start...end
+            inFront += open[i]
+        }
+        (self.closed, self.open, self.space, self.gap, self.excess) = (Array(closed), open, space, gap, excess)
+        length = openHeight - height + max(height + gap * last - space, 0)
+    }
+
+    /// From where to where each card goes, from the upper end of the space when the pile is scrolled all the way up.
+    func places(below: CGFloat) -> [ClosedRange<CGFloat>] {
+        let below = min(max(below, 0), length), way = length > 0 ? below / length : 0
+        var places = ways, y = space + length - below + way * excess
+        for i in ways.indices.reversed() {
+            let part = ways[i].upperBound > ways[i].lowerBound ? (way - ways[i].lowerBound) / (ways[i].upperBound - ways[i].lowerBound) : way > 0 ? 1 : 0
+            let height = closed[i] + (open[i] - closed[i]) * min(max(part, 0), 1)
+            places[i] = y - height...y
+            y -= height + gap
+        }
+        return places
+    }
+
+    /// How far the end is below the screen when a card has just opened. Of one that's taller than the space, the upper end shows.
+    func stop(_ i: Int) -> CGFloat {
+        guard i < open.count - 1 else { return 0 }
+        let above = open[i...].reduce(0, +) + gap * CGFloat(open.count - 1 - i) - space
+        return length * min(max(ways[i].upperBound, excess > 0 ? above / excess : 0), 1)
     }
 }

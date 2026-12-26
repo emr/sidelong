@@ -30,16 +30,17 @@ struct BoardCard: Identifiable {
 }
 
 extension View {
-    /// The card around a `BoardCard`'s content.
-    func boardCard(_ rank: BoardCard.Rank) -> some View {
+    /// The card around a `BoardCard`'s content. Its `tail` goes on below it, under the card in front of it.
+    func boardCard(_ rank: BoardCard.Rank, tail: CGFloat = 0) -> some View {
         let shape = RoundedRectangle(cornerRadius: Theme.Radius.dock, style: .continuous), needsYou = rank == .needsYou
         return foregroundStyle(needsYou ? Theme.attentionInk : Theme.ink)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .frame(maxWidth: .infinity, alignment: .top)
             .background {
                 ZStack {
                     shape.fill(needsYou ? Theme.attention : Theme.card).shadow(color: .black.opacity(0.18), radius: 7, y: -2)
                     shape.strokeBorder(needsYou ? Theme.attentionInk.opacity(0.18) : Theme.rule, lineWidth: 1)
                 }
+                .padding(.bottom, -tail)
             }
             .contentShape(shape)
     }
