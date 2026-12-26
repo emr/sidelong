@@ -1,0 +1,168 @@
+import SwiftUI
+
+/// The agents in the Stack and Day views.
+extension RuntimesModule {
+    var cards: [BoardCard] {
+        guard !isStarting else { return [] }
+        var cards = hosts.flatMap { h in
+            h.sessions.filter { $0.state != .queued && !isPutAway($0) }.map { s in
+                BoardCard(id: "\(id).\(s.id)", rank: rank(s), since: history.since(of: s, on: h)) { isOpen, now in
+                    AnyView(SessionCard(session: s, host: h, module: self, isOpen: isOpen, now: now))
+                }
+            }
+        }
+        if !problems.isEmpty {
+            cards.append(BoardCard(id: "\(id).problems", rank: .warning, isInDay: true) { _, _ in
+                AnyView(VStack(alignment: .leading, spacing: 6) { ForEach(self.problems, id: \.self) { ProblemLine(text: $0) } }.padding(18))
+            })
+        }
+        return cards
+    }
+
+    private func rank(_ s: RuntimeSession) -> BoardCard.Rank {
+        switch s.state {
+        case .needsYou: isSeen(s) ? .later : .needsYou
+        case .running, .background, .queued: .working
+        case .done: .finished
+        }
+    }
+
+    var day: DayPlan {
+        guard !isStarting else { return DayPlan() }
+        var known: Set<String> = [], lanes: [DayLane] = []
+        for h in hosts {
+            let sessions = h.sessions.filter { $0.state != .queued }.map { ($0, laneState($0)) }
+                .sorted { ($0.1.rawValue, $0.0.since ?? .distantPast) < ($1.1.rawValue, $1.0.since ?? .distantPast) }
+            // An agent with several runs at once has one history, so it has one lane, with what's most urgent of them. It stays
+            // the same one from run to run.
+            for (s, state) in sessions where known.isDisjoint(with: s.historyIds(on: h)) {
+                let agent = history.agent(of: s, on: h)
+                known.formUnion(agent.ids.union(s.alertIds))
+                lanes.append(DayLane(id: s.source == .multica ? agent.ids.first ?? s.id : s.id, name: s.agent, place: h.id,
+                                     isHere: agent.isHere, project: s.project, state: state,
+                                     since: s.since, blocks: history.all(of: s, on: h).map(DayBlock.init), icon: icon(of: h),
+                                     details: AnyView(LaneDetails(session: s, host: h, module: self))))
+            }
+        }
+        lanes += history.gone(besides: known).map { agent, turns in
+            DayLane(id: "gone|\(agent.ids.min() ?? agent.name)", name: agent.name, place: agent.host, isHere: agent.isHere,
+                    blocks: turns.map(DayBlock.init), icon: hosts.first { $0.id == agent.host }.flatMap(icon(of:)))
+        }
+        return DayPlan(lanes: lanes)
+    }
+
+    private func laneState(_ s: RuntimeSession) -> DayLane.State {
+        switch s.state {
+        case .needsYou: isSeen(s) ? .later : .needsYou
+        case .running, .queued: .working
+        case .background: .background
+        case .done: .done
+        }
+    }
+
+    /// This Mac's agents need no logo.
+    private func icon(of h: RuntimeHost) -> AnyView? { h.isCurrent ? nil : AnyView(HostIcon(host: h)) }
+}
+
+private extension DayBlock {
+    init(_ t: AgentHistory.Turn) { self.init(start: t.start, end: t.end, title: t.title, projects: t.projects ?? []) }
+}
+
+/// An agent's card: who, what it works on, how long, and when it worked in the last two hours. Opened, it has what the agent
+/// asks or said last, and buttons.
+private struct SessionCard: View {
+    let session: RuntimeSession
+    let host: RuntimeHost
+    @ObservedObject var module: RuntimesModule
+    let isOpen: Bool
+    let now: Date
+
+    private var needsYou: Bool { session.state == .needsYou && !module.isSeen(session) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            head
+            if !needsYou { history }
+            if isOpen { opened }
+        }
+        .padding(.horizontal, 18).padding(.top, 13).padding(.bottom, isOpen ? 18 : 12)
+    }
+
+    private var head: some View {
+        let s = session, isLarge = needsYou && isOpen
+        return HStack(alignment: .firstTextBaseline, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    if !needsYou { mark }
+                    Text(s.agent).font(.system(size: isLarge ? 32 : 18, weight: isLarge ? .heavy : .semibold)).minimumScaleFactor(0.6)
+                    if !host.isCurrent { HostIcon(host: host).opacity(0.7) }
+                }
+                // Closed, a question says more than the title.
+                if let t = needsYou && !isOpen ? s.activity : s.title ?? s.activity {
+                    Text(t).font(.system(size: 14, weight: needsYou && !isOpen ? .medium : .regular))
+                        .foregroundStyle(needsYou ? Theme.attentionInk : Theme.secondary)
+                }
+            }
+            Spacer(minLength: 4)
+            if let d = module.history.since(of: s, on: host) {
+                Text(Fmt.ago(d, now: now)).font(.system(size: isLarge ? 20 : 15, weight: needsYou ? .semibold : .regular)).monospacedDigit()
+                    .foregroundStyle(needsYou ? Theme.attentionInk : Theme.secondary).fixedSize()
+            }
+        }
+        .lineLimit(1)
+    }
+
+    @ViewBuilder private var mark: some View {
+        if session.state == .running {
+            Circle().fill(Theme.running).frame(width: 9, height: 9).accessibilityLabel("Running")
+        } else {
+            session.icon.font(.system(size: 13))
+        }
+    }
+
+    /// Its right end is now.
+    private var history: some View {
+        TurnBars(past: module.history.past(of: session, on: host), state: session.state, since: module.history.start(of: session, on: host) ?? session.since, now: now)
+            .frame(height: 12).background(Capsule().fill(Theme.control)).clipShape(Capsule())
+    }
+
+    @ViewBuilder private var opened: some View {
+        let s = session
+        if needsYou {
+            Text(s.activity ?? "Waiting for you").font(.system(size: 23, weight: .bold)).fixedSize(horizontal: false, vertical: true)
+            // What it said before it asked.
+            if let reply = s.local?.lastReply { Text(reply).font(.system(size: 14)).lineLimit(5).fixedSize(horizontal: false, vertical: true) }
+        } else if s.state == .done {
+            if let a = s.activity { Text(a).font(.system(size: 16)).lineLimit(10).fixedSize(horizontal: false, vertical: true) }
+        } else {
+            SessionDetails(session: s, host: host, now: now)
+        }
+        HStack(spacing: 10) {
+            if module.canOpenWindow(of: s) {
+                Button("Open") { Task { _ = await module.openWindow(of: s) } }.buttonStyle(CardButtonStyle(isMain: true, isOnAttention: needsYou))
+            }
+            if needsYou {
+                Button("Later") { module.putOff(s) }.buttonStyle(CardButtonStyle(isOnAttention: true))
+            } else if s.state == .done {
+                Button("Put Away") { module.putAway(s) }.buttonStyle(CardButtonStyle())
+            }
+        }
+        .opensOnFirstClick()
+    }
+}
+
+/// What an agent is doing, under its column in the Day view.
+private struct LaneDetails: View {
+    let session: RuntimeSession
+    let host: RuntimeHost
+    @ObservedObject var module: RuntimesModule
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SessionDetails(session: session, host: host, now: Date())
+            if module.canOpenWindow(of: session) {
+                Button("Open") { Task { _ = await module.openWindow(of: session) } }.buttonStyle(CardButtonStyle(isMain: true)).opensOnFirstClick()
+            }
+        }
+    }
+}

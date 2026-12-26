@@ -67,6 +67,7 @@ final class LimitsStoreTests: XCTestCase {
         XCTAssertNil(LimitPace(limit(100, resets: -1), now: now).warning)
         XCTAssertEqual(LimitPace(limit(95, resets: nil), now: now).warning, "Almost used up")
         XCTAssertNotNil(LimitPace(limit(80, resets: 84), now: now).runsOut)
+        XCTAssertEqual(LimitPace(limit(80, resets: 84), now: now).warning?.hasPrefix("Out in "), true)
         XCTAssertEqual(LimitPace(limit(40, resets: 84), now: now).projected ?? 0, 80, accuracy: 0.001)
     }
 }

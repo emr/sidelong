@@ -1,0 +1,117 @@
+import SwiftUI
+
+/// Something a module knows, as a card for the Stack view. The card that matters most lies in front, at the bottom of the
+/// screen.
+struct BoardCard: Identifiable {
+    /// From the back of the pile to the front.
+    enum Rank: Int { case facts, working, later, warning, finished, needsYou }
+
+    let id: String
+    let rank: Rank
+    /// Within a rank the latest lies in front. Of the cards that need the user, it's the one that has waited longest.
+    var since: Date? = nil
+    /// The Day view shows it too, below what's coming up. It has its own way to show agents and limits.
+    var isInDay = false
+    /// What it shows with others on top of it, which is its first lines, or opened. It brings its own padding.
+    let content: @MainActor (_ isOpen: Bool, _ now: Date) -> AnyView
+
+    /// From the back to the front. Of the facts, those listed first lie nearest.
+    static func pile(_ cards: [BoardCard]) -> [BoardCard] {
+        cards.enumerated().sorted { a, b in
+            let (x, y) = (a.element, b.element)
+            if x.rank != y.rank { return x.rank.rawValue < y.rank.rawValue }
+            let (since, other) = (x.since ?? .distantPast, y.since ?? .distantPast)
+            if since != other { return x.rank == .needsYou ? since > other : since < other }
+            return a.offset > b.offset
+        }.map(\.element)
+    }
+}
+
+extension View {
+    /// The card around a `BoardCard`'s content. `depth` is 0 for the one in front and 1 for the last one.
+    func boardCard(_ rank: BoardCard.Rank, depth: Double = 0) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.dock, style: .continuous), needsYou = rank == .needsYou
+        return foregroundStyle(needsYou ? Theme.attentionInk : Theme.ink)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .background {
+                ZStack {
+                    shape.fill(needsYou ? Theme.attention : Theme.cardBack).shadow(color: .black.opacity(0.18), radius: 7, y: -2)
+                    if !needsYou { shape.fill(Theme.card.opacity(1 - depth)) }
+                    shape.strokeBorder(needsYou ? Theme.attentionInk.opacity(0.18) : Theme.rule, lineWidth: 1)
+                }
+            }
+            .contentShape(shape)
+    }
+}
+
+/// The large buttons of an opened card.
+struct CardButtonStyle: ButtonStyle {
+    /// The one of them that does what the card is about.
+    var isMain = false
+    var isOnAttention = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 17, weight: .semibold)).lineLimit(1)
+            .foregroundStyle(isOnAttention ? (isMain ? Theme.attention : Theme.attentionInk) : isMain ? Theme.selectedInk : Theme.ink)
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .background(Capsule().fill(isOnAttention ? Theme.attentionInk.opacity(isMain ? 1 : 0.14) : isMain ? Theme.selected : Theme.control))
+            .opacity(configuration.isPressed ? 0.7 : 1)
+            .contentShape(Capsule())
+    }
+}
+
+/// A card with what was used today and the days before it as bars. Opened, it has more totals, and rows.
+struct TotalsCard<Rows: View>: View {
+    let today: DaysRow.Number
+    let days: [DayBar]
+    let others: [DaysRow.Number]
+    let isOpen: Bool
+    @ViewBuilder let rows: Rows
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .bottom, spacing: 18) {
+                number(today, size: 32)
+                DayBars(days: days).frame(height: 64)
+            }
+            if isOpen {
+                HStack(spacing: 28) { ForEach(others, id: \.title) { number($0, size: 18) } }
+                VStack(spacing: 4) { rows }
+            }
+        }
+        .padding(18)
+    }
+
+    private func number(_ n: DaysRow.Number, size: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(n.title).font(.board).foregroundStyle(Theme.secondary)
+            Text(n.value).font(.system(size: size, weight: .bold)).monospacedDigit()
+        }
+        .lineLimit(1).fixedSize()
+    }
+}
+
+/// A name and its number, on a bar as long as its share of the largest.
+struct ShareRow: View {
+    let name: String
+    let text: String
+    let value: Double
+    /// What the longest bar stands for.
+    let most: Double
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(name).truncationMode(.middle)
+            Spacer(minLength: 4)
+            Text(text).monospacedDigit().fixedSize()
+        }
+        .font(.system(size: 14)).lineLimit(1).padding(.horizontal, 10).frame(minHeight: 34)
+        .background(alignment: .leading) {
+            GeometryReader { g in
+                RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.dataTrack)
+                    .frame(width: max(g.size.width * value / max(most, .leastNonzeroMagnitude), 2))
+            }
+        }
+    }
+}

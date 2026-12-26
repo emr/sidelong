@@ -2,8 +2,9 @@ import SwiftUI
 import AppKit
 
 extension View {
-    /// Liquid Glass, for the few things that float over the dashboard and are pressed: the dock and the round buttons. Not for
-    /// content, which has to be readable from across the desk, and not on other glass. Before macOS 26 it's a solid shape.
+    /// Liquid Glass, for the few things that float over the dashboard and are pressed: the dock, and the switch and round
+    /// buttons at the top. Not for content, which has to be readable from across the desk, and not on other glass. Before
+    /// macOS 26 it's a solid shape.
     @ViewBuilder func glass(in shape: some InsettableShape, isButton: Bool = false) -> some View {
         #if compiler(>=6.2)   // Xcode 26, the first that knows it
         if #available(macOS 26.0, *) {

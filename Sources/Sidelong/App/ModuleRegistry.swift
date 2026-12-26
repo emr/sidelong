@@ -80,6 +80,9 @@ final class ModuleRegistry: ObservableObject {
         return first.map { Set(places[($0 + 1)...].map(\.id)) } ?? []
     }
 
+    /// Whether the Day and Stack views can show, which arrange everything at once: a late reading would move what's there.
+    func isReady(_ places: [Place]) -> Bool { !isLaunching || !places.contains { $0.tabs.contains(where: \.isLoading) } }
+
     init(_ modules: [any MonitorModule]) {
         all = modules
         // Modules keep being off after getting another id.

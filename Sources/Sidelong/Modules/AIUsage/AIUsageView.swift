@@ -5,9 +5,21 @@ struct AILimitsView: View {
     @EnvironmentObject var store: UsageStore
 
     var body: some View {
-        UsageLimitsView(tools: store.limits) { l in
-            store.usage(for: l).map { "\(Fmt.compact($0.tokens)) tokens · \($0.requests.formatted()) requests" }
-        }
+        UsageLimitsView(tools: store.limits) { store.usageText($0) }
+    }
+}
+
+extension UsageStore {
+    func usageText(_ l: UsageLimit) -> String? {
+        usage(for: l).map { "\(Fmt.compact($0.tokens)) tokens · \($0.requests.formatted()) requests" }
+    }
+
+    /// A bar for each day in the range.
+    func bars(_ totals: [Date: Int]) -> [DayBar] {
+        let today = Calendar.current.startOfDay(for: Date())
+        return DayBar.last(breakdownRange, totals.map { day, tokens in
+            (day, BarPart(id: "all", value: Double(tokens), color: day == today ? Theme.data : Theme.dataPast))
+        })
     }
 }
 
@@ -37,11 +49,7 @@ struct AIUsageView: View {
         if list == .models {
             return DayBar.last(store.breakdownRange, store.daily.map { ($0.day, BarPart(id: $0.model, value: Double($0.tokens), color: color($0.model))) })
         }
-        let today = Calendar.current.startOfDay(for: Date())
-        let totals = Dictionary(store.daily.map { ($0.day, $0.tokens) }, uniquingKeysWith: +)
-        return DayBar.last(store.breakdownRange, totals.map { day, tokens in
-            (day, BarPart(id: "all", value: Double(tokens), color: day == today ? Theme.data : Theme.dataPast))
-        })
+        return store.bars(Dictionary(store.daily.map { ($0.day, $0.tokens) }, uniquingKeysWith: +))
     }
 
     private var options: some View {

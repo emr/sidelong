@@ -23,12 +23,25 @@ struct DashboardWindow: View {
     }
 }
 
-/// What the main window and the side panel show: one column for a portrait monitor along a vertical line that is now
-/// (`NowLine`). The time is on top of it, then the modules' sections, which scroll behind the buttons at the top and the dock
-/// at the bottom, with what the user reaches for and new versions. It's light or dark as the rest of the Mac.
+/// How the dashboard shows what the modules know.
+enum BoardView: String, CaseIterable {
+    /// The modules' sections along a vertical line that is now (`NowLine`).
+    case line
+    /// The day as a calendar: a column per agent, and below them what's coming up (`DayView`).
+    case day
+    /// A pile of cards, with the one that matters most in front (`StackView`).
+    case stack
+
+    var title: String { switch self { case .line: "Line"; case .day: "Day"; case .stack: "Stack" } }
+}
+
+/// What the main window and the side panel show: one column for a portrait monitor. The user picks the view at the top. It
+/// scrolls behind the buttons there and the dock at the bottom, with what the user reaches for and new versions. It's light
+/// or dark as the rest of the Mac.
 struct DashboardView: View {
     var isPanel = false
     @EnvironmentObject var modules: ModuleRegistry
+    @AppStorage("app.view") private var view = BoardView.line
     @AppStorage("app.uiScale") private var uiScale = 1.0
     @ObservedObject private var updater = Updater.shared
     @State private var dockHeight = SectionHeights["dock"] ?? 120
@@ -52,8 +65,8 @@ struct DashboardView: View {
         // From the dock's middle down, nothing shows through or below it.
         let covered = dockHeight == 0 ? 0 : dockHeight / 2 + Theme.dockMargin
         return ZStack {
-            NowLineMark().padding(.top, Self.topBarHeight / 2).padding(.bottom, covered)
-            sections(places.filter { !$0.isDocked }, waiting: waiting, dockHeight: dockHeight)
+            if view == .line { NowLineMark().padding(.top, Self.topBarHeight).padding(.bottom, covered) }
+            board(places, waiting: waiting, height: height, dockHeight: dockHeight)
                 .mask {
                     VStack(spacing: 0) {
                         LinearGradient(colors: [.clear, .black], startPoint: UnitPoint(x: 0.5, y: 0.3), endPoint: .bottom)
@@ -82,24 +95,43 @@ struct DashboardView: View {
             SettingsButton()
         }
         .padding(.leading, Theme.margin).padding(.trailing, 12).frame(height: Self.topBarHeight)
-        .overlay { NowClock() }
+        .overlay {
+            TabPicker(options: BoardView.allCases.map { ($0, $0.title) }, selection: $view, height: 36)
+                .glass(in: Capsule()).accessibilityElement(children: .contain).accessibilityLabel("View")
+        }
         .background { tapStop }
     }
 
-    private func sections(_ places: [ModuleRegistry.Place], waiting: Set<String>, dockHeight: CGFloat) -> some View {
-        ScrollView {
+    private func board(_ places: [ModuleRegistry.Place], waiting: Set<String>, height: CGFloat, dockHeight: CGFloat) -> some View {
+        let bottom = (dockHeight == 0 ? 0 : dockHeight + Theme.dockMargin) + Theme.margin
+        let free = max(height - Self.topBarHeight - bottom, 0)
+        let banners = modules.enabled.compactMap { m in m.makeBanner().map { (id: m.id, view: $0) } }
+        // The pile's front is at the bottom. A setup goes above it all, and the user has just asked for it.
+        let isFromBottom = view == .stack && banners.isEmpty
+        return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(modules.enabled, id: \.id) { m in m.makeBanner()?.padding(.bottom, 8) }
-                ForEach(places) { PlaceView(place: $0, isFirst: $0.id == places.first?.id, isWaiting: waiting.contains($0.id)) }
+                ForEach(banners, id: \.id) { $0.view.padding(.bottom, 8) }
                 if modules.enabled.isEmpty {
-                    NowRow { Text("All modules are off.").foregroundStyle(Theme.secondary) }.padding(.top, 20)
+                    Text("All modules are off.").foregroundStyle(Theme.secondary).hidesNowLine().frame(maxWidth: .infinity).padding(.top, 20)
+                } else {
+                    switch view {
+                    case .line: sections(places.filter { !$0.isDocked }, waiting: waiting)
+                    case .day: DayView(height: free, isReady: modules.isReady(places))
+                    case .stack: StackView(height: free, isReady: modules.isReady(places))
+                    }
                 }
             }
-            .padding(.horizontal, Theme.margin).padding(.top, Self.topBarHeight)
-            .padding(.bottom, (dockHeight == 0 ? 0 : dockHeight + Theme.dockMargin) + Theme.margin)
+            .padding(.horizontal, view == .stack ? Theme.dockMargin : Theme.margin)
+            .padding(.top, Self.topBarHeight).padding(.bottom, bottom)
         }
         // Touchscreen: scrolling is by swipe, so the scroll bar only takes width.
         .scrollIndicators(.never)
+        .defaultScrollAnchor(isFromBottom ? .bottom : .top)
+        .id("\(view) \(isFromBottom)")
+    }
+
+    private func sections(_ places: [ModuleRegistry.Place], waiting: Set<String>) -> some View {
+        ForEach(places) { PlaceView(place: $0, isFirst: $0.id == places.first?.id, isWaiting: waiting.contains($0.id)) }
     }
 
     /// As tall as it needs. With all its sliders open in a small window, it scrolls too.

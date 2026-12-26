@@ -23,6 +23,7 @@ struct Logo: View {
 struct TabPicker<Value: Hashable>: View {
     let options: [(value: Value, title: String)]
     @Binding var selection: Value
+    var height: CGFloat = 28
 
     var body: some View {
         HStack(spacing: 0) {
@@ -32,7 +33,7 @@ struct TabPicker<Value: Hashable>: View {
                 Button { selection = o.value } label: {
                     Text(o.title).font(.boardSmall.weight(selected ? .semibold : .regular))
                         .foregroundStyle(selected ? Theme.ink : Theme.secondary)
-                        .padding(.horizontal, 10).frame(minHeight: 28)
+                        .padding(.horizontal, 10).frame(minHeight: height)
                         .background(Capsule().fill(selected ? Theme.surfaceRaised : .clear))
                         .contentShape(Rectangle())
                 }
@@ -95,6 +96,13 @@ struct SkeletonDays: View {
 
     private func bar(width: CGFloat, height: CGFloat) -> some View {
         RoundedRectangle(cornerRadius: 4).fill(Theme.skeleton).frame(width: width, height: height)
+    }
+}
+
+extension View {
+    /// Lets a click on the window do its work while another app is in front, instead of only activating the window.
+    @ViewBuilder func opensOnFirstClick() -> some View {
+        if #available(macOS 15.0, *) { allowsWindowActivationEvents(true) } else { self }
     }
 }
 

@@ -25,6 +25,8 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     /// Sessions for which no window was found, by id.
     @Published private var windowless: Set<String> = []
     @Published private var seen = SeenSessions()
+    /// Finished sessions that the user put away, by id, with when they finished.
+    @Published private var cleared: [String: Date] = [:]
     /// Off unless the user turns it on: it sends Claude Code's login to a service that isn't documented.
     @Published private(set) var showsClaudeProjects = UserDefaults.standard.bool(forKey: projectsKey)
 
@@ -132,6 +134,14 @@ final class RuntimesModule: ObservableObject, MonitorModule {
             .sorted { ($0.session.since ?? .distantPast) < ($1.session.since ?? .distantPast) }
     }
 
+    /// The user will see to it later: like one that was opened, it's no longer a yellow card until it needs them again.
+    func putOff(_ s: RuntimeSession) { seen.insert(s.question(projects: projectAlerts)) }
+
+    /// Off the pile of the Stack view, until it finishes something again.
+    func putAway(_ s: RuntimeSession) { cleared[s.id] = s.since ?? .distantPast }
+
+    func isPutAway(_ s: RuntimeSession) -> Bool { s.state == .done && cleared[s.id] == s.since ?? .distantPast }
+
     /// Whether a session has a window to open, as far as is known before trying.
     func canOpenWindow(of s: RuntimeSession) -> Bool { SessionWindow.isKnown(for: s) && !windowless.contains(s.id) }
 
@@ -141,7 +151,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
             windowless.insert(s.id)
             return false
         }
-        if s.state == .needsYou { seen.insert(s.question(projects: projectAlerts)) }
+        if s.state == .needsYou { putOff(s) }
         // Orca is in front by now; its CLI takes a moment to switch to the agent.
         if s.source == .orca, s.url == nil, let agent = orcaAgents.first(where: { $0.id == s.id }) { await orca.show(agent) }
         return true
@@ -200,6 +210,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
             projectThreads = []
             projectAlerts = ClaudeCloud.Alerts()
             failures[Self.projectsName] = nil
+            history.forgetClaudeProjects()
             Task { await claudeProjects.forget() }
         }
         projectsPoll.due = .distantPast
@@ -415,6 +426,8 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         updateHistory()
         let stillWindowless = windowless.intersection(rows.flatMap(\.sessions).map(\.id))
         if stillWindowless != windowless { windowless = stillWindowless }
+        let done = Set(rows.flatMap(\.sessions).filter { $0.state == .done }.map(\.id)), stillCleared = cleared.filter { done.contains($0.key) }
+        if stillCleared != cleared { cleared = stillCleared }
         var stillSeen = seen
         for s in rows.flatMap(\.sessions) { stillSeen.update(s, projects: projectAlerts) }
         if stillSeen != seen { seen = stillSeen }

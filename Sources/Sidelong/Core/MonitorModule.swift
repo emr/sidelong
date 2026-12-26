@@ -74,6 +74,10 @@ protocol MonitorModule: AnyObject {
     func makeDashboard() -> AnyView
     /// The module's sections, when `makeDashboard()` under the module's title isn't enough.
     var sections: [DashboardSection] { get }
+    /// The module in the Stack view. That one shows nothing else of it but the docked sections and the banner.
+    var cards: [BoardCard] { get }
+    /// The module in the Day view, along with the cards that are `isInDay` or need the user.
+    var day: DayPlan { get }
     /// Something for the user to go through, such as a setup. It goes above every section, so keep it nil otherwise.
     func makeBanner() -> AnyView?
     /// What needs the user right now, for notifications: usually what a section shows as `urgent`.
@@ -100,6 +104,8 @@ extension MonitorModule {
     var menuBarText: String? { nil }
     func makeMenuItems() -> AnyView? { nil }
     func makeBanner() -> AnyView? { nil }
+    var cards: [BoardCard] { [] }
+    var day: DayPlan { DayPlan() }
     var alerts: [ModuleAlert] { [] }
     func openAlert(_ ids: Set<String>) async -> Bool { false }
     var sections: [DashboardSection] {

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The dashboard's one rule: a line down the middle is now. Left of it is what has been, right of it what is and
+/// The Line view's one rule: a line down the middle is now. Left of it is what has been, right of it what is and
 /// what's left. The shell draws the line behind everything (`DashboardView`), so whatever lies across it either has a
 /// background of its own (`openedCard()`, `hidesNowLine()`) or draws the line again on top (`NowLineMark`).
 enum NowLine {
@@ -46,19 +46,6 @@ extension View {
         padding(14).frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).fill(Theme.surface))
             .padding(.bottom, 8)
-    }
-}
-
-/// The time on top of the line.
-struct NowClock: View {
-    var body: some View {
-        TimelineView(.everyMinute) { ctx in
-            Text(ctx.date.formatted(date: .omitted, time: .shortened))
-                .font(.system(size: 15, weight: .bold)).monospacedDigit().lineLimit(1)
-                .foregroundStyle(Theme.background)
-                .padding(.horizontal, 14).frame(height: 32)
-                .background(Capsule().fill(Theme.ink)).fixedSize()
-        }
     }
 }
 
@@ -121,18 +108,14 @@ struct DayBar: Equatable {
         return days
     }
 
-    /// "Most on Dec 12: 41.2M", since the bars have no scale.
-    static func most(_ days: [DayBar], until now: Date = Date(), in calendar: Calendar = .current, _ text: (Double) -> String) -> String? {
-        guard let i = days.indices.max(by: { days[$0].total < days[$1].total }), days[i].total > 0,
-              let day = calendar.date(byAdding: .day, value: i - days.count + 1, to: calendar.startOfDay(for: now)) else { return nil }
-        var style = Date.FormatStyle.dateTime.month(.abbreviated).day()
-        style.timeZone = calendar.timeZone
-        return "Most on \(day.formatted(style)): \(text(days[i].total))"
+    /// "Most in a day: 41.2M", since the bars have no scale.
+    static func most(_ days: [DayBar], _ text: (Double) -> String) -> String? {
+        days.map(\.total).max().flatMap { $0 > 0 ? "Most in a day: \(text($0))" : nil }
     }
 }
 
 /// A bar per day, the last one next to the line.
-private struct DayBars: View {
+struct DayBars: View {
     let days: [DayBar]
 
     var body: some View {

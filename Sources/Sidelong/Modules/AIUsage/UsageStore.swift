@@ -13,11 +13,15 @@ final class UsageStore: ObservableObject {
     /// When set, totals, chart and the model and tool breakdowns only count this project.
     @Published var selectedProject: String? = nil { didSet { recompute() } }
     @Published private(set) var daily: [DayBucket] = []
+    /// The tokens of all projects, whatever is selected.
+    @Published private(set) var everything = (today: 0, week: 0, month: 0, days: [Date: Int]())
     @Published private(set) var byModel: [Breakdown] = []
     @Published private(set) var byProject: [Breakdown] = []
     @Published private(set) var byTool: [Breakdown] = []
     /// Models in the selected range, most-used first; drives consistent colors.
     @Published private(set) var modelOrder: [String] = []
+    /// When someone worked in each project in the last day.
+    @Published private(set) var worked: [String: [DayBlock]] = [:]
     /// Every tool's plan limits, in display order.
     @Published private(set) var limits: [ToolLimits] = []
     /// False until it's known which tools have limits.
@@ -213,6 +217,7 @@ final class UsageStore: ObservableObject {
 
         var t = Totals(), w = Totals(), m = Totals(), a = Totals()
         var dayModel: [Date: [String: Int]] = [:]
+        var everything = (today: 0, week: 0, month: 0, days: [Date: Int]())
         var models: [String: Totals] = [:]
         var perTool: [AITool: Totals] = [:], projects: [String: Totals] = [:]
         var projectLast: [String: Date] = [:]
@@ -230,7 +235,12 @@ final class UsageStore: ObservableObject {
         for e in entries where !hidden.contains(e.tool) {
             let name = names[e.model] ?? ModelName.display(e.model)
             names[e.model] = name
+            let day = e.timestamp >= rangeStart ? cal.startOfDay(for: e.timestamp) : .distantPast
+            if e.timestamp >= startMonth { everything.month += e.totalTokens }
+            if e.timestamp >= startWeek { everything.week += e.totalTokens }
+            if e.timestamp >= startToday { everything.today += e.totalTokens }
             if e.timestamp >= rangeStart {
+                everything.days[day, default: 0] += e.totalTokens
                 allModels[name, default: 0] += e.totalTokens
                 // Every project in the range, so you can switch between them.
                 projects[e.project, default: Totals()].add(e)
@@ -242,13 +252,14 @@ final class UsageStore: ObservableObject {
             if e.timestamp >= startWeek { w.add(e) }
             if e.timestamp >= startToday { t.add(e) }
             if e.timestamp >= rangeStart {
-                dayModel[cal.startOfDay(for: e.timestamp), default: [:]][name, default: 0] += e.totalTokens
+                dayModel[day, default: [:]][name, default: 0] += e.totalTokens
                 models[name, default: Totals()].add(e)
                 perTool[e.tool, default: Totals()].add(e)
             }
         }
 
         today = t; week = w; month = m; allTime = a
+        self.everything = everything
         let order = allModels.sorted { $0.value > $1.value }.map(\.key)
         modelOrder = order
         // The chart stacks a day's models in this order, so each color keeps its place.
@@ -259,6 +270,21 @@ final class UsageStore: ObservableObject {
         byTool = perTool.map { Breakdown(name: $0.key.name, totals: $0.value) }.sorted { $0.totals.tokens > $1.totals.tokens }
         byProject = projects.map { Breakdown(name: $0.key, totals: $0.value, lastUsed: projectLast[$0.key]) }
             .sorted { ($0.lastUsed ?? .distantPast) > ($1.lastUsed ?? .distantPast) }   // most recent first
+        let lastDay = entries.reversed().prefix { $0.timestamp > Date().addingTimeInterval(-24 * 3600) }.reversed()
+        worked = Self.worked(lastDay.filter { !hidden.contains($0.tool) })
         updateLimits()
+    }
+
+    /// Requests that follow each other within ten minutes are one block. Entries are sorted by time.
+    nonisolated static func worked(_ entries: [UsageEntry]) -> [String: [DayBlock]] {
+        var worked: [String: [DayBlock]] = [:]
+        for e in entries {
+            if let last = worked[e.project]?.last?.end, e.timestamp.timeIntervalSince(last) < 10 * 60 {
+                worked[e.project]![worked[e.project]!.count - 1].end = e.timestamp
+            } else {
+                worked[e.project, default: []].append(DayBlock(start: e.timestamp, end: e.timestamp))
+            }
+        }
+        return worked
     }
 }

@@ -34,15 +34,22 @@ def usage(t, project, model, n):
                 "cache_creation_input_tokens": rnd.randint(2_000, 20_000), "output_tokens": rnd.randint(300, 6_000)}}}
 
 
-# Claude Code: a month of usage per project.
+def bursts(minutes):
+    """Today's requests, in pieces of work instead of here and there: minutes ago, from pairs of from and to."""
+    return [m for start, end in minutes for m in range(start, end - 1, -3)]
+
+
+# Claude Code: a month of usage per project. Today's shows in the Day view too.
+TODAY = {"atlas-web": [(455, 380), (260, 205)], "tide-tables": [(300, 240)], "recipe-box": [(420, 330)], "garden-planner": [(190, 130)],
+         "paper-lantern": [(350, 290)], "birdwatch": []}
 n = 0
 for project, weight in PROJECTS.items():
     lines = []
     for day in range(30):
         quiet = 0.25 if (now - dt.timedelta(days=day)).weekday() >= 5 else 1
-        for _ in range(int(weight * quiet * rnd.uniform(1, 9))):
+        for minutes in bursts(TODAY[project]) if day == 0 else [rnd.randint(5, 600) for _ in range(int(weight * quiet * rnd.uniform(1, 9)))]:
             n += 1
-            t = now - dt.timedelta(days=day, minutes=rnd.randint(5, 600))
+            t = now - dt.timedelta(days=day, minutes=minutes)
             lines.append(usage(t, project, rnd.choices([OPUS, SONNET, HAIKU], [6, 3, 1])[0], n))
     lines.sort(key=lambda e: e["timestamp"])
     write(home / f".claude/projects/-Users-me-{project}/history.jsonl", "\n".join(map(json.dumps, lines)))
@@ -53,9 +60,9 @@ for project in ("recipe-box", "birdwatch"):
     lines = [{"type": "session_meta", "payload": {"id": project, "cwd": f"/Users/me/{project}"}},
              {"type": "turn_context", "payload": {"model": "gpt-5.2-codex", "cwd": f"/Users/me/{project}"}}]
     for day in range(29, -1, -1):
-        for i in range(rnd.randint(2, 14)):
+        for i, minutes in enumerate(bursts([(230, 200)]) if day == 0 else [600 - 40 * i for i in range(rnd.randint(2, 14))]):
             cached = rnd.randint(40_000, 200_000)
-            lines.append({"type": "token_usage_record", "timestamp": iso(now - dt.timedelta(days=day, minutes=600 - 40 * i)),
+            lines.append({"type": "token_usage_record", "timestamp": iso(now - dt.timedelta(days=day, minutes=minutes)),
                           "payload": {"response_id": f"{project}-{day}-{i}", "usage": {
                               "input_tokens": cached + rnd.randint(1000, 9000), "cached_input_tokens": cached,
                               "output_tokens": rnd.randint(300, 5000)}}})
@@ -63,19 +70,21 @@ for project in ("recipe-box", "birdwatch"):
 
 
 # Claude Code: running sessions. Each needs a live process with its pid.
-# `turns` are the earlier ones, as minutes ago from and to.
-history = {}
+# `turns` are the earlier ones, as minutes ago from and to, and what they were about.
+history, agents_of = {}, {}
 
 
-def remember(agent, turns):
-    history[agent] = [{"start": swift(now - dt.timedelta(minutes=a)), "end": swift(now - dt.timedelta(minutes=b))} for a, b in turns]
+def remember(agent, turns, title, name=None, host="d1"):
+    history[agent] = [{"start": swift(now - dt.timedelta(minutes=t[0])), "end": swift(now - dt.timedelta(minutes=t[1])),
+                       "title": t[2] if len(t) > 2 else title} for t in turns]
+    agents_of[agent] = {"name": name or agent, "host": host, "isHere": host == "d1", "ids": [agent]}
 
 
 def session(project, title, status, minutes, turns=(), tool=None, reply=None, **extra):
     pid = subprocess.Popen(["/bin/sleep", "3600"], start_new_session=True).pid
     sid = f"00000000-0000-4000-8000-{pid:012d}"
     t = now - dt.timedelta(minutes=minutes)
-    remember(f"claude-code:{pid}", turns)
+    remember(f"claude-code:{pid}", turns, title, project)
     write(home / f".claude/sessions/{pid}.json", json.dumps({
         "sessionId": sid, "cwd": f"/Users/me/{project}", "status": status, "kind": "interactive",
         "startedAt": now.timestamp() * 1000 + 1000, "statusUpdatedAt": t.timestamp() * 1000, **extra}))
@@ -133,8 +142,10 @@ print(json.dumps(answers.get(key, [])))
 """, 0o755)
 write(home / ".multica/daemon.id", "d1")
 
-remember("d1|Bug hunter", [(100, 84)])
-remember("d2|Reviewer", [(110, 96), (60, 41)])
+remember("d1|Bug hunter", [(310, 262, "Fix the crash at launch"), (100, 84, "Find the slow startup")], None, "Bug hunter")
+remember("d2|Reviewer", [(400, 372, "Review the new login"), (110, 96, "Review the map cache"), (60, 41, "Review the map cache")], None, "Reviewer", "d2")
+remember("d2|Docs writer", [(270, 160, "Write the setup guide")], None, "Docs writer", "d2")
+remember("d3|Planner", [(440, 395, "Plan the next release")], None, "Planner", "d3")
 
 # A monitor shared with a PC, with a stand-in for m1ddc.
 write(home / ".config/sidelong/displays.json", json.dumps({
@@ -165,5 +176,5 @@ def limits(tool, plan, *rows):
 plans = {"claude-code": limits(CLAUDE, "Max", ("5h", 42, 2.2, 5), ("Week", 71, 72, 168), ("Opus", 38, 72, 168)),
          "codex": limits(CODEX, "Plus", ("5h", 18, 3.5, 5), ("Week", 55, 60, 168))}
 settings = {"app.uiScale": 1.2, "usage.limits": json.dumps(plans).encode(), "usage.breakdownRange": 30,
-            "displays.askedForComputers": True, "runtimes.history": json.dumps({"turns": history}).encode()}
+            "displays.askedForComputers": True, "runtimes.history": json.dumps({"turns": history, "agents": agents_of}).encode()}
 subprocess.run(["defaults", "import", "io.github.emr.sidelong", "-"], input=plistlib.dumps(settings), check=True)

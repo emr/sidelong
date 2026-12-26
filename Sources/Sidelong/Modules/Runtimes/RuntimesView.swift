@@ -150,7 +150,7 @@ struct AgentRow: View {
     }
 }
 
-private struct HostIcon: View {
+struct HostIcon: View {
     let host: RuntimeHost
 
     var body: some View {
@@ -171,7 +171,7 @@ private func placeOnLine(_ date: Date, now: Date) -> CGFloat {
 }
 
 /// An agent's turns, dim once they're over. The one that runs touches the line.
-private struct TurnBars: View {
+struct TurnBars: View {
     let past: [AgentHistory.Turn]
     /// What it does now. Nil leaves that out.
     var state: RuntimeSession.State? = nil
@@ -251,7 +251,7 @@ private struct OpenButton: View {
 }
 
 /// What an opened session shows: what it's doing, its tool's details, and where it comes from.
-private struct SessionDetails: View {
+struct SessionDetails: View {
     let session: RuntimeSession
     let host: RuntimeHost
     let now: Date
@@ -348,14 +348,7 @@ struct NeedsYouCards: View {
     }
 }
 
-private extension View {
-    /// Lets a click on the window do its work while another app is in front, instead of only activating the window.
-    @ViewBuilder func opensOnFirstClick() -> some View {
-        if #available(macOS 15.0, *) { allowsWindowActivationEvents(true) } else { self }
-    }
-}
-
-private extension RuntimeSession {
+extension RuntimeSession {
     /// What the line doesn't show. A turn that runs is the green bar next to it.
     @ViewBuilder var icon: some View {
         switch state {

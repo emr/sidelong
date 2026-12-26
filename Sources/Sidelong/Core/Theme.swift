@@ -10,6 +10,8 @@ enum Theme {
     static let surfaceRaised = color(light: 0xDFE3EA, dark: 0x363B44)
     /// Laid on Liquid Glass. In dark it's lighter than `surface`, so that the dock still stands out on the side panel.
     static let glass = color(light: 0xFFFFFF, dark: 0x363C46).opacity(0.6)
+    /// The cards of the Stack view, from the one in front to the last one.
+    static let card = color(light: 0xFFFFFF, dark: 0x2A2E35), cardBack = color(light: 0xE4E8EE, dark: 0x15181C)
     static let rule = color(light: 0xD9DCE2, dark: 0x2B2F36, strongLight: 0x8A909B, strongDark: 0x6B7280)
     /// Stands in for something that's still loading.
     static let skeleton = color(light: 0xE2E5EB, dark: 0x24282E)
@@ -22,7 +24,11 @@ enum Theme {
     /// A symbol or a thin bar in the place of a yellow block. Yellow itself is too bright for that on a light background.
     static let attentionMark = color(light: 0xB87E00, dark: 0xFFCB1F)
     static let warning = color(light: 0xD8431C, dark: 0xFF8361)
+    /// Text on `warning`.
+    static let warningInk = color(light: 0xFFFFFF, dark: 0x2A0B03)
     static let running = color(light: 0x1B9A4B, dark: 0x3ECF6E)
+    /// Text on `running`.
+    static let runningInk = Color(hex: 0x0F1114)
     /// Work that's over.
     static let ran = color(light: 0x79C595, dark: 0x28744A, strongLight: 0x4FA672, strongDark: 0x35945F)
 

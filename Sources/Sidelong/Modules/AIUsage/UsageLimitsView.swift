@@ -39,11 +39,11 @@ struct UsageLimitsView: View {
                         HStack(spacing: 5) {
                             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning)
                             // When it runs out later, its bar shows what's left.
-                            Text(pace.runsOut == nil && l.resetsAt != nil ? "\(warning) · \(timeLeft(l, now: now))" : warning)
+                            Text(pace.runsOut == nil && l.resetsAt != nil ? "\(warning) · \(Self.timeLeft(l, now: now))" : warning)
                                 .fontWeight(.semibold).minimumScaleFactor(0.7)
                         }
                     } else {
-                        Text(timeLeft(l, now: now)).foregroundStyle(Theme.secondary)
+                        Text(Self.timeLeft(l, now: now)).foregroundStyle(Theme.secondary)
                     }
                 }
                 .font(.system(size: 14)).monospacedDigit().lineLimit(1)
@@ -54,29 +54,16 @@ struct UsageLimitsView: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityValue(pace.elapsed.map { "\(Int($0 * 100)) percent of the time gone" } ?? "")
-        if open.contains(key) { details(l, pace).openedCard() }
+        if open.contains(key) { LimitDetails(limit: l, pace: pace, usage: usage(l)).openedCard() }
     }
 
-    private func timeLeft(_ l: UsageLimit, now: Date) -> String {
+    static func timeLeft(_ l: UsageLimit, now: Date) -> String {
         guard let end = l.resetsAt else { return "" }
         return now < end ? "\(Fmt.duration(end.timeIntervalSince(now))) left" : "ended"
     }
 
-    private func details(_ l: UsageLimit, _ pace: LimitPace) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            if let p = pace.projected { Text("On pace for ~\(Int(p.rounded()))%") }
-            // A window opens with its first message, so an unused one has no reset time yet.
-            Text(l.resetsAt.map { "Resets \(pace.time($0))" }
-                 ?? (l.usedPercent == 0 ? "Starts with your next message" : "No reset time known"))
-            if l.usedPercent != nil, let a = Self.amount(l) { Text(a) }
-            if let u = usage(l) { Text(u) }
-            if l.isEstimated { Text("Estimated from this Mac's logs") }
-        }
-        .font(.boardSmall.monospacedDigit()).foregroundStyle(Theme.secondary)
-    }
-
     /// "Claude 5h", "Codex week".
-    private static func name(_ l: UsageLimit) -> String {
+    static func name(_ l: UsageLimit) -> String {
         "\(l.tool.shortName) \(["Day", "Week", "Month"].contains(l.label) ? l.label.lowercased() : l.label)"
     }
 
@@ -93,6 +80,27 @@ struct UsageLimitsView: View {
         case let (nil, limit?): return "\(text(limit))\(unit) left"
         case (nil, nil): return nil
         }
+    }
+}
+
+/// The pace, times and tokens of a limit.
+struct LimitDetails: View {
+    let limit: UsageLimit
+    let pace: LimitPace
+    let usage: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if let p = pace.projected { Text("On pace for ~\(Int(p.rounded()))%") }
+            if let out = pace.runsOut { Text("Runs out \(pace.time(out))") }
+            // A window opens with its first message, so an unused one has no reset time yet.
+            Text(limit.resetsAt.map { "Resets \(pace.time($0))" }
+                 ?? (limit.usedPercent == 0 ? "Starts with your next message" : "No reset time known"))
+            if limit.usedPercent != nil, let a = UsageLimitsView.amount(limit) { Text(a) }
+            if let usage { Text(usage) }
+            if limit.isEstimated { Text("Estimated from this Mac's logs") }
+        }
+        .font(.boardSmall.monospacedDigit()).foregroundStyle(Theme.secondary)
     }
 }
 

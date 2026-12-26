@@ -67,6 +67,9 @@ struct RuntimeSession: Identifiable, Equatable, Sendable {
     var origin: String {
         [source == .local ? nil : source.rawValue, local?.tool.name].compactMap { $0 }.joined(separator: " · ")
     }
+
+    /// The project it works in, as the tools' logs name it.
+    var project: String? { local?.project ?? folder.map(ProjectName.from(cwd:)) }
 }
 
 extension RuntimeSession {

@@ -7,12 +7,14 @@ struct LimitPace {
     /// Percent used at the reset, at the current rate; nil when it would run out first.
     private(set) var projected: Double?
     private(set) var runsOut: Date?
+    private let now: Date
     private var isUsedUp = false
     /// Nearly used up, with no known window to tell whether it lasts.
     private var isLow = false
     private var spansDays = true
 
     init(_ l: UsageLimit, now: Date) {
+        self.now = now
         // Once the reset has passed, the percentage is from the window before.
         let hasReset = l.resetsAt.map { $0 <= now } ?? false
         let percent = l.usedPercent ?? 0
@@ -33,7 +35,7 @@ struct LimitPace {
     var warning: String? {
         if isUsedUp { return "Used up" }
         if isLow { return "Almost used up" }
-        return runsOut.map { "Out \(time($0))" }
+        return runsOut.map { "Out in \(Fmt.duration($0.timeIntervalSince(now)))" }
     }
 
     /// Clock time, with the weekday when the window spans days.

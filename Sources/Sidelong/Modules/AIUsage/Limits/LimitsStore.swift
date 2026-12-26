@@ -105,7 +105,7 @@ final class LimitsStore: ObservableObject {
             state.backoff = min(max(state.backoff * 2, 300), 1800)
             let until = now.addingTimeInterval(max(retryAfter ?? 0, state.backoff))
             state.backoffUntil = until
-            state.error = speaks ? "Asked too often. Next try \(until.formatted(date: .omitted, time: .shortened))." : nil
+            state.error = speaks ? "Asked too often. Trying again later." : nil
         case .failure(is URLError):
             state.error = nil   // offline: nothing about this tool, and nothing to do about it here
         case .failure(let error):

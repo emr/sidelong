@@ -42,8 +42,9 @@ push the tag `vX.Y.Z`. `.github/workflows/release.yml` builds and publishes it. 
 
 ```
 Sources/Sidelong/
-  App/       shell: @main app, dashboard window, menu bar, ModuleRegistry + ModuleCatalog. SidePanel shows the same
-             DashboardView at the screen's edge; StatusItem is the menu-bar icon that opens it; AlertCenter shows the
+  App/       shell: @main app, dashboard window, menu bar, ModuleRegistry + ModuleCatalog. DashboardView has three views, picked
+             at the top (`BoardView`): Line (the modules' `sections`), DayView (their `day`) and StackView (their `cards`).
+             SidePanel shows the same DashboardView at the screen's edge; StatusItem is the menu-bar icon that opens it; AlertCenter shows the
              modules' `alerts` as notifications. Updater installs new releases with Sparkle, only in release builds
              (docs/releasing.md); UpdateFlow is its logic
   Core/      MonitorModule protocol, shared helpers (Fmt, AgentText), the look (Theme, Components, Glass, NowLine) — no
@@ -75,7 +76,8 @@ Sources/Sidelong/
                     the user's Claude Projects (cloud) from an undocumented service; off until the user turns it on.
                     SessionWindow opens the window a session runs in: a tap on a card that needs you, which
                     then moves to the list (SeenSessions). AgentHistory remembers when each agent worked in the last
-                    two hours, because no tool tells: it only knows what happened while Sidelong ran
+                    day, and on what, because no tool tells: it only knows what happened while Sidelong ran.
+                    UsageStore.worked fills in the rest for this Mac, from the logs
     AIUsage/        tokens and plan limits of the AI coding tools. Logs/: one UsageLog per tool, reading its own files;
                     Limits/: one LimitsClient per tool with a plan. Projects with a running agent are highlighted
     APICost/        usage and cost of API accounts: one CostService per provider (Anthropic, OpenAI, OpenRouter)
@@ -94,6 +96,10 @@ examples/    templates for the user's own config files
 2. Add an instance to `ModuleCatalog.make()` in `App/ModuleRegistry.swift`. Order there = order on screen.
 3. That's it: the shell gives it a dashboard section with a "…" menu that collapses it, a menu-bar dropdown section, a slot in the
    menu-bar title (`menuBarText`), and an on/off toggle behind the settings button.
+
+For the other two views, return `cards` (`Core/BoardCard.swift`: what's in front is decided by a card's rank) and `day`
+(`Core/DayPlan.swift`: columns with blocks of work, and events to come). Both are optional, and the views know nothing of
+the modules behind them.
 
 A section whose data takes a moment sets `isLoading` until its first reading is in (or has failed): the shell then shows its
 `skeleton`, and at launch the sections below wait with it, so nothing on screen moves.
@@ -116,7 +122,7 @@ made-up file in `Tests/`: `swift test`.
   network calls. Run heavy work off the main actor.
 - The window is one vertical column. It runs full screen on a portrait XENEON EDGE touchscreen
   (540×1920 pt, often at 130% UI scale), so lay modules out to fit ~380–540 pt wide and keep tap targets reasonable.
-- The line down the middle is now (`Core/NowLine.swift`): left of it is what has been, right of it what is and what's
+- In the Line view, the line down the middle is now (`Core/NowLine.swift`): left of it is what has been, right of it what is and what's
   left. Rows are `NowRow`s, bars end at the line, and a limit's bar slides under it as time passes. So nothing needs a
   legend. Whatever lies across the line covers it (`openedCard()`, `hidesNowLine()`).
 - Most urgent first: agents that need the user (a section's `urgent`, which also shows while it's collapsed), then the other
@@ -126,8 +132,10 @@ made-up file in `Tests/`: `swift test`.
   as macOS says, so every color has both: never write a plain `Color` in a view, and look at a change in both. Yellow only
   means that an agent needs the user, coral only that something is wrong or about to run out, green that an agent is running,
   and blue everything else that's on, selected or measured.
-- Liquid Glass (`Core/Glass.swift`) is only for what floats over the dashboard and is pressed: the dock and the round
-  buttons at the top. Content stays solid, and nothing on glass is glass itself (`dockKey`, `Theme.control`). Before macOS
+- No clock and no date on the dashboard: the Mac has them. Times are how long something took or takes ("2h 11m"). Only a
+  scale (the hours of the Day view) and an opened limit's details have times of day.
+- Liquid Glass (`Core/Glass.swift`) is only for what floats over the dashboard and is pressed: the dock, and the switch and
+  round buttons at the top. Content stays solid, and nothing on glass is glass itself (`dockKey`, `Theme.control`). Before macOS
   26 the same shapes are solid, so a change needs a look there too. Corners in corners run parallel (`Theme.Radius`).
 - Little text: one line per item, with icons and colors (`CountBadge`) instead of words that repeat them. No captions,
   explanations, section titles or "updated at" lines on screen: details open with a tap (tooltips don't work on the

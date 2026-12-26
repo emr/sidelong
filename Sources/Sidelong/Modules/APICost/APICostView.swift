@@ -21,7 +21,7 @@ struct APICostView: View {
     }
 
     @ViewBuilder private var content: some View {
-        DaysRow(days: days, today: .init(title: "API cost today", value: APICostModule.usd(module.today.usd)),
+        DaysRow(days: module.days, today: .init(title: "API cost today", value: APICostModule.usd(module.today.usd)),
                 others: [.init(title: "7 days", value: APICostModule.usd(module.week.usd)),
                          .init(title: "Month", value: APICostModule.usd(module.month.usd))],
                 empty: module.lastUpdated == nil ? "Loading…" : "No API spend") { isOpen.toggle() }
@@ -32,7 +32,7 @@ struct APICostView: View {
                     details("7 days", module.week)
                     details("Month", module.month)
                 }
-                if let most = DayBar.most(days, in: APICostModule.utc, APICostModule.usd) {
+                if let most = DayBar.most(module.days, APICostModule.usd) {
                     Text(most).font(.boardSmall).foregroundStyle(Theme.secondary)
                 }
             }
@@ -41,23 +41,13 @@ struct APICostView: View {
         VStack(spacing: 0) {
             let most = module.byModel.first?.period.usd ?? 0
             ForEach(module.byModel) { m in
-                PastBarRow(value: m.period.usd, most: most, color: color(m.model), text: APICostModule.usd(m.period.usd)) {
-                    Circle().fill(color(m.model)).frame(width: 7, height: 7)
+                PastBarRow(value: m.period.usd, most: most, color: module.color(m.model), text: APICostModule.usd(m.period.usd)) {
+                    Circle().fill(module.color(m.model)).frame(width: 7, height: 7)
                     Text(m.model).truncationMode(.middle)
                 }
             }
         }
     }
-
-    /// The last 31 days, which are UTC. The list of this month's models names the colors, so others are gray.
-    private var days: [DayBar] {
-        let named = Set(module.byModel.map(\.model))
-        return DayBar.last(31, in: APICostModule.utc, module.daily.map { r in
-            (r.day, BarPart(id: r.model, value: r.usd, color: named.contains(r.model) ? color(r.model) : .gray))
-        })
-    }
-
-    private func color(_ model: String) -> Color { Theme.series(model, in: module.modelOrder) }
 
     private func details(_ title: String, _ p: APICostModule.Period) -> some View {
         VStack(alignment: .leading, spacing: 1) {
@@ -65,6 +55,32 @@ struct APICostView: View {
             Text("\(Fmt.compact(p.tokens)) tokens\n\(p.requests.formatted()) requests").monospacedDigit().foregroundStyle(Theme.secondary)
         }
         .font(.boardSmall).frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+extension APICostModule {
+    /// The last 31 days, which are UTC. The list of this month's models names the colors, so others are gray.
+    var days: [DayBar] {
+        let named = Set(byModel.map(\.model))
+        return DayBar.last(31, in: Self.utc, daily.map { r in
+            (r.day, BarPart(id: r.model, value: r.usd, color: named.contains(r.model) ? color(r.model) : .gray))
+        })
+    }
+
+    func color(_ model: String) -> Color { Theme.series(model, in: modelOrder) }
+
+    /// In the Stack and Day views, once there's something to show.
+    var cards: [BoardCard] {
+        guard isConnected, lastUpdated != nil else { return [] }
+        return [BoardCard(id: id, rank: .facts, isInDay: true) { isOpen, _ in
+            AnyView(TotalsCard(today: .init(title: "API cost today", value: Self.usd(self.today.usd)), days: self.days,
+                               others: [.init(title: "7 days", value: Self.usd(self.week.usd)), .init(title: "Month", value: Self.usd(self.month.usd))],
+                               isOpen: isOpen) {
+                ForEach(self.byModel) { m in
+                    ShareRow(name: m.model, text: Self.usd(m.period.usd), value: m.period.usd, most: self.byModel.first?.period.usd ?? 0)
+                }
+            })
+        }]
     }
 }
 
