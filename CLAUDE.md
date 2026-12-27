@@ -14,7 +14,7 @@ Never commit an unedited one.
 
 - `./build.sh`: release build, then wraps it into `build/Sidelong.app` and signs it (see below).
 - `UNIVERSAL=1 ./build.sh`: for Apple silicon and Intel, as releases are. Without it, only for the Mac you build on.
-- `./build.sh --install`: also replaces `~/Applications/Sidelong.app` and launches it.
+- `./build.sh --install`: also replaces `~/Applications/Sidelong.app` and launches it, or the one in `/Applications` if it's there.
 - `scripts/check.sh`: every check a branch must pass (tests, build, companion scripts). It needs a Mac, and there is no CI
   build on GitHub.
 - `swift build` alone only checks that it compiles; the app needs the bundle (Info.plist, LSUIElement).
@@ -47,7 +47,8 @@ Sources/Sidelong/
              them what's over, which StackHistory makes from their `work`.
              SidePanel shows the same DashboardView at the screen's edge, on a sheet of glass; StatusItem is the menu-bar icon that opens it; AlertCenter shows the
              modules' `alerts` as notifications. Updater installs new releases with Sparkle, only in release builds
-             (docs/releasing.md); UpdateFlow is its logic
+             (docs/releasing.md); UpdateFlow is its logic. NewCopy restarts the app when another account of the Mac
+             installed a new version over it
   Core/      MonitorModule protocol, shared helpers (Fmt, AgentText), the look (Theme, Components, Glass, DayBars) — no
              module-specific code
     Workspace/      the other computers of the desk, shared by the modules through one WorkspaceStore (made in

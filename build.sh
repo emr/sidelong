@@ -1,5 +1,6 @@
 #!/bin/bash
-# Builds Sidelong.app into ./build. Pass --install to copy it to ~/Applications and launch it.
+# Builds Sidelong.app into ./build. Pass --install to copy it to ~/Applications and launch it, or to
+# /Applications if Sidelong is there, for every account of this Mac.
 # RELEASE=1 makes the build for the Releases page, the only one that updates itself (docs/releasing.md).
 # UNIVERSAL=1 builds for both Apple silicon and Intel, as RELEASE=1 does. Otherwise it's only for the kind of Mac you build on.
 set -euo pipefail
@@ -79,12 +80,16 @@ lipo "$APP/Contents/MacOS/$NAME" -verify_arch $ARCHS
 echo "Built $APP"
 
 if [[ "${1:-}" == "--install" ]]; then
-  mkdir -p ~/Applications
-  pkill -x $NAME 2>/dev/null || true
+  # One copy: where it is already, else only for this account.
+  TO=~/Applications
+  if [[ -d /Applications/$NAME.app ]]; then TO=/Applications; fi
+  mkdir -p "$TO"
+  # Only this account's. In the others it restarts by itself (App/NewCopy.swift).
+  pkill -U "$UID" -x $NAME 2>/dev/null || true
   # Wait (up to 5 s) for the old copy to exit; opening while it's still quitting fails with error -600.
-  for _ in {1..25}; do pgrep -x $NAME >/dev/null || break; sleep 0.2; done
-  rm -rf ~/Applications/$NAME.app
-  cp -R "$APP" ~/Applications/
-  open ~/Applications/$NAME.app
-  echo "Installed to ~/Applications/$NAME.app"
+  for _ in {1..25}; do pgrep -U "$UID" -x $NAME >/dev/null || break; sleep 0.2; done
+  rm -rf "$TO/$NAME.app"
+  cp -R "$APP" "$TO/"
+  open "$TO/$NAME.app"
+  echo "Installed to $TO/$NAME.app"
 fi
