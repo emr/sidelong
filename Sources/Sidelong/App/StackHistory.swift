@@ -20,7 +20,8 @@ extension BoardCard {
     }
 }
 
-/// An agent that worked today: the last thing it did, and what came of it. Opened, everything it did.
+/// An agent that worked today: the last thing it did, and what came of it. Opened, everything it did. Like all that's over,
+/// it's gray until it's opened.
 private struct PastAgent: View {
     let lane: WorkLane
     let pieces: [WorkPiece]
@@ -30,7 +31,7 @@ private struct PastAgent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: isOpen ? 16 : 5) {
             HStack(alignment: .firstTextBaseline, spacing: 7) {
-                Text(lane.name).font(.system(size: 18, weight: .semibold))
+                Text(lane.name).font(.system(size: 18, weight: .medium)).foregroundStyle(isOpen ? Theme.ink : Theme.secondary)
                 lane.icon.opacity(0.7)
                 Spacer(minLength: 4)
                 Text(isOpen && pieces.count > 1 ? Fmt.duration(pieces.reduce(0) { $0 + $1.worked }) : PieceRow.ago(pieces[0], now: now) ?? "")
@@ -41,8 +42,11 @@ private struct PastAgent: View {
                 PieceList(pieces: pieces, now: now, showsAgo: pieces.count > 1)
                 lane.details
             } else {
-                Text(pieces[0].title ?? "\(Fmt.duration(pieces[0].worked)) of work").font(.system(size: 14)).foregroundStyle(Theme.secondary).lineLimit(1)
-                if let said = pieces[0].said { Text(said).font(.system(size: 14)).lineLimit(2).fixedSize(horizontal: false, vertical: true) }
+                Group {
+                    Text(pieces[0].title ?? "\(Fmt.duration(pieces[0].worked)) of work").lineLimit(1)
+                    if let said = pieces[0].said { Text(said).lineLimit(2).fixedSize(horizontal: false, vertical: true) }
+                }
+                .font(.system(size: 14)).foregroundStyle(Theme.secondary)
             }
         }
         .padding(.horizontal, 18).padding(.top, 13).padding(.bottom, isOpen ? 18 : 12)
@@ -61,7 +65,7 @@ private struct PastDay: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Text(day.name).font(.system(size: 18, weight: .semibold))
+                Text(day.name).font(.system(size: 18, weight: .medium)).foregroundStyle(isOpen ? Theme.ink : Theme.secondary)
                 Spacer(minLength: 4)
                 WaitedLabel(time: day.waited)
                 Text(Fmt.duration(day.worked)).foregroundStyle(Theme.secondary)
@@ -73,7 +77,7 @@ private struct PastDay: View {
                     ForEach(day.lanes) { lane in
                         let time = lane.worked(now: now)
                         Button { withAnimation(.snappy) { opened.formSymmetricDifference([lane.id]) } } label: {
-                            ShareRow(name: lane.name, icon: lane.icon, text: Fmt.duration(time), value: time, most: day.lanes.first?.worked(now: now) ?? time, height: 44)
+                            ShareRow(name: lane.name, icon: lane.icon, text: Fmt.duration(time), value: time, most: day.lanes.first?.worked(now: now) ?? time, height: 44, bar: Theme.control)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain).opensOnFirstClick()

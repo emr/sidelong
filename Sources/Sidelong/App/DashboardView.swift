@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Combine
 import ServiceManagement
 
 /// The main window.
@@ -31,6 +32,7 @@ struct DashboardView: View {
     @EnvironmentObject var modules: ModuleRegistry
     @AppStorage("app.uiScale") private var uiScale = 1.0
     @ObservedObject private var updater = Updater.shared
+    @State private var pointer = PassthroughSubject<CGFloat?, Never>()
     /// As tall as last time, so nothing moves at launch.
     @State private var dockHeight = CGFloat(UserDefaults.standard.object(forKey: dockKey) as? Double ?? 120)
     private static let dockKey = "app.dockHeight"
@@ -44,6 +46,7 @@ struct DashboardView: View {
                 .scaleEffect(s, anchor: .topLeading)
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
         }
+        .background { PointerReader { pointer.send($0.map { $0 / s }) } }
         .background { if !isPanel { Theme.background.ignoresSafeArea() } }   // the panel has its own
     }
 
@@ -94,7 +97,7 @@ struct DashboardView: View {
             NothingCard("All modules are off").padding(.horizontal, Theme.dockMargin).frame(maxHeight: .infinity)
         } else {
             StackView(top: Self.topBarHeight, bottom: bottom, height: height, isReady: modules.isReady,
-                      banners: modules.enabled.compactMap { m in m.makeBanner().map { (id: m.id, view: $0) } })
+                      banners: modules.enabled.compactMap { m in m.makeBanner().map { (id: m.id, view: $0) } }, pointer: pointer)
         }
     }
 

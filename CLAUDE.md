@@ -101,8 +101,9 @@ examples/    templates for the user's own config files
    toggle behind the settings button.
 
 What it shows are its `cards` (`Core/BoardCard.swift`): what's in front is decided by a card's rank. A card has two contents,
-closed (its first lines) and open, and opens as the pile scrolls. What must always be in reach goes into `makeDock()`, and what
-the user can set into `makeSettings()`, which shows under the module's toggle.
+closed (its first lines) and open, and opens as the pile scrolls or while the pointer rests on it (`PileHover`). What must
+always be in reach goes into `makeDock()`, and what the user can set into `makeSettings()`, which shows under the module's
+toggle.
 
 A module that knows who worked when returns that as `work` (`Core/WorkLog.swift`). The shell makes the cards of earlier agents
 and days from it, and a card with the `lane` of an agent there shows its earlier work when it's opened
@@ -133,7 +134,8 @@ made-up file in `Tests/`: `swift test`.
 - Colors, fonts and shared controls come from `Core/Theme.swift` and `Core/Components.swift`. The dashboard is light or dark
   as macOS says, so every color has both: never write a plain `Color` in a view, and look at a change in both. Yellow only
   means that an agent needs the user, coral only that something is wrong or about to run out, green that an agent is running,
-  and blue everything else that's on, selected or measured.
+  and blue everything else that's on, selected or measured. A card's color follows from its rank (`Theme.Card`): a tint of
+  these, or violet for what's finished. What's over is gray, in the window without a fill, so it never takes attention from what's going on.
 - No clock and no date on the dashboard: the Mac has them. Times are how long something took or takes ("2h 11m"). Only
   an opened limit's details have times of day.
 - Liquid Glass (`Core/Glass.swift`) is only for what floats over the dashboard and is pressed: the dock and the round buttons.

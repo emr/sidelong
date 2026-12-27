@@ -10,10 +10,8 @@ enum Theme {
     static let surfaceRaised = color(light: 0xDFE3EA, dark: 0x363B44)
     /// Laid on Liquid Glass. In dark it's lighter than `surface`, so that the dock stands out.
     static let glass = color(light: 0xFFFFFF, dark: 0x363C46).opacity(0.6)
-    /// The cards of the pile.
-    static let card = color(light: 0xFFFFFF, dark: 0x2A2E35)
-    /// A card on the side panel's glass: just solid enough to read it over any window or wallpaper.
-    static let onGlass = color(light: 0xFFFFFF, dark: 0x2A2E35, opacity: (light: 0.75, dark: 0.6))
+    /// What lies on the side panel's glass: just solid enough to read it over any window or wallpaper.
+    static let onGlass = Card.plain.onGlass
     static let rule = color(light: 0xD9DCE2, dark: 0x2B2F36, strongLight: 0x8A909B, strongDark: 0x6B7280)
     static let ink = color(light: 0x15171C, dark: 0xF3F4F6)
     static let secondary = color(light: 0x5C636F, dark: 0xA3A9B3, strongLight: 0x3A3F48, strongDark: 0xD0D4DB)
@@ -25,13 +23,14 @@ enum Theme {
     static let attentionMark = color(light: 0xB87E00, dark: 0xFFCB1F)
     static let warning = color(light: 0xD8431C, dark: 0xFF8361)
     static let running = color(light: 0x1B9A4B, dark: 0x3ECF6E)
-    /// Work that's over.
-    static let ran = color(light: 0x79C595, dark: 0x28744A, strongLight: 0x4FA672, strongDark: 0x35945F)
+    /// Work that's over. Gray on a card of any color, so that only what runs is green.
+    static let ran = color(light: 0x15171C, dark: 0xF3F4F6, opacity: (0.3, 0.3), strongOpacity: 0.55)
 
     static let data = color(light: 0x1A68CC, dark: 0x4C9DF0)
-    static let dataTrack = color(light: 0xD3E3F8, dark: 0x1B3049)
+    /// See-through, because it lies on cards of several colors.
+    static let dataTrack = color(light: 0x1A68CC, dark: 0x4C9DF0, opacity: (0.2, 0.25))
     /// What was used before today.
-    static let dataPast = color(light: 0x7DAEE9, dark: 0x3569A1)
+    static let dataPast = color(light: 0x6C9FE0, dark: 0x3569A1)
 
     /// The button that's on, and the main one of several.
     static let selected = color(light: 0x1A68CC, dark: 0x2A6FC4)
@@ -39,6 +38,28 @@ enum Theme {
     static let selectedInk = Color.white
     /// The other buttons. See-through, because they also lie on glass.
     static let control = ink.opacity(0.08)
+
+    /// The cards of the pile. What a card is about has its color, so that what's going on now is seen before anything else.
+    /// Only a card that needs the user is as bright as `attention`; the others have a tint, on which every color above can be
+    /// read. What's over has none: in the window its card is an outline.
+    struct Card {
+        let solid: Color, onGlass: Color
+
+        static let plain = Card(light: 0xFFFFFF, dark: 0x2A2E35)
+        static let finished = Card(light: 0xE7E1FB, dark: 0x3A3060, onGlass: (0xDDD2FD, 0x3F2D80))
+        static let working = Card(light: 0xDDF3E4, dark: 0x1B3527, onGlass: (0xC9F0D3, 0x0E4426))
+        static let usage = Card(light: 0xE3EDFB, dark: 0x1C2C42, onGlass: (0xCFE2FD, 0x12386A))
+        static let past = Card(light: 0xF4F5F8, dark: 0x0F1114)
+        /// It needs the user, who has seen it.
+        static let seen = Card(light: 0xFBF0CC, dark: 0x3B3318, onGlass: (0xFFEBAE, 0x4C3D06))
+        static let warning = Card(light: 0xFCE3DB, dark: 0x47251D, onGlass: (0xFFD6CA, 0x5C2215))
+
+        /// What's behind the glass takes some of a tint away, so there it's a stronger one.
+        private init(light: UInt32, dark: UInt32, onGlass strong: (light: UInt32, dark: UInt32)? = nil) {
+            solid = color(light: light, dark: dark)
+            onGlass = color(light: strong?.light ?? light, dark: strong?.dark ?? dark, opacity: (light: 0.75, dark: 0.6))
+        }
+    }
 
     /// Colors that tell series apart in a chart, in this order. They stay apart for color-blind readers too, which more
     /// than four wouldn't, so everything after them is gray.
@@ -66,12 +87,12 @@ enum Theme {
 
     /// `strong` is for who turned on Increase Contrast.
     private static func color(light: UInt32, dark: UInt32, strongLight: UInt32? = nil, strongDark: UInt32? = nil,
-                              opacity: (light: CGFloat, dark: CGFloat) = (1, 1)) -> Color {
+                              opacity: (light: CGFloat, dark: CGFloat) = (1, 1), strongOpacity: CGFloat? = nil) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
             switch appearance.bestMatch(from: [.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua]) ?? .aqua {
             case .darkAqua: NSColor(hex: dark).withAlphaComponent(opacity.dark)
-            case .accessibilityHighContrastAqua: NSColor(hex: strongLight ?? light).withAlphaComponent(opacity.light)
-            case .accessibilityHighContrastDarkAqua: NSColor(hex: strongDark ?? dark).withAlphaComponent(opacity.dark)
+            case .accessibilityHighContrastAqua: NSColor(hex: strongLight ?? light).withAlphaComponent(strongOpacity ?? opacity.light)
+            case .accessibilityHighContrastDarkAqua: NSColor(hex: strongDark ?? dark).withAlphaComponent(strongOpacity ?? opacity.dark)
             default: NSColor(hex: light).withAlphaComponent(opacity.light)
             }
         })

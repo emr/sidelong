@@ -29,25 +29,39 @@ struct BoardCard: Identifiable {
 
 extension View {
     /// The card around a `BoardCard`'s content. Its `tail` goes on below it, under the card in front of it.
-    func boardCard(_ rank: BoardCard.Rank, tail: CGFloat = 0) -> some View { modifier(CardShape(needsYou: rank == .needsYou, tail: tail)) }
+    func boardCard(_ rank: BoardCard.Rank, tail: CGFloat = 0) -> some View { modifier(CardShape(rank: rank, tail: tail)) }
+}
+
+private extension BoardCard.Rank {
+    var card: Theme.Card {
+        switch self {
+        case .past: .past
+        case .rare, .needsYou: .plain       // the latter is yellow
+        case .facts: .usage
+        case .working: .working
+        case .later: .seen
+        case .warning: .warning
+        case .finished: .finished
+        }
+    }
 }
 
 private struct CardShape: ViewModifier {
-    let needsYou: Bool
+    let rank: BoardCard.Rank
     let tail: CGFloat
     @Environment(\.isOnGlass) private var isOnGlass
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.Radius.dock, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.dock, style: .continuous), needsYou = rank == .needsYou
         content.foregroundStyle(needsYou ? Theme.attentionInk : Theme.ink)
             .frame(maxWidth: .infinity, alignment: .top)
             .background {
                 ZStack {
-                    shape.fill(needsYou ? Theme.attention : Theme.card).shadow(color: .black.opacity(0.18), radius: 7, y: -2)
+                    shape.fill(needsYou ? Theme.attention : rank.card.solid).shadow(color: .black.opacity(rank == .past ? 0 : 0.18), radius: 7, y: -2)
                     if isOnGlass, !needsYou {
                         // A see-through card shows the glass, but not the cards behind it.
                         shape.fill(.black).blendMode(.destinationOut)
-                        shape.fill(Theme.onGlass)
+                        shape.fill(rank.card.onGlass)
                     }
                     shape.strokeBorder(needsYou ? Theme.attentionInk.opacity(0.18) : isOnGlass ? Theme.ink.opacity(0.08) : Theme.rule, lineWidth: 1)
                 }
@@ -119,6 +133,7 @@ struct ShareRow: View {
     /// What the longest bar stands for.
     let most: Double
     var height: CGFloat = 34
+    var bar = Theme.dataTrack
 
     var body: some View {
         HStack(spacing: 8) {
@@ -131,7 +146,7 @@ struct ShareRow: View {
         .font(.system(size: 14)).lineLimit(1).padding(.horizontal, 10).frame(minHeight: height)
         .background(alignment: .leading) {
             GeometryReader { g in
-                RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.dataTrack)
+                RoundedRectangle(cornerRadius: 8, style: .continuous).fill(bar)
                     .frame(width: max(g.size.width * value / max(most, .leastNonzeroMagnitude), 2))
             }
         }
