@@ -102,9 +102,8 @@ examples/    templates for the user's own config files
    toggle behind the settings button.
 
 What it shows are its `cards` (`Core/BoardCard.swift`): what's in front is decided by a card's rank. A card has two contents,
-closed (its first lines) and open, and opens as the pile scrolls or while the pointer rests on it (`PileHover`). What must
-always be in reach goes into `makeDock()`, and what the user can set into `makeSettings()`, which shows under the module's
-toggle.
+closed (its first lines) and open, and opens as the pile scrolls. What must always be in reach goes into `makeDock()`, and what
+the user can set into `makeSettings()`, which shows under the module's toggle.
 
 A module that knows who worked when returns that as `work` (`Core/WorkLog.swift`). The shell makes the cards of earlier agents
 and days from it, and a card with the `lane` of an agent there shows its earlier work when it's opened
@@ -140,9 +139,9 @@ made-up file in `Tests/`: `swift test`.
 - No clock and no date on the dashboard: the Mac has them. Times are how long something took or takes ("2h 11m"). Only
   an opened limit's details have times of day.
 - Liquid Glass (`Core/Glass.swift`) is only for what floats over the dashboard and is pressed: the dock and the round buttons.
-  Content stays solid. The side panel is the exception: it's one sheet of clear glass, and what lies on it, cards too, is
-  see-through (`isOnGlass`, `Theme.onGlass`), because nothing on glass is glass itself. Before macOS 26 the buttons are solid and
-  the panel is frosted, so a change needs a look there too. Corners in corners run parallel (`Theme.Radius`).
+  Content stays solid. The side panel is one sheet of clear glass, and everything on it is solid, the dock and the buttons too
+  (`isOnGlass`): nothing on glass is glass itself, and a see-through card is hard to read. Before macOS 26 the buttons are solid
+  and the panel is frosted, so a change needs a look there too. Corners in corners run parallel (`Theme.Radius`).
 - Little text: one line per item, with icons and colors (`CountBadge`) instead of words that repeat them. No captions,
   explanations, section titles or "updated at" lines on screen: details open with a tap (tooltips don't work on the
   touchscreen), rare facts and actions go in a "…" menu (`MoreMenu`), settings behind the top bar's button. Only problems and things that

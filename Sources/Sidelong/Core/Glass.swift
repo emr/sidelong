@@ -3,7 +3,7 @@ import AppKit
 
 extension EnvironmentValues {
     /// On the side panel everything lies on one sheet of Liquid Glass (`GlassSheet`). Glass on glass doesn't work, so what's
-    /// on it is see-through instead.
+    /// on it is solid, which also keeps it readable over any desktop.
     @Entry var isOnGlass = false
 }
 
@@ -14,10 +14,7 @@ private struct GlassShape<S: InsettableShape>: ViewModifier {
 
     func body(content: Content) -> some View {
         if isOnGlass {
-            content.background {
-                shape.fill(Theme.onGlass)
-                shape.strokeBorder(Theme.ink.opacity(0.08), lineWidth: 1)
-            }
+            solid(content)
         } else {
             #if compiler(>=6.2)   // Xcode 26, the first that knows it
             if #available(macOS 26.0, *) {

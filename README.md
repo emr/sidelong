@@ -28,7 +28,7 @@ Or build it yourself with Xcode 16 or later: `./build.sh --install`. That copy d
 
 ## What it shows
 
-A pile of cards, with what matters most in front, at the bottom of the screen where it's easiest to reach. Rest the pointer on a card and it opens, as far as there's room. The color says what a card is about: yellow needs you, violet is finished, green is at work, blue is limits and usage. What's over is gray.
+A pile of cards, with what matters most in front, at the bottom of the screen where it's easiest to reach. The color says what a card is about: yellow needs you, violet is finished, green is at work, blue is limits and usage. What's over is gray.
 
 <p align="center">
   <img src="docs/images/dashboard.png" alt="The dashboard in dark" width="45%">
@@ -44,7 +44,7 @@ A pile of cards, with what matters most in front, at the bottom of the screen wh
 
 Scroll up to go back in time. Card after card slides out of the pile and opens on its way down, and closes when you scroll back. At the back are today's other agents, with what they said at the end if their tool tells, then a card for each of the last six days. A tap on a card scrolls to where you see all of it. An agent's card shows each piece of its work, how long it took, and how long it waited for you. A day's card shows who worked, and a tap on one of them shows on what. The arrow at the bottom right brings you back to now, and it's yellow when something there needs you. Three minutes after you last touched it, the pile goes back by itself.
 
-Sidelong is light or dark, as you set your Mac. On macOS 26 and later the buttons are Liquid Glass, and the side panel is a sheet of it, through which your desktop shows.
+Sidelong is light or dark, as you set your Mac. On macOS 26 and later the buttons are Liquid Glass, and the side panel is a sheet of it, through which your desktop shows around the cards.
 
 The button at the top right has the settings. Turn modules on or off there, add API keys, choose which AI tools count, and turn on your Claude Projects.
 

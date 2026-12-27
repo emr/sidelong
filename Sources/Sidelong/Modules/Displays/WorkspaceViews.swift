@@ -486,12 +486,11 @@ struct ComputerIcon: View {
 
 private struct SetupCard<Content: View>: View {
     @ViewBuilder let content: Content
-    @Environment(\.isOnGlass) private var isOnGlass
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) { content }
             .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).fill(isOnGlass ? Theme.onGlass : Theme.surface))
+            .background(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).fill(Theme.surface))
     }
 }
 

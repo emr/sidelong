@@ -1,6 +1,5 @@
 import SwiftUI
 import AppKit
-import Combine
 import ServiceManagement
 
 /// The main window.
@@ -32,7 +31,6 @@ struct DashboardView: View {
     @EnvironmentObject var modules: ModuleRegistry
     @AppStorage("app.uiScale") private var uiScale = 1.0
     @ObservedObject private var updater = Updater.shared
-    @State private var pointer = PassthroughSubject<CGFloat?, Never>()
     /// As tall as last time, so nothing moves at launch.
     @State private var dockHeight = CGFloat(UserDefaults.standard.object(forKey: dockKey) as? Double ?? 120)
     private static let dockKey = "app.dockHeight"
@@ -46,20 +44,18 @@ struct DashboardView: View {
                 .scaleEffect(s, anchor: .topLeading)
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
         }
-        .background { PointerReader { pointer.send($0.map { $0 / s }) } }
         .background { if !isPanel { Theme.background.ignoresSafeArea() } }   // the panel has its own
     }
 
     private func content(height: CGFloat) -> some View {
         let docks = modules.enabled.compactMap { m in m.makeDock().map { (id: m.id, view: $0) } }
         let dockHeight = docks.isEmpty && updater.offer == nil ? 0 : min(self.dockHeight, height * 0.6)
-        // The pile ends behind the dock's middle, so nothing shows through or below its lower half. Without glass of its own,
-        // the panel's dock wouldn't blur the cards either: there the pile ends above it.
+        // The pile ends behind the dock's middle, so nothing shows through or below its lower half. The panel's dock
+        // isn't glass, so nothing would show through it: there the pile ends above it.
         let fade = isPanel ? Theme.margin : dockHeight / 2
         let covered = dockHeight == 0 ? 0 : isPanel ? dockHeight + Theme.dockMargin : dockHeight / 2 + Theme.dockMargin
         return ZStack {
             board(height: height, bottom: (dockHeight == 0 ? 0 : dockHeight + Theme.dockMargin) + Theme.margin)
-                // On glass, a card also cuts away the cards behind it (`CardShape`), but thanks to the mask not the glass.
                 .mask {
                     VStack(spacing: 0) {
                         // The pile always goes on up there, so it ends below the buttons.
@@ -97,7 +93,7 @@ struct DashboardView: View {
             NothingCard("All modules are off").padding(.horizontal, Theme.dockMargin).frame(maxHeight: .infinity)
         } else {
             StackView(top: Self.topBarHeight, bottom: bottom, height: height, isReady: modules.isReady,
-                      banners: modules.enabled.compactMap { m in m.makeBanner().map { (id: m.id, view: $0) } }, pointer: pointer)
+                      banners: modules.enabled.compactMap { m in m.makeBanner().map { (id: m.id, view: $0) } })
         }
     }
 

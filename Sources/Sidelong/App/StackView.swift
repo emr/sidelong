@@ -1,12 +1,10 @@
 import SwiftUI
-import Combine
 
 /// The dashboard's cards as a pile, which scrolls. What needs the user lies in front, at the bottom of the screen where
 /// it's easiest to reach, and opened. Behind it is what's finished, then who works, then limits and usage. From there on up
 /// is what's over: today's other agents, then a card for each day before. Scrolling draws one card after the other out of
-/// the pile, and each opens on its way down (`PilePlan`). Scrolled back, they're a pile again. A card also opens while the
-/// pointer is on it (`PileHover`). A tap on a card scrolls to where it's open. Once the user has dealt with the front card, the
-/// next one is in front.
+/// the pile, and each opens on its way down (`PilePlan`). Scrolled back, they're a pile again. A tap on a card scrolls to
+/// where it's open. Once the user has dealt with the front card, the next one is in front.
 struct StackView: View {
     /// What covers its upper and lower end, behind which the cards scroll.
     let top: CGFloat, bottom: CGFloat
@@ -14,11 +12,8 @@ struct StackView: View {
     let isReady: Bool
     /// Setups, which go above the pile. They get as much of its height as they need.
     let banners: [(id: String, view: AnyView)]
-    /// How far the pointer is from the upper end, whenever it moves, or nil when it's not here.
-    let pointer: PassthroughSubject<CGFloat?, Never>
     @EnvironmentObject var modules: ModuleRegistry
     @State private var place = PilePlace()
-    @State private var hover = PileHover()
     @State private var bannerHeight: CGFloat = 0
 
     var body: some View {
@@ -34,7 +29,6 @@ struct StackView: View {
             }
             pile(height: height - banner, top: banners.isEmpty ? top : 0)
         }
-        .onReceive(pointer) { y in hover.move(to: y.flatMap { $0 > max(banner, top) && $0 < height - bottom ? $0 - banner : nil }) }
     }
 
     private func pile(height: CGFloat, top: CGFloat) -> some View {
@@ -51,13 +45,12 @@ struct StackView: View {
         return ScrollViewReader { scroll in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    ScrolledPile(height: height, top: top, bottom: bottom, cards: cards.map(\.id), hover: hover) {
+                    ScrolledPile(height: height, top: top, bottom: bottom) {
                         if isReady {
                             ForEach(cards) { card in
                                 let isFront = card.id == front?.id
-                                PileCard(card: card, lane: card.lane.flatMap { lanes[$0] }, isFront: isFront, now: now, hover: hover) {
+                                PileCard(card: card, lane: card.lane.flatMap { lanes[$0] }, isFront: isFront, now: now) {
                                     place.touches += 1
-                                    hover.rest()
                                     withAnimation(.snappy) { scroll.scrollTo(Self.stop(card.id), anchor: .top) }
                                 }
                                 // By then the dock covers its buttons.
@@ -79,12 +72,8 @@ struct StackView: View {
                 .padding(.horizontal, Theme.dockMargin)
                 .onGeometryChange(for: PilePlace.Spot.self) {
                     .init(below: max($0.frame(in: .scrollView).maxY - height, 0), length: $0.size.height)
-                } action: {
-                    hover.scroll(to: $0.below, length: $0.length)
-                    if place.move(to: $0) { stayAtEnd(scroll) }
-                }
+                } action: { if place.move(to: $0) { stayAtEnd(scroll) } }
             }
-            .onChange(of: cards.map(\.id), initial: true) { hover.cards = $1 }
             .simultaneousGesture(TapGesture().onEnded { place.touches += 1 })
             // Touchscreen: scrolling is by swipe, so the scroll bar only takes width.
             .scrollIndicators(.never)
@@ -92,10 +81,7 @@ struct StackView: View {
             .defaultScrollAnchor(.bottom)
             .overlay { if isReady, cards.isEmpty { NothingCard("Nothing to show").padding(.horizontal, Theme.dockMargin) } }
             .overlay(alignment: .bottomTrailing) {
-                BackToNow(place: place, hover: hover, needsYou: needsYou) {
-                    hover.rest()
-                    withAnimation(.snappy) { scroll.scrollTo(Self.end, anchor: .bottom) }
-                }
+                BackToNow(place: place, needsYou: needsYou) { withAnimation(.snappy) { scroll.scrollTo(Self.end, anchor: .bottom) } }
                     .padding(.trailing, Theme.margin).padding(.bottom, bottom)
             }
         }
@@ -162,19 +148,13 @@ private final class PilePlace: ObservableObject {
 }
 
 /// The way back from the past, at the lower right. It's yellow when something down there needs the user. After a few
-/// minutes the pile goes back by itself, and a card under a pointer that was left there closes, because the dashboard is there
-/// to show what's going on now.
+/// minutes the pile goes back by itself, because the dashboard is there to show what's going on now.
 private struct BackToNow: View {
     @ObservedObject var place: PilePlace
-    @ObservedObject var hover: PileHover
     let needsYou: Int
     let action: () -> Void
-    @Environment(\.isOnGlass) private var isOnGlass
-
-    private struct Look: Equatable { let touches: Int, card: PileHover.Card? }
 
     var body: some View {
-        let look = place.isAtEnd && hover.card == nil ? nil : Look(touches: place.touches, card: hover.card)
         // Not a Group: an empty one runs no task.
         ZStack {
             if place.isAway {
@@ -185,15 +165,10 @@ private struct BackToNow: View {
             }
         }
         .animation(.snappy, value: place.isAway)
-        .task(id: look) {
-            guard look != nil else { return }
-            var left: TimeInterval = 180
-            while left > 0 {
-                try? await Task.sleep(for: .seconds(left))
-                if Task.isCancelled { return }
-                left = 180 - Date().timeIntervalSince(hover.moved)
-            }
-            action()
+        .task(id: place.isAtEnd ? -1 : place.touches) {
+            guard !place.isAtEnd else { return }
+            try? await Task.sleep(for: .seconds(180))
+            if !Task.isCancelled { action() }
         }
     }
 
@@ -207,25 +182,19 @@ private struct BackToNow: View {
             .foregroundStyle(Theme.attentionInk).padding(.horizontal, 20).frame(height: 54)
             .background(Capsule().fill(Theme.attention).shadow(color: .black.opacity(0.25), radius: 10, y: 3)).contentShape(Capsule())
         } else {
-            // It lies over cards, which mustn't show through it.
-            arrow.frame(width: 54, height: 54).glass(in: Circle(), isButton: true).background { if isOnGlass { Circle().fill(Theme.Card.plain.solid) } }.contentShape(Circle())
+            arrow.frame(width: 54, height: 54).glass(in: Circle(), isButton: true).contentShape(Circle())
         }
     }
 }
 
-/// The pile, how far it's scrolled, and the card under the pointer. A view of its own, so that neither makes all the cards anew.
-private struct ScrolledPile<Content: View>: View {
+/// The pile, and how far it's scrolled. A view of its own, so that scrolling doesn't make all the cards anew.
+private struct ScrolledPile<Cards: View>: View {
     let height: CGFloat, top: CGFloat, bottom: CGFloat
-    let cards: [String]
-    @ObservedObject var hover: PileHover
-    @ViewBuilder let content: Content
+    @ViewBuilder let cards: Cards
     @State private var below: CGFloat = 0
 
     var body: some View {
-        let hovered = hover.card.flatMap { card in
-            cards.firstIndex(of: card.id).map { PilePlan.Hovered(card: $0, pointer: card.pointer - top, height: card.height) }
-        }
-        Pile(height: height, top: top, bottom: bottom, below: below, hovered: hovered) { content }
+        Pile(height: height, top: top, bottom: bottom, below: below) { cards }
             .onGeometryChange(for: CGFloat.self) { [height] in $0.frame(in: .scrollView).maxY - height } action: { below = $0 }
     }
 }
@@ -236,7 +205,6 @@ private struct PileCard: View {
     let lane: WorkLane?
     let isFront: Bool
     let now: Date
-    let hover: PileHover
     let tap: () -> Void
     @State private var closedHeight = CGFloat.infinity
     @State private var openHeight = CGFloat.infinity
@@ -256,27 +224,17 @@ private struct PileCard: View {
                 card.content(true, now)
                 if card.rank != .needsYou, let lane { earlier(lane) }
             }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
-                openHeight = $0
-                hover.heights[card.id] = $0
-            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { openHeight = $0 }
             .shown(isOpen)
         }
         .onGeometryChange(for: Opening.self) { [closedHeight, openHeight] in
             $0.size.height > openHeight - 4 ? .open : $0.size.height > closedHeight + 4 ? .partly : .closed
-        } action: { new in
-            // It shrinks for a moment, and shouldn't be empty meanwhile.
-            withAnimation(new == .closed ? .snappy : nil) { state = new }
-        }
+        } action: { state = $0 }
         // The next card still covers a part of it. The front one may be half off the screen.
-        .contentShape(Rectangle()).onTapGesture { if isFront || state == .partly || hover.isOpen(card.id) { tap() } }.opensOnFirstClick()
+        .contentShape(Rectangle()).onTapGesture { if isFront || state == .partly { tap() } }.opensOnFirstClick()
         .mask { RoundedRectangle(cornerRadius: Theme.Radius.dock, style: .continuous).padding(.bottom, -tail) }
         .boardCard(card.rank, tail: tail)
         .inPile(closedHeight: isFront ? 0 : closedHeight, isDimmed: card.rank != .needsYou && card.rank != .past)
-        .onGeometryChange(for: ClosedRange<CGFloat>.self) {
-            let place = $0.frame(in: .scrollView)
-            return place.minY...max(place.minY, place.maxY)
-        } action: { hover.places[card.id] = $0 }
         .transition(.opacity)
     }
 
@@ -302,18 +260,11 @@ private struct PileCard: View {
 private struct InPile: ViewModifier {
     let closedHeight: CGFloat
     let isDimmed: Bool
-    @Environment(\.isOnGlass) private var isOnGlass
 
     func body(content: Content) -> some View {
-        let closedHeight = closedHeight, isDimmed = isDimmed
-        if isOnGlass {
-            // Not darker: with a filter, a see-through card would no longer hide the ones behind it.
-            content.visualEffect { card, place in card.scaleEffect(1 - 0.07 * Self.depth(place, closedHeight), anchor: .top) }
-        } else {
-            content.visualEffect { card, place in
-                let depth = Self.depth(place, closedHeight)
-                return card.scaleEffect(1 - 0.07 * depth, anchor: .top).brightness(isDimmed ? -0.08 * depth : 0)
-            }
+        content.visualEffect { [closedHeight, isDimmed] card, place in
+            let depth = Self.depth(place, closedHeight)
+            return card.scaleEffect(1 - 0.07 * depth, anchor: .top).brightness(isDimmed ? -0.08 * depth : 0)
         }
     }
 
@@ -358,7 +309,6 @@ struct Pile: Layout {
     let height: CGFloat, top: CGFloat, bottom: CGFloat
     /// How far the pile's end is below the screen.
     let below: CGFloat
-    let hovered: PilePlan.Hovered?
     /// How far a card goes on under the next one: over the gap and a little more than a corner.
     static let tail: CGFloat = 60
 
@@ -377,7 +327,7 @@ struct Pile: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let cards = subviews.filter { !$0[IsStop.self] }, plan = layOut(cards, width: bounds.width)
-        for (card, place) in zip(cards, plan.places(below: below, hovered: hovered)) {
+        for (card, place) in zip(cards, plan.places(below: below)) {
             card.place(at: CGPoint(x: bounds.minX, y: bounds.minY + top + place.lowerBound),
                        proposal: ProposedViewSize(width: bounds.width, height: place.upperBound - place.lowerBound))
         }
@@ -393,10 +343,6 @@ struct Pile: Layout {
 /// lower end leaves the screen.
 struct PilePlan {
     private static let gaps: ClosedRange<CGFloat> = 10...26
-    /// How far inside a card the pointer is at least.
-    private static let edge: CGFloat = 8
-    /// What's seen of the card behind the one under the pointer, and how much that one opens at least.
-    private static let name: CGFloat = 40, least: CGFloat = 140
     private let closed: [CGFloat], open: [CGFloat], space: CGFloat, gap: CGFloat
     /// How far it scrolls.
     let length: CGFloat
@@ -437,54 +383,6 @@ struct PilePlan {
             let height = closed[i] + (open[i] - closed[i]) * min(max(part, 0), 1)
             places[i] = y - height...y
             y -= height + gap
-        }
-        return places
-    }
-
-    /// A card under the pointer, and where on the screen that is, from the upper end of the space. The height is the card's when
-    /// it opened: what makes it longer after that goes to its lower end, so that what the user reads or clicked stays there.
-    struct Hovered: Equatable { let card: Int, pointer: CGFloat, height: CGFloat }
-
-    /// As `places(below:)`, but the card under the pointer opens too, as far as there's room: the front card stays where it is, and
-    /// of the one behind, its name can be seen, so that the pointer can go on to them. It opens upward, and if that isn't
-    /// enough, the cards in front of it move down, behind the front one. Only where there's hardly any room does the front one
-    /// move too. The pointer is always on the card, so it doesn't matter which one was open before.
-    func places(below: CGFloat, hovered: Hovered?) -> [ClosedRange<CGFloat>] {
-        var places = self.places(below: below)
-        guard let hovered, let front = places.last, places.indices.dropLast().contains(hovered.card) else { return places }
-        let i = hovered.card, old = places[i], oldHeight = old.upperBound - old.lowerBound
-        let up = length - min(max(below, 0), length), pointer = up + hovered.pointer
-        // The cards between it and the front one go behind that one. What doesn't fit there still needs its place.
-        let inFront = places.indices.dropFirst(i + 1).dropLast(), hidden = inFront.map { closed[$0] + gap }.max() ?? 0
-        let behindFront = max(front.upperBound - Pile.tail, front.lowerBound - gap)
-        var start = old.lowerBound, height = oldHeight
-        if oldHeight > open[i] - 1 {
-            // It's open anyway, and its upper end may be above the screen.
-            if pointer > old.upperBound { start = pointer + Self.edge - height } else if pointer < start { start = pointer - Self.edge }
-        } else {
-            let top = up + (i > 0 ? Self.name + gap : 0)
-            let end = min(front.lowerBound - gap, up + space, inFront.isEmpty ? .infinity : behindFront - hidden)
-            height = min(hovered.height, max(end - top, oldHeight + Self.least))
-            start = (pointer > old.upperBound ? pointer + Self.edge : old.upperBound) - height
-            start = max(start, min(top, pointer - Self.edge), up)
-            if pointer < start { start = max(pointer - Self.edge, up) }
-            height = min(open[i], max(height, end - start))
-        }
-        places[i] = start...start + height
-        for j in 0..<i { places[j] = places[j].lowerBound + start - old.lowerBound...places[j].upperBound + start - old.lowerBound }
-
-        var y = start + height + gap
-        let down = max(y - front.lowerBound, inFront.isEmpty ? 0 : y - gap + hidden - behindFront, 0), end = behindFront + down
-        places[places.count - 1] = front.lowerBound + down...front.upperBound + down
-        // Room comes from a card that was open and pushed this one up. As far as it's needed, those in front stay open.
-        let heights = inFront.map { places[$0].upperBound - places[$0].lowerBound }
-        var room = max(places[i + 1].lowerBound - y, 0)
-        y += max(room - zip(inFront, heights).reduce(0) { $0 + open[$1.0] - $1.1 }, 0)
-        for (j, height) in zip(inFront, heights) {
-            let more = min(room, open[j] - height), height = min(height + more, max(end - y, closed[j])), start = min(y, end - height)
-            places[j] = start...start + height
-            y += height + gap
-            room -= more
         }
         return places
     }

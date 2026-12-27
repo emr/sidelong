@@ -10,8 +10,6 @@ enum Theme {
     static let surfaceRaised = color(light: 0xDFE3EA, dark: 0x363B44)
     /// Laid on Liquid Glass. In dark it's lighter than `surface`, so that the dock stands out.
     static let glass = color(light: 0xFFFFFF, dark: 0x363C46).opacity(0.6)
-    /// What lies on the side panel's glass: just solid enough to read it over any window or wallpaper.
-    static let onGlass = Card.plain.onGlass
     static let rule = color(light: 0xD9DCE2, dark: 0x2B2F36, strongLight: 0x8A909B, strongDark: 0x6B7280)
     static let ink = color(light: 0x15171C, dark: 0xF3F4F6)
     static let secondary = color(light: 0x5C636F, dark: 0xA3A9B3, strongLight: 0x3A3F48, strongDark: 0xD0D4DB)
@@ -42,23 +40,15 @@ enum Theme {
     /// The cards of the pile. What a card is about has its color, so that what's going on now is seen before anything else.
     /// Only a card that needs the user is as bright as `attention`; the others have a tint, on which every color above can be
     /// read. What's over has none: in the window its card is an outline.
-    struct Card {
-        let solid: Color, onGlass: Color
-
-        static let plain = Card(light: 0xFFFFFF, dark: 0x2A2E35)
-        static let finished = Card(light: 0xE7E1FB, dark: 0x3A3060, onGlass: (0xDDD2FD, 0x3F2D80))
-        static let working = Card(light: 0xDDF3E4, dark: 0x1B3527, onGlass: (0xC9F0D3, 0x0E4426))
-        static let usage = Card(light: 0xE3EDFB, dark: 0x1C2C42, onGlass: (0xCFE2FD, 0x12386A))
-        static let past = Card(light: 0xF4F5F8, dark: 0x0F1114)
+    enum Card {
+        static let plain = color(light: 0xFFFFFF, dark: 0x2A2E35)
+        static let finished = color(light: 0xE7E1FB, dark: 0x3A3060)
+        static let working = color(light: 0xDDF3E4, dark: 0x1B3527)
+        static let usage = color(light: 0xE3EDFB, dark: 0x1C2C42)
+        static let past = Theme.background
         /// It needs the user, who has seen it.
-        static let seen = Card(light: 0xFBF0CC, dark: 0x3B3318, onGlass: (0xFFEBAE, 0x4C3D06))
-        static let warning = Card(light: 0xFCE3DB, dark: 0x47251D, onGlass: (0xFFD6CA, 0x5C2215))
-
-        /// What's behind the glass takes some of a tint away, so there it's a stronger one.
-        private init(light: UInt32, dark: UInt32, onGlass strong: (light: UInt32, dark: UInt32)? = nil) {
-            solid = color(light: light, dark: dark)
-            onGlass = color(light: strong?.light ?? light, dark: strong?.dark ?? dark, opacity: (light: 0.75, dark: 0.6))
-        }
+        static let seen = color(light: 0xFBF0CC, dark: 0x3B3318)
+        static let warning = color(light: 0xFCE3DB, dark: 0x47251D)
     }
 
     /// Colors that tell series apart in a chart, in this order. They stay apart for color-blind readers too, which more

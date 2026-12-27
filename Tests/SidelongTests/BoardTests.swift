@@ -21,9 +21,9 @@ final class BoardCardTests: XCTestCase {
     // MARK: Where the cards lie
 
     /// The cards on the screen, from the upper end of its free space.
-    private func cards(_ plan: PilePlan, below: CGFloat, hovered: PilePlan.Hovered? = nil) -> [ClosedRange<CGFloat>] {
+    private func cards(_ plan: PilePlan, below: CGFloat) -> [ClosedRange<CGFloat>] {
         let up = plan.length - min(max(below, 0), plan.length)
-        return plan.places(below: below, hovered: hovered).map { $0.lowerBound - up...$0.upperBound - up }
+        return plan.places(below: below).map { $0.lowerBound - up...$0.upperBound - up }
     }
 
     private func check(_ cards: [ClosedRange<CGFloat>], _ expected: [ClosedRange<CGFloat>], _ message: String = "", line: UInt = #line) {
@@ -76,155 +76,6 @@ final class BoardCardTests: XCTestCase {
                 XCTAssertEqual(place.upperBound - place.lowerBound, longer[i], accuracy: 0.01, "card \(i) in \(space)")
             }
         }
-    }
-
-    func testTheCardUnderThePointerOpens() {
-        let plan = PilePlan(closed: [100, 100, 100, 100], open: [250, 250, 250, 200], space: 530)
-        check(cards(plan, below: 0, hovered: .init(card: 2, pointer: 270, height: 250)), [-150 ... -50, -40...60, 70...320, 330...530], "upward")
-        check(cards(plan, below: 0, hovered: .init(card: 1, pointer: 150, height: 250)), [-60...40, 50...300, 310...410, 330...530], "and down, behind the front one")
-        check(cards(plan, below: 0, hovered: .init(card: 1, pointer: 5, height: 250)), [-110 ... -10, 0...250, 260...360, 330...530], "the pointer stays on it")
-        check(cards(plan, below: 0, hovered: .init(card: 2, pointer: 270, height: 200)), [-100...0, 10...110, 120...320, 330...530], "what's added after that has no room")
-        check(cards(plan, below: 0, hovered: .init(card: 3, pointer: 400, height: 200)), cards(plan, below: 0), "the front one is open")
-        let long = PilePlan(closed: [100, 100, 100, 100], open: [900, 900, 900, 200], space: 530)
-        check(cards(long, below: 0, hovered: .init(card: 2, pointer: 270, height: 900)), [-170 ... -70, -60...40, 50...320, 330...530], "as far as there's room")
-        let low = PilePlan(closed: [100, 100, 137, 53], open: [900, 520, 450, 53], space: 690)
-        let above = cards(low, below: 0, hovered: .init(card: 1, pointer: 450, height: 520))
-        check([above[3]], [cards(low, below: 0)[3]])
-        XCTAssertLessThan(above[1].upperBound, above[2].lowerBound, "a card that's higher than the front one doesn't fit behind it")
-        // Even at its very end, where the pointer comes from the front one.
-        let roomy = PilePlan(closed: [100, 100, 100], open: [250, 250, 200], space: 800), rest = cards(roomy, below: 0)
-        check([cards(roomy, below: 0, hovered: .init(card: 1, pointer: rest[1].upperBound - 1, height: 250))[2]], [rest[2]])
-        let short = PilePlan(closed: [100, 100], open: [900, 200], space: 320)
-        check(cards(short, below: 0, hovered: .init(card: 0, pointer: 50, height: 900)), [0...240, 260...460], "but more than a little")
-    }
-
-    /// The pointer goes up from card to card, and the last one is much longer than the others.
-    func testTheCardsBeforeCloseOnlyAsFarAsTheyMust() {
-        let plan = PilePlan(closed: [100, 100, 100, 100], open: [100, 150, 400, 100], space: 1000)
-        check(cards(plan, below: 0, hovered: .init(card: 2, pointer: 820, height: 400)), [222...322, 348...448, 474...874, 900...1000])
-        check(cards(plan, below: 0, hovered: .init(card: 1, pointer: 440, height: 150)), [306...406, 432...582, 608...874, 900...1000])
-        check(cards(plan, below: 0, hovered: .init(card: 0, pointer: 400, height: 100)), [392...492, 518...668, 694...874, 900...1000])
-        check(cards(plan, below: 0, hovered: .init(card: 0, pointer: 50, height: 100)), [42...142, 298...448, 474...874, 900...1000], "no card opens further than that")
-    }
-
-    /// Whatever the heights and wherever the pointer is, it's on the card that opened, and nothing covers that one.
-    func testThePointerIsOnItsCard() {
-        let closed: [CGFloat] = [90, 95, 60, 150, 88, 88, 70, 120], open: [CGFloat] = [120, 95, 700, 420, 260, 90, 500, 230]
-        // The front card may be lower than those behind it.
-        for (space, last) in [(CGFloat(450), CGFloat(230)), (800, 230), (1300, 230), (4000, 230), (450, 53), (800, 53)] {
-            let plan = PilePlan(closed: closed.dropLast() + [last], open: open.dropLast() + [last], space: space)
-            for below in stride(from: 0, through: plan.length, by: plan.length / 9) {
-                let before = cards(plan, below: below), front = before[7]
-                for i in open.indices.dropLast() {
-                    let height = before[i].upperBound - before[i].lowerBound
-                    for pointer in stride(from: 0, to: min(space, front.lowerBound), by: space / 40) {
-                        let after = cards(plan, below: below, hovered: .init(card: i, pointer: pointer, height: open[i])), place = after[i]
-                        let message = "card \(i) in \(space), \(below) below, pointer at \(pointer)"
-                        XCTAssertGreaterThan(place.upperBound - place.lowerBound, min(open[i], height + 140) - 1, message)
-                        XCTAssertLessThan(place.upperBound - place.lowerBound, open[i] + 0.01, message)
-                        XCTAssertTrue(place.lowerBound - 0.01 <= pointer && pointer <= place.upperBound + 0.01, message)
-                        XCTAssertGreaterThan(after[7].lowerBound, front.lowerBound - 0.01, message)
-                        for next in after[(i + 1)...] { XCTAssertGreaterThan(next.lowerBound, place.upperBound + 9.99, message) }
-                        let end = max(after[7].upperBound - Pile.tail, after[7].lowerBound - 10)
-                        for next in after[(i + 1)..<7] { XCTAssertLessThan(next.upperBound, end + 0.01, message) }
-                        // On a card that's open anyway, nothing moves.
-                        if height > open[i] - 0.5, before[i].lowerBound + 0.1 < pointer, pointer < before[i].upperBound - 0.1 { check(after, before, message) }
-                    }
-                }
-            }
-        }
-    }
-
-    func testOnlyAPointerThatRestsOpensACard() async {
-        let hover = PileHover()
-        hover.cards = ["back", "tokens", "limits", "front"]
-        hover.places = ["back": 0...90, "tokens": 100...190, "limits": 200...290, "front": 300...500]
-        hover.heights = ["back": 200, "tokens": 300, "limits": 90, "front": 200]
-        hover.move(to: 150)
-        XCTAssertNotNil(hover.waiting)
-        XCTAssertNil(hover.card, "not at once")
-        hover.move(to: nil)
-        XCTAssertNil(hover.waiting, "it only passed by")
-        hover.move(to: 150)
-        hover.move(to: 160)
-        await hover.waiting?.value
-        XCTAssertEqual(hover.card, .init(id: "tokens", pointer: 160, height: 300, wasOpen: false))
-        XCTAssertTrue(hover.isOpen("tokens"))
-        hover.move(to: 195)
-        XCTAssertNil(hover.waiting, "between two cards")
-        hover.move(to: 250)
-        await hover.waiting?.value
-        XCTAssertEqual(hover.card?.id, "limits")
-        XCTAssertFalse(hover.isOpen("limits"), "it was open")
-        // This one only stays open because the pointer was on one behind it.
-        hover.places["tokens"] = -110...190
-        hover.move(to: 150)
-        await hover.waiting?.value
-        XCTAssertTrue(hover.isOpen("tokens"))
-        hover.places["tokens"] = 100...190
-        hover.move(to: 350)
-        await hover.waiting?.value
-        XCTAssertNil(hover.card, "the front one is always open")
-        hover.move(to: 150)
-        await hover.waiting?.value
-        hover.rest()
-        XCTAssertNil(hover.card, "it scrolls")
-        hover.move(to: 153)
-        XCTAssertNil(hover.waiting, "that was the wheel")
-        hover.move(to: 170)
-        await hover.waiting?.value
-        XCTAssertEqual(hover.card?.id, "tokens")
-        hover.move(to: nil)
-        await hover.waiting?.value
-        XCTAssertNil(hover.card)
-    }
-
-    func testNothingMovesInTheMiddleOfAClick() async {
-        let hover = PileHover()
-        hover.cards = ["tokens", "front"]
-        hover.places = ["tokens": 100...190, "front": 200...400]
-        hover.heights = ["tokens": 300, "front": 200]
-        var isPressed = true
-        hover.isPressed = { isPressed }
-        hover.move(to: 150)
-        await hover.waiting?.value
-        XCTAssertNil(hover.card)
-        isPressed = false
-        hover.move(to: 160)
-        await hover.waiting?.value
-        XCTAssertNotNil(hover.card)
-        // The pointer leaves, and the user clicks in another window at once.
-        hover.move(to: nil)
-        isPressed = true
-        try? await Task.sleep(for: .milliseconds(500))
-        XCTAssertNotNil(hover.card)
-        isPressed = false
-        await hover.waiting?.value
-        XCTAssertNil(hover.card, "nothing says again that the pointer is gone")
-    }
-
-    func testScrollingClosesItButNotAPileThatChanges() async {
-        let hover = PileHover()
-        hover.cards = ["tokens", "front"]
-        hover.places = ["tokens": 100...190, "front": 200...400]
-        hover.heights = ["tokens": 300, "front": 200]
-        let start = utc("2026-01-02T12:00:00Z")
-        hover.scroll(to: 0, length: 900, now: start)
-        hover.move(to: 150)
-        await hover.waiting?.value
-        hover.scroll(to: 0, length: 920, now: start + 60)
-        hover.scroll(to: 7, length: 920, now: start + 60.1)
-        hover.scroll(to: 0, length: 920, now: start + 60.9)
-        XCTAssertNotNil(hover.card, "it only went back to its end")
-        hover.scroll(to: 0.6, length: 920, now: start + 70)
-        XCTAssertNotNil(hover.card)
-        hover.scroll(to: 1.2, length: 920, now: start + 70.1)
-        XCTAssertNil(hover.card, "however slowly")
-        hover.move(to: 170)
-        await hover.waiting?.value
-        hover.scroll(to: 1.2, length: 950, now: start + 80)
-        hover.scroll(to: 60, length: 950, now: start + 80.5)
-        XCTAssertNil(hover.card, "that far it doesn't go by itself")
     }
 
     /// Whatever the heights, no card is hidden before it's open, and a tap shows all of it.

@@ -33,15 +33,16 @@ extension View {
 }
 
 private extension BoardCard.Rank {
-    var card: Theme.Card {
+    var color: Color {
         switch self {
-        case .past: .past
-        case .rare, .needsYou: .plain       // the latter is yellow
-        case .facts: .usage
-        case .working: .working
-        case .later: .seen
-        case .warning: .warning
-        case .finished: .finished
+        case .past: Theme.Card.past
+        case .rare: Theme.Card.plain
+        case .facts: Theme.Card.usage
+        case .working: Theme.Card.working
+        case .later: Theme.Card.seen
+        case .warning: Theme.Card.warning
+        case .finished: Theme.Card.finished
+        case .needsYou: Theme.attention
         }
     }
 }
@@ -49,7 +50,6 @@ private extension BoardCard.Rank {
 private struct CardShape: ViewModifier {
     let rank: BoardCard.Rank
     let tail: CGFloat
-    @Environment(\.isOnGlass) private var isOnGlass
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: Theme.Radius.dock, style: .continuous), needsYou = rank == .needsYou
@@ -57,13 +57,8 @@ private struct CardShape: ViewModifier {
             .frame(maxWidth: .infinity, alignment: .top)
             .background {
                 ZStack {
-                    shape.fill(needsYou ? Theme.attention : rank.card.solid).shadow(color: .black.opacity(rank == .past ? 0 : 0.18), radius: 7, y: -2)
-                    if isOnGlass, !needsYou {
-                        // A see-through card shows the glass, but not the cards behind it.
-                        shape.fill(.black).blendMode(.destinationOut)
-                        shape.fill(rank.card.onGlass)
-                    }
-                    shape.strokeBorder(needsYou ? Theme.attentionInk.opacity(0.18) : isOnGlass ? Theme.ink.opacity(0.08) : Theme.rule, lineWidth: 1)
+                    shape.fill(rank.color).shadow(color: .black.opacity(rank == .past ? 0 : 0.18), radius: 7, y: -2)
+                    shape.strokeBorder(needsYou ? Theme.attentionInk.opacity(0.18) : Theme.rule, lineWidth: 1)
                 }
                 .padding(.bottom, -tail)
             }
