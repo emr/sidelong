@@ -94,3 +94,8 @@ extension MonitorModule {
 extension MonitorModule where Self: ObservableObject, ObjectWillChangePublisher == ObservableObjectPublisher {
     var changes: AnyPublisher<Void, Never> { objectWillChange.eraseToAnyPublisher() }
 }
+
+extension Notification.Name {
+    /// Another copy of Sidelong is about to open and reads the settings (App/NewCopy.swift). Save what isn't saved yet.
+    static let willOpenNewCopy = Notification.Name("willOpenNewCopy")
+}

@@ -29,7 +29,10 @@ enum URLRouter {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
-        MainActor.assumeIsolated { Updater.shared.start() }
+        MainActor.assumeIsolated {
+            Updater.shared.start()
+            NewCopy.shared.start()
+        }
     }
 
     /// SwiftUI would quit an app whose only window closes.

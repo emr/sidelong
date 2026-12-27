@@ -16,7 +16,7 @@ A macOS dashboard for the **Corsair XENEON EDGE**, standing in portrait next to 
 
 You need a Mac with macOS 14 or later, with Apple silicon or an Intel processor.
 
-1. Download the zip from [Releases](https://github.com/emr/sidelong/releases), unzip it, and move Sidelong to Applications.
+1. Download the zip from [Releases](https://github.com/emr/sidelong/releases), unzip it, and move Sidelong to Applications. That one copy is for every account on your Mac, each with its own settings and keys.
 2. Open it. The app isn't notarized by Apple, so macOS blocks it the first time: allow it in System Settings → Privacy & Security → Open Anyway.
 3. In System Settings → Displays, rotate the XENEON EDGE to portrait. On first launch Sidelong opens on it in full screen.
 
