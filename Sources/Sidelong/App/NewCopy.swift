@@ -10,18 +10,30 @@ final class NewCopy {
     /// Which copy lies there. A new one has another file number, and one that's put back has its old one.
     struct Copy: Equatable { let file: UInt64, changed: Date }
 
-    /// Says when to restart: once a new copy has been there for two looks in a row. An installer that puts a broken version
-    /// back does so in less time.
+    /// Says when to restart: once a new copy has been there for three minutes. An installer that puts a broken version back
+    /// does so in less time.
     struct Watch {
+        static let wait: TimeInterval = 180, tries = 3
         let own: Copy
-        private var last: Copy?
+        private var seen: (copy: Copy, since: Date)?
+        private var failures = 0
         init(own: Copy) { self.own = own }
 
-        /// `now` is nil while there's none, halfway through an installation or after Sidelong was removed.
-        mutating func sees(_ now: Copy?) -> Bool {
-            defer { last = now }
-            return now != nil && now != own && now == last
+        /// `copy` is nil while there's none, halfway through an installation or after Sidelong was removed.
+        mutating func sees(_ copy: Copy?, at now: Date) -> Bool {
+            guard let copy, copy != own else {
+                (seen, failures) = (nil, 0)
+                return false
+            }
+            guard let seen, seen.copy == copy else {
+                (self.seen, failures) = ((copy, now), 0)
+                return false
+            }
+            return failures < Self.tries && now.timeIntervalSince(seen.since) >= Self.wait
         }
+
+        /// It didn't open, or not for long. After a few tries only another copy counts.
+        mutating func failed() { failures += 1 }
     }
 
     private var watch: Watch?
@@ -33,10 +45,10 @@ final class NewCopy {
         guard timer == nil, app.deletingLastPathComponent().lastPathComponent == "Applications", let program = Bundle.main.executablePath,
               let own = Self.copy(at: program) else { return }
         watch = Watch(own: own)
-        timer = .scheduledTimer(withTimeInterval: 150, repeats: true) { [weak self] _ in
+        timer = .scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.look(app, program) }
         }
-        timer?.tolerance = 15
+        timer?.tolerance = 10
     }
 
     static func copy(at path: String) -> Copy? {
@@ -46,23 +58,35 @@ final class NewCopy {
     }
 
     private func look(_ app: URL, _ program: String) {
-        guard watch?.sees(Self.copy(at: program)) == true, !isOpening, !isInUse else { return }
+        guard !isOpening, watch?.sees(Self.copy(at: program), at: Date()) == true, !isInUse else { return }
         isOpening = true
-        let how = NSWorkspace.OpenConfiguration()
-        how.createsNewApplicationInstance = true
-        how.activates = false
-        // The new one opens first. If it can't, this one stays and tries again at the next look.
-        NSWorkspace.shared.openApplication(at: app, configuration: how) { _, error in
-            if let error { NSLog("Can't open the new version: %@", error.localizedDescription) }
-            let opened = error == nil
-            Task { @MainActor in
-                if opened { NSApp.terminate(nil) } else { NewCopy.shared.isOpening = false }
-            }
+        Task {
+            if await opens(app) { return NSApp.terminate(nil) }
+            watch?.failed()
+            isOpening = false
         }
     }
 
-    /// Someone is at work in Sidelong: a restart can wait.
+    /// Opens the new one next to this one, which only goes once the new one has stayed open. If it can't, this one stays.
+    private func opens(_ app: URL) async -> Bool {
+        NotificationCenter.default.post(name: .willOpenNewCopy, object: nil)
+        let how = NSWorkspace.OpenConfiguration()
+        how.createsNewApplicationInstance = true
+        how.activates = false
+        how.promptsUserIfNeeded = false
+        do {
+            let new = try await NSWorkspace.shared.openApplication(at: app, configuration: how)
+            try await Task.sleep(for: .seconds(10))
+            return !new.isTerminated
+        } catch {
+            NSLog("Can't open the new version: %@", error.localizedDescription)
+            return false
+        }
+    }
+
+    /// Someone is at work in Sidelong: a restart can wait. The side panel takes the keys without making the app active.
     private var isInUse: Bool {
-        NSApp.isActive && CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!) < 60
+        (NSApp.isActive || NSApp.keyWindow != nil)
+            && CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!) < 60
     }
 }

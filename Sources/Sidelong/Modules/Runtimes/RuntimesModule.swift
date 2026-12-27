@@ -164,7 +164,8 @@ final class RuntimesModule: ObservableObject, MonitorModule {
             self?.localSessions = $0
             self?.rebuild()
         }, agents.$hasScanned.filter { $0 }.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.updateLoading() },
-            NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification).sink { [weak self] _ in self?.saveHistory() }]
+            NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)
+                .merge(with: NotificationCenter.default.publisher(for: .willOpenNewCopy)).sink { [weak self] _ in self?.saveHistory() }]
         agents.start()
         workspace.start()
         struct Work: Equatable { let isConnected: Bool, sessions: [AgentSession], tools: [String] }

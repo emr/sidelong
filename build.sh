@@ -80,10 +80,13 @@ lipo "$APP/Contents/MacOS/$NAME" -verify_arch $ARCHS
 echo "Built $APP"
 
 if [[ "${1:-}" == "--install" ]]; then
-  # One copy: where it is already, else only for this account.
+  # In /Applications if Sidelong is there, else only for this account.
   TO=~/Applications
   if [[ -d /Applications/$NAME.app ]]; then TO=/Applications; fi
   mkdir -p "$TO"
+  if [[ ! -w "$TO" || ( -e "$TO/$NAME.app" && ! -w "$TO/$NAME.app" ) ]]; then
+    echo "Another account installed $TO/$NAME.app. Install from there." >&2; exit 1
+  fi
   # Only this account's. In the others it restarts by itself (App/NewCopy.swift).
   pkill -U "$UID" -x $NAME 2>/dev/null || true
   # Wait (up to 5 s) for the old copy to exit; opening while it's still quitting fails with error -600.

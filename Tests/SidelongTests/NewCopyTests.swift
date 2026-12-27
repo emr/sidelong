@@ -8,21 +8,37 @@ final class NewCopyTests: XCTestCase {
     private let new = NewCopy.Copy(file: 2, changed: Date(timeIntervalSince1970: 2))
     private let newer = NewCopy.Copy(file: 3, changed: Date(timeIntervalSince1970: 3))
 
+    /// What it says at each minute, for what lies there then.
     private func answers(_ copies: [NewCopy.Copy?]) -> [Bool] {
         var watch = NewCopy.Watch(own: old)
-        return copies.map { watch.sees($0) }
+        return copies.enumerated().map { watch.sees($1, at: Date(timeIntervalSince1970: Double($0) * 60)) }
     }
 
-    func testStaysWhileNothingChanges() { XCTAssertEqual(answers([old, old, old]), [false, false, false]) }
+    func testStaysWhileNothingChanges() { XCTAssertFalse(answers([old, old, old, old, old]).contains(true)) }
 
     func testRestartsOnceANewCopyStays() {
-        XCTAssertEqual(answers([old, new, new, new]), [false, false, true, true])
-        XCTAssertEqual(answers([new, newer, newer]), [false, false, true])
+        XCTAssertEqual(answers([old, new, new, new, new, new]), [false, false, false, false, true, true])
+        XCTAssertEqual(answers([new, new, newer, newer, newer, newer]), [false, false, false, false, false, true])
     }
 
-    func testStaysWhenTheOldCopyIsPutBack() { XCTAssertEqual(answers([new, old, old]), [false, false, false]) }
+    func testStaysWhenTheOldCopyIsPutBack() { XCTAssertFalse(answers([new, new, old, old, old, old]).contains(true)) }
 
-    func testStaysWhenThereIsNone() { XCTAssertEqual(answers([nil, nil, new, nil, new, new]), [false, false, false, false, false, true]) }
+    func testStaysWhenThereIsNone() {
+        XCTAssertEqual(answers([nil, new, new, nil, new, new, new, new]), [false, false, false, false, false, false, false, true])
+    }
+
+    func testGivesUpOnACopyThatDoesNotOpen() {
+        var watch = NewCopy.Watch(own: old)
+        func sees(_ copy: NewCopy.Copy, _ minute: Double) -> Bool { watch.sees(copy, at: Date(timeIntervalSince1970: minute * 60)) }
+        _ = sees(new, 0)
+        for minute in 3..<6 {
+            XCTAssertTrue(sees(new, Double(minute)))
+            watch.failed()
+        }
+        XCTAssertFalse(sees(new, 6))
+        XCTAssertFalse(sees(newer, 7))
+        XCTAssertTrue(sees(newer, 10))
+    }
 
     func testTellsAMovedCopyFromAnother() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
