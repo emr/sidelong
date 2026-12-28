@@ -23,7 +23,7 @@ final class AgentStore: ObservableObject {
 
     /// The tools with a turn running.
     var busyTools: Set<AITool> { Set(sessions.filter { $0.status == .busy }.map(\.tool)) }
-    var activeCount: Int { sessions.filter(\.isActive).count }
+    private var activeCount: Int { sessions.filter(\.isActive).count }
 
     /// Call `stop()` once for every `start()`.
     func start() {

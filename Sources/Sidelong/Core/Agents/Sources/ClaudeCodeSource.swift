@@ -16,15 +16,11 @@ final class ClaudeCodeSource: AgentSessionSource, @unchecked Sendable {
     private struct CachedTail { let mtime: Date; let size: Int; let tail: Tail }
 
     private let sessionsDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/sessions")
-    private let projectsDir: URL
+    private let projectsDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/projects")
     private let lock = NSLock()
     private var tails: [String: CachedTail] = [:]          // by transcript path
     private var transcriptPaths: [String: URL] = [:]       // by session id
     private var lastGood: [Int32: AgentSession] = [:]      // last readable state per pid (files can be mid-write)
-
-    init(projectsDir: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/projects")) {
-        self.projectsDir = projectsDir
-    }
 
     func scan(_ procs: ProcessTable) -> [AgentSession] {
         lock.lock(); defer { lock.unlock() }
