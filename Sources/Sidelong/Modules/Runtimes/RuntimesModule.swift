@@ -111,15 +111,29 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     func makeSettings() -> AnyView? { AnyView(RuntimesSettings(module: self)) }
     func makeMenuItems() -> AnyView? { AnyView(RuntimesMenuItems(module: self)) }
     var alerts: [ModuleAlert] {
-        needYou.map { s in
-            ModuleAlert(ids: s.alertIds, title: s.agent, subtitle: s.title, body: AgentText.clean(s.activity ?? "Waiting for you"),
-                        since: s.needsYouSince(projects: projectAlerts))
+        let windowed = SessionWindow.windowedApps
+        return hosts.flatMap { h in
+            h.sessions.filter { !isSeen($0) && !isPutAway($0) && !($0.state == .background && $0.isRead) }.compactMap { s in
+                s.alert(since: s.state == .needsYou ? s.needsYouSince(projects: projectAlerts) : s.since, delay: projectAlerts.delay[s.id] ?? 0,
+                        worked: history.worked(s, on: h), isHere: h.isCurrent, windowed: windowed)
+            }
         }
     }
+
+    var alertSources: [ModuleAlert.Source] { platforms(now: Date()).map { .init($0.platform) } }
+
+    /// Who was away may answer a notification about one that's idle by now.
+    private func session(_ ids: Set<String>) -> RuntimeSession? {
+        (hosts.flatMap(\.sessions) + hosts.flatMap(\.idle).map(\.session)).first { !$0.alertIds.isDisjoint(with: ids) }
+    }
+
     func openAlert(_ ids: Set<String>) async -> Bool {
-        guard let s = needYou.first(where: { !$0.alertIds.isDisjoint(with: ids) }),
-              SessionWindow.isKnown(for: s) else { return false }
+        guard let s = session(ids), SessionWindow.isKnown(for: s) else { return false }
         return await openWindow(of: s)
+    }
+
+    func putOffAlert(_ ids: Set<String>) {
+        if let s = session(ids) { putOff(s) }
     }
 
     /// Whether the user has opened or read a session that needs them. Its card is then no longer yellow, nor in front.
@@ -350,7 +364,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         projectsTask = nil
         let step = ClaudeCloud.next(projectThreads, result)
         projectThreads = step.threads
-        if case .success = result { projectAlerts.update(step.threads, now: Date()) }
+        if case .success = result { projectAlerts.update(step.threads, isWhole: step.problem == nil, now: Date()) }
         failures[Self.projectsName] = step.problem
         if step.isBreak { projectsBreak = Date().addingTimeInterval(step.wait) }
         return step.problem == nil && hasNewCloudQuestion ? min(step.wait, ClaudeCloud.activeWait) : step.wait
@@ -596,6 +610,9 @@ final class RuntimesModule: ObservableObject, MonitorModule {
                 row.idle.append(IdleAgent(id: s.id, name: s.project, title: title, source: .local, launcher: starter, folder: s.cwd, lastActive: s.since,
                                           local: s))
             }
+        }
+        for (i, s) in row.sessions.enumerated() where (s.state == .done || s.state == .background) && s.local?.hasFailed == true {
+            row.sessions[i].isFailed = true
         }
     }
 }

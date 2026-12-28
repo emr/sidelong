@@ -71,6 +71,8 @@ struct RuntimeSession: Identifiable, Equatable, Sendable {
     var isRead = false
     /// It stopped with an error.
     var isFailed = false
+    /// How long it stays once it's done.
+    var listedFor: TimeInterval = AgentSession.recentlyDoneWindow
     /// The checklist of a Claude Projects thread, and its project's icon.
     var steps: Steps? = nil
     var emoji: String? = nil
