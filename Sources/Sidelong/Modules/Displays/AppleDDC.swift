@@ -166,9 +166,9 @@ enum AppleDDC {
         if !hasTwin, known.count == 1 { return known[0] }
         let possible = known.isEmpty ? unread : hasTwin ? (known + unread).sorted() : known
         guard let at = nodes.firstIndex(of: .screen(path: location)) else { return nil }
-        func number(of port: Int) -> Int? { if case .port(let path, _) = nodes[port] { number(after: "/dcpext", in: path) } else { nil } }
+        func number(of port: Int) -> Int? { if case .port(let path, _) = nodes[port] { Self.number(after: "/dcpext", in: path) } else { nil } }
         // "…/dispext1@…" draws what goes through "…/dcpext1@…". Where they have no number, a port comes after its screen.
-        let n = number(after: "/dispext", in: location)
+        let n = Self.number(after: "/dispext", in: location)
         if n != nil {
             let same = possible.filter { number(of: $0) == n }
             if same.count == 1 { return same[0] }
