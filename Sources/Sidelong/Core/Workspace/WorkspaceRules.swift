@@ -259,7 +259,7 @@ struct WorkspaceRules {
     }
 
     private mutating func send(_ d: InputDevice, from place: ComputerID, to computer: ComputerID, now: Date) -> Move.Send? {
-        guard d.canMove, let i = known.firstIndex(where: { $0.device.isSame(as: d) }), let host = known[i].channels[computer] ?? nil,
+        guard d.canMove, let i = known.firstIndex(where: { $0.device.isSame(as: d) }), let host = known[i].channel(on: computer),
               host != d.host else { return nil }
         sent[known[i].id] = (computer, now)
         return .init(computer: place, device: d.id, host: host)
@@ -301,7 +301,7 @@ struct WorkspaceRules {
     /// Easy-Switch devices that can't follow yet, because they've never been on one of the computers.
     func toLearn(_ computers: [ComputerID]) -> [(device: InputDevice, missing: ComputerID)] {
         known.filter(\.device.canMove).flatMap { k in
-            computers.filter { (k.channels[$0] ?? nil) == nil }.map { (k.device, $0) }
+            computers.filter { k.channel(on: $0) == nil }.map { (k.device, $0) }
         }
     }
 }

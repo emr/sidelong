@@ -114,6 +114,9 @@ struct WorkspaceConfig: Codable, Equatable, Sendable {
         /// A key press on it brings the workspace: for a keyboard that stays with one computer.
         var keysCount = false
 
+        /// Nil when it hasn't been there, or has no channel there.
+        func channel(on id: ComputerID) -> Int? { channels[id] ?? nil }
+
         /// It's a wireless receiver that a USB switch takes to other computers. Most stay plugged in.
         var isSwitchedReceiver: Bool { device.isReceiver == true && channels.count > 1 }
     }
@@ -125,6 +128,9 @@ struct WorkspaceConfig: Codable, Equatable, Sendable {
     var notShared: [String] = []
     /// Removed computers whose agent hasn't heard it yet. Until then it goes on bringing the monitors there.
     var leaving: [ComputerID: Date] = [:]
+
+    /// The computers that a monitor is connected to, this Mac first.
+    func computers(sharing m: Monitor) -> [ComputerID] { [.mac] + computers.map(\.id).filter { m.keys[$0] != nil } }
 
     static func load(_ url: URL) throws -> WorkspaceConfig? {
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }

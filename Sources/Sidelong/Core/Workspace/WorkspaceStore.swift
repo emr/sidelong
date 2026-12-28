@@ -112,7 +112,7 @@ final class WorkspaceStore: ObservableObject {
     /// can go.
     func canAsk(for id: ComputerID) -> Bool {
         onChange != nil && (config.monitors.contains { $0.staysPut != true && $0.inputs[id] != nil }
-            || config.devices.contains { $0.device.canMove && ($0.channels[id] ?? nil) != nil })
+            || config.devices.contains { $0.device.canMove && $0.channel(on: id) != nil })
     }
     func ask(for id: ComputerID) { onChange?(.asked(id)) }
 

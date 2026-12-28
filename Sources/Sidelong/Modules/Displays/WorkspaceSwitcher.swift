@@ -482,7 +482,7 @@ final class WorkspaceSwitcher: ObservableObject {
 
     /// Computers whose input on a monitor isn't known yet.
     func missing(_ m: WorkspaceConfig.Monitor) -> [ComputerID] {
-        ([.mac] + store.config.computers.map(\.id).filter { m.keys[$0] != nil }).filter { m.inputs[$0] == nil }
+        store.config.computers(sharing: m).filter { m.inputs[$0] == nil }
     }
 
     /// Whether the user has to tell which computer the monitor shows now: nobody else can.
