@@ -431,4 +431,7 @@ final class WorkspaceMember: ObservableObject {
     }
     private static let unknownSelf = ComputerID("self")
     func isThisMac(_ id: ComputerID) -> Bool { id == workspace?.you ?? Self.unknownSelf }
+
+    /// What to call a computer of the workspace that this Mac joined.
+    func name(of c: AgentMessage.Workspace.Computer) -> String { isThisMac(c.id) ? "This Mac" : c.name }
 }
