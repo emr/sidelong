@@ -72,6 +72,17 @@ final class ModuleRegistry: ObservableObject {
         for m in enabled { m.refresh(reason) }
     }
 
+    /// What lies on the dashboard's pile, from the back to the front: the modules' cards without those the user swiped away,
+    /// and what's over. With it the lanes of everyone who worked.
+    func pile(now: Date) -> (cards: [BoardCard], lanes: [WorkLane]) {
+        let cards = enabled.flatMap(\.cards).filter { cleared.isShown($0, now: now) }
+        let lanes = WorkLog.lanes(of: enabled.map(\.work), now: now)
+        return (BoardCard.pile(cards + BoardCard.past(lanes, shown: cards.reduce(into: []) { $0.formUnion($1.lanes) }, now: now)), lanes)
+    }
+
+    /// How many of their cards are missing there because the user swiped them away.
+    func hiddenCards(now: Date) -> Int { enabled.flatMap(\.cards).filter { !cleared.isShown($0, now: now) }.count }
+
     /// `sidelong://<module id>/<path…>`: hands the path to that module if it's enabled.
     @discardableResult
     func open(_ url: URL) -> Bool {

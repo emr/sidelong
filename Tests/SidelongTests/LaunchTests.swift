@@ -3,14 +3,18 @@ import SwiftUI
 import XCTest
 @testable import Sidelong
 
-/// When the dashboard shows its cards.
+/// When the dashboard shows its cards, and which.
 @MainActor
 final class LaunchTests: XCTestCase {
     private final class FakeModule: ObservableObject, MonitorModule {
         let id: String, title = "Fake", symbol = "circle"
         @Published var isLoading: Bool
-        init(_ id: String, isLoading: Bool) { self.id = id; self.isLoading = isLoading }
-        var cards: [BoardCard] { [BoardCard(id: id, rank: .facts) { _, _ in AnyView(EmptyView()) }] }
+        var cards: [BoardCard], work = WorkLog()
+        init(_ id: String, isLoading: Bool) {
+            self.id = id
+            self.isLoading = isLoading
+            cards = [BoardCard(id: id, rank: .facts) { _, _ in AnyView(EmptyView()) }]
+        }
     }
 
     private struct NoSessions: AgentSessionSource {
@@ -37,5 +41,28 @@ final class LaunchTests: XCTestCase {
         agents.scan()
         for _ in 0..<100 where !agents.hasScanned { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertTrue(agents.hasScanned)
+    }
+
+    func testWhatLiesOnThePile() {
+        let agents = FakeModule("test.agents", isLoading: false), limits = FakeModule("test.limits", isLoading: false)
+        let modules = ModuleRegistry([agents, limits]), today = WorkDay.starts(now: Date())[0], now = today + 8 * 3600
+        func lane(_ id: String) -> WorkLane { WorkLane(id: id, name: id, blocks: [WorkBlock(start: now - 7200, end: now - 3600)]) }
+        func pile() -> [String] { modules.pile(now: now).cards.map(\.id) }
+        agents.cards = [BoardCard(id: "works", rank: .working, lanes: ["a"]) { _, _ in AnyView(EmptyView()) }]
+        agents.work = WorkLog(lanes: [lane("a"), lane("b")])
+        limits.cards = [BoardCard(id: "limits", rank: .facts, swipe: .hide()) { _, _ in AnyView(EmptyView()) }]
+        let past = "past|\(Int(today.timeIntervalSince1970))"
+        XCTAssertEqual(pile(), [past, "limits", "works"])
+        XCTAssertEqual(modules.pile(now: now).lanes.map(\.id), ["a", "b"])
+        XCTAssertEqual(modules.hiddenCards(now: now), 0)
+        let undo = modules.cleared.hide("limits", news: [], now: now)
+        XCTAssertEqual(pile(), [past, "works"], "the user swiped it away")
+        XCTAssertEqual(modules.hiddenCards(now: now), 1)
+        undo?()
+        agents.work = WorkLog(lanes: [lane("a")])
+        XCTAssertEqual(pile(), ["limits", "works"], "its own card tells what it did before")
+        modules.setEnabled(false, "test.limits")
+        XCTAssertEqual(pile(), ["works"])
+        modules.setEnabled(true, "test.limits")
     }
 }

@@ -31,8 +31,8 @@ struct StackView: View {
     private func pile() -> some View {
         TimelineView(.periodic(from: .now, by: 30)) { ctx in
             // While the first readings come in, there would be more past than there is.
-            let cards = isReady ? modules.enabled.flatMap(\.cards).filter { modules.cleared.isShown($0, now: ctx.date) } : [], lanes = isReady ? WorkLog.lanes(of: modules.enabled.map(\.work), now: ctx.date) : []
-            pile(BoardCard.pile(cards + BoardCard.past(lanes, shown: cards.reduce(into: []) { $0.formUnion($1.lanes) }, now: ctx.date)), now: ctx.date)
+            let (cards, lanes) = isReady ? modules.pile(now: ctx.date) : ([], [])
+            pile(cards, now: ctx.date)
                 .environment(\.lanes, Dictionary(lanes.map { ($0.id, $0) }) { first, _ in first })
         }
     }

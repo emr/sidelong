@@ -62,7 +62,7 @@ struct SettingsButton: View {
             UpdateSettings()
             HStack {
                 Button("Refresh") { modules.refreshAll(.user) }
-                let hidden = modules.enabled.flatMap(\.cards).filter { !modules.cleared.isShown($0, now: Date()) }.count
+                let hidden = modules.hiddenCards(now: Date())
                 if hidden > 0 { Button("Show \(hidden) Hidden") { modules.cleared.showAll() } }
                 Spacer()
                 Button("Quit") { NSApp.terminate(nil) }
