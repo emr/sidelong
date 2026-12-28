@@ -68,12 +68,12 @@ func cline(root string) reader {
 
 // clineStates reads the open sessions, with their processes.
 func clineStates(file string) (found []transcript, ok bool) {
-	db, err := openDatabase(file)
-	if err != nil {
+	db := openDatabase(file)
+	if db == nil {
 		return nil, false
 	}
-	defer db.Close()
-	rows, ok := query(db, `SELECT * FROM sessions WHERE ended_at IS NULL AND is_subagent = 0 AND parent_session_id IS NULL ORDER BY updated_at DESC LIMIT 10`)
+	defer db.close()
+	rows := db.query(`SELECT * FROM sessions WHERE ended_at IS NULL AND is_subagent = 0 AND parent_session_id IS NULL ORDER BY updated_at DESC LIMIT 10`)
 	for _, s := range rows {
 		pid := s.whole("pid")
 		if pid == 0 {
@@ -97,7 +97,7 @@ func clineStates(file string) (found []transcript, ok bool) {
 		}
 		found = append(found, t)
 	}
-	return found, ok
+	return found, !db.failed
 }
 
 // clineMessages reads what was said last in a session.
@@ -146,7 +146,7 @@ func (t *transcript) addCline(m object) {
 		calls = true
 		t.toolStarted(b.str("id"), b.str("name"), b.obj("input"), at)
 		if b.str("name") == "ask_question" {
-			t.ask(b.str("id"), answer, askedIn(b.obj("input")), at)
+			t.askQuestion(b.str("id"), b.obj("input"), at)
 		}
 	}
 	if !calls && text != "" {

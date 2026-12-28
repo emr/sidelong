@@ -145,12 +145,12 @@ final class APICostModule: MonitorModule, ObservableObject {
 
     /// The last 31 UTC days including today: enough for today, the last 7 days and the current UTC month.
     private static func range() -> (Date, Date) {
-        let todayUTC = utc.startOfDay(for: Date())
-        return (utc.date(byAdding: .day, value: -30, to: todayUTC)!, utc.date(byAdding: .day, value: 1, to: todayUTC)!)
+        let cal = Calendar.utc, todayUTC = cal.startOfDay(for: Date())
+        return (cal.date(byAdding: .day, value: -30, to: todayUTC)!, cal.date(byAdding: .day, value: 1, to: todayUTC)!)
     }
 
     private func recompute() {
-        let cal = Self.utc
+        let cal = Calendar.utc
         let todayUTC = cal.startOfDay(for: Date())
         let weekStart = cal.date(byAdding: .day, value: -6, to: todayUTC)!
         let monthStart = cal.date(from: cal.dateComponents([.year, .month], from: todayUTC))!
@@ -173,12 +173,6 @@ final class APICostModule: MonitorModule, ObservableObject {
         byModel = models.values.sorted { ($0.period.usd, $0.period.tokens) > ($1.period.usd, $1.period.tokens) }
         modelOrder = rangeCost.sorted { $0.value > $1.value }.map(\.key)
     }
-
-    static let utc: Calendar = {
-        var c = Calendar(identifier: .gregorian)
-        c.timeZone = TimeZone(identifier: "UTC")!
-        return c
-    }()
 
     static func usd(_ v: Double) -> String {
         v.formatted(.currency(code: "USD").precision(.fractionLength(v >= 1000 ? 0 : 2)))

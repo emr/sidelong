@@ -77,4 +77,50 @@ final class CopilotCloudTests: XCTestCase {
         XCTAssertEqual(wait(.done, .failed), 5 * 60)
         XCTAssertEqual(wait(), 15 * 60)
     }
+
+    // MARK: Readings that fail
+
+    private let tasks = [CopilotCloud.Task(id: "t", title: nil, repository: nil, state: .done, started: nil, updated: nil, url: nil)]
+    private func failure(_ message: String) -> Result<[CopilotCloud.Task], Error> { .failure(CommandLineTool.Failure(message: message)) }
+
+    func testAfterAnHourOfFailuresTheTasksAreForgotten() {
+        var followed = CopilotCloud.Followed()
+        let step = followed.take(.success(tasks), now: now)
+        XCTAssertNil(step.problem)
+        XCTAssertEqual(step.wait, 5 * 60)
+        XCTAssertEqual(followed.read, now)
+        // The hour begins with the first failure, not with the last success.
+        for minutes in [10.0, 40, 70] {
+            XCTAssertEqual(followed.take(failure("no answer"), now: now + minutes * 60).problem, "no answer")
+            XCTAssertEqual(followed.tasks, tasks)
+        }
+        XCTAssertEqual(followed.read, now)
+        var before = followed
+        XCTAssertNil(followed.take(failure("no answer"), now: now + 71 * 60).problem, "there's nothing it's about")
+        XCTAssertNil(followed.tasks)
+        // One that works starts it anew.
+        _ = before.take(.success(tasks), now: now + 71 * 60)
+        _ = before.take(failure("no answer"), now: now + 72 * 60)
+        XCTAssertEqual(before.tasks, tasks)
+    }
+
+    func testAProblemIsShownOnlyWhileThereAreTasks() {
+        var followed = CopilotCloud.Followed()
+        XCTAssertNil(followed.take(failure("no answer"), now: now).problem, "never read")
+        _ = followed.take(.success([]), now: now)
+        XCTAssertNil(followed.take(failure("no answer"), now: now).problem)
+        _ = followed.take(.success(tasks), now: now)
+        XCTAssertEqual(followed.take(failure("no answer"), now: now).problem, "no answer")
+        XCTAssertNil(followed.take(failure("error connecting to api.github.com"), now: now).problem, "offline")
+    }
+
+    func testPaceAfterAFailure() {
+        let refused = "gh: Bad credentials (HTTP 401)"
+        var followed = CopilotCloud.Followed()
+        XCTAssertEqual(followed.take(failure(refused), now: now).wait, 30 * 60)
+        XCTAssertEqual(followed.take(failure("no answer"), now: now).wait, 5 * 60)
+        _ = followed.take(.success(tasks), now: now)
+        XCTAssertEqual(followed.take(failure(refused), now: now).wait, 5 * 60, "it worked before")
+        XCTAssertEqual(followed.take(failure(refused), now: now + 3601).wait, 30 * 60)
+    }
 }

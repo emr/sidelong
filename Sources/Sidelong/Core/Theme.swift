@@ -78,7 +78,6 @@ enum Theme {
         static let dock = panel - dockMargin
         /// `dockPadding` inside the dock.
         static let key = dock - dockPadding
-        static let card: CGFloat = 18
     }
     static let dockMargin: CGFloat = 10, dockPadding: CGFloat = 8
 
@@ -107,8 +106,6 @@ private extension NSColor {
 }
 
 extension Font {
-    /// Section titles.
-    static let boardTitle = Font.system(size: 16, weight: .bold)
     /// Rows.
     static let board = Font.system(size: 13)
     /// What a row opens to, labels above numbers, legends.

@@ -3,15 +3,19 @@ import Foundation
 /// OpenCode: ~/.local/share/opencode/opencode*.db. Version 2 has tables of its own. Kilo Code is made from it. Neither writes
 /// down that it waits for an approval.
 struct OpenCodeTranscripts: TranscriptReader {
-    var log = OpenCodeLog()
+    var tool = AITool.openCode
     var commands: Set<String> = ["opencode"]
     let servers: Set<String> = ["serve", "web"]
+    /// What the files' names start with.
+    var name = "opencode"
+    var root = AgentFiles.data("opencode")
 
-    static let kilo = OpenCodeTranscripts(log: .kilo, commands: ["kilo", "kilocode"])
+    static let kilo = OpenCodeTranscripts(tool: .kilo, commands: ["kilo", "kilocode"], name: "kilo", root: AgentFiles.data("kilo"))
 
-    var tool: AITool { log.tool }
-    func files() -> [URL] { log.files() }
-    func companions(of file: URL) -> [URL] { log.companions(of: file) }
+    func files() -> [URL] {
+        AgentFiles.inside(root).filter { $0.pathExtension == "db" && $0.lastPathComponent.hasPrefix(name) }
+    }
+    func companions(of file: URL) -> [URL] { [SQLiteFile.writeAheadLog(of: file)] }
 
     func read(_ file: URL) -> [Transcript]? {
         guard let db = SQLiteFile(file) else { return nil }
@@ -63,7 +67,7 @@ struct OpenCodeTranscripts: TranscriptReader {
             for call in parts where call.string("type") == "tool" {
                 let name = call.string("tool"), input = call.string("input").flatMap(JSONFile.object) as JSONObject? ?? [:]
                 t.toolStarted(call.string("call"), name, input, at: call.date("time_created"))
-                if name == "question" { t.ask(call.string("call"), .answer, Transcript.question(input), Transcript.choices(input), at: call.date("time_created")) }
+                if name == "question" { t.askQuestion(call.string("call"), input, at: call.date("time_created")) }
             }
         default: break
         }

@@ -13,7 +13,7 @@ enum Fmt {
     }
 
     /// "now", "12m", "3h", "2d": how long ago something happened.
-    static func ago(_ d: Date, now: Date = Date()) -> String {
+    static func ago(_ d: Date, now: Date) -> String {
         let s = now.timeIntervalSince(d)
         switch s {
         case ..<60: return "now"
@@ -36,6 +36,16 @@ extension Double {
     func rounded(toPlaces n: Int) -> Double { let p = pow(10.0, Double(n)); return (self * p).rounded() / p }
 }
 
-extension String {
-    func ifEmpty(_ fallback: String) -> String { isEmpty ? fallback : self }
+extension Calendar {
+    /// For what's counted in UTC days, wherever the user is.
+    static let utc: Calendar = {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "UTC")!
+        return c
+    }()
+}
+
+extension Bundle {
+    /// The app's version, such as "1.2.3". Empty when only the program runs, without the app around it.
+    var version: String { object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }
 }

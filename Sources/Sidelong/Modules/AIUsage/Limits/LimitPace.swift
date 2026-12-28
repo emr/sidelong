@@ -38,6 +38,9 @@ struct LimitPace {
         return timeLeft.map { "Out in \($0)" }
     }
 
+    /// It's used up, or will be within the hour.
+    func isUrgent(now: Date) -> Bool { runsOut.map { $0.timeIntervalSince(now) < 3600 } ?? (warning != nil) }
+
     /// Until it runs out, if that's before the reset.
     var timeLeft: String? { runsOut.map { Fmt.duration($0.timeIntervalSince(now)) } }
 

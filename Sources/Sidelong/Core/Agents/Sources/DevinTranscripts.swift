@@ -7,7 +7,7 @@ struct DevinTranscripts: TranscriptReader {
     var root = AgentFiles.data("devin/cli")
 
     func files() -> [URL] { [root.appendingPathComponent("sessions.db")].filter(AgentFiles.exists) }
-    func companions(of file: URL) -> [URL] { [URL(fileURLWithPath: file.path + "-wal")] }
+    func companions(of file: URL) -> [URL] { [SQLiteFile.writeAheadLog(of: file)] }
 
     func read(_ file: URL) -> [Transcript]? {
         guard let db = SQLiteFile(file) else { return nil }
@@ -48,7 +48,7 @@ struct DevinTranscripts: TranscriptReader {
                 let function = call.object("function") ?? call
                 let input = function.object("arguments") ?? function.string("arguments").flatMap(JSONFile.object) ?? [:]
                 t.toolStarted(call.string("id"), function.string("name"), input, at: at)
-                if function.string("name") == "ask_user_question" { t.ask(call.string("id"), .answer, Transcript.question(input), Transcript.choices(input), at: at) }
+                if function.string("name") == "ask_user_question" { t.askQuestion(call.string("id"), input, at: at) }
             }
             if calls.isEmpty { t.endTurn(at: at) }
         default: break

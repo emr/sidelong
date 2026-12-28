@@ -19,7 +19,7 @@ final class AIUsageModule: MonitorModule {
 
     var menuBarText: String? {
         let limits = store.menuBarLimits.compactMap(\.usedPercent)
-        return limits.isEmpty ? Fmt.compact(store.today) : limits.map { "\(Int($0.rounded()))%" }.joined(separator: " · ")
+        return limits.isEmpty ? Fmt.compact(store.totals.today) : limits.map { "\(Int($0.rounded()))%" }.joined(separator: " · ")
     }
 
     var isLoading: Bool { !store.hasReadLimits || !store.hasReadLogs }
@@ -75,6 +75,6 @@ private struct AIUsageMenuItems: View {
             let known = t.limits.compactMap { l in l.usedPercent.map { "\(l.label) \(Int($0.rounded()))%" } }
             if !known.isEmpty { Text("\(t.tool.name): \(known.joined(separator: " · "))") }
         }
-        Text("Today: \(Fmt.compact(store.today)) tokens")
+        Text("Today: \(Fmt.compact(store.totals.today)) tokens")
     }
 }

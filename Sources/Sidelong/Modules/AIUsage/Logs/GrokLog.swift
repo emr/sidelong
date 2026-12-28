@@ -4,19 +4,16 @@ import Foundation
 /// requests (~/.grok/logs/unified.jsonl) isn't used, because Grok throws the oldest half away when it's full.
 struct GrokLog: UsageLog {
     let tool = AITool.grok
-    var root = AgentFiles.folder("GROK_HOME", ".grok")
+    var root = GrokTranscripts().root
 
-    func files() -> [URL] {
-        AgentFiles.list(root.appendingPathComponent("sessions")) { $0.lastPathComponent == "updates.jsonl" }
-    }
+    func files() -> [URL] { GrokTranscripts.logs(in: root) }
 
     func parse(_ file: URL) -> [UsageEntry]? {
         let folder = file.deletingLastPathComponent()
         guard let summary = JSONFile.object(folder.appendingPathComponent("summary.json")) else { return nil }
         // A turn's totals include those of the subagents it started.
         if summary.string("session_kind")?.hasPrefix("subagent") == true { return [] }
-        let info = summary.object("info") ?? [:]
-        let cwd = info.string("cwd") ?? folder.deletingLastPathComponent().lastPathComponent.removingPercentEncoding
+        let cwd = GrokTranscripts.cwd(of: folder, summary)
         let updated = summary.date("updated_at") ?? summary.date("last_active_at") ?? summary.date("created_at")
         var out: [UsageEntry] = []
         JSONFile.lines(file, containing: ["turn_completed"]) { o in

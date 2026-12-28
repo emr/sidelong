@@ -141,7 +141,7 @@ final class AlertCenter: NSObject, ObservableObject, UNUserNotificationCenterDel
     /// Whether the user wants to hear of it, and doesn't have it on a card in front of them.
     private func isWanted(_ alert: ModuleAlert) -> Bool {
         let isOnCard = panel.isOpen && !panel.isPinned || NSApp.isActive && MainWindowController.isOpen
-        return isOn && choice(for: alert.source) != .never && (showsNews || alert.kind != .news) && !(isOnCard && isUserHere)
+        return isOn && choice(for: alert.source) != .never && (showsNews || alert.kind != .news) && !(isOnCard && UserPresence.isHere)
     }
 
     /// Finds out whether other apps have told the user, with one look at the log for all.
@@ -174,12 +174,7 @@ final class AlertCenter: NSObject, ObservableObject, UNUserNotificationCenterDel
     }
 
     private func isInView(_ alert: ModuleAlert) -> Bool {
-        alert.app != nil && alert.app == NSWorkspace.shared.frontmostApplication?.bundleIdentifier && isUserHere
-    }
-
-    /// Not if nobody has touched the Mac for a while.
-    private var isUserHere: Bool {
-        CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!) < 60
+        alert.app != nil && alert.app == NSWorkspace.shared.frontmostApplication?.bundleIdentifier && UserPresence.isHere
     }
 
     private func post(_ entry: AlertLog.Entry, hasSound: Bool) {

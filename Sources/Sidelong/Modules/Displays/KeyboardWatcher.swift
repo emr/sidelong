@@ -12,6 +12,8 @@ import IOKit.hid
 final class KeyboardWatcher {
     static let travellingName = DisplaysSetup.current?.travellingKeyboard
     static let stayingName = DisplaysSetup.current?.macKeyboard
+    /// Nil when no mouse follows the monitor.
+    static let mouseName = DisplaysSetup.current?.mouse
 
     var onTravellingConnected: (() -> Void)?
     var onStayingKey: (() -> Void)?
@@ -25,9 +27,7 @@ final class KeyboardWatcher {
     private var settled = false
 
     /// Only key presses on the keyboard that stays need it.
-    static var hasPermission: Bool { stayingName == nil || IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted }
-    /// Shows the system prompt the first time; after a refusal only System Settings can change it.
-    static func requestPermission() { _ = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent) }
+    static var hasPermission: Bool { stayingName == nil || InputMonitoring.isAllowed }
 
     func start() {
         guard manager == nil else { return }
@@ -74,12 +74,12 @@ final class KeyboardWatcher {
     private enum Kind { case travelling, staying, mouse }
 
     private static func kind(_ device: IOHIDDevice) -> Kind? {
-        let transport = IOHIDDeviceGetProperty(device, kIOHIDTransportKey as CFString) as? String ?? ""
+        let transport: String = device.property(kIOHIDTransportKey) ?? ""
         guard transport.hasPrefix("Bluetooth") else { return nil }   // not the MacBook's own keyboard
-        let name = IOHIDDeviceGetProperty(device, kIOHIDProductKey as CFString) as? String ?? ""
+        let name: String = device.property(kIOHIDProductKey) ?? ""
         if let n = travellingName, name.contains(n) { return .travelling }
         if let n = stayingName, name.contains(n) { return .staying }
-        if let n = LogiHost.productName, name.contains(n) { return .mouse }
+        if let n = mouseName, name.contains(n) { return .mouse }
         return nil
     }
 
@@ -99,10 +99,7 @@ final class KeyboardWatcher {
     }
 
     private func received(_ value: IOHIDValue) {
-        let element = IOHIDValueGetElement(value)
-        guard IOHIDElementGetUsagePage(element) == kHIDPage_KeyboardOrKeypad,
-              (4...0xE7).contains(IOHIDElementGetUsage(element)), IOHIDValueGetIntegerValue(value) != 0,
-              Self.kind(IOHIDElementGetDevice(element)) == .staying else { return }
+        guard MacInputs.isKeyPress(value), Self.kind(IOHIDElementGetDevice(IOHIDValueGetElement(value))) == .staying else { return }
         onStayingKey?()
     }
 }

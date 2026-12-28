@@ -44,13 +44,14 @@ push the tag `vX.Y.Z`. `.github/workflows/release.yml` builds and publishes it. 
 Sources/Sidelong/
   App/       shell: @main app, dashboard window, menu bar, ModuleRegistry + ModuleCatalog. DashboardView has the
              buttons at the top, the dock at the bottom and between them StackView: the modules' `cards` as a pile, and behind
-             them what's over, which StackHistory makes from their `work`. ClearedCards remembers the cards swiped away.
+             them what's over, which StackHistory makes from their `work`. ModuleRegistry says what lies on it, PilePlan where.
+             ClearedCards remembers the cards swiped away. SettingsButton has the app's settings.
              SidePanel shows the same DashboardView at the screen's edge, on a sheet of glass; StatusItem is the menu-bar icon that opens it; AlertCenter shows the
              modules' `alerts` as notifications, each once (AlertLog), unless another app has told the user: no app may ask macOS
              whether another one is allowed to notify, so ShownNotification reads in the system's log what was shown. Updater installs new releases with Sparkle, only in release builds
-             (docs/releasing.md); UpdateFlow is its logic. NewCopy restarts the app when another account of the Mac
+             (docs/releasing.md); UpdateFlow is its logic, UpdateViews what it shows. NewCopy restarts the app when another account of the Mac
              installed a new version over it
-  Core/      MonitorModule protocol, shared helpers (Fmt, AgentText), the look (Theme, Components, Glass, DayBars) — no
+  Core/      MonitorModule protocol, shared helpers (Fmt, AgentText), the look (Theme, Components, TotalsCard, Glass, DayBars) — no
              module-specific code
     Workspace/      the other computers of the desk, shared by the modules through one WorkspaceStore (made in
                     ModuleCatalog): it finds them, pairs with Sidelong's agent on them (AgentConnection, encrypted with
@@ -58,38 +59,43 @@ Sources/Sidelong/
                     moves and what goes along: one device, monitor or button moves everything. WorkspaceMember is the other
                     side: this Mac in another Mac's workspace, where it does what the agent does elsewhere (joined.json)
     Agents/         this account's AI coding sessions, shared by the modules through one AgentStore (made in
-                    ModuleCatalog). AITool lists the tools; one AgentSessionSource per tool in Sources/. ClaudeCodeSource
+                    ModuleCatalog). AITool lists the tools, AgentSources their readers. ClaudeCodeSource
                     reads ~/.claude/sessions/<pid>.json, the transcript's tail and the session's child shell commands;
-                    most others have no such file, so TranscriptSource takes their newest logs while their process runs. A reader
-                    whose tool does tell which process has a session (Copilot, Grok, Cline, Vibe) sets `tellsProcess`.
+                    most others have no such file, so TranscriptSource takes their newest logs while their process runs, and
+                    OpenSessions tells which of them are open. Each has a TranscriptReader in Sources/, which also knows where the
+                    tool keeps its files: AI Usage asks it. A reader whose tool does tell which process has a session (Copilot,
+                    Grok, Cline, Vibe) sets `tellsProcess`.
                     A TranscriptReader says what waits for the user (`ask`) and what failed, as far as the tool writes that
                     down. For Codex's approvals CodexServer asks its background server for the state, and never for anything else
   Modules/   one folder per module; modules never import each other's types
-    Displays/       brightness and contrast of the screens. DeskLight is the one brightness of all of them, along which each
+    Displays/       brightness and contrast of the screens, which LevelStore reads and sets; LevelProfiles has what the user
+                    chose, by day and by night. DeskLight is the one brightness of all of them, along which each
                     goes in its own way; with a screen that macOS dims, it's that one's (MacFollower). LevelKeys has the
                     shortcuts and the keyboard's brightness keys. Plus the workspace: WorkspaceSwitcher feeds the rules with what
-                    this Mac (MacInputs, DDC) and the agents see, and does what they say; WorkspaceViews has the setup, with
-                    a picture of the desk (DeskMap draws a Desk). MemberDevices does this Mac's part in another Mac's
-                    workspace. The older way, until a computer is added (only with a
-                    ~/.config/sidelong/displays.json, read by DisplaysSetup.swift): switching a monitor shared with a PC.
-                    The monitor follows the keyboards and a Logitech mouse follows the monitor (HID++ CHANGE_HOST); which OS
-                    the PC runs is told by ping TTL. DDC talks to the monitors: DDCMessage has the messages, AppleDDC sends
-                    them through macOS's private IOAVService, on an Intel Mac IntelDDC does.
-                    HIDPP is how Logitech's devices and receivers talk: LogiHost does it over Bluetooth, LogiReceiver keeps a
-                    plugged-in receiver open.
+                    this Mac (MacInputs, MacScreens, DDC) and the agents see, and does what they say. MonitorPort knows how to
+                    select a monitor's input, also in the makers' own ways. WorkspaceSetup has the setup, with a picture of the
+                    desk (DeskMap draws a Desk), and ComputerButtons the dock's buttons. MemberDevices does this Mac's part in
+                    another Mac's workspace. The older way, until a computer is added (only with a
+                    ~/.config/sidelong/displays.json, read by DisplaysSetup.swift): SharedMonitorSwitcher switches a monitor
+                    shared with a PC. The monitor follows the keyboards and a Logitech mouse follows the monitor (HID++
+                    CHANGE_HOST); which OS the PC runs is told by ping TTL. DDC talks to the monitors: DDCMessage has the
+                    messages, AppleDDC sends them through macOS's private IOAVService, on an Intel Mac IntelDDC does.
+                    HIDPP is how Logitech's devices and receivers talk, through a HIDChannel: LogiHost does it over Bluetooth,
+                    LogiReceiver keeps a plugged-in receiver open.
                     Links: sidelong://<module id>/<path> (App/URLRouter.swift)
     Runtimes/       which agents work where: one row per user account per machine, with its live sessions: this
                     account's from AgentStore, the rest read-only through the CLIs inside Multica.app (its server
                     knows every machine's daemon) and Orca.app (this Mac, plus paired servers from
                     `orca environment list`). Names: the runtime's custom name in Multica, else system + user learned
                     from the folders its runs used. A session that Multica or Orca started is merged into their line.
-                    Plain terminal sessions of other accounts aren't visible. ClaudeProjectsClient adds the threads of
+                    Plain terminal sessions of other accounts aren't visible. RuntimeSources asks them all, and RuntimeRows makes
+                    the rows of what they told. ClaudeProjectsClient adds the threads of
                     the user's Claude Projects (cloud) from an undocumented service; off until the user turns it on, which
                     a card offers once. CopilotCloud adds the tasks of GitHub's agent, through the GitHub CLI. PlatformStatus
                     sorts all of it by platform (AgentPlatform), for one PlatformCard each: closed, a picture of its agents that
                     suits the platform, open, a row for each group (a project, a Multica agent, an Orca bot, a tool's session).
                     Codex's sessions in the ChatGPT app are a platform of their own, by project. PlatformMarks has the marks and
-                    the closed pictures. What needs the user has a yellow card of its own (AgentQuestion), one for all threads of
+                    PlatformPictures the closed pictures. What needs the user has a yellow card of its own (AgentQuestion), one for all threads of
                     a project, and what's done is on one violet card for all platforms. Inbox keeps both: until when a question
                     is put off, and which results the user hasn't seen to yet.
                     SessionWindow opens the window a session runs in, with Open on its card. If it needed the
@@ -97,8 +103,9 @@ Sources/Sidelong/
                     week, on what, what it said at the end and when it waited for the user, because no tool tells: it only
                     knows what happened while Sidelong ran.
                     UsageStore.worked fills in the rest for this Mac, from the logs
-    AIUsage/        tokens and plan limits of the AI coding tools. Logs/: one UsageLog per tool, reading its own files;
-                    Limits/: one LimitsClient per tool with a plan
+    AIUsage/        tokens and plan limits of the AI coding tools. Logs/: one UsageLog per tool, which finds its files
+                    through the tool's reader in Core/Agents; Limits/: one LimitsClient per tool with a plan. UsageStore says when
+                    they're read, UsageTotals adds up the tokens
     APICost/        usage and cost of API accounts: one CostService per provider (Anthropic, OpenAI, OpenRouter)
 agent/       what runs on the other computers of a workspace: one Go program for Linux and Windows (README.md there has the
              protocol, which Core/Workspace speaks too), and its installers
@@ -136,7 +143,7 @@ all of them behind blank cards, so nothing on screen moves.
 ## Adding an AI tool or an API provider
 
 Add the tool to `AITool` and its logo to `Core/ToolLogo.swift`, then whichever of these it has: a `UsageLog` (`UsageLogs.all`), a `LimitsClient`
-(`LimitsClients.all`), a session source (`AgentSources.all()`, and its Go twin in `agent/internal/sessions`). An API provider is a `CostService` (`CostServices.all`).
+(`LimitsClients.all`), a session source (`AgentSources.readers()`, and its Go twin in `agent/internal/sessions`). An API provider is a `CostService` (`CostServices.all`).
 Views and stores need no change. A tool that isn't installed must cost nothing and show nothing. Test each reader with a
 made-up file in `Tests/`: `swift test`.
 

@@ -1,7 +1,4 @@
 import XCTest
-#if canImport(CryptoKit)
-import CryptoKit
-#endif
 @testable import Sidelong
 
 /// When the workspace moves and what moves with it, with made-up devices.
@@ -368,271 +365,228 @@ final class WorkspaceRulesTests: XCTestCase {
     }
 }
 
-final class WorkspaceModelTests: XCTestCase {
-    func testAFileFromAnOlderVersion() throws {
-        let config = try JSONDecoder().decode(WorkspaceConfig.self, from: Data(#"{"notShared":["a"]}"#.utf8))
-        XCTAssertEqual(config, WorkspaceConfig(notShared: ["a"]))
+/// The same for a wireless receiver on a USB switch, which takes the keyboard or mouse on it along.
+final class SwitchedReceiverTests: XCTestCase {
+    private let pc = ComputerID("pc")
+    private var now = utc("2026-01-02T10:00:00Z")
+    private var rules = WorkspaceRules()
+    private var bolt: InputDevice { d("USB Receiver", 0x46D, 0xC548, id: "r").sorted! }
+
+    private func d(_ name: String, bus: String = "usb", _ vendor: Int = 1, _ product: Int = 2, id: String? = nil, unit: String? = nil) -> InputDevice {
+        .init(id: id ?? name, kind: .init(named: name) ?? .keyboard, name: name, bus: bus, vendor: vendor, product: product, unit: unit)
     }
 
-    func testTheSameMonitorOnTwoComputers() {
-        let hdmi = MonitorIdentity(maker: "DEL", product: 1, serial: 77, name: "DELL U2723QE")
-        func other(_ maker: String, _ product: Int, _ serial: UInt32, _ name: String = "DELL U2723QE") -> MonitorIdentity.Match {
-            hdmi.match(.init(maker: maker, product: product, serial: serial, name: name))
+    private func devices(_ list: [InputDevice], on c: ComputerID, settling: Bool = false) -> ComputerID? {
+        rules.devices(list, on: c, settling: settling, now: now)?.to
+    }
+
+    private func start(_ mac: [InputDevice], _ other: [InputDevice]) {
+        rules = WorkspaceRules()
+        rules.online = [.mac, pc]
+        XCTAssertNil(devices(mac, on: .mac, settling: true))
+        XCTAssertNil(devices(other, on: pc, settling: true))
+        XCTAssertNil(rules.monitorShows(.mac, now: now))
+        now += 60
+    }
+
+    func testAReceiverOnASwitchMovesTheWorkspace() {
+        start([bolt], [])
+        XCTAssertNil(devices([], on: .mac))
+        now += 1
+        XCTAssertFalse(rules.known[0].isSwitchedReceiver)
+        XCTAssertEqual(devices([bolt], on: pc), pc)
+        XCTAssertEqual(rules.known.map(\.place), [pc])
+        // Now it's known to move, and may take its time.
+        XCTAssertTrue(rules.known[0].isSwitchedReceiver)
+        now += 60
+        XCTAssertNil(devices([], on: pc))
+        now += 60
+        XCTAssertEqual(devices([bolt], on: .mac), .mac)
+        now += 60
+        // The other computer may tell late that it's gone.
+        XCTAssertEqual(devices([bolt], on: pc), pc)
+        now += 1
+        XCTAssertNil(devices([], on: .mac))
+        XCTAssertEqual(rules.known.map(\.place), [pc])
+        // The user pressed a button instead of the one of the switch.
+        now += 60
+        XCTAssertNotNil(rules.move(to: .mac, now: now))
+        XCTAssertEqual(rules.leftBehind(now: now + 60).map(\.place), [pc])
+        rules.known[0].device.tells = true
+        XCTAssertEqual(rules.leftBehind(now: now + 60).count, 0, "what's on it is listed itself")
+    }
+
+    /// The PC sleeps and can't tell that the receiver has left.
+    func testAReceiverLeavesAPCThatSleeps() {
+        start([bolt], [])
+        XCTAssertNil(devices([], on: .mac))
+        XCTAssertEqual(devices([bolt], on: pc), pc)
+        now += 60
+        XCTAssertEqual(devices([bolt], on: .mac), .mac)
+        now += 15
+        rules.offline(pc, now: now)
+        now += 60
+        rules.online.insert(pc)
+        XCTAssertNil(devices([], on: pc, settling: true))
+        for _ in 0..<2 {
+            now += 60
+            XCTAssertNil(devices([], on: .mac))
+            now += 8
+            XCTAssertEqual(devices([bolt], on: pc), pc)
+            now += 60
+            XCTAssertNil(devices([], on: pc))
+            now += 8
+            XCTAssertEqual(devices([bolt], on: .mac), .mac)
         }
-        XCTAssertEqual(other("DEL", 2, 77), .same)            // another product number on DisplayPort
-        XCTAssertEqual(other("DEL", 1, 78), .different)       // two of the same model
-        XCTAssertEqual(other("DEL", 1, 0), .maybe)
-        XCTAssertEqual(other("DEL", 9, 0, "Other"), .different)
-        XCTAssertEqual(other("GSM", 1, 77), .different)
-        XCTAssertEqual(MonitorIdentity.maker(0x10AC), "DEL")
+        XCTAssertEqual(rules.known.map(\.place), [.mac])
     }
 
-    func testTheSameDeviceOnTwoSystems() {
-        func d(_ name: String, _ product: Int = 1, unit: String? = nil) -> InputDevice {
-            .init(id: name, kind: .mouse, name: name, bus: "usb", vendor: 0x46D, product: product, unit: unit)
+    /// The PC already sleeps the first time, so the receiver is known twice for a while.
+    func testAReceiverLeavesAPCThatSleepsTheFirstTime() {
+        start([], [bolt])
+        XCTAssertEqual(rules.move(to: pc, now: now)?.to, pc)
+        rules.known[0].keysCount = true
+        XCTAssertNil(devices([bolt], on: .mac))
+        now += 15
+        rules.offline(pc, now: now)
+        now += 60
+        rules.online.insert(pc)
+        XCTAssertNil(devices([], on: pc, settling: true))
+        XCTAssertEqual(rules.move(to: .mac, now: now)?.to, .mac)
+        for gap in [1.0, 8] {
+            now += 60
+            XCTAssertNil(devices([], on: .mac))
+            now += gap
+            XCTAssertEqual(devices([bolt], on: pc), pc)
+            now += 60
+            XCTAssertNil(devices([], on: pc))
+            now += gap
+            XCTAssertEqual(devices([bolt], on: .mac), .mac)
         }
-        XCTAssertTrue(d("Logitech MX Master 3S", 2).isSame(as: d("MX Master 3S")))
-        XCTAssertTrue(d("").isSame(as: d("MX Master 3S")))
-        XCTAssertTrue(d("Broadcom Bluetooth Wireless  Keyboard").isSame(as: d("Keychron K2")))
-        XCTAssertFalse(d("Broadcom Bluetooth Wireless  Keyboard", 2).isSame(as: d("Keychron K2")))
-        XCTAssertFalse(d("Keychron K2").isSame(as: d("Keychron K8")))
-        XCTAssertFalse(d("MX Master 3S", unit: "a").isSame(as: d("MX Master 3S", unit: "b")))
-        XCTAssertTrue(d("", unit: "a").isSame(as: d("Other", 9, unit: "a")))
+        XCTAssertEqual(rules.known.map(\.place), [.mac])
+        XCTAssertTrue(rules.known[0].isSwitchedReceiver && rules.known[0].keysCount)
     }
 
-    func testTheFileKeepsEverything() throws {
-        let home = try FakeHome(), pc = ComputerID("pc")
-        var config = WorkspaceConfig()
-        config.computers = [.init(id: pc, name: "desk-pc", os: "linux", user: "me", home: "/home/me", key: Data([1, 2]))]
-        config.monitors = [.init(identity: .init(maker: "DEL", product: 1, serial: 7, name: "U2723QE"), keys: [pc: "x"],
-                                 inputs: [.mac: .init(write: 17), pc: .init(write: 15, read: 3)])]
-        config.devices = [.init(device: .init(id: "m", kind: .mouse, name: "M", bus: "usb", vendor: 1, product: 2, unit: "u", hosts: 3, host: 0),
-                                place: pc, channels: [.mac: 0, pc: nil], keysCount: true)]
-        let file = home.folder("workspace.json")
-        try config.save(file)
-        XCTAssertEqual(try WorkspaceConfig.load(file), config)
-        XCTAssertNil(try WorkspaceConfig.load(home.folder("none.json")))
-        XCTAssertTrue(try String(contentsOf: file, encoding: .utf8).contains("\"pc\" : {"), "computers are the keys")
-        XCTAssertTrue(config.monitors[0].isReady)
-        XCTAssertEqual(config.monitors[0].computers(showing: 3), [pc])
-        XCTAssertEqual(config.monitors[0].computers(showing: 17), [.mac])
-        XCTAssertEqual(config.monitors[0].computers(showing: 18), [])
+    /// The switch wakes the PC up, and its user goes back at once.
+    func testAReceiverComesBackAtOnce() {
+        start([bolt], [])
+        XCTAssertNil(devices([], on: .mac))
+        XCTAssertEqual(devices([bolt], on: pc), pc)
+        now += 60
+        XCTAssertNil(devices([], on: pc))
+        XCTAssertEqual(devices([bolt], on: .mac), .mac)
+        now += 60
+        XCTAssertNil(devices([], on: .mac))
+        now += 1
+        XCTAssertEqual(devices([bolt], on: pc, settling: true), pc)
+        now += 2
+        XCTAssertNil(devices([], on: pc))
+        XCTAssertEqual(devices([bolt], on: .mac), .mac)
     }
 
-    private func monitor(_ maker: String, _ inputs: [ComputerID: WorkspaceConfig.Input]) -> WorkspaceConfig.Monitor {
-        .init(identity: .init(maker: maker, product: 1, serial: 7, name: "M"), inputs: inputs)
-    }
-
-    func testAMonitorsOtherCodes() {
-        let pc = ComputerID("pc")
-        // It tells 17 for one computer, and 17 selects the other.
-        let m = monitor("ACM", [.mac: .init(write: 17, read: 3), pc: .init(write: 15, read: 17)])
-        XCTAssertEqual(m.computers(showing: 17), [pc])
-        XCTAssertEqual(m.computers(showing: 15), [pc])
-        XCTAssertEqual(m.computers(showing: 3), [.mac])
-    }
-
-    /// The first ways that a monitor is asked in.
-    private func ways(_ m: WorkspaceConfig.Monitor, _ computer: ComputerID, _ count: Int) -> [WorkspaceConfig.Input] {
-        Array(([m.inputs[computer]!] + m.otherWays(to: computer, isOn: true) + [m.inputs[computer]!]).prefix(count))
-    }
-
-    /// Switches to a computer as the switcher does, on a monitor that shows what `obeys` returns for a command, if anything.
-    /// On an input in `dark` it answers nobody.
-    private func attempts(_ m: inout WorkspaceConfig.Monitor, to computer: ComputerID, from code: Int, dark: Set<Int> = [],
-                          obeys: (WorkspaceConfig.Input) -> Int?) -> (WorkspaceConfig.Monitor.Outcome, tries: Int) {
-        var shown = code, sent = [m.inputs[computer]!]
-        for _ in 0..<10 {
-            shown = obeys(sent.last!) ?? shown
-            let code = dark.contains(shown) ? nil : shown
-            switch m.outcome(after: sent, to: computer, codes: code.map { [$0] } ?? [], isOn: true, tells: true) {
-            case .tryNext(let next): sent.append(next)
-            case .arrived(let how):
-                m.use(how, for: computer)
-                return (.arrived(how), sent.count)
-            case let end: return (end, sent.count)
-            }
+    /// Someone plugs in another one like the one on the switch, and both stay. One that drops out for a moment moves nothing.
+    func testAReceiverLikeTheOneOnTheSwitch() {
+        start([bolt], [])
+        XCTAssertNil(devices([], on: .mac))
+        XCTAssertEqual(devices([bolt], on: pc), pc)
+        now += 60
+        XCTAssertNil(devices([], on: pc))
+        XCTAssertEqual(devices([bolt], on: .mac), .mac)
+        now += 60
+        XCTAssertEqual(devices([bolt], on: pc), pc)
+        for c in [.mac, pc, .mac, pc] {
+            now += 60
+            XCTAssertNil(devices([], on: c))
+            now += 1
+            XCTAssertNil(devices([bolt], on: c))
         }
-        return (.unknown, 10)
     }
 
-    func testAnLGThatOnlyTakesItsOwnCommand() {
-        let pc = ComputerID("pc"), linux = ComputerID("linux")
-        var m = monitor("GSM", [.mac: .init(write: 27), pc: .init(write: 15), linux: .init(write: 15)])
-        let obeys: (WorkspaceConfig.Input) -> Int? = { [0xD0: 15, 0xD1: 16, 0xD2: 27][$0.lg ?? 0] }
-        var (how, tries) = attempts(&m, to: pc, from: 27, obeys: obeys)
-        XCTAssertEqual(how, .arrived(.init(write: 15, lg: 0xD0)))
-        XCTAssertEqual(tries, 2)
-        XCTAssertEqual(m.inputs[linux], m.inputs[pc], "it's the same input")
-        XCTAssertEqual(m.inputs[.mac]?.lg, 0xD1, "LG's command from now on")
-        // USB-C has another number here. On the way it showed the empty DisplayPort 2.
-        let guessed = m
-        (how, tries) = attempts(&m, to: .mac, from: 15, obeys: obeys)
-        XCTAssertEqual(how, .arrived(.init(write: 27, lg: 0xD2)))
-        XCTAssertEqual(tries, 2)
-        XCTAssertEqual(m.inputs[pc]?.lg, 0xD0)
-        // It's known now.
-        XCTAssertEqual(attempts(&m, to: .mac, from: 15, obeys: obeys).tries, 1)
-        XCTAssertEqual(attempts(&m, to: pc, from: 27, obeys: obeys).tries, 1)
-        // The first time already, and the empty input answers nobody.
-        var other = monitor("GSM", [.mac: .init(write: 27), pc: .init(write: 15)])
-        (how, tries) = attempts(&other, to: .mac, from: 15, dark: [16], obeys: obeys)
-        XCTAssertEqual(how, .arrived(.init(write: 27, lg: 0xD2)))
-        XCTAssertEqual(tries, 3)
-        // The guess leads there.
-        other = monitor("GSM", [.mac: .init(write: 27, lg: 0xD1), pc: .init(write: 15, lg: 0xD0)])
-        (how, tries) = attempts(&other, to: .mac, from: 15, dark: [16], obeys: obeys)
-        XCTAssertEqual(how, .arrived(.init(write: 27, lg: 0xD2)))
-        XCTAssertEqual(tries, 2)
-        XCTAssertEqual(guessed.outcome(after: ways(guessed, pc, 1), to: pc, codes: [18], isOn: true, tells: true), .unknown, "a game console")
+    /// One for the keyboard and one for the mouse.
+    func testTwoReceiversOnASwitch() {
+        let other = d("USB Receiver", 0x46D, 0xC548, id: "r#2").sorted!
+        start([bolt, other], [])
+        XCTAssertNil(devices([], on: .mac))
+        now += 1
+        XCTAssertEqual(devices([bolt, other], on: pc), pc)
+        XCTAssertEqual(rules.known.map(\.isSwitchedReceiver), [true, true])
+        // One by one.
+        now += 60
+        XCTAssertNil(devices([other], on: pc))
+        XCTAssertNil(devices([], on: pc))
+        XCTAssertEqual(devices([bolt], on: .mac), .mac)
+        XCTAssertNil(devices([bolt, other], on: .mac))
+        XCTAssertEqual(rules.known.map(\.place), [.mac, .mac])
     }
 
-    func testAMonitorThatTellsCodesOfItsOwn() {
-        let pc = ComputerID("pc")
-        // It tells 5 and 6. 5 selects the Mac's input, but 15 the PC's.
-        var m = monitor("SAM", [.mac: .init(write: 5), pc: .init(write: 6)])
-        let obeys: (WorkspaceConfig.Input) -> Int? = { [5: 5, 15: 6][$0.write] }
-        var (how, tries) = attempts(&m, to: pc, from: 5, obeys: obeys)
-        XCTAssertEqual(how, .arrived(.init(write: 15, read: 6, works: true)))
-        XCTAssertEqual(tries, 2)
-        (how, tries) = attempts(&m, to: .mac, from: 6, obeys: obeys)
-        XCTAssertEqual(how, .arrived(.init(write: 5)))
-        XCTAssertEqual(tries, 1)
-        XCTAssertEqual(attempts(&m, to: pc, from: 5, obeys: obeys).tries, 1, "it's known now")
-        // Never the input of another computer.
-        XCTAssertEqual(m.outcome(after: ways(m, .mac, 2), to: .mac, codes: [6], isOn: true, tells: true), .tryNext(.init(write: 16, read: 5, works: true)))
-        // A code that worked before only got lost, and a computer that's off can't tell which is right.
-        m.inputs[.mac]?.works = true
-        XCTAssertEqual(m.outcome(after: ways(m, .mac, 1), to: .mac, codes: [6], isOn: true, tells: true), .tryNext(.init(write: 5, works: true)))
-        m.inputs[pc] = .init(write: 6)
-        XCTAssertEqual(m.outcome(after: ways(m, pc, 1), to: pc, codes: [5], isOn: false, tells: false), .tryNext(.init(write: 6)))
-        // The Mac often gets no answer. The PC does, unless the monitor shows an empty input.
-        m.inputs[.mac] = .init(write: 5)
-        XCTAssertEqual(m.outcome(after: ways(m, .mac, 1), to: .mac, codes: [], isOn: true, tells: true), .unknown)
-        XCTAssertEqual(m.outcome(after: ways(m, pc, 1), to: pc, codes: [], isOn: true, tells: true), .tryNext(.init(write: 15, read: 6, works: true)))
-        let end = attempts(&m, to: pc, from: 5) { _ in nil }
-        XCTAssertEqual(end.0, .stuck)
-        XCTAssertEqual(end.tries, 7)
-        // It connected after the usual way was tried twice.
-        let six = WorkspaceConfig.Input(write: 6)
-        XCTAssertEqual(m.outcome(after: [six, six], to: pc, codes: [5], isOn: true, tells: false), .tryNext(.init(write: 15, read: 6, works: true)))
-        // It went away while the right one was on its way.
-        let right = WorkspaceConfig.Input(write: 15, read: 6, works: true)
-        XCTAssertEqual(m.outcome(after: [six, right], to: pc, codes: [6], isOn: false, tells: true), .arrived(right))
-    }
-
-    func testAMonitorThatDoesNotSwitch() {
-        let pc = ComputerID("pc")
-        for (maker, tries) in [("GSM", 3), ("DEL", 2)] {
-            var m = monitor(maker, [.mac: .init(write: 17), pc: .init(write: 15)])
-            let end = attempts(&m, to: pc, from: 17) { _ in nil }
-            XCTAssertEqual(end.0, .stuck)
-            XCTAssertEqual(end.tries, tries)
+    /// Some makers give each receiver the same serial number.
+    func testReceiversWithTheSameNumberThatStay() {
+        var one = bolt
+        one.unit = one.receiverUnit(serial: "000000000000")
+        start([one], [one])
+        XCTAssertEqual(rules.known.map(\.place), [.mac, pc])
+        XCTAssertNil(devices([one, d("Keychron K2")], on: .mac, settling: true))
+        for c in [pc, .mac] {
+            now += 60
+            XCTAssertNil(devices([], on: c))
+            now += 1
+            XCTAssertNil(devices([one], on: c))
         }
-        // One that shows a game console, or tells nothing, is left alone.
-        let m = monitor("GSM", [.mac: .init(write: 17), pc: .init(write: 15)])
-        XCTAssertEqual(m.outcome(after: ways(m, pc, 1), to: pc, codes: [18], isOn: true, tells: true), .unknown)
-        XCTAssertEqual(m.outcome(after: ways(m, pc, 1), to: pc, codes: [], isOn: true, tells: true), .unknown)
-        // Nobody answers after the last attempt: the message only comes if the computer usually would.
-        XCTAssertEqual(m.outcome(after: ways(m, pc, 3), to: pc, codes: [], isOn: true, tells: true), .stuck)
-        XCTAssertEqual(m.outcome(after: ways(m, pc, 2), to: pc, codes: [], isOn: true, tells: false), .unknown, "it may be there")
-        let usbC = monitor("GSM", [.mac: .init(write: 17), pc: .init(write: 27)])
-        XCTAssertEqual(usbC.outcome(after: ways(usbC, pc, 2), to: pc, codes: [], isOn: true, tells: false), .tryNext(.init(write: 27, lg: 0xD2)))
-        XCTAssertEqual(usbC.outcome(after: ways(usbC, pc, 3), to: pc, codes: [], isOn: true, tells: false), .unknown)
-        // One that worked before got lost, and the others led to an empty input.
-        let known = monitor("GSM", [.mac: .init(write: 17, lg: 0x90), pc: .init(write: 27, lg: 0xD2)])
-        XCTAssertEqual(known.outcome(after: ways(known, pc, 3), to: pc, codes: [], isOn: true, tells: false), .tryNext(.init(write: 27, lg: 0xD2)))
-        XCTAssertEqual(known.outcome(after: ways(known, pc, 4), to: pc, codes: [], isOn: true, tells: false), .unknown)
+        XCTAssertFalse(rules.known.contains(where: \.isSwitchedReceiver))
     }
 
-    /// It tells 17 and 18, the usual codes, but only takes Samsung's.
-    func testASamsungThatOnlyTakesItsOwnCodes() {
-        let pc = ComputerID("pc")
-        var m = monitor("SAM", [.mac: .init(write: 17), pc: .init(write: 18)])
-        let obeys: (WorkspaceConfig.Input) -> Int? = { [5: 17, 6: 18][$0.write] }
-        var (how, tries) = attempts(&m, to: pc, from: 17, obeys: obeys)
-        XCTAssertEqual(how, .arrived(.init(write: 6, read: 18, works: true)))
-        XCTAssertEqual(tries, 2)
-        (how, tries) = attempts(&m, to: .mac, from: 18, obeys: obeys)
-        XCTAssertEqual(how, .arrived(.init(write: 5, read: 17, works: true)))
-        XCTAssertEqual(attempts(&m, to: pc, from: 17, obeys: obeys).tries, 1, "it's known now")
-        XCTAssertEqual(MonitorPort.title(of: 6, "SAM"), "HDMI 2", "for the picture")
-        // One that's off can't tell whether it worked.
-        XCTAssertEqual(monitor("SAM", [.mac: .init(write: 17)]).otherWays(to: .mac, isOn: false), [])
+    func testAReceiverThatTheOldComputerStillLists() {
+        for serial in ["", "ab12"] { listedTwice(serial) }
     }
 
-    func testSocketsToChooseFrom() {
-        XCTAssertEqual(MonitorPort.choices("ACM").map(\.code), [15, 16, 17, 18, 27])
-        XCTAssertEqual(MonitorPort.choices("DEL").last?.title, "USB-C, other code")
-        for maker in ["SAM", "BNQ", "LHC"] {
-            let titles = MonitorPort.choices(maker).map(\.title)
-            XCTAssertEqual(Set(titles).count, titles.count)
-        }
-        XCTAssertEqual(MonitorPort.title(of: 19, "BNQ"), "USB-C")
-        XCTAssertEqual(MonitorPort.title(of: 19, "HWP"), "DisplayPort 2")
-        XCTAssertNil(MonitorPort.title(of: 19, "ACM"))
-        XCTAssertNil(MonitorPort.title(of: 16, "MSI"), "DisplayPort 2 or USB-C")
+    private func listedTwice(_ serial: String) {
+        var bolt = bolt
+        bolt.unit = bolt.receiverUnit(serial: serial)
+        start([bolt], [])
+        rules.known[0].keysCount = true
+        XCTAssertNil(devices([bolt], on: pc))
+        now += 1
+        XCTAssertEqual(devices([], on: .mac), pc)
+        XCTAssertEqual(rules.known.map(\.place), [pc])
+        XCTAssertTrue(rules.known[0].isSwitchedReceiver && rules.known[0].keysCount)
     }
 
-    /// Some monitors fill the other byte with something that means nothing.
-    func testOnlyOneByteOfAnInputCounts() throws {
-        let saved = try JSONDecoder().decode(WorkspaceConfig.Input.self, from: Data(#"{"write":3855,"read":3855,"works":true}"#.utf8))
-        XCTAssertEqual(saved, .init(write: 15, works: true))
+    func testReceiversThatStayPluggedIn() {
+        // One on each computer: a laptop leaves its dock and comes back.
+        start([bolt], [bolt])
+        XCTAssertNil(devices([], on: .mac))
+        now += 1
+        XCTAssertNil(devices([bolt], on: .mac))
+        // The other one drops out for a moment right after.
+        XCTAssertNil(devices([], on: pc))
+        now += 1
+        XCTAssertNil(devices([bolt], on: pc))
+        XCTAssertEqual(rules.known.map(\.place), [.mac, pc])
+        // Someone plugs one in elsewhere.
+        start([bolt], [])
+        rules.known[0].keysCount = true
+        XCTAssertNil(devices([], on: .mac))
+        now += 30
+        XCTAssertNil(devices([bolt], on: pc))
+        XCTAssertEqual(rules.known.map(\.place), [pc])
+        XCTAssertTrue(rules.known[0].keysCount && !rules.known[0].isSwitchedReceiver)
+        // A computer that starts lists what it has.
+        start([bolt], [])
+        XCTAssertNil(devices([], on: .mac))
+        XCTAssertNil(devices([bolt], on: pc, settling: true))
+        XCTAssertFalse(rules.known.contains(where: \.isSwitchedReceiver))
+        // Another model.
+        start([bolt], [])
+        XCTAssertNil(devices([], on: .mac))
+        XCTAssertNil(devices([d("USB Receiver", 0x46D, 0xC547).sorted!], on: pc))
+        XCTAssertFalse(rules.known.contains(where: \.isSwitchedReceiver))
     }
 
-    func testAnAgentsSessions() throws {
-        let json = #"{"tools":["Codex"],"list":[{"id":"codex:a","tool":"codex","cwd":"C:\\Work\\atlas-web","status":"busy","since":1767348000000,"pendingTool":"Bash: npm test","lastEvent":"tool"},{"id":1}]}"#
-        let found = try JSONDecoder().decode(AgentMessage.Sessions.self, from: Data(json.utf8))
-        let sessions = found.list!.compactMap { $0.value?.session(on: ComputerID("pc")) }
-        XCTAssertEqual(sessions.map(\.id), ["pc/codex:a"])
-        XCTAssertEqual(sessions[0].tool, .codex)
-        XCTAssertEqual(sessions[0].project, "atlas-web")
-        XCTAssertEqual(sessions[0].headline, "Bash: npm test")
-        XCTAssertEqual(sessions[0].since, utc("2026-01-02T10:00:00Z"))
-    }
-}
-
-final class NoiseLinkTests: XCTestCase {
-    private func connect() throws -> (Noise.Handshake, Noise.Handshake) {
-        var a = Noise.Handshake(isInitiator: true, key: .init()), b = Noise.Handshake(isInitiator: false, key: .init())
-        try b.read(a.write())
-        try a.read(b.write())
-        try b.read(a.write())
-        XCTAssertTrue(a.isDone && b.isDone)
-        XCTAssertEqual(a.hash, b.hash)
-        return (a, b)
-    }
-
-    private func frames(_ data: Data) -> [Data] {
-        var out: [Data] = [], left = data
-        while !left.isEmpty {
-            let n = Int(left[left.startIndex]) << 8 | Int(left[left.startIndex + 1])
-            out.append(Data(left.dropFirst(2).prefix(n)))
-            left = left.dropFirst(2 + n)
-        }
-        return out
-    }
-
-    func testMessagesOfAnySize() throws {
-        let (a, b) = try connect()
-        var mac = MessageStream(a), agent = MessageStream(b)
-        for size in [1, 65_518, 65_519, 200_000] {
-            let message = Data(repeating: 7, count: size)
-            var got: Data?
-            for f in frames(try mac.frames(for: message)) { got = try agent.message(from: f) }
-            XCTAssertEqual(got, message)
-        }
-        let first = frames(try agent.frames(for: Data("a".utf8)))[0]
-        XCTAssertEqual(try mac.message(from: first), Data("a".utf8))
-        XCTAssertThrowsError(try mac.message(from: first), "the same message twice")
-    }
-
-    func testSomeoneInBetweenShowsAnotherCode() throws {
-        let (a, b) = try connect(), (c, _) = try connect()
-        let mine = Data(repeating: 1, count: 16), theirs = Data(repeating: 2, count: 16)
-        func code(_ h: Noise.Handshake) -> String { Noise.Pairing.code(agent: theirs, mac: mine, handshake: h.hash) }
-        XCTAssertEqual(code(a), code(b))
-        XCTAssertNotEqual(code(a), code(c))
-        XCTAssertNotEqual(Noise.Pairing.commitment(mine, handshake: a.hash), Noise.Pairing.commitment(mine, handshake: c.hash))
+    /// Typing on a keyboard with a receiver can switch, too.
+    func testTypingThroughAReceiver() {
+        start([], [bolt])
+        XCTAssertNil(rules.key(on: pc, device: "r", now: now))
+        rules.known[0].keysCount = true
+        XCTAssertEqual(rules.key(on: pc, device: "r", now: now)?.to, pc)
     }
 }

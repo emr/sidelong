@@ -18,23 +18,18 @@ func Announce(key []byte, joins bool) { announce(key, joins, 2*time.Minute) }
 func Withdraw(key []byte) { announce(key, false, 0) }
 
 func announce(key []byte, joins bool, lasts time.Duration) {
-	group := &net.UDPAddr{IP: net.IPv4(224, 0, 0, 251), Port: 5353}
-	interfaces, _ := net.Interfaces()
-	for _, i := range interfaces {
-		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagMulticast == 0 || i.Flags&net.FlagLoopback != 0 {
-			continue
-		}
+	for _, i := range multicastInterfaces() {
 		address := addressOn(i)
 		if address == nil {
 			continue
 		}
 		// From this port, because an answer from any other doesn't count.
-		c, err := net.ListenMulticastUDP("udp4", &i, group)
+		c, err := net.ListenMulticastUDP("udp4", &i, multicast)
 		if err != nil {
 			continue
 		}
 		ipv4.NewPacketConn(c).SetMulticastTTL(255)
-		c.WriteToUDP(announcement(KeyID(key), address, joins, lasts), group)
+		c.WriteToUDP(announcement(KeyID(key), address, joins, lasts), multicast)
 		c.Close()
 	}
 }

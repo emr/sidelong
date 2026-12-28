@@ -2,10 +2,9 @@ import Foundation
 import CoreGraphics
 
 /// A picture setting adjustable per screen, on a 0–100 scale.
-enum LevelControl: String, CaseIterable, Identifiable {
+enum LevelControl: String, CaseIterable {
     case brightness = "luminance"   // as it's called in the settings since the first version
     case contrast
-    var id: String { rawValue }
     var label: String { self == .brightness ? "Brightness" : "Contrast" }
     var symbol: String { self == .brightness ? "sun.max" : "circle.lefthalf.filled" }
     var ddc: DDCControl { self == .brightness ? .brightness : .contrast }

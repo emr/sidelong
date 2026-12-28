@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	ps "github.com/shirou/gopsutil/v4/process"
 )
 
 // claude reads Claude Code's sessions: ~/.claude/sessions/<pid>.json (terminal, IDE and desktop app alike) plus the tail
@@ -245,4 +249,39 @@ func parseClaude(data []byte) claudeTail {
 		}
 	}
 	return t
+}
+
+var shells = []string{"bash", "zsh", "sh"}
+
+// claudeCommands: Claude Code runs each Bash call as a direct child `bash -c "source <shell snapshot> … eval '<command>' …"`.
+func (p *processes) claudeCommands(pid int32) (found []Command) {
+	for _, x := range p.byPID {
+		if x.parent != pid || !slices.Contains(shells, x.name) {
+			continue
+		}
+		arguments, _ := (&ps.Process{Pid: x.pid}).CmdlineSlice()
+		if len(arguments) == 0 || !strings.Contains(arguments[len(arguments)-1], "shell-snapshots") {
+			continue
+		}
+		command := first(clean(evalCommand(arguments[len(arguments)-1]), 160), "shell command")
+		found = append(found, Command{PID: x.pid, Command: command, Started: millis(x.started)})
+	}
+	slices.SortFunc(found, func(a, b Command) int {
+		if a.Started != b.Started {
+			return int(b.Started - a.Started)
+		}
+		return int(b.PID - a.PID)
+	})
+	return found
+}
+
+var evalPattern = regexp.MustCompile(`(?s)eval '((?:[^']|'"'"'|'\\'')*)'`)
+
+// evalCommand is the text inside `eval '…'`, with single quotes unescaped.
+func evalCommand(script string) string {
+	m := evalPattern.FindStringSubmatch(script)
+	if m == nil {
+		return ""
+	}
+	return strings.NewReplacer(`'"'"'`, "'", `'\''`, "'").Replace(m[1])
 }

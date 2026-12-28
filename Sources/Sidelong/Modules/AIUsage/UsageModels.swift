@@ -18,23 +18,9 @@ struct UsageEntry: Sendable, Equatable {
 }
 
 /// What was used while a limit counted it.
-struct Totals: Equatable {
+struct LimitUsage: Equatable {
     var tokens = 0
     var requests = 0
 
     mutating func add(_ e: UsageEntry) { tokens += e.totalTokens; requests += 1 }
-}
-
-/// A day's tokens of one model.
-struct DayBucket: Equatable {
-    let day: Date
-    let model: String
-    let tokens: Int
-}
-
-/// The tokens of a project, a model or a tool.
-struct Breakdown: Identifiable, Equatable {
-    let name: String
-    let tokens: Int
-    var id: String { name }
 }

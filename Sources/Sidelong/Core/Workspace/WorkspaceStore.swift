@@ -1,6 +1,5 @@
 import AppKit
 import Combine
-import CryptoKit
 import Network
 
 /// The workspace: which computers belong to it and what their agents tell. One store serves the modules that need it (made in
@@ -47,7 +46,7 @@ final class WorkspaceStore: ObservableObject {
     /// The setup is on screen: new computers can join, and only then.
     @Published private(set) var isSettingUp = false
 
-    /// What `DisplaysModule` acts on.
+    /// What `WorkspaceSwitcher` acts on.
     var onChange: ((Change) -> Void)?
 
     /// This Mac's place in another Mac's workspace, when it joined one. Then it has none of its own.
@@ -99,7 +98,7 @@ final class WorkspaceStore: ObservableObject {
 
     /// Computers whose agent is older than Sidelong here, so it may not tell all that this version uses. It doesn't update itself.
     var outdated: [WorkspaceConfig.Computer] {
-        let own = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        let own = Bundle.main.version
         return config.computers.filter { $0.os != "mac" && isConnected($0.id) && Self.isOlder(agents[$0.id]?.version ?? "", than: own) }
     }
 
@@ -113,7 +112,7 @@ final class WorkspaceStore: ObservableObject {
     /// can go.
     func canAsk(for id: ComputerID) -> Bool {
         onChange != nil && (config.monitors.contains { $0.staysPut != true && $0.inputs[id] != nil }
-            || config.devices.contains { $0.device.canMove && ($0.channels[id] ?? nil) != nil })
+            || config.devices.contains { $0.device.canMove && $0.channel(on: id) != nil })
     }
     func ask(for id: ComputerID) { onChange?(.asked(id)) }
 
@@ -197,7 +196,7 @@ final class WorkspaceStore: ObservableObject {
     }
 
     /// Looks for computers again.
-    func look() {
+    private func look() {
         scan?.cancel()
         isScanning = true
         scan = Task { [weak self] in
@@ -236,7 +235,7 @@ final class WorkspaceStore: ObservableObject {
             connection.send("refuse")
             return connection.close()
         }
-        let id = ComputerID(Noise.id(of: j.key))
+        let id = ComputerID(key: j.key)
         config.computers.removeAll { $0.id == id }
         config.leaving[id] = nil
         config.computers.append(.init(id: id, name: j.hello.name, os: j.hello.os, user: j.hello.user, home: j.hello.home, key: j.key))
@@ -387,7 +386,7 @@ final class WorkspaceStore: ObservableObject {
             if let known = config.computers.first(where: { $0.key == key }) { serve(connection, known.id) } else {
                 meet(connection, key, handshake)
                 // It's told in there.
-                let its = ComputerID(Noise.id(of: key))
+                let its = ComputerID(key: key)
                 guard config.leaving[its] != nil else { return }
                 connection.onClose = { [weak self] in
                     self?.forget(id)
@@ -420,18 +419,18 @@ final class WorkspaceStore: ObservableObject {
             guard let self, let connection else { return }
             switch type {
             case "hello":
-                guard joining[id] == nil, let hello = try? JSONDecoder().decode(AgentMessage.Hello.self, from: data) else { return connection.close() }
+                guard joining[id] == nil, let hello = AgentMessage.body(data, AgentMessage.Hello.self) else { return connection.close() }
                 // One that was removed and doesn't know it yet.
                 guard hello.commit != nil else {
                     connection.send("closed")
                     return connection.close()
                 }
-                let nonce = Data((0..<16).map { _ in UInt8.random(in: .min ... .max) })
+                let nonce = Noise.Pairing.nonce()
                 joining[id] = Joining(hello: hello, nonce: nonce, key: key, handshake: handshake)
-                connection.send("pair", ["name": Self.macName, "nonce": nonce.base64EncodedString()])
+                connection.send("pair", encoding: AgentMessage.Pair(name: Self.macName, nonce: nonce))
             case "reveal":
                 guard let j = joining[id], !requests.contains(where: { $0.id == id }),
-                      let theirs = (try? JSONDecoder().decode(AgentMessage.Reveal.self, from: data))?.nonce, theirs.count == 16,
+                      let theirs = AgentMessage.body(data, AgentMessage.Reveal.self)?.nonce, theirs.count == Noise.Pairing.nonceSize,
                       Noise.Pairing.commitment(theirs, handshake: handshake) == j.hello.commit else { return connection.close() }
                 let code = Noise.Pairing.code(agent: theirs, mac: j.nonce, handshake: handshake)
                 requests.append(Request(id: id, name: String(j.hello.name.prefix(40)), os: j.hello.os, code: code))
@@ -481,7 +480,7 @@ final class WorkspaceStore: ObservableObject {
     }
 
     private func received(_ type: String, _ data: Data, _ id: ComputerID) {
-        func body<T: Decodable>(_ kind: T.Type) -> T? { try? JSONDecoder().decode(kind, from: data) }
+        func body<T: Decodable>(_ kind: T.Type) -> T? { AgentMessage.body(data, kind) }
         switch type {
         case "hello":
             guard let hello = body(AgentMessage.Hello.self) else { return }

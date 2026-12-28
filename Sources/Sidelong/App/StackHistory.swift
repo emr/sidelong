@@ -48,7 +48,7 @@ private struct PastDay: View {
                 }
             }
         }
-        .padding(.horizontal, 18).padding(.top, 13).padding(.bottom, isOpen ? 18 : 12)
+        .cardPadding(isOpen: isOpen)
     }
 
     /// The day from left to right.

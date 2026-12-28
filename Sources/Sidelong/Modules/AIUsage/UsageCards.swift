@@ -12,18 +12,13 @@ extension AIUsageModule {
                 AnyView(LimitsCard(store: self.store, isOpen: isOpen, now: now))
             })
         }
-        if !store.daily.isEmpty {
+        if !store.totals.daily.isEmpty {
             cards.append(BoardCard(id: "\(id).tokens", rank: .facts, swipe: .hide()) { isOpen, _ in AnyView(TokensCard(store: self.store, isOpen: isOpen)) })
         }
         return cards
     }
 
     var work: WorkLog { WorkLog(logged: store.worked) }
-}
-
-extension LimitPace {
-    /// It's used up, or will be within the hour.
-    func isUrgent(now: Date) -> Bool { runsOut.map { $0.timeIntervalSince(now) < 3600 } ?? (warning != nil) }
 }
 
 /// Every plan limit as a bar that fills up. The mark on it is how much of the time has gone: past it, a limit is used faster
@@ -75,13 +70,6 @@ private struct LimitsCard: View {
     }
 }
 
-extension UsageLimit {
-    var key: String { "\(tool.id):\(id)" }
-    /// The same limit is news again after each reset, which some tools give a little differently every time. Most are at a full
-    /// or half hour, so the hours that are told apart here start at another time.
-    var window: String { key + (resetsAt.map { "|\(Int((($0.timeIntervalSince1970 + 1000) / 3600).rounded(.down)))" } ?? "") }
-}
-
 private struct LimitMeter: View {
     let used: Double
     let elapsed: Double?
@@ -110,7 +98,7 @@ private struct LimitDetails: View {
     let limit: UsageLimit
     let pace: LimitPace
     /// What this Mac used of it.
-    let usage: Totals?
+    let usage: LimitUsage?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -134,19 +122,10 @@ extension UsageLimit {
     /// "Claude 5h", "Codex week".
     var name: String { "\(tool.shortName) \(["Day", "Week", "Month"].contains(label) ? label.lowercased() : label)" }
 
-    /// "212 of 300 requests", "$12.40 left", "1.2M tokens".
+    /// "212 of 300", and without a reset "88 left".
     var amount: String? {
-        func text(_ v: Double) -> String {
-            unit == "USD" ? v.formatted(.currency(code: "USD")) : Fmt.compact(Int(v))
-        }
-        let unit = unit.map { $0 == "USD" ? "" : " \($0)" } ?? ""
-        switch (used, limit) {
-        case let (used?, limit?) where resetsAt == nil: return "\(text(max(limit - used, 0)))\(unit) left"
-        case let (used?, limit?): return "\(text(used)) of \(text(limit))\(unit)"
-        case let (used?, nil): return "\(text(used))\(unit)"
-        case let (nil, limit?): return "\(text(limit))\(unit) left"
-        case (nil, nil): return nil
-        }
+        guard let used, let limit else { return nil }
+        return resetsAt == nil ? "\(Fmt.compact(Int(max(limit - used, 0)))) left" : "\(Fmt.compact(Int(used))) of \(Fmt.compact(Int(limit)))"
     }
 }
 
@@ -158,15 +137,15 @@ private struct TokensCard: View {
     @State private var list = Rows.projects
 
     var body: some View {
-        TotalsCard(today: .init(title: "Tokens today", value: Fmt.compact(store.today)), days: days,
-                   others: [.init(title: "7 days", value: Fmt.compact(store.week)), .init(title: "Month", value: Fmt.compact(store.month))],
+        TotalsCard(today: .init(title: "Tokens today", value: Fmt.compact(store.totals.today)), days: days,
+                   others: [.init(title: "7 days", value: Fmt.compact(store.totals.week)), .init(title: "Month", value: Fmt.compact(store.totals.month))],
                    isOpen: isOpen) {
-            if !store.byProject.isEmpty {
-                TabPicker(options: [(.projects, "Projects"), (.models, "Models")] + (store.byTool.count > 1 ? [(.tools, "Tools")] : []),   // one needs no list
+            if !store.totals.byProject.isEmpty {
+                TabPicker(options: [(.projects, "Projects"), (.models, "Models")] + (store.totals.byTool.count > 1 ? [(.tools, "Tools")] : []),   // one needs no list
                           selection: $list, height: 36)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 6)
             }
-            let rows = switch list { case .projects: store.byProject; case .models: store.byModel; case .tools: store.byTool }
+            let rows = switch list { case .projects: store.totals.byProject; case .models: store.totals.byModel; case .tools: store.totals.byTool }
             ForEach(rows.prefix(8)) { r in
                 ShareRow(name: r.name, color: list == .models ? color(r.name) : nil, text: Fmt.compact(r.tokens), value: Double(r.tokens), most: Double(rows[0].tokens))
             }
@@ -176,10 +155,10 @@ private struct TokensCard: View {
     /// One color, but for the list of models, which says what the colors mean.
     private var days: [DayBar] {
         let today = Calendar.current.startOfDay(for: Date()), isByModel = isOpen && list == .models
-        return DayBar.last(UsageStore.days, store.daily.map { d in
+        return DayBar.last(UsageTotals.days, store.totals.daily.map { d in
             (d.day, BarPart(value: Double(d.tokens), color: isByModel ? color(d.model) : d.day == today ? Theme.data : Theme.dataPast))
         })
     }
 
-    private func color(_ model: String) -> Color { Theme.series(model, in: store.byModel.map(\.name)) }
+    private func color(_ model: String) -> Color { Theme.series(model, in: store.totals.byModel.map(\.name)) }
 }

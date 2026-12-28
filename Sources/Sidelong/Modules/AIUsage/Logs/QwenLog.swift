@@ -3,9 +3,9 @@ import Foundation
 /// Qwen Code: ~/.qwen/projects/<escaped folder>/chats/*.jsonl.
 struct QwenLog: UsageLog {
     let tool = AITool.qwen
-    var root = AgentFiles.home.appendingPathComponent(".qwen/projects")
+    var root = QwenTranscripts().root
 
-    func files() -> [URL] { AgentFiles.list(root) { $0.pathExtension == "jsonl" && $0.pathComponents.contains("chats") } }
+    func files() -> [URL] { QwenTranscripts(root: root).files() }
 
     func parse(_ file: URL) -> [UsageEntry]? {
         var out: [UsageEntry] = []

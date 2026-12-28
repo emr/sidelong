@@ -13,7 +13,7 @@ final class WorkspaceMember: ObservableObject {
         var name: String
         /// Its last ones, for when it's asleep.
         var rules = AgentMessage.Rules()
-        var id: ComputerID { ComputerID(Noise.id(of: key)) }
+        var id: ComputerID { ComputerID(key: key) }
     }
 
     /// Sidelong on another Mac of this network.
@@ -86,7 +86,7 @@ final class WorkspaceMember: ObservableObject {
         self.browses = browses
     }
 
-    private(set) lazy var ownID: ComputerID? = (try? AgentConnection.ownKey(in: folder)).map { ComputerID(Noise.id(of: $0.publicKey.rawRepresentation)) }
+    private(set) lazy var ownID: ComputerID? = (try? AgentConnection.ownKey(in: folder)).map { ComputerID(key: $0.publicKey.rawRepresentation) }
 
     /// A file that can't be read is like none: joining again writes a new one.
     func load() { main = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(MainMac.self, from: $0) } }
@@ -286,7 +286,7 @@ final class WorkspaceMember: ObservableObject {
         strangers[id] = c
         c.onReady = { [weak self, weak c] key, handshake in
             guard let self, let c else { return }
-            guard link == nil, ComputerID(Noise.id(of: key)) == target, main.map({ $0.key == key }) ?? true else { return c.close() }
+            guard link == nil, ComputerID(key: key) == target, main.map({ $0.key == key }) ?? true else { return c.close() }
             strangers[id] = nil
             letsNothingIn = dialing != id
             if dialing == id { dialing = nil }
@@ -321,12 +321,11 @@ final class WorkspaceMember: ObservableObject {
         }
         var commit: Data?
         if main == nil {
-            let nonce = Data((0..<16).map { _ in UInt8.random(in: .min ... .max) })
+            let nonce = Noise.Pairing.nonce()
             commit = Noise.Pairing.commitment(nonce, handshake: handshake)
             pairing = Pairing(nonce: nonce, handshake: handshake)
         }
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-        c.send("hello", encoding: AgentMessage.Hello(name: WorkspaceStore.macName, os: "mac", user: NSUserName(), home: NSHomeDirectory(), version: version, commit: commit))
+        c.send("hello", encoding: AgentMessage.Hello(name: WorkspaceStore.macName, os: "mac", user: NSUserName(), home: NSHomeDirectory(), version: Bundle.main.version, commit: commit))
     }
 
     private func lost(_ c: AgentConnection) {
@@ -347,15 +346,13 @@ final class WorkspaceMember: ObservableObject {
         onEvent?(.disconnected)
     }
 
-    private func body<T: Decodable>(_ data: Data, _ kind: T.Type = T.self) -> T? { try? JSONDecoder().decode(kind, from: data) }
-
     /// Before this Mac has joined: agree on a code. Each side's number is fixed before it learns the other's.
     private func answered(_ type: String, _ data: Data, _ key: Data) {
         guard let p = pairing, let name = joining?.mac.name else { return }
         switch type {
         case "pair":
             // Once is enough: after the first, the other side knows this side's number.
-            guard !p.isAsked, let theirs: AgentMessage.Pair = body(data), theirs.nonce.count == 16 else { return fail("\(name) gave a wrong answer.") }
+            guard !p.isAsked, let theirs: AgentMessage.Pair = AgentMessage.body(data), theirs.nonce.count == Noise.Pairing.nonceSize else { return fail("\(name) gave a wrong answer.") }
             pairing?.isAsked = true
             link?.send("reveal", encoding: AgentMessage.Reveal(nonce: p.nonce))
             joining?.step = .code(Noise.Pairing.code(agent: p.nonce, mac: theirs.nonce, handshake: p.handshake))
@@ -391,7 +388,7 @@ final class WorkspaceMember: ObservableObject {
             forget()
             problem = "\(name) removed this Mac from its workspace."
         case "rules":
-            guard var new: AgentMessage.Rules = body(data) else { return }
+            guard var new: AgentMessage.Rules = AgentMessage.body(data) else { return }
             // 0 is none.
             for key in new.inputs.keys where new.inputs[key]?.lg == 0 { new.inputs[key]?.lg = nil }
             guard new != main?.rules else { return }
@@ -399,17 +396,17 @@ final class WorkspaceMember: ObservableObject {
             save()
             onEvent?(.rules)
         case "workspace":
-            guard let new: AgentMessage.Workspace = body(data) else { return }
+            guard let new: AgentMessage.Workspace = AgentMessage.body(data) else { return }
             workspace = new
             if let name = new.computers.first(where: { $0.id == .mac })?.name, name != main?.name {
                 main?.name = name
                 save()
             }
         case "switch":
-            guard let s: AgentMessage.Switch = body(data) else { return }
+            guard let s: AgentMessage.Switch = AgentMessage.body(data) else { return }
             onEvent?(.select(monitor: s.monitor, .init(write: s.code, lg: s.lg == 0 ? nil : s.lg)))
         case "send":
-            if let s: AgentMessage.Send = body(data) { onEvent?(.send(device: s.device, host: s.host)) }
+            if let s: AgentMessage.Send = AgentMessage.body(data) { onEvent?(.send(device: s.device, host: s.host)) }
         default: break      // from a newer Sidelong
         }
     }
@@ -434,4 +431,7 @@ final class WorkspaceMember: ObservableObject {
     }
     private static let unknownSelf = ComputerID("self")
     func isThisMac(_ id: ComputerID) -> Bool { id == workspace?.you ?? Self.unknownSelf }
+
+    /// What to call a computer of the workspace that this Mac joined.
+    func name(of c: AgentMessage.Workspace.Computer) -> String { isThisMac(c.id) ? "This Mac" : c.name }
 }

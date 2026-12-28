@@ -8,7 +8,7 @@ struct NotificationSettings: View {
         Toggle("Notify when something needs you", isOn: Binding { alerts.isOn } set: { alerts.setOn($0) })
             .task { await alerts.checkPermission() }
         if alerts.isOn {
-            VStack(alignment: .leading, spacing: 8) {
+            UnderSwitch {
                 if alerts.isBlocked {
                     HStack {
                         ProblemLine(text: "Turned off in macOS")
@@ -30,7 +30,6 @@ struct NotificationSettings: View {
                     .fixedSize()
                 }
             }
-            .controlSize(.regular).padding(.leading, 28)
         }
     }
 }

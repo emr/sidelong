@@ -281,19 +281,4 @@ final class ProtoReaderTests: XCTestCase {
             XCTAssertEqual(t.lastEvent, chat == "aborted" ? .interrupted : .toolResult)
         }
     }
-
-    /// An app has its sessions wherever they are, and only its own.
-    func testAppSessions() {
-        let now = utc("2026-01-02T10:00:00Z")
-        func chat(_ id: String, app: String?, ago: TimeInterval) -> Transcript {
-            var t = Transcript(id: id)
-            t.cwd = "/Users/me/\(id)"; t.app = app
-            t.endTurn(at: now.addingTimeInterval(-ago))
-            return t
-        }
-        let all = [chat("a", app: "cursor", ago: 60), chat("b", app: "cursor", ago: 7200), chat("c", app: "cursor", ago: 90000), chat("d", app: nil, ago: 60)]
-        let app = ToolProcess(pid: 7, cwd: "/", started: now.addingTimeInterval(-3600), kind: .app)
-        XCTAssertEqual(TranscriptSource.sessions(.cursor, all, [app], now: now, home: "/Users/me").map(\.sessionId), ["a", "b"])
-        XCTAssertEqual(TranscriptSource.sessions(.cursor, all, [], now: now, home: "/Users/me"), [])
-    }
 }

@@ -354,7 +354,7 @@ func TestWhatIsSent(t *testing.T) {
 	other.touch(now.Add(-time.Hour))
 	other.app = chatGPT
 	told.touch(now)
-	found := open("codex", []transcript{told, x, other}, []process{{pid: 7, cwd: "/", started: now.Add(-2 * time.Hour), kind: server}}, false, now, "/home/me")
+	found := match("codex", []transcript{told, x, other}, []process{{pid: 7, cwd: "/", started: now.Add(-2 * time.Hour), kind: server}}, false, now, "/home/me")
 	if len(found) != 3 || found[0].PID != 9 || found[1].PID != 0 || found[2].Entrypoint != chatGPT {
 		t.Fatalf("%+v", found)
 	}

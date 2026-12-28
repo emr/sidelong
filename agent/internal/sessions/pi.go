@@ -10,7 +10,7 @@ import (
 // are in folders further down.
 func piFamily(tool, root string, commands ...string) reader {
 	return reader{tool: tool, commands: commands,
-		files: func() []string { hits, _ := filepath.Glob(filepath.Join(root, "*", "*.jsonl")); return hits },
+		files: glob(root, "*", "*.jsonl"),
 		read: func(file string) ([]transcript, bool) {
 			head, tail, ok := ends(file, 64<<10, 256<<10)
 			if !ok {

@@ -11,20 +11,20 @@ import (
 // conversation_summaries.db next to that folder has the titles. Older sessions are encrypted (.pb), so they don't show.
 func antigravity(root string) reader {
 	return reader{tool: "antigravity", commands: []string{"agy"}, servers: []string{"server"}, companions: writeAheadLog,
-		files: func() []string { hits, _ := filepath.Glob(filepath.Join(root, "conversations", "*.db")); return hits },
+		files: glob(root, "conversations", "*.db"),
 		read: func(file string) ([]transcript, bool) {
-			db, err := openDatabase(file)
-			if err != nil {
+			db := openDatabase(file)
+			if db == nil {
 				return nil, false
 			}
-			defer db.Close()
+			defer db.close()
 			t := transcript{id: strings.TrimSuffix(filepath.Base(file), ".db")}
-			about, ok := query(db, "SELECT data FROM trajectory_metadata_blob WHERE id = 'main'")
+			about := db.query("SELECT data FROM trajectory_metadata_blob WHERE id = 'main'")
 			for _, row := range about {
 				t.cwd = uriPath(parseMessage(row.str("data")).text(7))
 			}
 			// The last prompt, what came last and whatever isn't done.
-			steps, read := query(db, `
+			steps := db.query(`
 				WITH turn AS (SELECT max(idx) AS first, (SELECT max(idx) FROM steps) AS last FROM steps WHERE step_type = 14)
 				SELECT step_type, status, metadata, CASE WHEN step_type IN (14, 15, 17) OR status = 9 THEN step_payload END AS step FROM steps, turn
 				WHERE step_format = 0 AND length(step_payload) < 1000000
@@ -36,7 +36,7 @@ func antigravity(root string) reader {
 				run = first(about.text(12), run)
 				t.addAntigravity(parseMessage(s.str("step")), about, s.whole("step_type"), s.whole("status"))
 			}
-			ends, readEnds := query(db, "SELECT data FROM executor_metadata ORDER BY idx DESC LIMIT 1")
+			ends := db.query("SELECT data FROM executor_metadata ORDER BY idx DESC LIMIT 1")
 			for _, row := range ends {
 				end := parseMessage(row.str("data"))
 				if run == "" || end.text(9) != run {
@@ -51,7 +51,7 @@ func antigravity(root string) reader {
 					t.endTurn(time.Time{})
 				}
 			}
-			return []transcript{t}, ok && read && readEnds
+			return []transcript{t}, !db.failed
 		},
 		// The titles, and which are of subagents.
 		complete: func(all []transcript) []transcript {
@@ -59,17 +59,14 @@ func antigravity(root string) reader {
 			if len(all) == 0 || !exists(summaries) {
 				return all
 			}
-			db, err := openDatabase(summaries)
-			if err != nil {
+			db := openDatabase(summaries)
+			if db == nil {
 				return all
 			}
-			defer db.Close()
-			var ids []any
-			for _, t := range all {
-				ids = append(ids, t.id)
-			}
-			rows, _ := query(db, `SELECT conversation_id AS id, title, parent_conversation_id AS parent FROM conversation_summaries
-				WHERE conversation_id IN (?`+strings.Repeat(",?", len(ids)-1)+")", ids...)
+			defer db.close()
+			these, ids := among(all)
+			rows := db.query(`SELECT conversation_id AS id, title, parent_conversation_id AS parent FROM conversation_summaries
+				WHERE conversation_id `+these, ids...)
 			for _, row := range rows {
 				i := slices.IndexFunc(all, func(t transcript) bool { return t.id == row.str("id") })
 				if i < 0 {
@@ -113,7 +110,7 @@ func (t *transcript) addAntigravity(step, about message, kind, status int32) {
 			t.toolFinished(id, at)
 		}
 		if waits := step.in(56); status == 9 && (waits.has(22) || waits.has(20)) {
-			t.ask(id, answer, askedIn(input), at)
+			t.askQuestion(id, input, at)
 		} else if status == 9 {
 			t.ask(id, approval, "", at)
 		}

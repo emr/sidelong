@@ -4,7 +4,7 @@ import XCTest
 /// What waits for the user, of made-up agents: questions that come back, and results that stay until they're put away.
 final class InboxTests: XCTestCase {
     private let start = utc("2026-01-02T12:00:00Z")
-    private let alerts = ClaudeCloud.Alerts()
+    private let alerts = ClaudeCloud.Waits()
     private var inbox = Inbox()
     private var lastSeen = LastSeen()
 

@@ -13,8 +13,6 @@ struct UsageLimit: Identifiable, Codable, Equatable, Sendable {
     var usedPercent: Double?
     var used: Double?
     var limit: Double?
-    /// What `used` and `limit` count, e.g. "requests".
-    var unit: String?
     var windowStart: Date?
     var resetsAt: Date?
     /// As the tool rates it; nil when it doesn't.
@@ -34,6 +32,16 @@ struct UsageLimit: Identifiable, Codable, Equatable, Sendable {
         default: return hours < 1 ? "\(Int((length / 60).rounded()))m" : "\(hours)h"
         }
     }
+}
+
+extension UsageLimit {
+    var key: String { "\(tool.id):\(id)" }
+    /// The same limit is news again after each reset, which some tools give a little differently every time. Most are at a full
+    /// or half hour, so the hours that are told apart here start at another time.
+    var window: String { key + (resetsAt.map { "|\(Int((($0.timeIntervalSince1970 + 1000) / 3600).rounded(.down)))" } ?? "") }
+    /// Whether it's for one model only, next to the tool's limits for all of them: then the id has a colon. Gemini's are all for
+    /// one model, and have none.
+    var isForOneModel: Bool { id.contains(":") }
 }
 
 /// A tool's limits, as the dashboard shows them.

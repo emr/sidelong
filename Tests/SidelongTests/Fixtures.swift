@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+@testable import Sidelong
 #if canImport(SQLite3)
 import SQLite3
 #endif
@@ -33,3 +34,4 @@ final class FakeHome {
 }
 
 func utc(_ text: String) -> Date { ISO8601DateFormatter().date(from: text)! }
+func json(_ text: String) -> JSONObject { JSONFile.object(text)! }
