@@ -11,7 +11,7 @@ final class WorkspaceSwitcher: ObservableObject {
     @Published private(set) var leftBehind: [LeftBehind] = []
     /// Devices that aren't connected to any computer now, by their id in the config.
     @Published private(set) var away: Set<UUID> = []
-    @Published private(set) var problem: String?
+    var problem: String? { failed?.text }
     /// What each shared monitor last said it shows, by monitor id. Nil when it doesn't answer.
     @Published private(set) var shows: [String: Int] = [:]
     /// Shared monitors that this Mac shows, but can't talk to over their connection, such as a DisplayLink dock.
@@ -23,7 +23,7 @@ final class WorkspaceSwitcher: ObservableObject {
 
     struct LeftBehind: Equatable, Identifiable { let name: String, kind: InputDevice.Kind, place: ComputerID; var id: String { name } }
     /// `wasThere`: the computer was on. One that's off shows nothing, whatever the input.
-    struct Failed: Equatable { let monitor: String, target: ComputerID, wasThere: Bool }
+    struct Failed: Equatable { let monitor: String, target: ComputerID, wasThere: Bool, text: String }
     struct Maybe: Equatable, Identifiable {
         let monitor: MonitorIdentity, computer: ComputerID, key: String
         var id: String { "\(monitor.maker)-\(monitor.name) \(computer.raw) \(key)" }
@@ -47,7 +47,7 @@ final class WorkspaceSwitcher: ObservableObject {
     /// Since when a computer couldn't tell what the monitors show, or do anything about it. Until its first answer.
     private var awaySince: [ComputerID: Date] = [:]
     private var check: DispatchWorkItem?
-    /// The switch that `problem` is about.
+    /// The last switch, if it didn't work.
     @Published private(set) var failed: Failed?
     /// Monitors that didn't get the switch or may need another code, by id, and the ways they were asked in so far. They may
     /// show anything meanwhile. None yet for one that showed the computer already.
@@ -140,7 +140,7 @@ final class WorkspaceSwitcher: ObservableObject {
             timer = nil
             check?.cancel()
             check = nil
-            (trying, onTrial, searching) = ([:], [], nil)
+            stopTrying()
             inputs.stop()
             return
         }
@@ -214,7 +214,7 @@ final class WorkspaceSwitcher: ObservableObject {
         case .removed(let id):
             rules.offline(id, now: Date())
             rules.known = store.config.devices
-            if let failed, failed.target == id || !monitors.contains(where: { $0.id == failed.monitor }) { (problem, self.failed) = (nil, nil) }
+            if let failed, failed.target == id || !monitors.contains(where: { $0.id == failed.monitor }) { self.failed = nil }
         }
         update()
     }
@@ -249,7 +249,9 @@ final class WorkspaceSwitcher: ObservableObject {
 
     private func perform(_ move: WorkspaceRules.Move?) {
         guard let move else { return }
-        (problem, failed, trying, onTrial, searching, joining) = (nil, nil, [:], [], nil, [:])
+        failed = nil
+        stopTrying()
+        joining = [:]
         for m in monitors {
             guard let input = m.inputs[move.to], input.isGuess else { continue }
             // The wrong code would take away one that shows the computer already.
@@ -298,7 +300,7 @@ final class WorkspaceSwitcher: ObservableObject {
     /// The one that works is kept. If none does, the workspace is where the monitor is.
     private func confirm(_ target: ComputerID, since: Date) {
         check = nil
-        guard rules.current == target else { return (trying, onTrial, searching) = ([:], [], nil) }
+        guard rules.current == target else { return stopTrying() }
         var waits = false
         var again: [String: WorkspaceConfig.Input] = [:], stuck: [(monitor: WorkspaceConfig.Monitor, shows: ComputerID?)] = []
         for m in monitors {
@@ -330,8 +332,8 @@ final class WorkspaceSwitcher: ObservableObject {
         update()        // the agents need to know the way that works
         if !again.isEmpty { showMonitors(target, ways: again) }
         guard again.isEmpty, !waits else { return confirmLater(target, since: Date()) }
-        (trying, onTrial, searching) = ([:], [], nil)
-        guard let (m, actual) = stuck.first else { return (problem, failed) = (nil, nil) }
+        stopTrying()
+        guard let (m, actual) = stuck.first else { return failed = nil }
         let wasThere = store.isConnected(target)
         // Some monitors only listen to the computer they show. If that one is away, it's asked once it's back.
         if let actual, store.isConnected(actual) {
@@ -339,9 +341,11 @@ final class WorkspaceSwitcher: ObservableObject {
             check?.cancel()
             (check, trying) = (nil, [:])
         }
-        failed = .init(monitor: m.id, target: target, wasThere: wasThere)
-        problem = "\(m.identity.name) didn't switch to \(store.name(of: target)). Try again."
+        failed = .init(monitor: m.id, target: target, wasThere: wasThere, text: "\(m.identity.name) didn't switch to \(store.name(of: target)). Try again.")
     }
+
+    /// Ends the search for a way to switch the monitors.
+    private func stopTrying() { (trying, onTrial, searching) = ([:], [], nil) }
 
     private func sendRules() {
         let receivers = rules.known.filter(\.isSwitchedReceiver).map(\.device.receiverUnit).sorted()
@@ -456,7 +460,7 @@ final class WorkspaceSwitcher: ObservableObject {
         guard let shown = self.computer(on: m, showing: code) else { return }
         rules.saw(shown, on: monitor)
         if isJoining, rules.current != nil { return }
-        if let failed, failed.monitor == monitor, failed.target == shown { (problem, self.failed) = (nil, nil) }
+        if let failed, failed.monitor == monitor, failed.target == shown { self.failed = nil }
         if trying[monitor] != nil, shown != rules.current { return }
         // One computer's old answer can come after another's new one: only a change counts. Except on a monitor that only
         // answers the computer it shows. Then the Mac's answer is the only one, and tells that the monitor is back. Unless it
@@ -537,7 +541,7 @@ final class WorkspaceSwitcher: ObservableObject {
     /// The user's answer.
     func choose(_ choice: WorkspaceConfig.Monitor.Choice, for computer: ComputerID, on m: WorkspaceConfig.Monitor) {
         edit(m) { $0.use(choice.input, for: computer) }
-        if failed?.monitor == m.id { (problem, failed) = (nil, nil) }
+        if failed?.monitor == m.id { failed = nil }
         update()
     }
 
@@ -545,7 +549,7 @@ final class WorkspaceSwitcher: ObservableObject {
     func forgetInputs(_ id: String) {
         guard let m = monitors.first(where: { $0.id == id }) else { return }
         edit(m) { $0.inputs = [:] }
-        if failed?.monitor == id { (problem, failed) = (nil, nil) }
+        if failed?.monitor == id { failed = nil }
     }
 
     /// Whether a shared monitor shows another computer now. Some then don't answer this Mac.
@@ -562,7 +566,7 @@ final class WorkspaceSwitcher: ObservableObject {
         edit(m) { $0.staysPut = on ? true : nil }
         (shows[id], readings[id], trying[id], candidates[id]) = (nil, nil, nil, nil)
         joining[id] = on ? nil : .some(nil)
-        if failed?.monitor == id { (problem, failed) = (nil, nil) }
+        if failed?.monitor == id { failed = nil }
         if !on {
             // An agent only tells what's new.
             for (computer, key) in m.keys { heard(id, store.agents[computer]?.monitors.first { $0.key == key }?.input, from: computer) }
