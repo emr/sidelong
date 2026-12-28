@@ -121,7 +121,7 @@ struct PlatformStatus: Identifiable, Equatable {
         var groups: [AgentPlatform: [Group]] = [:]
         for h in hosts {
             var place = h
-            (place.sessions, place.idle, place.tools) = ([], [], [])
+            (place.sessions, place.idle) = ([], [])
             for item in h.sessions.map({ Item(session: $0, isSeen: isSeen($0)) }) + h.idle.map({ Item(session: $0.session, isSeen: isSeen($0.session)) })
             where item.mark != .idle || isShown(item.session, now: now) {
                 let s = item.session, platform = s.platform

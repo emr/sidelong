@@ -16,6 +16,29 @@ actor CopilotCloud {
         let url: URL?
     }
 
+    /// The tasks as they were read last, and what to make of the next reading: which problem to show, and when to ask again.
+    struct Followed {
+        /// Nil until they were read once: without a plan or a login they can't be, which is no problem.
+        private(set) var tasks: [Task]?
+        private(set) var read: Date?
+        private var failsSince: Date?
+
+        mutating func take(_ result: Result<[Task], Error>, now: Date) -> (problem: String?, wait: TimeInterval) {
+            switch result {
+            case .success(let new):
+                (tasks, read, failsSince) = (new, now, nil)
+                return (nil, CopilotCloud.wait(after: new))
+            case .failure(let error):
+                let since = failsSince ?? now, problem = error.localizedDescription
+                failsSince = since
+                // What it read is too old by now.
+                if now.timeIntervalSince(since) > 3600 { tasks = nil }
+                let isShown = tasks?.isEmpty == false && !problem.contains("error connecting")
+                return (isShown ? problem : nil, tasks == nil && CopilotCloud.isRefused(error) ? 30 * 60 : 5 * 60)
+            }
+        }
+    }
+
     static let hostId = "copilot-cloud"
     static let toolPath: String? = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh", AgentFiles.home.appendingPathComponent(".local/bin/gh").path]
         .first { FileManager.default.isExecutableFile(atPath: $0) }

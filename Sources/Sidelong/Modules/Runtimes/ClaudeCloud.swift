@@ -12,7 +12,7 @@ enum ClaudeCloud {
     }
 
     /// When Sidelong saw each thread begin to need the user, which the service doesn't tell.
-    struct Alerts: Equatable {
+    struct Waits: Equatable {
         private(set) var since: [String: Date] = [:]
         /// How much earlier it may have been, because no reading worked in between.
         private(set) var delay: [String: TimeInterval] = [:]
