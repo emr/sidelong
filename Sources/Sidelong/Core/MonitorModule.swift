@@ -34,6 +34,11 @@ protocol MonitorModule: AnyObject {
 
     /// What the module has to show, as cards for the dashboard's pile.
     var cards: [BoardCard] { get }
+    /// How many times the user swiped something away with a card's or a row's `clear`, or put off an alert, that could still come
+    /// back.
+    var hiddenCount: Int { get }
+    /// Brings all of that back. Returns nil if there was nothing.
+    func showHidden() -> Undo?
     /// Who worked when in the last days. The shell makes the cards of what's over from it, and the history on the others.
     var work: WorkLog { get }
     /// The first readings aren't in yet. The pile waits for them, so end it in any case, also when a reading fails.
@@ -68,6 +73,8 @@ protocol MonitorModule: AnyObject {
 extension MonitorModule {
     var menuBarText: String? { nil }
     var cards: [BoardCard] { [] }
+    var hiddenCount: Int { 0 }
+    func showHidden() -> Undo? { nil }
     var work: WorkLog { WorkLog() }
     var isLoading: Bool { false }
     func makeDock() -> AnyView? { nil }

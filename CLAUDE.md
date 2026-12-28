@@ -135,7 +135,9 @@ pieces and days.
 
 A card leaves with a swipe to the right (`Core/Swipes.swift`), if its `swipe` says what that does: `clear` runs the module's own
 action and gets back how to undo it, `hide` leaves it to the shell until the next day, or until the card has `news`. A card of
-something that's going on has none and springs back. Rows can have it too, with `.swipeable`.
+something that's going on has none and springs back. Rows can have it too, with `.swipeable`. The button at the pile's end brings
+back all that's hidden. What a module cleared itself counts there if it says so with `hiddenCount` and `showHidden`. An offer that
+the user declined doesn't: that's an answer, and the settings have it.
 
 A module whose data takes a moment sets `isLoading` until its first reading is in (or has failed): at launch the pile waits for
 all of them behind blank cards, so nothing on screen moves.

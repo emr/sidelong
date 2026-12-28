@@ -1,8 +1,8 @@
 import SwiftUI
 import CryptoKit
 
-/// What the user swiped away, for as long as it can be taken back, and the cards that are hidden since. A card that its module
-/// clears itself isn't among those: it's gone.
+/// What the user swiped away, for as long as Undo takes it back, and the cards that are hidden since. What a module clears itself
+/// isn't among those: the module knows whether that can come back.
 @MainActor
 final class ClearedCards: ObservableObject {
     struct Hidden: Codable, Equatable {
@@ -43,7 +43,12 @@ final class ClearedCards: ObservableObject {
         return !hidden.hides(news, now: now)
     }
 
-    func showAll() { hidden = [:] }
+    func showAll() -> Undo? {
+        guard !hidden.isEmpty else { return nil }
+        let before = hidden
+        hidden = [:]
+        return { [weak self] in self?.hidden = before }
+    }
 
     func canUndo(_ undo: @escaping Undo) {
         self.undo = undo

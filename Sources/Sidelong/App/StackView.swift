@@ -31,14 +31,16 @@ struct StackView: View {
     private func pile() -> some View {
         TimelineView(.periodic(from: .now, by: 30)) { ctx in
             // While the first readings come in, there would be more past than there is.
-            let (cards, lanes) = isReady ? modules.pile(now: ctx.date) : ([], [])
-            pile(cards, now: ctx.date)
+            let (cards, lanes, hidden) = isReady ? modules.pile(now: ctx.date) : ([], [], 0)
+            pile(cards, hidden: hidden, now: ctx.date)
                 .environment(\.lanes, Dictionary(lanes.map { ($0.id, $0) }) { first, _ in first })
         }
     }
 
-    private func pile(_ cards: [BoardCard], now: Date) -> some View {
+    private func pile(_ cards: [BoardCard], hidden: Int, now: Date) -> some View {
         let front = cards.last, needsYou = cards.reduce(0) { $0 + ($1.rank == .needsYou ? $1.count : 0) }
+        // The button lies between the front card and the dock.
+        let dock = bottom, bottom = hidden > 0 ? dock + HiddenButton.space : dock
         return ScrollViewReader { scroll in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -54,10 +56,10 @@ struct StackView: View {
                                 // By then the dock covers its buttons.
                                 .onGeometryChange(for: Bool?.self) {
                                     guard isFront else { return nil }
-                                    let card = $0.frame(in: .scrollView), end = height - bottom
+                                    let card = $0.frame(in: .scrollView), end = height - dock
                                     // One that's taller than the screen still fills most of it while the user reads its upper part.
                                     return card.maxY - end > min(card.height / 2, 100) && end - max(card.minY, top) < (end - top) / 2
-                                } action: { if let isHidden = $0 { place.isFrontHidden = isHidden } }
+                                } action: { if let isHidden = $0 { place.front(card.id, isHidden: isHidden) } }
                             }
                             ForEach(cards) { Color.clear.frame(height: 1).id(Self.stop($0.id)).layoutValue(key: Pile.IsStop.self, value: true) }
                         } else {
@@ -68,6 +70,16 @@ struct StackView: View {
                         }
                     }
                     .animation(.snappy, value: cards.map(\.id))
+                    .overlay(alignment: .bottom) {
+                        if hidden > 0 {
+                            HiddenButton(count: hidden) {
+                                withAnimation(.snappy) { modules.showHidden() }
+                                goToEnd(scroll)
+                            }
+                            .padding(.bottom, dock - HiddenButton.margin).transition(.opacity)
+                        }
+                    }
+                    .animation(.snappy, value: hidden > 0)
                     Color.clear.frame(height: 0).id(Self.end)
                 }
                 .padding(.horizontal, Theme.dockMargin)
@@ -89,8 +101,8 @@ struct StackView: View {
             .defaultScrollAnchor(.bottom)
             .overlay { if isReady, cards.isEmpty { NothingCard("Nothing to show").padding(.horizontal, Theme.dockMargin) } }
             .overlay(alignment: .bottomTrailing) {
-                BackToNow(place: place, needsYou: needsYou) { goToEnd(scroll) }
-                    .padding(.trailing, Theme.margin).padding(.bottom, bottom)
+                BackToNow(place: place, front: front?.id, needsYou: needsYou) { goToEnd(scroll) }
+                    .padding(.trailing, Theme.margin).padding(.bottom, dock)
             }
         }
     }
@@ -129,6 +141,31 @@ struct StackView: View {
     }
 }
 
+/// Brings back what the user swiped away. It lies at the pile's end, in reach but out of the way of what's there.
+private struct HiddenButton: View {
+    let count: Int
+    let action: () -> Void
+    private static let height: CGFloat = 32
+    /// How far a finger may miss it.
+    static let margin: CGFloat = 6
+    /// How much higher the front card ends.
+    static let space = height + 10
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: "eye.slash")
+                Text("\(count) hidden").monospacedDigit()
+            }
+            .font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.secondary).padding(.horizontal, 14).frame(height: Self.height)
+            // Solid, because it lies on glass on the side panel.
+            .background { Capsule().fill(Theme.Card.plain); Capsule().strokeBorder(Theme.rule, lineWidth: 1) }
+            .padding(Self.margin).contentShape(Capsule())
+        }
+        .buttonStyle(.plain).opensOnFirstClick().accessibilityLabel("Show \(count) hidden")
+    }
+}
+
 /// Instead of the pile, when there is none. A card, because text right on the side panel's glass is hard to read.
 struct NothingCard: View {
     let text: String
@@ -151,12 +188,10 @@ private final class PilePlace: ObservableObject {
         var length: CGFloat = 0, height: CGFloat = 0
     }
 
-    /// The front card is off the screen, or most of it.
-    @Published var isFrontHidden = false
+    /// The front card, while it's off the screen, or most of it. One that has just left may still say so too.
+    @Published private var hiddenFront: String?
     /// The pile lies at its end, or is on its way there. Only the user scrolls it away from it.
     @Published private(set) var staysAtEnd = true
-    /// A card that just left the front may still have said that it's hidden.
-    var isAway: Bool { isFrontHidden && !staysAtEnd }
     /// Goes up whenever the user scrolls or taps.
     @Published var touches = 0
     private var spot = Spot()
@@ -164,6 +199,12 @@ private final class PilePlace: ObservableObject {
     private var returned = Date.distantPast
 
     var isMissingEnd: Bool { staysAtEnd && spot.below >= 1 }
+
+    func isAway(from front: String?) -> Bool { front != nil && hiddenFront == front && !staysAtEnd }
+
+    func front(_ id: String, isHidden: Bool) {
+        if isHidden { hiddenFront = id } else if hiddenFront == id { hiddenFront = nil }
+    }
 
     func goToEnd() {
         returned = Date()
@@ -176,7 +217,8 @@ private final class PilePlace: ObservableObject {
         spot = new
         // The end also moves when the cards change.
         if Int(new.below / Self.step) != Int(old.below / Self.step), isScroll { touches += 1 }
-        let stays = new.below < 1 || staysAtEnd && !(isScroll && new.below > old.below && -returned.timeIntervalSinceNow > 0.6)
+        // While the cards change, it isn't always where it should be, but only by a few points.
+        let stays = new.below < 5 || staysAtEnd && !(isScroll && new.below > old.below && -returned.timeIntervalSinceNow > 0.6)
         if staysAtEnd != stays { staysAtEnd = stays }
         return !isScroll && stays && new.below >= 1
     }
@@ -186,20 +228,23 @@ private final class PilePlace: ObservableObject {
 /// minutes the pile goes back by itself, because the dashboard is there to show what's going on now.
 private struct BackToNow: View {
     @ObservedObject var place: PilePlace
+    let front: String?
     let needsYou: Int
     let action: () -> Void
+
+    private var isAway: Bool { place.isAway(from: front) }
 
     var body: some View {
         // Not a Group: an empty one runs no task.
         ZStack {
-            if place.isAway {
+            if isAway {
                 Button(action: action) { label }
                     .buttonStyle(.plain).opensOnFirstClick()
                     .accessibilityLabel(needsYou > 0 ? "Back to now, \(needsYou) need you" : "Back to now")
                     .transition(.opacity)
             }
         }
-        .animation(.snappy, value: place.isAway)
+        .animation(.snappy, value: isAway)
         .task(id: place.staysAtEnd ? -1 : place.touches) {
             guard !place.staysAtEnd else { return }
             try? await Task.sleep(for: .seconds(180))

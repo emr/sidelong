@@ -9,11 +9,17 @@ final class LaunchTests: XCTestCase {
     private final class FakeModule: ObservableObject, MonitorModule {
         let id: String, title = "Fake", symbol = "circle"
         @Published var isLoading: Bool
-        var cards: [BoardCard], work = WorkLog()
+        var cards: [BoardCard], work = WorkLog(), hiddenCount = 0
         init(_ id: String, isLoading: Bool) {
             self.id = id
             self.isLoading = isLoading
             cards = [BoardCard(id: id, rank: .facts) { _, _ in AnyView(EmptyView()) }]
+        }
+        func showHidden() -> Undo? {
+            guard hiddenCount > 0 else { return nil }
+            let before = hiddenCount
+            hiddenCount = 0
+            return { self.hiddenCount = before }
         }
     }
 
@@ -54,15 +60,36 @@ final class LaunchTests: XCTestCase {
         let past = "past|\(Int(today.timeIntervalSince1970))"
         XCTAssertEqual(pile(), [past, "limits", "works"])
         XCTAssertEqual(modules.pile(now: now).lanes.map(\.id), ["a", "b"])
-        XCTAssertEqual(modules.hiddenCards(now: now), 0)
+        XCTAssertEqual(modules.pile(now: now).hidden, 0)
         let undo = modules.cleared.hide("limits", news: [], now: now)
         XCTAssertEqual(pile(), [past, "works"], "the user swiped it away")
-        XCTAssertEqual(modules.hiddenCards(now: now), 1)
+        XCTAssertEqual(modules.pile(now: now).hidden, 1)
         undo?()
         agents.work = WorkLog(lanes: [lane("a")])
         XCTAssertEqual(pile(), ["limits", "works"], "its own card tells what it did before")
         modules.setEnabled(false, "test.limits")
         XCTAssertEqual(pile(), ["works"])
         modules.setEnabled(true, "test.limits")
+    }
+
+    func testEverythingSwipedAwayComesBack() {
+        let agents = FakeModule("test.agents", isLoading: false), limits = FakeModule("test.limits", isLoading: false)
+        let modules = ModuleRegistry([agents, limits]), now = Date()
+        func pile() -> [String] { modules.pile(now: now).cards.map(\.id) }
+        limits.cards = [BoardCard(id: "limits", rank: .facts, swipe: .hide()) { _, _ in AnyView(EmptyView()) }]
+        modules.showHidden()
+        XCTAssertNil(modules.cleared.undo, "there was nothing")
+        _ = modules.cleared.hide("limits", news: [], now: now)
+        _ = modules.cleared.hide("gone", news: [], now: now)
+        agents.hiddenCount = 2
+        XCTAssertEqual(modules.pile(now: now).hidden, 3, "a card that there isn't any more doesn't count")
+        XCTAssertEqual(pile(), ["test.agents"])
+        modules.showHidden()
+        XCTAssertEqual(modules.pile(now: now).hidden, 0)
+        XCTAssertEqual(pile(), ["limits", "test.agents"])
+        modules.cleared.takeBack()
+        XCTAssertEqual(modules.pile(now: now).hidden, 3)
+        XCTAssertEqual(pile(), ["test.agents"])
+        modules.showHidden()
     }
 }

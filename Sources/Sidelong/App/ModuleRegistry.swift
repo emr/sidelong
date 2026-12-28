@@ -73,15 +73,19 @@ final class ModuleRegistry: ObservableObject {
     }
 
     /// What lies on the dashboard's pile, from the back to the front: the modules' cards without those the user swiped away,
-    /// and what's over. With it the lanes of everyone who worked.
-    func pile(now: Date) -> (cards: [BoardCard], lanes: [WorkLane]) {
-        let cards = enabled.flatMap(\.cards).filter { cleared.isShown($0, now: now) }
+    /// and what's over. With it the lanes of everyone who worked, and how much was swiped away that can come back.
+    func pile(now: Date) -> (cards: [BoardCard], lanes: [WorkLane], hidden: Int) {
+        let all = enabled.flatMap(\.cards), cards = all.filter { cleared.isShown($0, now: now) }
         let lanes = WorkLog.lanes(of: enabled.map(\.work), now: now)
-        return (BoardCard.pile(cards + BoardCard.past(lanes, shown: cards.reduce(into: []) { $0.formUnion($1.lanes) }, now: now)), lanes)
+        return (BoardCard.pile(cards + BoardCard.past(lanes, shown: cards.reduce(into: []) { $0.formUnion($1.lanes) }, now: now)), lanes,
+                all.count - cards.count + enabled.reduce(0) { $0 + $1.hiddenCount })
     }
 
-    /// How many of their cards are missing there because the user swiped them away.
-    func hiddenCards(now: Date) -> Int { enabled.flatMap(\.cards).filter { !cleared.isShown($0, now: now) }.count }
+    /// Brings back everything the user swiped away. Undo takes it away again.
+    func showHidden() {
+        let undos = ([cleared.showAll()] + enabled.map { $0.showHidden() }).compactMap { $0 }
+        if !undos.isEmpty { cleared.canUndo { for undo in undos { undo() } } }
+    }
 
     /// `sidelong://<module id>/<path…>`: hands the path to that module if it's enabled.
     @discardableResult

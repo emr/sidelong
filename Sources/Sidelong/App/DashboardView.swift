@@ -127,7 +127,7 @@ struct DashboardView: View {
     }
 }
 
-/// Takes back the last swipe, for a few seconds.
+/// Takes back the last swipe, or the button that brings back what was swiped away, for a few seconds.
 private struct UndoButton: View {
     @ObservedObject var cleared: ClearedCards
 

@@ -125,6 +125,8 @@ final class RuntimesModule: ObservableObject, MonitorModule {
                         worked: history.worked(s, on: h), isHere: h.isCurrent, windowed: windowed)
             }
         }
+        // It would be announced if it was swiped away before it could be.
+        .filter { !inbox.wasBroughtBack($0.ids, since: $0.since) }
     }
 
     var alertSources: [ModuleAlert.Source] { platforms(now: Date()).map { .init($0.platform) } }
@@ -148,7 +150,9 @@ final class RuntimesModule: ObservableObject, MonitorModule {
 
     /// The user will see to it later: like one that was opened, it's no longer a yellow card until it needs them again, or
     /// until some time has passed.
-    func putOff(_ s: RuntimeSession) { note { $0.putOff(s, projects: sources.readings.projectWaits, now: Date()) } }
+    func putOff(_ s: RuntimeSession, wasOpened: Bool = false) {
+        note { $0.putOff(s, wasOpened: wasOpened, projects: sources.readings.projectWaits, now: Date()) }
+    }
 
     /// The user knows that it's done: it's idle until it finishes something again.
     func putAway(_ s: RuntimeSession) { note { $0.putAway(s) } }
@@ -161,11 +165,27 @@ final class RuntimesModule: ObservableObject, MonitorModule {
 
     /// Puts off or away what's on a card, or on a row of it.
     func clear(_ sessions: [RuntimeSession]) -> Undo? {
-        let before = inbox
-        for s in sessions {
-            if s.isOver { if inbox.isNews(s) { putAway(s) } } else if !isSeen(s) { putOff(s) }
+        let projects = sources.readings.projectWaits, now = Date()
+        return change { inbox in
+            for s in sessions {
+                if s.isOver { inbox.hide(s, now: now) } else if !inbox.isSeen(s, projects: projects, now: now) { inbox.putOff(s, projects: projects, now: now) }
+            }
         }
-        guard inbox != before else { return nil }
+    }
+
+    var hiddenCount: Int { inbox.swipes(hosts.flatMap(\.sessions), projects: sources.readings.projectWaits, now: Date()).count }
+
+    func showHidden() -> Undo? {
+        change { $0.bringBack(hosts.flatMap(\.sessions), projects: sources.readings.projectWaits, now: Date()) }
+    }
+
+    /// Returns the way back, if there was something to do.
+    private func change(_ action: (inout Inbox) -> Void) -> Undo? {
+        let before = inbox
+        var new = inbox
+        action(&new)
+        guard new != before else { return nil }
+        inbox = new
         beforeClear = before
         return { [weak self] in
             guard let self, let before = beforeClear else { return }
@@ -189,7 +209,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
             windowless.insert(s.id)
             return false
         }
-        if s.state == .needsYou { putOff(s) }
+        if s.state == .needsYou { putOff(s, wasOpened: true) }
         if s.isOver { putAway(s) }
         // Orca is in front by now; its CLI takes a moment to switch to the agent.
         if s.source == .orca, s.url == nil { await sources.show(orcaAgent: s.id) }

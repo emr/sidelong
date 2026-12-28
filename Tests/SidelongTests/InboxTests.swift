@@ -333,6 +333,214 @@ final class InboxTests: XCTestCase {
         XCTAssertEqual(inbox, Inbox(), "turned off")
     }
 
+    // MARK: What was swiped away
+
+    private func swipes(_ sessions: [RuntimeSession] = [], at minutes: Double) -> Int {
+        inbox.swipes(sessions, projects: alerts, now: start + minutes * 60).count
+    }
+
+    private func bringBack(_ sessions: [RuntimeSession] = [], at minutes: Double) {
+        inbox.bringBack(sessions, projects: alerts, now: start + minutes * 60)
+    }
+
+    private func wasBroughtBack(_ id: String, _ minutes: Double) -> Bool { inbox.wasBroughtBack([id], since: start + minutes * 60) }
+
+    private func restart() throws {
+        inbox = try JSONDecoder().decode(Inbox.self, from: JSONEncoder().encode(inbox.kept))
+        lastSeen = LastSeen()
+    }
+
+    private func hide(_ ids: String..., at minutes: Double) {
+        for id in ids { inbox.hide(session(id, .done, 1), now: start + minutes * 60) }
+    }
+
+    func testResultsThatWereSwipedAwayComeBack() {
+        let done = ["a", "b", "c", "d"].map { session($0, .done, 1) }
+        see(mac(done), at: 1)
+        XCTAssertEqual(swipes(at: 1), 0)
+        hide("a", "b", at: 2)
+        XCTAssertEqual(swipes(at: 2), 1, "they were on one card")
+        hide("c", at: 3)
+        inbox.putAway(session("d", .done, 1))
+        see(mac(done), at: 4)
+        XCTAssertEqual(ids, [])
+        XCTAssertEqual(swipes(at: 4), 2, "the user opened d")
+        bringBack(at: 5)
+        XCTAssertEqual(swipes(at: 5), 0)
+        see(mac(done), at: 6)
+        XCTAssertEqual(ids, ["c", "b", "a"])
+        XCTAssertEqual(inbox.results.first?.session.lastWords, "Done with a.")
+        hide("a", at: 7)
+        XCTAssertEqual(ids, ["c", "b"], "and can go again")
+        hide("a", at: 8)
+        XCTAssertEqual(swipes(at: 8), 1, "it was gone already")
+    }
+
+    func testWhatNoLongerComesBack() {
+        let done = ["works", "asks", "opened", "read", "again", "closed", "old"].map { id in
+            var s = session(id, .done, 1)
+            if id == "closed" { s.local = AgentSession(id: id, tool: .codex, pid: 7, cwd: "", project: "", status: .idle) }
+            return s
+        }
+        see(mac(done), at: 1)
+        for (i, s) in done.enumerated() { hide(s.id, at: 2 + Double(i)) }
+        XCTAssertEqual(swipes(at: 9), 7)
+        see(mac([session("works", .running, 10), session("asks", .needsYou, 10)] + done[2...]), at: 10)
+        XCTAssertEqual(swipes(at: 10), 5)
+        inbox.putAway(done[2])
+        XCTAssertEqual(swipes(at: 10), 4)
+        see(mac([session("read", .done, 1, isRead: true), session("again", .done, 11)] + done[5...]), at: 11)
+        XCTAssertEqual(swipes(at: 11), 2)
+        XCTAssertEqual(ids, ["again"], "the next result")
+        see(mac([session("again", .done, 11), session("old", .done, 1)]), at: 12)
+        XCTAssertEqual(swipes(at: 12), 1)
+        see(mac([]), at: 14 * 60 + 1)
+        XCTAssertEqual(swipes(at: 14 * 60 + 1), 0)
+        bringBack(at: 14 * 60 + 1)
+        XCTAssertEqual(ids, ["again"])
+    }
+
+    func testAnEarlierRunDoesNotComeBack() {
+        func run(_ id: String, _ minutes: Double) -> RuntimeSession {
+            RuntimeSession(id: id, source: .multica, agent: "Planner", key: "ABC-1", title: "Plan", state: .done, since: start + minutes * 60, folder: nil)
+        }
+        see(mac([run("1", 1)]), at: 1)
+        inbox.hide(run("1", 1), now: start + 120)
+        see(mac([run("1", 1), run("2", 5)]), at: 5)
+        XCTAssertEqual(ids, ["2"])
+        XCTAssertEqual(swipes(at: 5), 0)
+    }
+
+    func testQuestionsThatWerePutOffComeBack() {
+        let asks = ["a", "b", "opened", "new"].map { session($0, .needsYou) }, read = session("read", .needsYou, source: .claudeProjects, isRead: true)
+        func isSeen(_ minutes: Double) -> [Bool] { asks.map { inbox.isSeen($0, projects: alerts, now: start + minutes * 60) } }
+        see(mac(asks + [read]), at: 1)
+        for s in asks.prefix(2) { inbox.putOff(s, projects: alerts, now: start + 60) }
+        inbox.putOff(asks[2], wasOpened: true, projects: alerts, now: start + 120)
+        inbox.putOff(read, projects: alerts, now: start + 180)
+        see(mac(asks + [read]), at: 4)
+        XCTAssertEqual(swipes(asks + [read], at: 4), 1)
+        XCTAssertEqual(swipes(at: 4), 0, "their computer can't be reached")
+        XCTAssertEqual(isSeen(4), [true, true, true, false])
+        XCTAssertEqual(swipes(asks, at: 61), 0, "they're back")
+        bringBack(asks + [read], at: 5)
+        see(mac(asks + [read]), at: 6)
+        XCTAssertEqual(isSeen(6), [false, false, true, false])
+        XCTAssertEqual(swipes(asks + [read], at: 6), 0)
+        inbox.putOff(asks[0], projects: alerts, now: start + 70 * 60)
+        XCTAssertEqual(isSeen(129), [true, false, false, false])
+        XCTAssertEqual(isSeen(130), [false, false, false, false], "it waits for an hour again")
+    }
+
+    func testWhatWasSwipedAwayIsKeptOverARestart() throws {
+        var cloud = RuntimeHost(id: ClaudeCloud.hostId, name: "Claude cloud", isCloud: true, isOnline: true)
+        cloud.sessions = [session("secret", .done, 1, source: .claudeProjects)]
+        let asks = session("b", .needsYou)
+        see(mac([session("a", .done, 1), asks]) + [cloud], at: 1)
+        hide("a", at: 2)
+        inbox.hide(cloud.sessions[0], now: start + 3 * 60)
+        inbox.putOff(asks, projects: alerts, now: start + 4 * 60)
+        XCTAssertEqual(swipes([asks], at: 5), 3)
+        let data = try JSONEncoder().encode(inbox.kept)
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("secret"), "nothing of Claude Projects is written down")
+        try restart()
+        see(mac([session("a", .done, 1), asks]), at: 5)
+        XCTAssertEqual(ids, [])
+        XCTAssertEqual(swipes([asks], at: 5), 2)
+        bringBack([asks], at: 5)
+        XCTAssertEqual(ids, ["a"])
+        XCTAssertFalse(inbox.isSeen(asks, projects: alerts, now: start + 5 * 60))
+        inbox.forget(.local)
+        XCTAssertEqual(inbox, Inbox())
+    }
+
+    /// Its line has Orca's id and the tool's, and only the first is known after a restart.
+    func testASessionWithTwoIdsComesBackAfterARestart() throws {
+        var orca = session("chat", .done, 1, source: .orca)
+        orca.local = AgentSession(id: "claude-code:7", tool: .claudeCode, pid: 7, cwd: "", project: "", status: .idle)
+        see(mac([orca]), at: 1)
+        inbox.hide(orca, now: start + 120)
+        try restart()
+        see(mac([orca]), at: 5)
+        bringBack(at: 6)
+        XCTAssertEqual(inbox.results.first?.session.local?.pid, 7, "it can be opened right away")
+        see(mac([orca]), at: 7)
+        XCTAssertEqual(ids, ["chat"])
+        // Orca has quit, so the session goes on under its own id.
+        inbox.hide(orca, now: start + 8 * 60)
+        try restart()
+        see(mac([session("claude-code:7", .running, 9)]), at: 9)
+        XCTAssertEqual(swipes(at: 9), 0)
+    }
+
+    func testASessionThatGoesOnWithoutOrcaIsNotThereTwice() throws {
+        var orca = session("chat", .done, 1, source: .orca)
+        orca.local = AgentSession(id: "claude-code:7", tool: .claudeCode, pid: 7, cwd: "", project: "", status: .idle)
+        see(mac([orca]), at: 1)
+        inbox.hide(orca, now: start + 120)
+        try restart()
+        // The tool has a time of its own, and is read before Orca.
+        see(mac([session("claude-code:7", .done, 1.01)]), at: 2.5)
+        XCTAssertEqual(ids, [])
+        XCTAssertEqual(swipes(at: 2.5), 1)
+        see(mac([orca]), at: 3)
+        see(mac([session("claude-code:7", .done, 1.01)]), at: 4)
+        bringBack(at: 5)
+        XCTAssertEqual(ids, ["chat"])
+        see(mac([session("claude-code:7", .running, 6)]), at: 6)
+        XCTAssertEqual(ids, [])
+        see(mac([session("claude-code:7", .done, 9)]), at: 9)
+        XCTAssertEqual(ids, ["claude-code:7"])
+    }
+
+    func testASessionThatIsReadWithoutOrcaIsKnown() throws {
+        let local = AgentSession(id: "claude-code:7", tool: .claudeCode, pid: 7, cwd: "", project: "", status: .idle)
+        var orca = session("chat", .done, 1, source: .orca)
+        orca.local = local
+        see(mac([orca]), at: 1)
+        inbox.hide(orca, now: start + 120)
+        try restart()
+        see(mac([], idle: [IdleAgent(id: local.id, name: "atlas", source: .local, lastActive: start + 63, local: local)]), at: 60)
+        bringBack(at: 61)
+        XCTAssertEqual(inbox.results.first?.session.local?.pid, 7)
+        see(mac([session("claude-code:7", .running, 62)]), at: 62)
+        XCTAssertEqual(ids, [])
+    }
+
+    /// It finished before Claude Projects told of its thread, such as while the login had expired.
+    func testAHiddenResultDoesNotKeepTheIdOfItsThread() throws {
+        let local = AgentSession(id: "claude-code:7", tool: .claudeCode, pid: 7, cwd: "", project: "", status: .idle)
+        var mine = session("claude-code:7", .done, 1), thread = session("secret", .done, 1, source: .claudeProjects)
+        (mine.local, thread.local) = (local, local)
+        see(mac([mine]), at: 1)
+        inbox.hide(mine, now: start + 120)
+        see(mac([thread]), at: 3)
+        XCTAssertEqual(swipes(at: 3), 1)
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(inbox.kept), as: UTF8.self).contains("secret"))
+        thread.state = .running
+        see(mac([thread]), at: 4)
+        XCTAssertEqual(swipes(at: 4), 0, "it's still known by the tool's id")
+    }
+
+    func testWhatWasBroughtBackIsNoNews() {
+        // The other computer's clock is ahead.
+        let done = session("done", .done, 20), asks = session("asks", .needsYou, 2)
+        see(mac([done, asks]), at: 1)
+        XCTAssertFalse(wasBroughtBack("done", 20))
+        inbox.hide(done, now: start + 120)
+        inbox.putOff(asks, projects: alerts, now: start + 120)
+        bringBack([done, asks], at: 10)
+        see(mac([done, asks]), at: 11)
+        XCTAssertTrue(wasBroughtBack("done", 20))
+        XCTAssertTrue(wasBroughtBack("asks", 2))
+        XCTAssertTrue(inbox.wasBroughtBack(["asks"], since: nil))
+        XCTAssertFalse(wasBroughtBack("asks", 9), "asked before the button was pressed, but Sidelong only hears of it now")
+        XCTAssertFalse(wasBroughtBack("other", 1))
+        see(mac([done, session("asks", .running, 12)]), at: 12)
+        XCTAssertFalse(inbox.wasBroughtBack(["asks"], since: nil), "it went on, so what it asks next is new")
+        XCTAssertTrue(wasBroughtBack("done", 20))
+    }
+
     // MARK: Kept
 
     func testWhatIsKeptOverARestart() throws {
