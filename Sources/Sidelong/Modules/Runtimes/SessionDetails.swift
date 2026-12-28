@@ -1,8 +1,24 @@
 import SwiftUI
 
+/// What an opened session shows: what it's doing, its tool's details, and where it runs with which tool.
+struct SessionDetails: View {
+    let session: RuntimeSession
+    let host: RuntimeHost
+    let now: Date
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if let a = session.activity { Text(a).lineLimit(10).fixedSize(horizontal: false, vertical: true) }
+            if let l = session.local { AgentSessionDetails(session: l, now: now) }
+            let place = [host.isCurrent ? nil : host.name, session.source == .local && session.launcher == nil ? nil : session.local?.tool.name].compactMap { $0 }
+            if !place.isEmpty { Text(place.joined(separator: " · ")).font(.boardSmall).opacity(0.7) }
+        }
+    }
+}
+
 /// What an opened session shows below its headline: the commands it's running, the last prompt and reply,
 /// and where it runs.
-struct AgentSessionDetails: View {
+private struct AgentSessionDetails: View {
     let session: AgentSession
     let now: Date
 
