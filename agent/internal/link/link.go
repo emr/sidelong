@@ -26,8 +26,8 @@ const (
 	Port = 24811
 	// AgentPort is where an agent listens whose Mac can't be reached.
 	AgentPort = 24812
-	// Prologue is mixed into the handshake, so another version of the protocol can't be mistaken for this one.
-	Prologue = "sidelong-agent/1"
+	// prologue is mixed into the handshake, so another version of the protocol can't be mistaken for this one.
+	prologue = "sidelong-agent/1"
 
 	maxFrame   = 65535
 	maxChunk   = maxFrame - 16 - 1
@@ -68,11 +68,11 @@ func Dial(address string, key Key) (*Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return Start(c, key)
+	return start(c, key)
 }
 
-// Start does the agent's half of the handshake, whichever side connected. The caller checks PeerKey.
-func Start(c net.Conn, key Key) (*Conn, error) {
+// start does the agent's half of the handshake, whichever side connected. The caller checks PeerKey.
+func start(c net.Conn, key Key) (*Conn, error) {
 	conn, err := handshake(c, key, true)
 	if err != nil {
 		c.Close()
@@ -96,7 +96,7 @@ func Serve(l net.Listener, key func() Key, met func(*Conn)) error {
 		select {
 		case free <- struct{}{}:
 			go func() {
-				conn, err := Start(c, key())
+				conn, err := start(c, key())
 				<-free
 				if err == nil {
 					met(conn)
@@ -111,7 +111,7 @@ func Serve(l net.Listener, key func() Key, met func(*Conn)) error {
 func handshake(c net.Conn, key Key, initiator bool) (*Conn, error) {
 	c.SetDeadline(time.Now().Add(5 * time.Second))
 	h, err := noise.NewHandshakeState(noise.Config{CipherSuite: suite, Pattern: noise.HandshakeXX, Initiator: initiator,
-		Prologue: []byte(Prologue), StaticKeypair: key})
+		Prologue: []byte(prologue), StaticKeypair: key})
 	if err != nil {
 		return nil, err
 	}
