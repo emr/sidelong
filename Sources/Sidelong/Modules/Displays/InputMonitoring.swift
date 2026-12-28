@@ -18,7 +18,7 @@ struct InputMonitoringProblem: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ProblemLine(text: text)
-            SetupButton("Open Settings", isMain: true) {
+            PillButton("Open Settings", isMain: true) {
                 InputMonitoring.request()       // puts Sidelong in the list there
                 InputMonitoring.openSettings()
             }

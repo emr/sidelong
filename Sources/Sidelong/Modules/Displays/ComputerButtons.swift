@@ -21,7 +21,7 @@ struct WorkspaceButtons: View {
                     }
                 }
                 // It may tell another code than the one that switches it. The setup asks for its input.
-                if workspace.failed?.wasThere ?? false, !store.isSettingUp { SetupButton("Choose its input") { store.beginSetup(looks: false) } }
+                if workspace.failed?.wasThere ?? false, !store.isSettingUp { PillButton("Choose its input") { store.beginSetup(looks: false) } }
                 if workspace.needsPermission, !store.isSettingUp { InputMonitoringProblem(text: "Needs Input Monitoring to switch Logitech devices.") }
                 ForEach(workspace.leftBehind) { d in
                     HStack(spacing: 8) {

@@ -112,3 +112,31 @@ struct MoreButton: View {
         .buttonStyle(.plain).opensOnFirstClick().accessibilityLabel("\(count) more")
     }
 }
+
+/// A small button in a line of text or of a setup.
+struct PillButton: View {
+    let title: String
+    let isMain: Bool
+    let action: () -> Void
+
+    init(_ title: String, isMain: Bool = false, action: @escaping () -> Void) {
+        self.title = title
+        self.isMain = isMain
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) { PillLabel(title: title, isMain: isMain) }.buttonStyle(.plain)
+    }
+}
+
+struct PillLabel: View {
+    let title: String
+    let isMain: Bool
+
+    var body: some View {
+        Text(title).fontWeight(.semibold).lineLimit(1).foregroundStyle(isMain ? Theme.selectedInk : Theme.ink)
+            .padding(.horizontal, 14).frame(minHeight: 34)
+            .background(Capsule().fill(isMain ? Theme.selected : Theme.control)).contentShape(Capsule())
+    }
+}

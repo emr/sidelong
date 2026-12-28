@@ -29,11 +29,7 @@ struct UpdateRow: View {
         case .downloading(let part?): ProgressView(value: part).frame(width: 90)
         case .downloading, .checking, .installing: ProgressView().controlSize(.small)
         case .idle, .upToDate, .failed:
-            Button { updater.install() } label: {
-                Text("Update").fontWeight(.semibold).padding(.horizontal, 14).frame(minHeight: 34)
-                    .background(Capsule().fill(Theme.selected)).contentShape(Capsule())
-            }
-            .buttonStyle(.plain).foregroundStyle(Theme.selectedInk)
+            PillButton("Update", isMain: true) { updater.install() }
         }
     }
 }

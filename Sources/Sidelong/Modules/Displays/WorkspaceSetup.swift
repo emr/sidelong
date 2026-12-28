@@ -14,7 +14,7 @@ struct MemberSetup: View {
                 Text(member.main?.name ?? "").lineLimit(1)
                 if !member.isConnected { Image(systemName: "power").font(.boardSmall).foregroundStyle(Theme.secondary).accessibilityLabel("Not connected") }
                 Spacer(minLength: 4)
-                SetupButton("Leave") { member.leave() }
+                PillButton("Leave") { member.leave() }
             }
             .frame(minHeight: 34)
             if let p = member.problem { ProblemLine(text: p) }
@@ -29,8 +29,6 @@ struct MemberSetup: View {
 struct WorkspaceOffer: View {
     let module: DisplaysModule
     let isOpen: Bool
-    @EnvironmentObject private var swipes: Swipes
-    @Environment(\.swipedCard) private var card
 
     var body: some View {
         SetupCard {
@@ -43,7 +41,7 @@ struct WorkspaceOffer: View {
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 10) {
                     Button("Find Them") { module.setUpWorkspace(true) }.buttonStyle(CardButtonStyle(isMain: true))
-                    Button("Not Now") { swipes.clear(card) }.buttonStyle(CardButtonStyle())
+                    ClearCardButton("Not Now").buttonStyle(CardButtonStyle())
                 }
                 .opensOnFirstClick()
             }
@@ -72,7 +70,7 @@ struct WorkspaceSetup: View {
                 devices
                 ForEach(store.outdated) { c in
                     row(c.os, c.name) {
-                        SetupButton("Update") {
+                        PillButton("Update") {
                             os = c.os
                             toggle(c.id.raw)
                         }
@@ -83,14 +81,14 @@ struct WorkspaceSetup: View {
             ForEach(store.newMacs.filter { $0.id != member.joining?.mac.id }) { mac in
                 row("mac", mac.name) {
                     // One of the two Macs has the workspace: where the user adds the other one.
-                    if !mac.hasWorkspace { SetupButton("Add") { os = "mac"; toggle(mac.id.raw) } }
-                    if !workspace.isActive { SetupButton("Join") { adding = nil; member.join(mac) } }
+                    if !mac.hasWorkspace { PillButton("Add") { os = "mac"; toggle(mac.id.raw) } }
+                    if !workspace.isActive { PillButton("Join") { adding = nil; member.join(mac) } }
                 }
                 if adding == mac.id.raw { command(for: mac.name, asksSystem: false) }
             }
             ForEach(store.newComputers) { found in
                 row(found.os ?? "", found.name ?? found.address) {
-                    SetupButton("Add") {
+                    PillButton("Add") {
                         os = found.os ?? "linux"
                         toggle(found.id)
                     }
@@ -98,7 +96,7 @@ struct WorkspaceSetup: View {
                 if adding == found.id { command(for: found.name ?? found.address, near: found.address, asksSystem: found.os == nil) }
             }
             if workspace.isActive {
-                row("+", store.newComputers.isEmpty && store.newMacs.isEmpty ? "Another computer" : "Not in the list") { SetupButton("Add") { toggle("") } }
+                row("+", store.newComputers.isEmpty && store.newMacs.isEmpty ? "Another computer" : "Not in the list") { PillButton("Add") { toggle("") } }
             }
             if adding == "" { command(for: "the other computer", asksSystem: true) }
             if workspace.isActive, !desk.comeAlong.isEmpty || !desk.byHand.isEmpty { SwitchFlow(desk: desk).padding(.top, 6) }
@@ -174,8 +172,8 @@ struct WorkspaceSetup: View {
             Text(r.isConfirmed ? "Is this the code on \(r.name)?" : "Confirm the code on \(r.name) first.")
                 .foregroundStyle(Theme.secondary)
             HStack(spacing: 8) {
-                SetupButton("Add", isMain: true) { store.answer(r, true) }.disabled(!r.isConfirmed).opacity(r.isConfirmed ? 1 : 0.4)
-                SetupButton("Not mine") { store.answer(r, false) }
+                PillButton("Add", isMain: true) { store.answer(r, true) }.disabled(!r.isConfirmed).opacity(r.isConfirmed ? 1 : 0.4)
+                PillButton("Not mine") { store.answer(r, false) }
             }
         }
     }
@@ -192,19 +190,19 @@ struct WorkspaceSetup: View {
                     ProgressView().controlSize(.small)
                     Text(j.step == .agreed ? "Now press Add on \(j.mac.name)." : "Connecting…").foregroundStyle(Theme.secondary)
                     Spacer(minLength: 4)
-                    SetupButton("Cancel") { member.cancelJoin() }
+                    PillButton("Cancel") { member.cancelJoin() }
                 }
             case .code:
                 Text("Is this the code on \(j.mac.name)?").foregroundStyle(Theme.secondary)
                 HStack(spacing: 8) {
-                    SetupButton("Yes", isMain: true) { member.answer(true) }
-                    SetupButton("No") { member.answer(false) }
+                    PillButton("Yes", isMain: true) { member.answer(true) }
+                    PillButton("No") { member.answer(false) }
                 }
             case .failed(let why):
                 ProblemLine(text: why)
                 HStack(spacing: 8) {
-                    SetupButton("Try Again", isMain: true) { member.join(j.mac) }
-                    SetupButton("Cancel") { member.cancelJoin() }
+                    PillButton("Try Again", isMain: true) { member.join(j.mac) }
+                    PillButton("Cancel") { member.cancelJoin() }
                 }
             }
         }
@@ -215,8 +213,8 @@ struct WorkspaceSetup: View {
     @ViewBuilder private var monitors: some View {
         ForEach(workspace.maybes) { m in
             SetupQuestion("\(m.monitor.name): the one \(store.name(of: m.computer)) uses too?") {
-                SetupButton("Yes", isMain: true) { workspace.answer(m, isSame: true) }
-                SetupButton("No") { workspace.answer(m, isSame: false) }
+                PillButton("Yes", isMain: true) { workspace.answer(m, isSame: true) }
+                PillButton("No") { workspace.answer(m, isSame: false) }
             }
         }
         ForEach(workspace.monitors) { monitor($0) }
@@ -235,7 +233,7 @@ struct WorkspaceSetup: View {
             SetupQuestion("Which input of \(m.identity.name) is \(store.name(of: id)) plugged into?") {
                 Menu {
                     ForEach(workspace.choices(m, for: id)) { c in Button(c.title) { workspace.choose(c, for: id, on: m) } }
-                } label: { SetupLabel(title: "Choose", isMain: true) }
+                } label: { PillLabel(title: "Choose", isMain: true) }
                     .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
             }
         }
@@ -247,7 +245,7 @@ struct WorkspaceSetup: View {
             } else if workspace.asks(m) {
                 SetupQuestion("What does \(m.identity.name) show now?") {
                     ForEach(missing.filter(store.isConnected), id: \.raw) { id in
-                        SetupButton(store.name(of: id), isMain: true) { workspace.shows(id, on: m) }
+                        PillButton(store.name(of: id), isMain: true) { workspace.shows(id, on: m) }
                     }
                 }
             } else {

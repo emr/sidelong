@@ -16,7 +16,7 @@ enum AgentSources {
     }
 
     /// The names of the AI tools this account has, for the workspace's main Mac. The agent has the same list for the other
-    /// systems (agent/internal/sessions/processes.go).
+    /// systems (agent/internal/sessions/readers.go).
     static func installed() -> [String] {
         let home = AgentFiles.home, apps = home.appendingPathComponent("Library/Application Support")
         var roots = Dictionary(readers().map { ($0.tool, $0.root) }) { a, _ in a }

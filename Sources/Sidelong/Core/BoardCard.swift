@@ -45,6 +45,9 @@ struct BoardCard: Identifiable {
 extension View {
     /// The card around a `BoardCard`'s content. Its `tail` goes on below it, under the card in front of it.
     func boardCard(_ rank: BoardCard.Rank, tail: CGFloat = 0) -> some View { modifier(CardShape(rank: rank, tail: tail)) }
+
+    /// The room that a card of text leaves around it.
+    func cardPadding(isOpen: Bool) -> some View { padding(.horizontal, 18).padding(.top, 13).padding(.bottom, isOpen ? 18 : 12) }
 }
 
 private extension BoardCard.Rank {

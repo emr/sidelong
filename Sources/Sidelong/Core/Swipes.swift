@@ -276,6 +276,17 @@ extension View {
     }
 }
 
+/// A button that does what a swipe of its card does.
+struct ClearCardButton: View {
+    let title: String
+    @EnvironmentObject private var swipes: Swipes
+    @Environment(\.swipedCard) private var card
+
+    init(_ title: String) { self.title = title }
+
+    var body: some View { Button(title) { swipes.clear(card) } }
+}
+
 private struct SwipeGesture: ViewModifier {
     let swipes: Swipes
     @GestureState private var isDragging = false

@@ -82,30 +82,3 @@ struct DoneButton: View {
         Button("Done") { withAnimation(.snappy) { store.endSetup() } }.buttonStyle(CardButtonStyle(isMain: isMain)).opensOnFirstClick().padding(.top, 6)
     }
 }
-
-struct SetupButton: View {
-    let title: String
-    let isMain: Bool
-    let action: () -> Void
-
-    init(_ title: String, isMain: Bool = false, action: @escaping () -> Void) {
-        self.title = title
-        self.isMain = isMain
-        self.action = action
-    }
-
-    var body: some View {
-        Button(action: action) { SetupLabel(title: title, isMain: isMain) }.buttonStyle(.plain)
-    }
-}
-
-struct SetupLabel: View {
-    let title: String
-    let isMain: Bool
-
-    var body: some View {
-        Text(title).fontWeight(.semibold).lineLimit(1).foregroundStyle(isMain ? Theme.selectedInk : Theme.ink)
-            .padding(.horizontal, 14).frame(minHeight: 34)
-            .background(Capsule().fill(isMain ? Theme.selected : Theme.control)).contentShape(Capsule())
-    }
-}
