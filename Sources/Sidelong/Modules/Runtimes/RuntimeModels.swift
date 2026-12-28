@@ -212,6 +212,8 @@ struct RuntimeHost: Identifiable, Equatable, Sendable {
     var isCurrent = false
     /// Not a machine of the user's: Claude's cloud.
     var isCloud = false
+    /// The one of the workspace that it is. The user can switch the desk to it.
+    var computer: ComputerID? = nil
     var isOnline: Bool
     /// When it was last online; nil while it is.
     var lastSeen: Date?

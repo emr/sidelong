@@ -98,8 +98,7 @@ struct DashboardView: View {
         if modules.enabled.isEmpty {
             NothingCard("All modules are off").padding(.horizontal, Theme.dockMargin).frame(maxHeight: .infinity)
         } else {
-            StackView(top: Self.topBarHeight, bottom: bottom, height: height, isReady: modules.isReady,
-                      banners: modules.enabled.compactMap { m in m.makeBanner().map { (id: m.id, view: $0) } })
+            StackView(top: Self.topBarHeight, bottom: bottom, height: height, isReady: modules.isReady)
         }
     }
 

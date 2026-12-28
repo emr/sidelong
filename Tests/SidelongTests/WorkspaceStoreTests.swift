@@ -136,6 +136,13 @@ final class WorkspaceStoreTests: XCTestCase {
         try await wait("paired") { agent.received.contains { $0.type == "welcome" } && agent.isClosed }
     }
 
+    func testAnAgentThatNeedsAnUpdate() {
+        for (version, own, isOlder) in [("1.0.0", "1.1.0", true), ("1.9.0", "1.10.0", true), ("1.1.0", "1.1.0", false), ("1.2.0", "1.1.0", false),
+                                        ("dev", "1.1.0", false), ("", "1.1.0", false), ("1.0.0", "", false)] {
+            XCTAssertEqual(WorkspaceStore.isOlder(version, than: own), isOlder, version)
+        }
+    }
+
     func testConnectsToAnAgentThatCantReachTheMac() async throws {
         let store = WorkspaceStore(folder: folder, port: port, browses: false), agent = FakeAgent()
         let id = ComputerID(Noise.id(of: agent.key.publicKey.rawRepresentation))

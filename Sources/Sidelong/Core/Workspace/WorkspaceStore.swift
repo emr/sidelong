@@ -34,7 +34,7 @@ final class WorkspaceStore: ObservableObject {
         case key(ComputerID, device: String)
         case stayed(ComputerID, device: String)
         case removed(ComputerID)
-        /// Someone pressed a computer's button on another Mac of the workspace.
+        /// Someone pressed a computer's button on another Mac of the workspace, or on an agent's card.
         case asked(ComputerID)
     }
 
@@ -96,6 +96,26 @@ final class WorkspaceStore: ObservableObject {
     func computer(_ id: ComputerID) -> WorkspaceConfig.Computer? { config.computers.first { $0.id == id } }
     func name(of id: ComputerID) -> String { id == .mac ? "This Mac" : computer(id)?.name ?? "?" }
     func isConnected(_ id: ComputerID) -> Bool { id == .mac || agents[id]?.isConnected ?? false }
+
+    /// Computers whose agent is older than Sidelong here, so it may not tell all that this version uses. It doesn't update itself.
+    var outdated: [WorkspaceConfig.Computer] {
+        let own = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        return config.computers.filter { $0.os != "mac" && isConnected($0.id) && Self.isOlder(agents[$0.id]?.version ?? "", than: own) }
+    }
+
+    /// One that somebody built themselves calls itself "dev" and counts as new.
+    nonisolated static func isOlder(_ version: String, than own: String) -> Bool {
+        guard version.first?.isNumber ?? false, own.first?.isNumber ?? false else { return false }
+        return version.compare(own, options: .numeric) == .orderedAscending
+    }
+
+    /// Another part of Sidelong wants the desk to go to a computer. Not while the module that does it is off, nor where nothing
+    /// can go.
+    func canAsk(for id: ComputerID) -> Bool {
+        onChange != nil && (config.monitors.contains { $0.staysPut != true && $0.inputs[id] != nil }
+            || config.devices.contains { $0.device.canMove && ($0.channels[id] ?? nil) != nil })
+    }
+    func ask(for id: ComputerID) { onChange?(.asked(id)) }
 
     /// Call `stop()` once for every `start()`.
     func start() {

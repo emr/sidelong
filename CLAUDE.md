@@ -62,7 +62,9 @@ Sources/Sidelong/
                     reads ~/.claude/sessions/<pid>.json, the transcript's tail and the session's child shell commands;
                     the others have no such file, so TranscriptSource takes their newest logs while their process runs
   Modules/   one folder per module; modules never import each other's types
-    Displays/       brightness and contrast of the screens, plus the workspace: WorkspaceSwitcher feeds the rules with what
+    Displays/       brightness and contrast of the screens. DeskLight is the one brightness of all of them, along which each
+                    goes in its own way; with a screen that macOS dims, it's that one's (MacFollower). LevelKeys has the
+                    shortcuts and the keyboard's brightness keys. Plus the workspace: WorkspaceSwitcher feeds the rules with what
                     this Mac (MacInputs, DDC) and the agents see, and does what they say; WorkspaceViews has the setup, with
                     a picture of the desk (DeskMap draws a Desk). MemberDevices does this Mac's part in another Mac's
                     workspace. The older way, until a computer is added (only with a
@@ -144,8 +146,8 @@ made-up file in `Tests/`: `swift test`.
   (540×1920 pt, often at 130% UI scale), so lay modules out to fit ~380–540 pt wide and keep tap targets reasonable.
 - There is one design, the pile. Don't add views, or a switch between any.
 - Most urgent in front, at the bottom, which is the easiest to reach: agents that need the user, then what's done, the agents at
-  work, limits and usage, and at the back what's over. Setups go above the pile (`makeBanner()`). The display buttons are docked below it
-  and don't scroll away.
+  work, limits and usage, and at the back what's over. A setup the user is in the middle of lies in front of all (`.setup`). The display buttons are docked
+  below it and don't scroll away.
 - Colors, fonts and shared controls come from `Core/Theme.swift` and `Core/Components.swift`. The dashboard is light or dark
   as macOS says, so every color has both: never write a plain `Color` in a view, and look at a change in both. Yellow only
   means that an agent needs the user, coral only that something is wrong or about to run out, green that an agent is running,

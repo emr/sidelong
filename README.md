@@ -41,7 +41,7 @@ A pile of cards, with what matters most in front, at the bottom of the screen wh
 - **Limits:** each bar fills up as you use your plan, and the mark on it is how much of the time has gone. Past the mark, you're using it up faster than time passes: the bar turns coral there if it would run out before the reset, and the triangle says in how long. The round arrow is how long until the limit is fresh again.
 - **Usage:** tokens by day, with your projects, models and tools, and what your API accounts cost.
 - **Your computers**, if your agents run on several: which are offline, and how many work where.
-- **Computers and brightness** are the buttons at the bottom. The … menu there sets up your workspace.
+- **Computers and brightness** are at the bottom, always in reach: a button for each computer of your [workspace](#several-computers-at-one-desk), with a mark when an agent works there or needs you, one [brightness](#brightness) bar for all screens, and the button that sets up the workspace.
 
 **Swipe a card to the right** once you know what it says, like a notification: with a finger, with two fingers on a trackpad, or by dragging it with the mouse. A yellow card then waits for later, and a result is put away, also a single row of the card. Limits, usage and other facts are hidden until the next day, or until there's news, such as a limit that's about to run out. Undo at the top takes it back for a few seconds (⌘Z), and the settings bring back everything that's hidden. Cards of agents at work stay.
 
@@ -56,7 +56,7 @@ The button at the top right has the settings. Turn modules on or off there, add 
 | Agents | Any AI tool below with sessions. Multica and Orca are optional, and add their agents on all your computers |
 | AI Usage | Any AI tool below |
 | API Cost | An Anthropic or OpenAI admin key, or an OpenRouter management key |
-| Displays | Nothing. Other monitors than Apple's need DDC/CI, which most have turned on, and a cable: it doesn't work over AirPlay or a DisplayLink dock. Can also [switch your whole desk](#several-computers-at-one-desk) |
+| Displays & Workspace | Nothing. Other monitors than Apple's need DDC/CI, which most have turned on, and a cable: it doesn't work over AirPlay or a DisplayLink dock. Can also [switch your whole desk](#several-computers-at-one-desk) |
 
 Sidelong finds the AI tools you use by itself:
 
@@ -77,7 +77,7 @@ The threads of your [Claude Projects](https://code.claude.com/docs/en/claude-pro
 
 ## Several computers at one desk
 
-On first launch, Sidelong asks whether there are other computers at your desk and looks for them on your network. Later, use the … menu at the bottom of the screen → Set Up Workspace. It guides you through the rest:
+On first launch, Sidelong asks whether there are other computers at your desk and looks for them on your network. Later, press Workspace at the bottom of the screen. Once there is a workspace, that button has only its icon, next to the brightness bar. The setup is a card in front of the others, and the button closes it again. It guides you through the rest:
 
 1. For each Linux or Windows computer you add, Sidelong shows one command to run there, which installs Sidelong's agent. For another Mac, open Sidelong on it too, set up the workspace there, and press Join next to your main Mac's name. The main Mac is the one you set up the rest on, and that shows everything. Check that both screens show the same code. If your Mac's firewall blocks all incoming connections, Sidelong connects to that computer instead, and the command opens a port for it in that computer's firewall (TCP 24812).
 2. Sidelong finds out which monitors are connected to both computers, and learns their inputs. Some monitors tell another code than the one that selects an input: then Sidelong tries the others once. If a monitor doesn't tell its input, or still doesn't switch, Sidelong asks which input the computer is plugged into. For LG monitors that ignore the standard command, it uses LG's own. A Windows PC can only send that with an NVIDIA or AMD graphics card.
@@ -86,11 +86,24 @@ On first launch, Sidelong asks whether there are other computers at your desk an
 
 From then on, everything moves together. When you switch a keyboard or mouse to another computer, switch a shared monitor, or press a computer's button in Sidelong, the shared monitors and every Logitech Easy-Switch device go to that computer. Other keyboards and mice can start a switch, but software can't move them, so Sidelong lists the ones that stayed behind. If a keyboard always stays with one computer, you can let typing on it switch the desk: tap it in the setup. A USB switch (KVM) that takes a keyboard, a mouse or their wireless receiver to another computer moves the desk too. Easy-Switch devices can be on Bluetooth, or on a Logi Bolt, Unifying or Lightspeed receiver.
 
-The list of agents then also shows the AI sessions on those computers. On another Mac, Sidelong shows the same buttons, so you can switch the desk from there too. It shows only its own AI sessions.
+Your agents' cards then also show the AI sessions on those computers. When one of them needs you, its yellow card has a button that brings you to that computer. On another Mac, Sidelong shows the same buttons, so you can switch the desk from there too. It shows only its own AI sessions.
+
+Sidelong's agent on the other computers doesn't update itself: when it's older than Sidelong, the workspace's button has an arrow, and the setup shows the command to run there again.
+
+## Brightness
+
+Drag the bar at the bottom of the screen to make all your screens brighter or darker. A tap on it shows a bar for each. Set a screen there once, as you like it next to the others, and from then on it goes along with them from there, also if you set it with its own buttons. Its contrast is behind the button next to it.
+
+- **On a MacBook, an iMac or with Apple's monitor**, the other monitors follow that screen. So the brightness keys, Control Center and the light sensor work for all of them. If you turn the Mac's own screen all the way down, the others stay on, as bright as they were. You can turn the following off in the settings, under Displays & Workspace.
+- **On a Mac with other monitors only**, the keyboard's brightness keys do nothing in macOS. With Sidelong they change the monitor the pointer is on, or all with ⇧. That needs Input Monitoring: if you've allowed it for your workspace, the keys work already, otherwise turn them on in the settings. There you can also turn them off, for example if another app uses them. Sidelong only sees keys like those for brightness and sound, not what you type.
+- **On every Mac**, ⌃⌥, and ⌃⌥. make the screen the pointer is on darker and brighter, or all with ⇧. They need no permission. On a French keyboard, where the full stop needs Shift, it's ⌃⌥; instead of ⌃⌥. (the settings show yours). They're off while VoiceOver is on, which uses the same keys.
+- **From other apps** such as Shortcuts or a Stream Deck: `open -g sidelong://displays/brightness/+10`, `-10` or `60`, for all screens, or with `/pointer` at the end for the one the pointer is on.
+
+While Night Shift is on, Sidelong remembers its own levels, so your monitors can be darker in the evening.
 
 ## Side panel
 
-Rest the pointer at the right edge of the screen, or press ⌃⌥S. A click on Sidelong's icon in the menu bar shows the menu while its window is open. While the window is closed, the click opens the panel, and a right-click shows the menu. The panel closes when you click elsewhere, when you press Esc or ⌃⌥S, or when the pointer that opened it leaves (Esc works after a click in it). The pin keeps it open. Turn the panel on or off with the button at the top right.
+Rest the pointer at the right edge of the screen, or press ⌃⌥S. A click on Sidelong's icon in the menu bar shows the menu while its window is open. While the window is closed, the click opens the panel, and a right-click shows the menu. The panel closes when you click elsewhere, when you press Esc or ⌃⌥S, or when the pointer that opened it leaves (Esc works after a click in it). The pin keeps it open, and so does the workspace's setup until you press Done. Turn the panel on or off with the button at the top right.
 
 The panel doesn't replace macOS's Notification Center, which no app can. To open it with a trackpad gesture, let an app such as BetterTouchTool run `open -g sidelong://panel`.
 

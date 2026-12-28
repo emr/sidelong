@@ -40,8 +40,6 @@ protocol MonitorModule: AnyObject {
     var isLoading: Bool { get }
     /// What stays at the bottom of the screen, where it's easiest to reach, while the cards scroll.
     func makeDock() -> AnyView?
-    /// Something for the user to go through, such as a setup. It goes above the cards, so keep it nil otherwise.
-    func makeBanner() -> AnyView?
     /// The module's own settings, under its switch behind the settings button.
     func makeSettings() -> AnyView?
     /// What the user should know right now, for notifications: usually what the cards in front are about.
@@ -73,7 +71,6 @@ extension MonitorModule {
     var work: WorkLog { WorkLog() }
     var isLoading: Bool { false }
     func makeDock() -> AnyView? { nil }
-    func makeBanner() -> AnyView? { nil }
     func makeSettings() -> AnyView? { nil }
     var alerts: [ModuleAlert] { [] }
     var alertSources: [ModuleAlert.Source] { [] }
