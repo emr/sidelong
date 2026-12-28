@@ -5,7 +5,7 @@ import IOKit.hid
 /// button would, over HID++ 2.0 (the protocol Logi Options+ uses). Works over Bluetooth LE without any permission,
 /// unless the user has turned Input Monitoring off for Sidelong.
 ///
-/// Found by testing an MX Master 3S: the mouse has a vendor collection (usage page 0xFF43) that takes 20-byte
+/// Found by testing an MX Master 3S: the mouse has a vendor collection that takes 20-byte
 /// "long" reports (ID 0x11, device index 0xFF). CHANGE_HOST (feature 0x1814) sat at index 0x0A, and reports
 /// 3 hosts. Slots on the mouse are numbered from 1, hosts here from 0.
 /// Blocking: call off the main actor.
@@ -22,7 +22,6 @@ enum LogiHost {
         }
     }
 
-    static let vendorID = 0x046D
     /// Part of the mouse's name, from the user's setup file; nil when no mouse follows the monitor.
     static let productName = DisplaysSetup.current?.mouse
 
@@ -43,21 +42,21 @@ enum LogiHost {
         let link = try Link(name, serial)
         defer { link.close() }
         // CHANGE_HOST.setCurrentHost(host): no reply, the device disconnects right away.
-        link.send([try index(of: changeHost, name, link), 0x1A, UInt8(host)])
+        link.send([try index(of: changeHost, name, link), 1 << 4 | HIDPP.softwareID, UInt8(host)])
     }
 
     /// The device's own number, the same on every computer, and which of its computers this is. No hosts: it can't be sent
     /// to another.
-    static func describe(_ name: String, serial: String? = nil) throws -> (unit: String, hosts: Int?, host: Int?) {
+    static func describe(_ name: String, serial: String? = nil) throws -> (unit: String?, hosts: Int?, host: Int?) {
         let link = try Link(name, serial)
         defer { link.close() }
-        guard let info = link.request([try index(of: deviceInfo, name, link), 0x0A]), info.count >= 17 else { throw Failure.noReply }
+        guard let info = link.request([try index(of: deviceInfo, name, link), HIDPP.softwareID]), info.count >= 17 else { throw Failure.noReply }
         func hex(_ bytes: ArraySlice<UInt8>) -> String { bytes.map { String(format: "%02x", $0) }.joined() }
         // Unique among devices of one model, so together with the model. The agent makes the same (agent/internal/input).
-        let unit = hex(info[5..<9]) + "-" + hex(info[11..<17])
+        let number = hex(info[5..<9]), unit = number == "00000000" ? nil : number + "-" + hex(info[11..<17])
         let i: UInt8
         do { i = try index(of: changeHost, name, link) } catch Failure.unsupported { return (unit, nil, nil) }
-        guard let reply = link.request([i, 0x0A]) else { throw Failure.noReply }
+        guard let reply = link.request([i, HIDPP.softwareID]) else { throw Failure.noReply }
         let hosts = Int(reply[4]), host = Int(reply[5])
         return (2...7).contains(hosts) && host < hosts ? (unit, hosts, host) : (unit, nil, nil)
     }
@@ -66,7 +65,7 @@ enum LogiHost {
     private static func index(of feature: UInt16, _ name: String, _ link: Link) throws -> UInt8 {
         let key = "\(name)|\(feature)"
         if let index = known.withLock({ $0[key] }) { return index }
-        guard let root = link.request([0x00, 0x0A, UInt8(feature >> 8), UInt8(feature & 0xFF)]) else { throw Failure.noReply }
+        guard let root = link.request([0x00, HIDPP.softwareID, UInt8(feature >> 8), UInt8(feature & 0xFF)]) else { throw Failure.noReply }
         guard root[4] != 0 else { throw Failure.unsupported }
         known.withLock { $0[key] = root[4] }
         return root[4]
@@ -82,7 +81,7 @@ enum LogiHost {
         /// `productName`: part of its name. `serial`: its Bluetooth address, to tell two of the same model apart.
         init(_ productName: String, _ serial: String? = nil) throws {
             let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
-            IOHIDManagerSetDeviceMatching(manager, [kIOHIDVendorIDKey: LogiHost.vendorID] as CFDictionary)
+            IOHIDManagerSetDeviceMatching(manager, [kIOHIDVendorIDKey: HIDPP.vendorID] as CFDictionary)
             let devices = (IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice>) ?? []
             let parts = devices.filter { d in
                 (IOHIDDeviceGetProperty(d, kIOHIDProductKey as CFString) as? String ?? "").contains(productName)
@@ -90,8 +89,7 @@ enum LogiHost {
             }
             guard !parts.isEmpty else { throw Failure.notConnected }
             guard let d = parts.first(where: { d in
-                let pairs = IOHIDDeviceGetProperty(d, kIOHIDDeviceUsagePairsKey as CFString) as? [[String: Int]] ?? []
-                return pairs.contains { $0[kIOHIDDeviceUsagePageKey] == 0xFF43 }
+                HIDPP.hasLongReports([UInt8](IOHIDDeviceGetProperty(d, kIOHIDReportDescriptorKey as CFString) as? Data ?? Data()))
             }) else { throw Failure.unsupported }
             switch IOHIDDeviceOpen(d, IOOptionBits(kIOHIDOptionsTypeNone)) {
             case kIOReturnSuccess: break
@@ -115,8 +113,8 @@ enum LogiHost {
 
         /// `body` is [feature index, function << 4 | software id, params…]; header and padding are added.
         func send(_ body: [UInt8]) {
-            var report: [UInt8] = [0x11, 0xFF] + body
-            report += Array(repeating: 0, count: 20 - report.count)
+            var report: [UInt8] = [HIDPP.longReport, 0xFF] + body
+            report += Array(repeating: 0, count: HIDPP.longLength - report.count)
             IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, CFIndex(report[0]), &report, report.count)
         }
 
@@ -132,9 +130,10 @@ enum LogiHost {
         }
 
         private func received(_ r: [UInt8]) {
-            // Some reports start with the report ID, some don't; normalise to [0x11, 0xFF, index, function…].
-            let bytes = r.first == 0x11 ? r : [0x11] + r
-            guard bytes.count >= 6, let (index, function) = waitingFor, bytes[1] == 0xFF else { return }
+            // Some reports start with the report ID, some don't; normalise to [0x11, 0xFF, index, function…]. With older Bluetooth,
+            // the second can be 0.
+            let bytes = r.first == HIDPP.longReport ? r : [HIDPP.longReport] + r
+            guard bytes.count >= 6, let (index, function) = waitingFor, bytes[1] == 0xFF || bytes[1] == 0 else { return }
             if bytes[2] == index && bytes[3] == function { reply = bytes }
             // HID++ error (feature 0xFF): give up waiting with no reply.
             else if bytes[2] == 0xFF && bytes[3] == index { waitingFor = nil; reply = nil }

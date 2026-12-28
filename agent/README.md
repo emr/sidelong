@@ -20,14 +20,14 @@ The agent connects to Sidelong on TCP port 24811, which it finds as `_sidelong._
 | agent | `confirm` | The person said yes on this side |
 | Mac | `welcome` | Paired. Both sides keep the other's key |
 | Mac | `closed`, `refuse` | Sidelong isn't adding computers now, or the person said no |
-| agent | `monitors`, `devices`, `sessions` | What this computer has, each time it changes |
+| agent | `monitors`, `devices`, `sessions` | What this computer has, each time it changes. Wireless receivers are in a list of their own (`receivers`) |
 | agent | `key` | A key was pressed on a keyboard in `rules` |
 | agent | `stayed` | A device couldn't be sent away |
-| Mac | `rules` | This computer's input on each shared monitor, and the keyboards whose key presses count |
+| Mac | `rules` | This computer's input on each shared monitor, the keyboards whose key presses count, and the receivers that move between the computers |
 | Mac | `switch` | Select a monitor's input, with LG's own command if `lg` is set |
 | Mac | `send` | Send a Logitech device to another of its computers |
 | Mac | `workspace` | Only to another Mac: the computers, and where the workspace is now |
 | other Mac | `move` | Someone pressed a computer's button there |
 | other Mac | `leave` | It leaves the workspace |
 
-While the Mac is asleep, the agent brings the shared monitors here by itself when a device arrives. Once the Mac is back, `devices` also names those that came and left meanwhile (`visited`), because the one that woke the Mac up takes the workspace there.
+While the Mac is asleep, the agent brings the shared monitors here by itself when a device arrives, or a receiver in `rules`. Once the Mac is back, `devices` also names those that came and left meanwhile (`visited`), because the one that woke the Mac up takes the workspace there.

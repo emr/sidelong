@@ -1,7 +1,6 @@
 package input
 
 import (
-	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -100,7 +99,7 @@ func list() []Device {
 				d.address = text(in + "/uniq")
 			}
 			d.finish(kind)
-			if d.isReceiver() {
+			if d.looksLikeReceiver() || notInput.MatchString(d.Name) {
 				continue
 			}
 			i = len(found)
@@ -114,7 +113,36 @@ func list() []Device {
 			found[i].hidpp = hidraw(in + "/device")
 		}
 	}
-	return unique(found)
+	return unique(append(found, pluggedReceivers()...))
+}
+
+// pluggedReceivers looks at the raw devices: Linux makes no keyboard or mouse for a Logitech receiver, only for what's paired
+// with it.
+func pluggedReceivers() []Device {
+	var found []Device
+	seen := map[string]bool{}
+	hits, _ := filepath.Glob(sysClass + "/hidraw/hidraw*")
+	for _, h := range hits {
+		about := map[string]string{}
+		for _, line := range strings.Split(text(h+"/device/uevent"), "\n") {
+			key, value, _ := strings.Cut(line, "=")
+			about[key] = value
+		}
+		var bus, vendor, product int
+		if n, _ := fmt.Sscanf(about["HID_ID"], "%x:%x:%x", &bus, &vendor, &product); n != 3 || bus != busUSB {
+			continue
+		}
+		d := Device{Vendor: vendor, Product: product, Bus: "usb", Name: about["HID_NAME"]}
+		place, _, _ := strings.Cut(about["HID_PHYS"], "/")
+		if !d.looksLikeReceiver() || seen[d.model()+place] {
+			continue
+		}
+		seen[d.model()+place] = true
+		d.finish("mouse")
+		d.asReceiver(about["HID_UNIQ"])
+		found = append(found, d)
+	}
+	return found
 }
 
 // cleanName drops what Linux adds for a device's parts: "MX Master 3S Mouse" is "MX Master 3S" elsewhere.
@@ -139,11 +167,11 @@ func unique(all []Device) []Device {
 	return all
 }
 
-// hidraw returns the node of a HID device that takes HID++ (vendor usage page 0xFF43, as over Bluetooth).
+// hidraw returns the node of a HID device that takes HID++.
 func hidraw(device string) string {
 	hits, _ := filepath.Glob(device + "/hidraw/hidraw*")
 	descriptor, _ := os.ReadFile(device + "/report_descriptor")
-	if len(hits) == 0 || !bytes.Contains(descriptor, []byte{0x06, 0x43, 0xFF}) {
+	if len(hits) == 0 || !takesHIDPP(descriptor) {
 		return ""
 	}
 	return "/dev/" + filepath.Base(hits[0])

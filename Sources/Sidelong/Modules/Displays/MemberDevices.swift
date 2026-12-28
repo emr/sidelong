@@ -99,7 +99,7 @@ final class MemberDevices: ObservableObject {
         case .connected:
             // What's here already didn't just arrive.
             let gone = visited.filter { v in !devices.contains { $0.id == v.id } }
-            member.send("devices", encoding: AgentMessage.Devices(list: devices, settling: true, visited: gone.isEmpty ? nil : gone))
+            member.send("devices", encoding: AgentMessage.Devices(devices, settling: true, visited: gone))
             visited = []
             // The main Mac may have switched the monitors meanwhile, and would take an old answer for a new switch.
             readings.forget(now: Date())
@@ -119,9 +119,10 @@ final class MemberDevices: ObservableObject {
     private func devicesChanged(_ list: [InputDevice], settling: Bool) {
         let new = list.filter { d in !devices.contains { $0.id == d.id } }
         devices = list
-        guard !member.send("devices", encoding: AgentMessage.Devices(list: list, settling: settling, visited: nil)), !settling, !new.isEmpty else { return }
+        guard !member.send("devices", encoding: AgentMessage.Devices(list, settling: settling)), !settling, !new.isEmpty else { return }
         visited += new.filter { d in !visited.contains { $0.id == d.id } }
-        take()
+        let moving = member.main?.rules.receivers ?? []
+        if new.contains(where: { d in d.isReceiver != true || moving.contains(where: d.isReceiver) }) { take() }
     }
 
     private func keyPressed(_ device: String) {

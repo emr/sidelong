@@ -34,6 +34,9 @@ struct WorkspaceRules: Equatable {
     /// left. Either it was switched, or there are two of the same model. The new one's id, and the one it may be.
     private var doubles: [UUID: (original: UUID, at: Date)] = [:]
 
+    /// Receivers that were plugged in or pulled out within the last few seconds.
+    private var plugged: [(receiver: InputDevice, isIn: Bool, computer: ComputerID, at: Date)] = []
+
     /// Arrivals that didn't count yet, because the old computer still lists the device and the new one only just woke up.
     private var late: [UUID: (to: ComputerID, at: Date)] = [:]
 
@@ -68,7 +71,9 @@ struct WorkspaceRules: Equatable {
         let before = here[computer] ?? []
         here[computer] = list
         var followed: ComputerID?
-        for gone in before where !list.contains(where: { $0.id == gone.id }) { followed = left(gone, computer, now: now) ?? followed }
+        for gone in before where !list.contains(where: { $0.id == gone.id }) {
+            followed = (gone.isReceiver == true ? pulledOut(gone, computer, settling: settling, now: now) : left(gone, computer, now: now)) ?? followed
+        }
         var arrived = false
         var taken = Set<UUID>()
         var after: [Move.Send] = []
@@ -92,6 +97,12 @@ struct WorkspaceRules: Equatable {
                     known[i].place = computer
                 }
                 if isNew { sent[known[i].id] = nil }
+            } else if d.isReceiver == true {
+                // Usually one stays plugged in, whatever its keyboard or mouse does.
+                guard isNew, !settling, change(d, isIn: true, computer, now: now) != nil else { continue }
+                i = known.count
+                known.append(.init(device: d, place: computer))
+                arrived = true
             } else {
                 i = known.count
                 known.append(.init(device: d, place: computer))
@@ -119,7 +130,9 @@ struct WorkspaceRules: Equatable {
     /// Keyboard and a Magic Mouse look alike by name), else one that was on this computer, else one that isn't
     /// connected anywhere now.
     private func match(_ d: InputDevice, on computer: ComputerID, except taken: Set<UUID>) -> Int? {
-        let all = known.indices.filter { !taken.contains(known[$0].id) && known[$0].device.isSame(as: d) }
+        func isModel(_ i: Int) -> Bool { (known[i].device.vendor, known[i].device.product) == (d.vendor, d.product) }
+        let alike = known.indices.filter { !taken.contains(known[$0].id) && known[$0].device.isSame(as: d) }
+        let all = alike.filter(isModel) + alike.filter { !isModel($0) }
         return all.first { d.unit != nil && known[$0].device.unit == d.unit }
             ?? all.first { known[$0].place == computer && known[$0].device.id == d.id }
             ?? all.first { i in known[i].place == computer && !(here[computer] ?? []).contains { $0.id == known[i].device.id } }
@@ -146,6 +159,23 @@ struct WorkspaceRules: Equatable {
         if moved.device.unit != nil { known[i].device = moved.device }
         // Its arrival didn't count if that computer had just woken up. Unless the workspace moved since.
         return double.value.at >= movedAt ? moved.place : nil
+    }
+
+    /// A receiver was pulled out. The answer is where it's plugged in now, when it had just arrived there.
+    private mutating func pulledOut(_ d: InputDevice, _ computer: ComputerID, settling: Bool, now: Date) -> ComputerID? {
+        guard !settling, let to = change(d, isIn: false, computer, now: now) else { return nil }
+        if let i = known.firstIndex(where: { $0.place == computer && $0.device.isSame(as: d) }) { known[i].place = to }
+        else if let there = here[to]?.first(where: { $0.isSame(as: d) }) { known.append(.init(device: there, place: to, channels: [to: nil])) }
+        return to
+    }
+
+    /// A receiver that leaves one computer and comes to another at once is on a USB switch: the answer is the other computer. From
+    /// then on it counts like any device.
+    private mutating func change(_ d: InputDevice, isIn: Bool, _ computer: ComputerID, now: Date) -> ComputerID? {
+        plugged.removeAll { now.timeIntervalSince($0.at) > Self.settling || $0.computer == computer && $0.receiver.isSame(as: d) }
+        if let i = plugged.firstIndex(where: { $0.isIn != isIn && $0.receiver.isSame(as: d) }) { return plugged.remove(at: i).computer }
+        plugged.append((d, isIn, computer, now))
+        return nil
     }
 
     /// A shared monitor now shows this computer (nil: none of them).
@@ -220,7 +250,7 @@ struct WorkspaceRules: Equatable {
     /// follow had time to.
     func leftBehind(now: Date) -> [(device: InputDevice, place: ComputerID)] {
         guard let current, now.timeIntervalSince(movedAt) > Self.settling else { return [] }
-        return known.filter { $0.place != current && $0.channels.keys.contains(current) }
+        return known.filter { $0.place != current && $0.channels.keys.contains(current) && $0.device.isReceiver != true }
             .filter { k in here[k.place]?.contains { k.device.isSame(as: $0) } ?? false }
             .map { ($0.device, $0.place) }
     }

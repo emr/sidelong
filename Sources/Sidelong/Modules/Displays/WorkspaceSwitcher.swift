@@ -343,10 +343,11 @@ final class WorkspaceSwitcher: ObservableObject {
     }
 
     private func sendRules() {
+        let receivers = rules.known.map(\.device).filter { $0.isReceiver == true }.map(\.receiverUnit).sorted()
         for c in store.config.computers where store.isConnected(c.id) {
             var codes: [String: [String: Int]] = [:]
             for m in monitors { if let key = m.keys[c.id], let i = m.inputs[c.id] { codes[key] = ["write": i.write, "read": i.read, "lg": i.lg ?? 0] } }
-            let body: [String: Any] = ["inputs": codes, "keys": keyboards(on: c.id).sorted()]
+            let body: [String: Any] = ["inputs": codes, "keys": keyboards(on: c.id).sorted(), "receivers": receivers]
             guard let data = try? JSONSerialization.data(withJSONObject: body, options: .sortedKeys), sentRules[c.id] != data else { continue }
             sentRules[c.id] = data
             store.send("rules", body, to: c.id)

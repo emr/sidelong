@@ -251,8 +251,11 @@ func list() []Device {
 			kind = "keyboard"
 		}
 		d.finish(kind)
-		if d.isReceiver() {
+		if notInput.MatchString(d.Name) {
 			continue
+		}
+		if d.looksLikeReceiver() {
+			d.asReceiver(usbSerial(all[0].path))
 		}
 		for _, p := range all {
 			if p.kind == 1 {
@@ -267,7 +270,19 @@ func list() []Device {
 	return found
 }
 
-// vendorInterface finds the part of a Logitech device that takes HID++ (usage page 0xFF43).
+// usbSerial is the serial number of the USB device that this is a part of.
+func usbSerial(path string) string {
+	id := instance(path)
+	for range 3 { // the device, or its part and then the device
+		id = parent(id)
+		if serial, ok := serialOf(id); ok {
+			return serial
+		}
+	}
+	return ""
+}
+
+// vendorInterface finds the part of a Logitech device that takes HID++.
 func vendorInterface(group string) string {
 	var n uint32
 	guid := uintptr(unsafe.Pointer(&hidInterface))
@@ -281,27 +296,28 @@ func vendorInterface(group string) string {
 	for len(buf) > 0 && buf[0] != 0 {
 		path := windows.UTF16ToString(buf)
 		buf = buf[min(len(buf), len(windows.StringToUTF16(path))):]
-		if _, g, ok := describePath(path); ok && strings.EqualFold(g, group) && usagePage(path) == 0xFF43 {
+		if _, g, ok := describePath(path); ok && strings.EqualFold(g, group) && takesLongReports(path) {
 			return path
 		}
 	}
 	return ""
 }
 
-func usagePage(path string) uint16 {
+// takesLongReports goes by their length, because the page differs: it's 0xFF43 with Bluetooth LE.
+func takesLongReports(path string) bool {
 	h, err := openFile(path, 0)
 	if err != nil {
-		return 0
+		return false
 	}
 	defer windows.CloseHandle(h)
 	var data uintptr
 	if ok, _, _ := getPreparsedData.Call(uintptr(h), uintptr(unsafe.Pointer(&data))); ok&0xFF == 0 {
-		return 0
+		return false
 	}
 	defer freePreparsedData.Call(data)
-	var caps [32]uint16 // HIDP_CAPS: usage, usage page, …
+	var caps [32]uint16 // HIDP_CAPS: usage, usage page, longest input, longest output, …
 	getCaps.Call(data, uintptr(unsafe.Pointer(&caps[0])))
-	return caps[1]
+	return caps[1] == 0xFF43 || caps[1] >= 0xFF00 && caps[2] == longLength && caps[3] == longLength
 }
 
 func openFile(path string, access uint32) (windows.Handle, error) {

@@ -77,7 +77,7 @@ struct Desk: Equatable {
             for m in config.monitors { if let input = m.inputs[id] { return "\(m.id) \(input.write)" } }
             return id.raw
         }
-        devices = config.devices.map { d in
+        devices = config.devices.filter { $0.device.isReceiver != true }.map { d in
             let hasMoved = Set(d.channels.keys.map(place)).count > 1
             // One that never moved may be able to. Not Apple's, which pair with one computer. Others use Apple's USB number too.
             let isApples = d.device.vendor == 0x004C || d.device.vendor == 0x05AC && ["Magic", "Apple"].contains(where: d.device.name.contains)

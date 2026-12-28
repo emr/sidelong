@@ -144,9 +144,10 @@ final class MacInputs {
         for d in devices where !touchscreens.contains(Self.place(d)) {
             guard var device = Self.describe(d), !new.contains(where: { $0.id == device.id }) else { continue }
             serials[device.id] = Self.property(d, kIOHIDSerialNumberKey)
+            if device.isReceiver == true { device.unit = device.receiverUnit(serial: serials[device.id] ?? "") }
             if let known = described[device.id] {
                 (device.unit, device.hosts, device.host) = known
-            } else if device.vendor == LogiHost.vendorID, device.bus == "bluetooth" {
+            } else if device.vendor == HIDPP.vendorID, device.bus == "bluetooth" {
                 silent.append(device)
                 // It's here once it answers, or as far as anyone can tell.
                 if !cannotAsk, !unreachable.contains(device.id) { continue }
@@ -217,24 +218,18 @@ final class MacInputs {
         [kIOHIDVendorIDKey, kIOHIDProductIDKey, kIOHIDLocationIDKey].map { property(device, $0) ?? 0 }
     }
 
-    /// Nil for what isn't a keyboard or mouse that can change computers: the Mac's own, touchscreens, and wireless receivers,
-    /// which stay plugged in wherever their keyboard or mouse goes.
+    /// Nil for what isn't a keyboard or mouse that can change computers, such as the Mac's own.
     private static func describe(_ device: IOHIDDevice) -> InputDevice? {
         func property<T>(_ key: String) -> T? { Self.property(device, key) }
         let transport: String = property(kIOHIDTransportKey) ?? "", name: String = property(kIOHIDProductKey) ?? ""
         let isBluetooth = transport.hasPrefix("Bluetooth")
-        guard isBluetooth || transport == "USB", property("Built-In") != true, !name.contains("Internal"),
-              name.range(of: "receiver|dongle|lightspeed|touch ?screen", options: [.regularExpression, .caseInsensitive]) == nil else { return nil }
+        guard isBluetooth || transport == "USB", property("Built-In") != true, !name.contains("Internal") else { return nil }
         let vendor: Int = property(kIOHIDVendorIDKey) ?? 0, product: Int = property(kIOHIDProductIDKey) ?? 0
-        let isMouse = property(kIOHIDPrimaryUsageKey) == kHIDUsage_GD_Mouse
-        let says = { (pattern: String) in name.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil }
-        let kind: InputDevice.Kind = says("mouse|trackpad|trackball|mx master|mx anywhere|mx vertical|mx ergo") ? .mouse
-            : says(#"keyboard|\bkeys\b|keychron"#) ? .keyboard : isMouse ? .mouse : .keyboard
-        let bus = isBluetooth ? "bluetooth" : "usb"
+        let isMouse = property(kIOHIDPrimaryUsageKey) == kHIDUsage_GD_Mouse, bus = isBluetooth ? "bluetooth" : "usb"
         // Two of the same model differ in their Bluetooth address, or in the port they're plugged into.
         let own = isBluetooth ? property(kIOHIDSerialNumberKey) ?? "" : String(property(kIOHIDLocationIDKey) ?? 0)
-        let hash = own.utf8.reduce(UInt32(2_166_136_261)) { ($0 ^ UInt32($1)) &* 16_777_619 }
-        return InputDevice(id: "\(bus):\(vendor):\(product):\(name):\(String(hash, radix: 16))", kind: kind, name: name, bus: bus, vendor: vendor, product: product)
+        return InputDevice(id: "\(bus):\(vendor):\(product):\(name):\(InputDevice.hash(own))", kind: .init(named: name) ?? (isMouse ? .mouse : .keyboard),
+                           name: name, bus: bus, vendor: vendor, product: product).sorted
     }
 
     private func received(_ value: IOHIDValue) {

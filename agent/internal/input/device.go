@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -20,12 +21,15 @@ type Device struct {
 	// Vendor and product, as on the USB or Bluetooth it's connected with.
 	Vendor  int `json:"vendor"`
 	Product int `json:"product"`
-	// Unit is a Logitech device's own number: the same on every computer and however it's connected.
+	// Unit is the own number of a Logitech device or a receiver: the same on every computer and however it's connected.
 	Unit string `json:"unit,omitempty"`
 	// Hosts is how many computers it can be paired with, and Host which of them this is (from 0). 0 hosts: it can't be
 	// sent to another computer from here.
 	Hosts int `json:"hosts,omitempty"`
 	Host  int `json:"host"`
+
+	// IsReceiver: a wireless receiver, whose keyboard or mouse comes and goes without it.
+	IsReceiver bool `json:"-"`
 
 	// The Bluetooth address, where the system tells it. It never leaves the agent.
 	address string
@@ -36,28 +40,65 @@ type Device struct {
 
 const logitech = 0x046D
 
-var receiver = regexp.MustCompile(`(?i)receiver|nano|lightspeed|dongle|touch ?screen`)
+// What isn't a keyboard or mouse that a person types on or points with, though it calls itself one.
+var notInput = regexp.MustCompile(`(?i)touch ?screen|yubikey|security key|fido|barcode|scanner|card reader`)
+
+var receiver = regexp.MustCompile(`(?i)receiver|transceiver|dongle|\bbridge\b`)
+
+// Receivers whose name doesn't say so, by vendor and product. InputDevice.swift has the same list.
+var receivers = strings.Fields(`
+	045e:0745 045e:07a5 045e:07b1 045e:0800
+	0b05:1ace
+	1532:0062 1532:006f 1532:0072 1532:0077 1532:007b 1532:007d 1532:0088 1532:0090 1532:0094 1532:009a
+	1532:009f 1532:00a6 1532:00ab 1532:00b3 1532:00b4 1532:00b7 1532:0271 1532:0290 1532:0296
+	17ef:6042
+	1b1c:1b66 1b1c:1bdc 1b1c:2b00
+	24ae:1205 24ae:1422 24ae:1870
+	3434:d024 3434:d026 3434:d027 3434:d028 3434:d029 3434:d030 3434:d031 3434:d05a 3434:d05b 3434:d078
+`)
+
+func (d Device) looksLikeReceiver() bool {
+	return d.Bus == "usb" && (d.Vendor == logitech && d.Product>>8 == 0xC5 || receiver.MatchString(d.Name) || slices.Contains(receivers, d.model()))
+}
+
+var mouseName = regexp.MustCompile(`(?i)mouse|trackpad|trackball|touchpad|mx master|mx anywhere|mx vertical|mx ergo|keychron (m|g|bm|lm)\d`)
+var keyboardName = regexp.MustCompile(`(?i)keyboard|\bkeys\b|\bkb\b|keychron`)
 
 // finish fills in what's the same on every system. `first` is what the device calls itself first: many keyboards also
 // have a mouse in them, and the other way around.
 func (d *Device) finish(first string) {
 	d.Kind = first
-	if regexp.MustCompile(`(?i)mouse|trackpad|trackball|touchpad|mx master|mx anywhere|mx vertical|mx ergo`).MatchString(d.Name) {
+	if mouseName.MatchString(d.Name) {
 		d.Kind = "mouse"
-	} else if regexp.MustCompile(`(?i)keyboard|\bkeys\b|keychron`).MatchString(d.Name) {
+	} else if keyboardName.MatchString(d.Name) {
 		d.Kind = "keyboard"
 	}
 	d.ID = fmt.Sprintf("%s:%04x:%04x:%s", d.Bus, d.Vendor, d.Product, strings.ToLower(d.Name))
 	if d.address != "" {
-		h := fnv.New32a()
-		h.Write([]byte(strings.ToLower(d.address)))
-		d.ID += fmt.Sprintf(":%08x", h.Sum32())
+		d.ID += ":" + hash(d.address)
 	}
 }
 
-// isReceiver: a wireless receiver stays plugged in, so it says nothing about where its keyboard or mouse is. Neither does
-// a touchscreen, which calls itself a mouse.
-func (d Device) isReceiver() bool { return receiver.MatchString(d.Name) }
+// asReceiver marks a receiver, with the serial number that its maker may have given it.
+func (d *Device) asReceiver(serial string) {
+	d.IsReceiver = true
+	if serial != "" {
+		d.Unit = d.model() + ":" + hash(serial) // the Mac makes the same
+	}
+}
+
+func (d Device) model() string { return fmt.Sprintf("%04x:%04x", d.Vendor, d.Product) }
+
+// Is tells whether this is the receiver that the Mac means. A system may not tell the serial number.
+func (d Device) Is(unit string) bool {
+	return unit != "" && (unit == d.Unit || unit == d.model() || d.Unit == "" && strings.HasPrefix(unit, d.model()+":"))
+}
+
+func hash(text string) string {
+	h := fnv.New32a()
+	h.Write([]byte(strings.ToLower(text)))
+	return fmt.Sprintf("%08x", h.Sum32())
+}
 
 // Watcher keeps the list current. Its functions can be called from any goroutine.
 type Watcher struct {

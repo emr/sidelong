@@ -25,8 +25,40 @@ const (
 	featureRoot       = 0x0000
 	featureInfo       = 0x0003
 	featureChangeHost = 0x1814
-	softwareID        = 0x0A
+	longReport        = 0x11
+	longLength        = 20
+	softwareID        = 0x0C // one that no other program is known to use, so it isn't their answer
 )
+
+// takesHIDPP tells whether a device has HID++'s long reports, from what it says about its reports. The page they're on
+// differs: 0xFF43 with Bluetooth LE, others with older Bluetooth.
+func takesHIDPP(descriptor []byte) bool {
+	var id, size, count, bits int
+	for d := descriptor; len(d) > 0; {
+		n := []int{0, 1, 2, 4}[d[0]&3]
+		if d[0] == 0xFE || len(d) < 1+n { // a long item, which nobody uses
+			break
+		}
+		value := 0
+		for i, b := range d[1 : 1+n] {
+			value |= int(b) << (8 * i)
+		}
+		switch d[0] &^ 3 {
+		case 0x74:
+			size = value
+		case 0x84:
+			id = value
+		case 0x94:
+			count = value
+		case 0x80: // an input
+			if id == longReport {
+				bits += size * count
+			}
+		}
+		d = d[1+n:]
+	}
+	return bits == 8*(longLength-1)
+}
 
 // Feature numbers, by device ID and feature. They're fixed for a device's firmware.
 var features sync.Map
@@ -35,8 +67,8 @@ var features sync.Map
 var openChannel = open
 
 func hidppReport(index, function byte, params ...byte) []byte {
-	report := make([]byte, 20)
-	copy(report, append([]byte{0x11, 0xFF, index, function<<4 | softwareID}, params...))
+	report := make([]byte, longLength)
+	copy(report, append([]byte{longReport, 0xFF, index, function<<4 | softwareID}, params...))
 	return report
 }
 
@@ -51,7 +83,7 @@ func request(c channel, index, function byte, params ...byte) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		if len(r) < 7 || r[0] != 0x11 {
+		if len(r) < 7 || r[0] != longReport {
 			continue
 		}
 		if r[2] == out[2] && r[3] == out[3] {
@@ -96,7 +128,9 @@ func (d *Device) describe() error {
 		return err
 	}
 	// The number is unique among devices of one model, so both together name it.
-	d.Unit = hex.EncodeToString(info[1:5]) + "-" + hex.EncodeToString(info[7:13])
+	if number := hex.EncodeToString(info[1:5]); number != "00000000" {
+		d.Unit = number + "-" + hex.EncodeToString(info[7:13])
+	}
 	i, err = d.feature(c, featureChangeHost)
 	if errors.Is(err, errCannotMove) {
 		return nil
