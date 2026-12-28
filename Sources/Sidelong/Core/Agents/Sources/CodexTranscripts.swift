@@ -67,7 +67,7 @@ struct CodexTranscripts: TranscriptReader {
         // A session that went on in a second file has both; they come newest first.
         for t in transcripts where !all.contains(where: { $0.id == t.id }) { all.append(t) }
         addTitles(to: &all)
-        let runners = CodexServer.runners(of: all.map(\.id), in: root), server = CodexServer(root: root), pid = server.pid
+        let runners = CodexDatabases(root: root).runners(of: all.map(\.id)), server = CodexServer(root: root), pid = server.pid
         // While a process has a session open, there's a file for it. Older versions have none of this.
         let locks = root.appendingPathComponent("thread-writer-locks"), tells = AgentFiles.exists(locks)
         for i in all.indices {
@@ -91,7 +91,7 @@ struct CodexTranscripts: TranscriptReader {
     /// The names of sessions and the projects that the ChatGPT app files them under are in a database. Older versions have
     /// less in it.
     private func addTitles(to all: inout [Transcript]) {
-        guard !all.isEmpty, let db = CodexServer.databases("state", in: root).first.flatMap(SQLiteFile.init) else { return }
+        guard !all.isEmpty, let db = CodexDatabases(root: root).files("state").first.flatMap(SQLiteFile.init) else { return }
         let columns = db.columns("threads"), hasProjects = columns.contains("project_id") && db.hasTable("projects")
         guard columns.contains("id"), columns.contains("title") else { return }
         let rows = db.query("""
