@@ -580,7 +580,7 @@ final class WorkspaceSwitcher: ObservableObject {
     func setKeysCount(_ id: UUID, _ on: Bool) {
         guard let i = rules.known.firstIndex(where: { $0.id == id }) else { return }
         rules.known[i].keysCount = on
-        if on, rules.known[i].place == .mac, !MacInputs.hasPermission { MacInputs.requestPermission() }
+        if on, rules.known[i].place == .mac, !InputMonitoring.isAllowed { InputMonitoring.request() }
         update()
     }
 

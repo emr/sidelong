@@ -367,7 +367,7 @@ struct WorkspaceSetup: View {
 
     @ViewBuilder private var devices: some View {
         if workspace.needsPermission { InputMonitoringProblem(text: "Needs Input Monitoring to switch Logitech devices.") }
-        if !MacInputs.hasPermission, store.config.devices.contains(where: { $0.keysCount && $0.place == .mac }) {
+        if !InputMonitoring.isAllowed, store.config.devices.contains(where: { $0.keysCount && $0.place == .mac }) {
             InputMonitoringProblem(text: "Needs Input Monitoring to see key presses.")
         }
         ForEach(Array(workspace.toLearn.enumerated()), id: \.offset) { _, d in
@@ -404,21 +404,6 @@ private struct SetupQuestion<Answers: View>: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(text).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) { answers }
-        }
-    }
-}
-
-/// macOS only lets Sidelong do this once the user allows it in System Settings.
-struct InputMonitoringProblem: View {
-    let text: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ProblemLine(text: text)
-            SetupButton("Open Settings", isMain: true) {
-                MacInputs.requestPermission()       // puts Sidelong in the list there
-                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")!)
-            }
         }
     }
 }
