@@ -40,7 +40,7 @@ private struct OpenSessions {
     private var taken: Set<Int32> = [], free: [ToolProcess] = []
     /// Those that can have sessions of any folder, and the terminals without one of their own.
     private var anywhere: [ToolProcess] = [], unused: [ToolProcess] = []
-    /// None of the `unused` is in a folder where another one has a session, which could also be its own.
+    /// Whether it's sure which terminals are `unused`: not when others in the same folder have a session.
     private var isSure = true
 
     init(_ tool: AITool, _ transcripts: [Transcript], _ running: [ToolProcess], tellsProcess: Bool, now: Date, home: String) {
@@ -50,7 +50,7 @@ private struct OpenSessions {
         hasServer = running.contains { $0.kind == .server }
     }
 
-    /// Those whose process the tool tells.
+    /// Those of which the tool tells the process. The others go into `left`.
     mutating func addKnown(_ transcripts: [Transcript]) {
         for var t in transcripts where t.cwd != nil {
             // A server isn't the terminal it's in.
