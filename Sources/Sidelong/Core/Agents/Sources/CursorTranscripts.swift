@@ -10,6 +10,7 @@ struct CursorTranscripts: TranscriptReader {
     let tool = AITool.cursor
     let commands: Set<String> = ["Cursor", "Grok Build"]
     let isApp = true
+    var root: URL { AgentFiles.home.appendingPathComponent("Library/Application Support/Cursor") }
     var database = AgentFiles.home.appendingPathComponent("Library/Application Support/Cursor/User/globalStorage/state.vscdb")
     var hosts = [".grok/agent-host-daemon", ".cursor-agents", ".molten-glass"].map(AgentFiles.home.appendingPathComponent)
 

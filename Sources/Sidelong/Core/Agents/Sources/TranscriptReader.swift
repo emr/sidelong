@@ -1,10 +1,12 @@
 import Foundation
 
-/// Reads one tool's session files. Add one per tool, and list it in `AgentSources.all`.
+/// Reads one tool's session files. Add one per tool, and list it in `AgentSources.readers`.
 protocol TranscriptReader: Sendable {
     var tool: AITool { get }
     /// What its command-line program is called.
     var commands: Set<String> { get }
+    /// The folder that's there when the tool is installed.
+    var root: URL { get }
     /// The words in its arguments that make it a server, which runs the sessions of any folder.
     var servers: Set<String> { get }
     /// The words that make it a single run, which works on one prompt from start to end.
