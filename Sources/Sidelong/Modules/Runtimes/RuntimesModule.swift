@@ -37,33 +37,18 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     /// Whether a card offers to turn it on: once, to who is signed in to Claude Code, until they answer.
     @Published private(set) var offersClaudeProjects = false
 
-    private struct Poll { var due = Date.distantPast; var isRunning = false; var hasRun = false; var last = Date.distantPast }
-
-    private static let fullReadInterval: TimeInterval = 5 * 60
     /// How long the start waits for a slow source, and for the workspace's computers, which may be off.
     private static let startLimit: TimeInterval = 8, computersLimit: TimeInterval = 3
-    private static let homesKey = "runtimes.homes", projectsKey = "runtimes.claudeProjects", offerKey = "runtimes.claudeProjectsOffered", historyKey = "runtimes.history", inboxKey = "runtimes.inbox"
-    private static let copilotKey = "runtimes.showsCopilotCloud", hadCopilotKey = "runtimes.copilotCloud"
-    /// A server that can't be reached for a while usually can be again, without the user.
-    private static let patience: TimeInterval = 10 * 60
+    private static let projectsKey = "runtimes.claudeProjects", offerKey = "runtimes.claudeProjectsOffered", historyKey = "runtimes.history", inboxKey = "runtimes.inbox"
+    private static let copilotKey = "runtimes.showsCopilotCloud"
 
-    private let multica = MulticaClient(), orca = OrcaClient(), claudeProjects = ClaudeProjectsClient(), copilotCloud = CopilotCloud()
+    private let sources = RuntimeSources()
     private let agents: AgentStore
-    /// What each of them told last.
-    private var readings = RuntimeReadings(homes: UserDefaults.standard.dictionary(forKey: homesKey) as? [String: String] ?? [:])
+    private var localSessions: [AgentSession] = []
     private var agentUpdates: [AnyCancellable] = []
     private var timer: Timer?
     private var startedAt = Date.distantPast
-    private var multicaPoll = Poll(), orcaPoll = Poll(), serverPoll = Poll(), projectsPoll = Poll(), copilotPoll = Poll()
-    private var lastFullRead = Date.distantPast, lastServerList = Date.distantPast
-    /// Set after Claude's service asked to wait: no calls until then, not even for the refresh button.
-    private var projectsBreak = Date.distantPast
     private var historySaving: Task<Void, Never>?
-    private var projectsTask: Task<ClaudeProjectsClient.Reading, Error>?
-    private var failures: [String: String] = [:] {
-        didSet { failingSince = failures.reduce(into: [:]) { $0[$1.key] = failingSince[$1.key] ?? Date() } }
-    }
-    private var failingSince: [String: Date] = [:]
 
     /// The other computers of the user's desk, whose agents tell what runs there.
     private let workspace: WorkspaceStore
@@ -72,6 +57,13 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     init(agents: AgentStore, workspace: WorkspaceStore) {
         self.agents = agents
         self.workspace = workspace
+        sources.turn(.claudeProjects, on: showsClaudeProjects)
+        sources.turn(.copilotCloud, on: showsCopilotCloud)
+        sources.isSeen = { [weak self] in self?.inbox.hasSeen($0) ?? false }
+        sources.onRead = { [weak self] in
+            self?.rebuild()
+            self?.updateLoading()
+        }
     }
 
     /// Kept, so a restart of Sidelong doesn't empty the agents' bars.
@@ -129,7 +121,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
             // A result that's still on the dashboard keeps its notification too.
             let isListed = Set(h.sessions.map(\.id)), old = inbox.results.filter { $0.host == h.id && !isListed.contains($0.id) }.map(\.session)
             return (h.sessions.filter { !isSeen($0) && !isPutAway($0) && !($0.state == .background && $0.isRead) } + old).compactMap { s in
-                s.alert(since: s.state == .needsYou ? s.needsYouSince(projects: readings.projectAlerts) : s.since, delay: readings.projectAlerts.delay[s.id] ?? 0,
+                s.alert(since: s.state == .needsYou ? s.needsYouSince(projects: sources.readings.projectAlerts) : s.since, delay: sources.readings.projectAlerts.delay[s.id] ?? 0,
                         worked: history.worked(s, on: h), isHere: h.isCurrent, windowed: windowed)
             }
         }
@@ -152,11 +144,11 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     }
 
     /// Whether the user has opened or read a session that needs them. Its card is then no longer yellow, nor in front.
-    func isSeen(_ s: RuntimeSession) -> Bool { inbox.isSeen(s, projects: readings.projectAlerts, now: Date()) }
+    func isSeen(_ s: RuntimeSession) -> Bool { inbox.isSeen(s, projects: sources.readings.projectAlerts, now: Date()) }
 
     /// The user will see to it later: like one that was opened, it's no longer a yellow card until it needs them again, or
     /// until some time has passed.
-    func putOff(_ s: RuntimeSession) { note { $0.putOff(s, projects: readings.projectAlerts, now: Date()) } }
+    func putOff(_ s: RuntimeSession) { note { $0.putOff(s, projects: sources.readings.projectAlerts, now: Date()) } }
 
     /// The user knows that it's done: it's idle until it finishes something again.
     func putAway(_ s: RuntimeSession) { note { $0.putAway(s) } }
@@ -200,7 +192,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         if s.state == .needsYou { putOff(s) }
         if s.isOver { putAway(s) }
         // Orca is in front by now; its CLI takes a moment to switch to the agent.
-        if s.source == .orca, s.url == nil, let agent = readings.orcaAgents.first(where: { $0.id == s.id }) { await orca.show(agent) }
+        if s.source == .orca, s.url == nil { await sources.show(orcaAgent: s.id) }
         return true
     }
 
@@ -221,8 +213,9 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.pollIfDue() }
         }
+        sources.isRunning = true
         agentUpdates = [agents.$sessions.sink { [weak self] in
-            self?.readings.localSessions = $0
+            self?.localSessions = $0
             self?.rebuild()
         }, agents.$hasScanned.filter { $0 }.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.updateLoading() },
             NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)
@@ -243,22 +236,14 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         saveHistory()
         if timer != nil { agents.stop(); workspace.stop() }
         workspaceUpdates = nil
-        projectsTask?.cancel()
+        sources.isRunning = false
         agentUpdates = []
         timer?.invalidate()
         timer = nil
     }
 
     func refresh(_ reason: RefreshReason) {
-        if reason == .user { lastFullRead = .distantPast; lastServerList = .distantPast }
-        let minAge: TimeInterval = reason == .user ? 0 : 5
-        func hurry(_ p: inout Poll) { if Date().timeIntervalSince(p.last) >= minAge { p.due = .distantPast } }
-        hurry(&multicaPoll); hurry(&orcaPoll); hurry(&serverPoll)
-        // Services in the cloud are asked less often: a window that comes to the front doesn't shorten the wait after an error.
-        if reason == .user || failures[RuntimeSession.Source.claudeProjects.rawValue] == nil && Date().timeIntervalSince(projectsPoll.last) >= 60 {
-            projectsPoll.due = .distantPast
-        }
-        if reason == .user || readings.copilot.tasks != nil && Date().timeIntervalSince(copilotPoll.last) >= 60 { copilotPoll.due = .distantPast }
+        sources.refresh(byUser: reason == .user)
         if timer != nil { pollIfDue(); agents.scan() }
     }
 
@@ -267,14 +252,8 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         guard on != showsClaudeProjects else { return }
         showsClaudeProjects = on
         UserDefaults.standard.set(on, forKey: Self.projectsKey)
-        if !on {
-            projectsTask?.cancel()
-            forget(.claudeProjects)
-            readings.projectThreads = []
-            readings.projectAlerts = ClaudeCloud.Alerts()
-            Task { await claudeProjects.forget() }
-        }
-        projectsPoll.due = .distantPast
+        if !on { forget(.claudeProjects) }
+        sources.turn(.claudeProjects, on: on)
         if timer != nil { pollIfDue() }
         rebuild()
     }
@@ -285,10 +264,9 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         UserDefaults.standard.set(on, forKey: Self.copilotKey)
         if !on {
             forget(.copilotCloud)
-            readings.copilot = CopilotCloud.Followed()
             saveHistorySoon()
         }
-        copilotPoll.due = .distantPast
+        sources.turn(.copilotCloud, on: on)
         if timer != nil { pollIfDue() }
         rebuild()
     }
@@ -297,7 +275,6 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     private func forget(_ source: RuntimeSession.Source) {
         inbox.forget(source)
         beforeClear = nil
-        failures[source.rawValue] = nil
         history.forget(source)
     }
 
@@ -316,33 +293,11 @@ final class RuntimesModule: ObservableObject, MonitorModule {
 
     // MARK: Polling
 
-    /// Each source has its own pace, so a slow or unreachable one doesn't hold up the others.
     private func pollIfDue() {
-        run(\.multicaPoll) { await $0.readMultica() }
-        run(\.orcaPoll) { await $0.readOrca() }
-        run(\.serverPoll) { await $0.readOrcaServers() }
-        run(\.projectsPoll) { await $0.readProjects() }
-        run(\.copilotPoll) { await $0.readCopilotTasks() }
+        sources.poll()
         updateLoading()
         let due = inbox.due(now: Date())
         if due != self.due { self.due = due }
-    }
-
-    /// `read` returns how long to wait before the next one.
-    private func run(_ poll: ReferenceWritableKeyPath<RuntimesModule, Poll>,
-                     _ read: @escaping @MainActor (RuntimesModule) async -> TimeInterval) {
-        guard !self[keyPath: poll].isRunning, self[keyPath: poll].due <= Date() else { return }
-        self[keyPath: poll].isRunning = true
-        self[keyPath: poll].due = .distantFuture      // a refresh asked for meanwhile moves this back
-        self[keyPath: poll].last = Date()
-        Task {
-            let wait = await read(self)
-            self[keyPath: poll].isRunning = false
-            self[keyPath: poll].hasRun = true
-            self[keyPath: poll].due = min(self[keyPath: poll].due, Date().addingTimeInterval(wait))
-            rebuild()
-            updateLoading()
-        }
     }
 
     private func updateLoading() {
@@ -351,130 +306,18 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         let haveComputersTold = workspace.config.computers.allSatisfy { c in
             workspace.agents[c.id].map { !$0.tools.isEmpty || !$0.sessions.isEmpty } ?? false
         }
-        let isRead = agents.hasScanned && [multicaPoll, orcaPoll, serverPoll, projectsPoll].allSatisfy(\.hasRun)
-            && (copilotPoll.hasRun || !UserDefaults.standard.bool(forKey: Self.hadCopilotKey))
-            && (haveComputersTold || age >= Self.computersLimit)
+        let isRead = agents.hasScanned && sources.hasRead && (haveComputersTold || age >= Self.computersLimit)
         if isRead || age >= Self.startLimit {
             isLoading = false
             rebuild()       // now it's known what's gone
         }
     }
 
-    private func readMultica() async -> TimeInterval {
-        guard MulticaClient.toolPath != nil else { return 300 }
-        // The dashboard waits for the first look, so that's a quick one, with the full one right after it. Only the very first
-        // time is it full, because the machines' names come from it.
-        let depth: MulticaClient.Depth = readings.snapshot == nil && !readings.homes.isEmpty ? .quick
-            : Date().timeIntervalSince(lastFullRead) >= Self.fullReadInterval ? .full : .usual
-        do {
-            let new = try await multica.fetch(depth)
-            readings.snapshot = new
-            failures["Multica"] = nil
-            if depth == .full { lastFullRead = Date() }
-            learn(new.homes)
-            if depth == .quick { return 0 }
-            return new.active.isEmpty ? 30 : 10
-        } catch {
-            failures["Multica"] = error.localizedDescription
-            return 60
-        }
-    }
-
-    private func readOrca() async -> TimeInterval {
-        guard OrcaClient.toolPath != nil, OrcaClient.isAppRunning else {
-            readings.orcaAgents = []
-            failures["Orca"] = nil
-            return 30
-        }
-        do {
-            readings.orcaAgents = try await orca.agents()
-            readings.orcaReads[""] = Date()
-            failures["Orca"] = nil
-        } catch {
-            failures["Orca"] = error.localizedDescription
-        }
-        return readings.orcaAgents.contains { $0.state != "done" } ? 5 : 15
-    }
-
-    private func readOrcaServers() async -> TimeInterval {
-        guard OrcaClient.toolPath != nil else { return 300 }
-        if Date().timeIntervalSince(lastServerList) >= Self.fullReadInterval, let list = try? await orca.servers() {
-            readings.orcaServers = list
-            lastServerList = Date()
-        }
-        for s in readings.orcaServers {
-            let name = "Orca on \(s.name)"
-            guard await orca.isReachable(s) else {
-                readings.orcaServerStates[s.id] = .unreachable
-                failures[name] = nil
-                continue
-            }
-            do {
-                let agents = try await orca.agents(on: s)
-                readings.orcaServerStates[s.id] = .agents(agents)
-                readings.orcaReads[s.id] = Date()
-                failures[name] = nil
-                if let home = agents.lazy.compactMap({ $0.folder.flatMap(HomeFolder.init(in:)) }).first {
-                    learn([s.id: home.path])
-                }
-            } catch {
-                failures[name] = error.localizedDescription
-            }
-        }
-        return readings.orcaServers.isEmpty ? 60 : 15
-    }
-
-    private func readProjects() async -> TimeInterval {
-        guard showsClaudeProjects, timer != nil else { return 300 }
-        let pause = projectsBreak.timeIntervalSinceNow
-        guard pause <= 0 else { return pause }
-        let isUrgent = hasNewCloudQuestion
-        let task = Task { [claudeProjects] in try await claudeProjects.read(isUrgent: isUrgent) }
-        projectsTask = task
-        let result = await task.result
-        // Turned off, or the module stopped: what it read doesn't count.
-        guard !task.isCancelled else { return 0 }
-        projectsTask = nil
-        let step = ClaudeCloud.next(readings.projectThreads, result)
-        readings.projectThreads = step.threads
-        if case .success = result { readings.projectAlerts.update(step.threads, isWhole: step.problem == nil, now: Date()) }
-        failures[RuntimeSession.Source.claudeProjects.rawValue] = step.problem
-        if step.isBreak { projectsBreak = Date().addingTimeInterval(step.wait) }
-        return step.problem == nil && hasNewCloudQuestion ? min(step.wait, ClaudeCloud.activeWait) : step.wait
-    }
-
-    private func readCopilotTasks() async -> TimeInterval {
-        guard showsCopilotCloud, CopilotCloud.toolPath != nil else { return 300 }
-        let result: Result<[CopilotCloud.Task], Error>
-        do { result = .success(try await copilotCloud.tasks()) } catch { result = .failure(error) }
-        guard showsCopilotCloud else { return 300 }     // turned off meanwhile
-        let step = readings.copilot.take(result, now: Date())
-        if case .success(let tasks) = result { UserDefaults.standard.set(!tasks.isEmpty, forKey: Self.hadCopilotKey) }
-        failures[RuntimeSession.Source.copilotCloud.rawValue] = step.problem
-        return step.wait
-    }
-
-    /// A thread asked something in the last minutes that the user hasn't seen. Not for an hour after the service asked for a
-    /// break.
-    private var hasNewCloudQuestion: Bool {
-        guard Date().timeIntervalSince(projectsBreak) > 3600 else { return false }
-        return readings.projectThreads.contains { t in
-            guard t.state == .needsYou, !t.isRead, let since = readings.projectAlerts.since[t.id] else { return false }
-            return Date().timeIntervalSince(since) < ClaudeCloud.urgentFor
-                && !inbox.hasSeen([.init(kind: .claudeProjects, id: t.id): since])
-        }
-    }
-
-    private func learn(_ new: [String: String]) {
-        let merged = readings.homes.merging(new) { _, new in new }
-        guard merged != readings.homes else { return }
-        readings.homes = merged
-        UserDefaults.standard.set(readings.homes, forKey: Self.homesKey)
-    }
-
     // MARK: Rows
 
     private func rebuild() {
+        var readings = sources.readings
+        readings.localSessions = localSessions
         readings.computers = workspace.config.computers.compactMap { c in workspace.agents[c.id].map { (computer: c, agent: $0) } }
         let made = RuntimeRows(readings, now: Date()), rows = made.hosts
         if rows != hosts { hosts = rows }
@@ -482,21 +325,21 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         let stillWindowless = windowless.intersection(rows.flatMap { $0.sessions.map(\.id) + $0.idle.map(\.id) })
         if stillWindowless != windowless { windowless = stillWindowless }
         updateInbox(made)
-        let lines = failures.filter { Date().timeIntervalSince(failingSince[$0.key] ?? Date()) >= Self.patience }.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }
+        let lines = sources.problems
         if lines != problems { problems = lines }
     }
 
     private func updateInbox(_ made: RuntimeRows) {
-        let rows = made.forInbox(isProjectsRead: showsClaudeProjects && failures[RuntimeSession.Source.claudeProjects.rawValue] == nil), now = Date()
+        let rows = made.forInbox(), now = Date()
         func worked(_ s: RuntimeSession, _ h: RuntimeHost) -> TimeInterval? { history.worked(s, on: h) ?? made.worked(s.id) }
         func updated(_ inbox: Inbox) -> Inbox {
             var new = inbox
-            new.update(rows, last: lastSeen, projects: readings.projectAlerts, isComplete: !isLoading && agents.hasScanned, now: now, worked: worked)
+            new.update(rows, last: lastSeen, projects: sources.readings.projectAlerts, isComplete: !isLoading && agents.hasScanned, now: now, worked: worked)
             return new
         }
         beforeClear = beforeClear.map(updated)
         let new = updated(inbox)
         if new != inbox { inbox = new }
-        lastSeen.update(rows, read: readings.times, now: now, worked: worked)
+        lastSeen.update(rows, read: sources.readings.times, now: now, worked: worked)
     }
 }

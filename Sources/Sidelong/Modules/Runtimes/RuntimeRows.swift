@@ -13,6 +13,8 @@ struct RuntimeReadings {
     var orcaReads: [String: Date] = [:]
     var projectThreads: [ClaudeProjectsClient.Thread] = []
     var projectAlerts = ClaudeCloud.Alerts()
+    /// Claude Projects is on and could be read, so a thread that isn't there is gone.
+    var isProjectsRead = false
     var copilot = CopilotCloud.Followed()
     /// Home folder by Multica daemon or Orca server id, learned from the folders their agents worked in. Kept, so
     /// a machine that's off still has its name.
@@ -109,9 +111,8 @@ struct RuntimeRows {
         hosts = rows
     }
 
-    /// The inbox has to know more than the dashboard has lines for. `isProjectsRead`: Claude Projects is on and could be read, so
-    /// a thread that isn't there is gone.
-    func forInbox(isProjectsRead: Bool) -> [RuntimeHost] {
+    /// The inbox has to know more than the dashboard has lines for.
+    func forInbox() -> [RuntimeHost] {
         var rows = hosts
         for i in rows.indices {
             rows[i].sessions += earlierRuns(on: rows[i].id)
@@ -119,7 +120,7 @@ struct RuntimeRows {
         }
         if let i = rows.firstIndex(where: { $0.id == ClaudeCloud.hostId }) {
             rows[i].idle += otherThreads
-        } else if isProjectsRead {
+        } else if readings.isProjectsRead {
             rows.append(RuntimeHost(id: ClaudeCloud.hostId, name: "", isCloud: true, isOnline: true))
         }
         if readings.copilot.tasks?.isEmpty == true { rows.append(RuntimeHost(id: CopilotCloud.hostId, name: "", isCloud: true, isOnline: true)) }

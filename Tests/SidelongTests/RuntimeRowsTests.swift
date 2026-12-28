@@ -120,7 +120,7 @@ final class RuntimeRowsTests: XCTestCase {
         readings.orcaAgents = [chat("now", "working", 1), chat("before", "done", 90), chat("last", "done", 100, "other"), chat("older", "done", 200, "other")]
         XCTAssertEqual(rows.hosts[0].sessions.map(\.id), ["now"])
         XCTAssertEqual(rows.hosts[0].idle.map(\.id), ["last"], "a bot at work isn't idle, and one that is has one line")
-        let known = rows.forInbox(isProjectsRead: false)
+        let known = rows.forInbox()
         XCTAssertEqual(known.map(\.id), ["local"])
         XCTAssertEqual(known[0].sessions.map(\.id), ["now"])
         XCTAssertEqual(Set(known[0].idle.map(\.id)), ["last", "before", "older"])
@@ -152,11 +152,12 @@ final class RuntimeRowsTests: XCTestCase {
 
     func testTheInboxKnowsWhatWasRead() throws {
         XCTAssertEqual(rows.hosts, [])
-        XCTAssertEqual(rows.forInbox(isProjectsRead: false).map(\.id), ["local"], "what runs here is always known")
+        XCTAssertEqual(rows.forInbox().map(\.id), ["local"], "what runs here is always known")
         _ = readings.copilot.take(.success([]), now: now)
-        XCTAssertEqual(rows.forInbox(isProjectsRead: true).map(\.id), [ClaudeCloud.hostId, CopilotCloud.hostId, "local"], "there's nothing, which isn't the same as unknown")
+        readings.isProjectsRead = true
+        XCTAssertEqual(rows.forInbox().map(\.id), [ClaudeCloud.hostId, CopilotCloud.hostId, "local"], "there's nothing, which isn't the same as unknown")
         readings.snapshot = try snapshot(active: [run("new", "running", in: garden)], earlier: [run("old", "completed", ended: 5, in: garden)])
-        let known = rows.forInbox(isProjectsRead: false)
+        let known = rows.forInbox()
         XCTAssertEqual(rows.hosts[0].sessions.map(\.id), ["new"])
         XCTAssertEqual(known[0].sessions.map(\.id), ["new", "old"])
         XCTAssertEqual(known[0].sessions[1].agent, "Gardener")
