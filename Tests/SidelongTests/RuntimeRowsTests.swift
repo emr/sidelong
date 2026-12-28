@@ -166,6 +166,12 @@ final class RuntimeRowsTests: XCTestCase {
         readings.snapshot = MulticaClient.Snapshot(runtimes: [try daemon("d1", "offline"), try daemon("d2", "online")], agents: [], active: [], ended: [], earlier: [])
         XCTAssertEqual(rows.hosts.map(\.isOnline), [false, true])
         XCTAssertEqual(rows.hosts.map(\.sessions.count), [0, 1])
+        // Also if the workspace has the one that's off, and has it first.
+        readings.computers.insert((.init(id: ComputerID("old"), name: "Old PC", os: "linux", user: "anna", home: "/home/anna", key: Data()),
+                                   .init(isConnected: false, sessions: [], tools: ["claude-code"])), at: 0)
+        XCTAssertEqual(rows.hosts.map(\.isOnline), [false, true])
+        XCTAssertEqual(rows.hosts.map(\.computer), [nil, ComputerID("pc")])
+        XCTAssertEqual(rows.hosts.map(\.sessions.count), [0, 1])
     }
 
     // MARK: The inbox

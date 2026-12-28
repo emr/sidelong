@@ -105,8 +105,8 @@ final class ClaudeCodeSource: AgentSessionSource, @unchecked Sendable {
         return tail
     }
 
-    /// Reads the end of a transcript (growing the window until it holds a message, up to 8 MB: one with a picture is long) and
-    /// works out the last event, the tool call still running, and the latest title/prompt/reply.
+    /// Reads the end of a transcript (growing the window until it holds a message, up to about 8 MB: one with a picture is
+    /// long) and works out the last event, the tool call still running, and the latest title/prompt/reply.
     static func parseTail(_ url: URL) -> Tail {
         var window = 128 << 10
         while true {
