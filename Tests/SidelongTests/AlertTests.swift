@@ -77,8 +77,12 @@ final class AlertTests: XCTestCase {
         XCTAssertEqual(announce(&log, first, at: 0).new.map(\.alert.title), ["1"])
         XCTAssertTrue(announce(&log, first + [stopped("3", at: 200, "Limit")], at: 200).new.isEmpty)
         XCTAssertEqual(announce(&log, first + [stopped("4", at: 400, "Another limit")], at: 400).new.map(\.alert.title), ["4"])
-        let others = [stopped("5", at: 600, "Error", isShared: false), stopped("6", at: 600, "Error", isShared: false)]
-        XCTAssertEqual(announce(&log, others, at: 600).new.map(\.alert.title), ["5", "6"])
+        XCTAssertEqual(announce(&log, [stopped("1", at: 450, "Limit")], at: 450).new.count, 1, "the same one again")
+        // Also when the user has seen to the first ones.
+        XCTAssertTrue(announce(&log, [stopped("7", at: 500, "Limit")], at: 500).new.isEmpty)
+        XCTAssertEqual(announce(&log, [stopped("8", at: 20000, "Limit")], at: 20000).new.map(\.alert.title), ["8"])
+        let others = [stopped("5", at: 30000, "Error", isShared: false), stopped("6", at: 30000, "Error", isShared: false)]
+        XCTAssertEqual(announce(&log, others, at: 30000).new.map(\.alert.title), ["5", "6"])
     }
 
     // MARK: When

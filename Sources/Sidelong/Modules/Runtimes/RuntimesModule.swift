@@ -113,7 +113,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     var alerts: [ModuleAlert] {
         let windowed = SessionWindow.windowedApps
         return hosts.flatMap { h in
-            h.sessions.filter { !isSeen($0) && !isPutAway($0) }.compactMap { s in
+            h.sessions.filter { !isSeen($0) && !isPutAway($0) && !($0.state == .background && $0.isRead) }.compactMap { s in
                 s.alert(since: s.state == .needsYou ? s.needsYouSince(projects: projectAlerts) : s.since, delay: projectAlerts.delay[s.id] ?? 0,
                         worked: history.worked(s, on: h), isHere: h.isCurrent, windowed: windowed)
             }

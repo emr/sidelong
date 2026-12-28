@@ -96,9 +96,9 @@ enum ClaudeCloud {
             // The more urgent of the two counts.
             if let local, let own = RuntimeSession.State(local, now: now) {
                 // It went on in the terminal after the thread's last reply. Usually a turn ends seconds after that.
-                let isLater = own == .done && state ?? .done == .done
-                    && (local.lastActivity ?? local.since ?? .distantPast).timeIntervalSince(t.since ?? .distantPast) > 120
-                if isLater { isRead = false }
+                let wentOn = (local.lastActivity ?? local.since ?? .distantPast).timeIntervalSince(t.since ?? .distantPast) > 120
+                let isLater = wentOn && own == .done && state ?? .done == .done
+                if isLater || wentOn && own == .background { isRead = false }
                 if own.rawValue < state?.rawValue ?? Int.max || isLater {
                     state = own
                     since = local.since
@@ -109,7 +109,7 @@ enum ClaudeCloud {
                 }
             }
             // An error on this Mac, unless the thread went on since then.
-            let hasFailed = state == .done && local.map { l in
+            let hasFailed = (state == .done || state == .background) && local.map { l in
                 l.hasFailed && (t.since ?? .distantPast).timeIntervalSince(l.lastActivity ?? l.since ?? .distantPast) < 120
             } ?? false
             if let state {

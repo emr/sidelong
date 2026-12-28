@@ -59,6 +59,10 @@ struct AlertLog {
     /// The time of each alert, by the alerts' own ids. A machine that drops out for a moment takes its alerts along, and they
     /// aren't news when it's back.
     private var seen: [String: Date] = [:]
+    /// Whose alert was announced of those that several have in common, and when, by their source and text.
+    private var shared: [String: (ids: Set<String>, time: Date)] = [:]
+    /// An agent only notices that a limit is used up when it goes on after a command, which can take long.
+    private static let sharedAge: TimeInterval = 3600
 
     init(started: Date) { self.started = started }
 
@@ -79,8 +83,7 @@ struct AlertLog {
                 if let old = entry.notification { update.gone.append(old) }
                 entry.notification = nil
                 // The clock of another computer can be ahead.
-                entry.step = .new(until: min(alert.since ?? now, now) + Self.pause(alert))
-                if (entries + current).contains(where: { $0.id != entry.id && Self.isSame($0.alert, alert) }) { entry.step = nil }
+                entry.step = isToldOfAnother(alert, now: now) ? nil : .new(until: min(alert.since ?? now, now) + Self.pause(alert))
             }
             if isLater || entry.since == nil { entry.since = alert.since }
             advance(&entry, now: now, isInView: isInView, &update)
@@ -107,7 +110,14 @@ struct AlertLog {
         }
     }
 
-    private static func isSame(_ a: ModuleAlert, _ b: ModuleAlert) -> Bool { a.isShared && b.isShared && a.source == b.source && a.body == b.body }
+    /// Whether another one said the same lately, of those that several have in common.
+    private mutating func isToldOfAnother(_ alert: ModuleAlert, now: Date) -> Bool {
+        guard alert.isShared else { return false }
+        let text = "\(alert.source?.id ?? "")|\(alert.body)"
+        if let first = shared[text], now.timeIntervalSince(first.time) < Self.sharedAge, first.ids.isDisjoint(with: alert.ids) { return true }
+        shared[text] = (alert.ids, now)
+        return false
+    }
 
     private func advance(_ entry: inout Entry, now: Date, isInView: (ModuleAlert) -> Bool, _ update: inout Update) {
         func wait(_ until: Date) { update.next = min(update.next ?? until, until) }

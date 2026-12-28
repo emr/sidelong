@@ -245,14 +245,15 @@ final class ClaudeCloudTests: XCTestCase {
     }
 
     func testAThreadThatFailedOnThisMac() {
-        func isFailed(reply: TimeInterval) -> Bool? {
-            let session = AgentSession(id: "same", tool: .claudeCode, bridgeSessionId: "session_01abc", cwd: "/tmp/garden", project: "garden", status: .idle,
+        func isFailed(reply: TimeInterval, _ status: AgentSession.Status = .idle) -> Bool? {
+            let session = AgentSession(id: "same", tool: .claudeCode, bridgeSessionId: "session_01abc", cwd: "/tmp/garden", project: "garden", status: status,
                                        since: now.addingTimeInterval(-600), lastEvent: .failed, lastActivity: now.addingTimeInterval(-600))
             return ClaudeCloud.row([thread(.ready, since: now.addingTimeInterval(-reply), sessions: ["01abc"])], sessions: [session], now: now)
                 .host?.sessions.first?.isFailed
         }
         XCTAssertEqual(isFailed(reply: 3600), true)
         XCTAssertEqual(isFailed(reply: 590), true)
+        XCTAssertEqual(isFailed(reply: 3600, .shell), true)
         XCTAssertEqual(isFailed(reply: 60), false, "it went on elsewhere")
     }
 
