@@ -24,6 +24,21 @@ final class AIUsageModule: MonitorModule {
 
     var isLoading: Bool { !store.hasReadLimits || !store.hasReadLogs }
     func makeSettings() -> AnyView? { AnyView(AIUsageSettings(store: store)) }
+
+    /// No tool tells about its limits outside its own window.
+    var alerts: [ModuleAlert] {
+        let now = Date()
+        return store.limits.flatMap(\.limits).compactMap { l in
+            guard let warning = store.limitAlerts.warnings[l.key] else { return nil }
+            let left = l.resetsAt.map { "Resets in \(Fmt.duration($0.timeIntervalSince(now)))" }
+            return ModuleAlert(ids: ["limit:\(l.key)"], kind: .problem, source: Self.limitAlerts, title: l.name,
+                               body: [LimitPace(l, now: now).warning ?? "Almost used up", left].compactMap { $0 }.joined(separator: " · "),
+                               since: warning.since)
+        }
+    }
+    var alertSources: [ModuleAlert.Source] { store.limits.isEmpty ? [] : [Self.limitAlerts] }
+    private static let limitAlerts = ModuleAlert.Source(id: "limits", name: "Limits", isToldElsewhere: false)
+
     func makeMenuItems() -> AnyView? { AnyView(AIUsageMenuItems(store: store)) }
 
     func start() { store.start() }

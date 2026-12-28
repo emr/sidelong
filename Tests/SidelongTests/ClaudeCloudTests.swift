@@ -244,11 +244,24 @@ final class ClaudeCloudTests: XCTestCase {
         }
     }
 
+    func testAThreadThatFailedOnThisMac() {
+        func isFailed(reply: TimeInterval, _ status: AgentSession.Status = .idle) -> Bool? {
+            let session = AgentSession(id: "same", tool: .claudeCode, bridgeSessionId: "session_01abc", cwd: "/tmp/garden", project: "garden", status: status,
+                                       since: now.addingTimeInterval(-600), lastEvent: .failed, lastActivity: now.addingTimeInterval(-600))
+            return ClaudeCloud.row([thread(.ready, since: now.addingTimeInterval(-reply), sessions: ["01abc"])], sessions: [session], now: now)
+                .host?.sessions.first?.isFailed
+        }
+        XCTAssertEqual(isFailed(reply: 3600), true)
+        XCTAssertEqual(isFailed(reply: 590), true)
+        XCTAssertEqual(isFailed(reply: 3600, .shell), true)
+        XCTAssertEqual(isFailed(reply: 60), false, "it went on elsewhere")
+    }
+
     func testAThreadThatWentOnInTheTerminalIsNews() {
-        func row(_ state: Client.Thread.State, reply: TimeInterval, end: TimeInterval) -> RuntimeSession? {
+        func row(_ state: Client.Thread.State, reply: TimeInterval, end: TimeInterval, _ status: AgentSession.Status = .idle) -> RuntimeSession? {
             var read = thread(state, since: now.addingTimeInterval(-reply), sessions: ["01abc"])
             read.isRead = true
-            let session = AgentSession(id: "same", tool: .claudeCode, bridgeSessionId: "session_01abc", cwd: "/tmp/garden", project: "garden", status: .idle,
+            let session = AgentSession(id: "same", tool: .claudeCode, bridgeSessionId: "session_01abc", cwd: "/tmp/garden", project: "garden", status: status,
                                        since: now.addingTimeInterval(-end), lastActivity: now.addingTimeInterval(-end))
             return ClaudeCloud.row([read], sessions: [session], now: now).host?.sessions.first
         }
@@ -259,7 +272,10 @@ final class ClaudeCloudTests: XCTestCase {
             XCTAssertEqual(later?.isRead, false)
             XCTAssertEqual(row(state, reply: 70, end: 60)?.isRead, true, "the end of the turn that wrote the reply")
         }
-        XCTAssertEqual(row(.needsYou, reply: 86400, end: 60)?.isRead, true, "a question that was read stays read")
+        for status in [AgentSession.Status.idle, .shell] {
+            XCTAssertEqual(row(.needsYou, reply: 86400, end: 60, status)?.isRead, true, "a question that was read stays read")
+        }
+        XCTAssertEqual(row(.ready, reply: 86400, end: 60, .shell)?.isRead, false)
         XCTAssertNil(row(.ready, reply: 86400, end: 3600), "finished more than a day ago")
     }
 
@@ -284,5 +300,11 @@ final class ClaudeCloudTests: XCTestCase {
         XCTAssertEqual(alerts.since["t"], now)
         alerts.update([thread(.needsYou, reply: later)], now: later)
         XCTAssertEqual(alerts.since["t"], later, "it asks again")
+        XCTAssertEqual(alerts.delay["t"], 0)
+        // A project that couldn't be read, or an expired login: it may have asked long before.
+        alerts.update([thread(.working, reply: later)], now: later)
+        alerts.update([thread(.working, reply: later)], isWhole: false, now: later.addingTimeInterval(100))
+        alerts.update([thread(.needsYou, reply: later)], now: later.addingTimeInterval(300))
+        XCTAssertEqual(alerts.delay["t"], 300)
     }
 }
