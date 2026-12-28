@@ -311,6 +311,11 @@ func TestServersThatDontSayWhatTheyRun(t *testing.T) {
 	if got := list(false, []transcript{closed, open}, hub, terminal); got != "open 8," {
 		t.Error(got)
 	}
+	editor := hub
+	editor.kind = server
+	if got := list(false, []transcript{closed}, editor); got != "closed 7," {
+		t.Error(got)
+	}
 	closed.turnOver = &no
 	if got := list(false, []transcript{closed, open}, hub, terminal); got != "open 8,closed 0," {
 		t.Error(got)

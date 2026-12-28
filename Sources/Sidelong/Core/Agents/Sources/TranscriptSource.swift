@@ -265,7 +265,8 @@ final class TranscriptSource: AgentSessionSource, @unchecked Sendable {
             let maybe = t.app == nil ? anywhere + inFolders.filter { same($0.cwd, t.cwd!) } : anywhere.filter { $0.kind != .one } + apps
             guard let started = by?.started ?? maybe.map(\.started).min() else { continue }
             t.endTurn(unlessSince: started)
-            if t.isClosed, t.app == nil, t.turnOver != false { continue }
+            // What's done in an editor counts for a while, also when it shows another one meanwhile.
+            if t.isClosed, t.app == nil, by?.kind != .server, t.turnOver != false { continue }
             let stays = t.app != nil || !t.asked.isEmpty || by != nil && !t.pending.isEmpty
             guard now.timeIntervalSince(t.lastActivity ?? .distantPast) < (stays ? 24 * 3600 : 30 * 60) else { continue }
             out.append(session(tool, t, pid: by?.kind == .server ? by?.pid : nil, now: now))

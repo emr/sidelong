@@ -313,6 +313,8 @@ final class TranscriptTests: XCTestCase {
         let found = sessions([closed, open], [daemon, terminal])
         XCTAssertEqual(found.map(\.id), ["codex:open"])
         XCTAssertEqual(found.map(\.pid), [8])
+        let editor = ToolProcess(pid: 7, cwd: "/", started: started, kind: .server)
+        XCTAssertEqual(sessions([closed], [editor]).map(\.id), ["codex:closed"])
         closed.turnOver = false
         XCTAssertEqual(sessions([closed, open], [daemon, terminal]).map(\.id), ["codex:open", "codex:closed"])
     }

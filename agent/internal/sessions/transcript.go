@@ -461,7 +461,9 @@ func open(tool string, all []transcript, running []process, tellsProcess bool, n
 		if started.IsZero() && t.by == nil {
 			continue
 		}
-		if t.endTurnUnlessSince(started); t.isClosed && t.app == "" && !t.goesOn() {
+		t.endTurnUnlessSince(started)
+		// What's done in an editor counts for a while, also when it shows another one meanwhile.
+		if t.isClosed && t.app == "" && (t.by == nil || t.by.kind != server) && !t.goesOn() {
 			continue
 		}
 		most := 30 * time.Minute
