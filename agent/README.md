@@ -2,10 +2,12 @@
 
 Runs on the other computers of a desk, on Linux or Windows, so Sidelong on the Mac can include them. Another Mac runs Sidelong itself, which speaks the same protocol (Core/Workspace/WorkspaceMember.swift). You don't need to read this to use it: Sidelong shows the command to run.
 
-It tells Sidelong about this computer's monitors, keyboards, mice and AI agents, and switches a monitor's input or a Logitech Easy-Switch device when Sidelong asks. It sends one-line summaries of the AI sessions, never transcripts. It never tells which key was pressed, and only watches a keyboard that you chose in Sidelong. On Windows it keeps a short log, `agent.log`, next to its settings in `%APPDATA%\sidelong-agent`.
+It tells Sidelong about this computer's monitors, keyboards, mice and AI agents, and switches a monitor's input or a Logitech Easy-Switch device when Sidelong asks. It sends one-line summaries of the AI sessions, never transcripts. It never tells which key was pressed, and only watches a keyboard that you chose in Sidelong. On Windows it keeps a short log, `%APPDATA%\sidelong-agent\agent.log`, next to its settings.
+
+Windows only shows the keyboards, mice and monitors to the account that's on the screen. So if a PC has several accounts, `install.ps1` offers to install for all of them, in `Program Files`. They share their settings in `%ProgramData%\sidelong-agent`, where every account of the PC can read and change them, because the PC is one computer to the Mac. The agent of the account on the screen does the work, and the others rest until it's their turn (`internal/seat`). An agent that's alone but in the background stays connected and reports no devices.
 
 - `./build.sh` builds it for every system. `go test ./...` tests it.
-- `internal/link` is the connection, `internal/monitor`, `internal/input` and `internal/sessions` are what it reads.
+- `internal/link` is the connection, `internal/monitor`, `internal/input` and `internal/sessions` are what it reads, and `internal/seat` tells whose turn it is.
 - `install.sh` and `install.ps1` install it. To try your own build: `SIDELONG_AGENT=../build/agent/sidelong-agent-linux-amd64 ./install.sh`.
 
 ## Protocol

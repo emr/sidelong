@@ -76,6 +76,40 @@ func TestReceiversAreAListOfTheirOwn(t *testing.T) {
 	}
 }
 
+func TestRestsWhileAnotherAccountsAgentWorks(t *testing.T) {
+	key, _ := link.NewKey()
+	a := newAgent(&config{Mac: &pairedMac{Key: key.Public}})
+	a.arrivals = make(chan *link.Conn, 1)
+	a.conn = fakeMac(t, key, func(c *link.Conn) { c.Receive() })
+	a.listener, _ = net.Listen("tcp", "127.0.0.1:0")
+	a.took(false, false)
+	if !a.input.IsBlind() || a.conn.Send("ping", nil) != nil {
+		t.Fatal("the only agent has to stay connected, without keyboards and mice")
+	}
+	a.took(false, true)
+	if a.conn.Send("ping", nil) == nil {
+		t.Fatal("still connected")
+	}
+	if _, err := a.listener.Accept(); err == nil {
+		t.Fatal("still has the port")
+	}
+	a.conn = nil
+	a.met(fakeMac(t, key, func(c *link.Conn) { c.Receive() }))
+	if len(a.arrivals) != 0 {
+		t.Fatal("took a connection")
+	}
+	// The Mac answers one that it was just connecting to.
+	a.serve(fakeMac(t, key, func(c *link.Conn) { c.Receive(); c.Send("welcome", nil); c.Receive() }))
+	if a.conn != nil {
+		t.Fatal("connected")
+	}
+	a.took(true, false)
+	a.met(fakeMac(t, key, func(c *link.Conn) { c.Receive() }))
+	if len(a.arrivals) != 1 || a.input.IsBlind() {
+		t.Fatal("still rests")
+	}
+}
+
 func TestLogFile(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "agent.log")
 	os.WriteFile(file, []byte("before\n"), 0o600)

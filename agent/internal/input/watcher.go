@@ -11,6 +11,8 @@ import (
 type Watcher struct {
 	// Changed gets the new list. While `settling`, just after the start or after sleep, devices come and go by themselves.
 	Changed func(list []Device, settling bool)
+	// IsBlind tells whether the system only shows this program what was there before; nil if it never does that.
+	IsBlind func() bool
 
 	mu         sync.Mutex
 	list       []Device
@@ -32,7 +34,7 @@ const (
 func (w *Watcher) Run() {
 	w.details, w.asking, w.receivers = map[string]Device{}, map[string]int{}, map[string]*follower{}
 	w.settled = time.Now().Add(settleAtStart)
-	last, wall := "", time.Now().Round(0)
+	last, wall, wasBlind := "", time.Now().Round(0), false
 	for {
 		if now := time.Now().Round(0); now.Sub(wall) > 10*time.Second {
 			w.mu.Lock()
@@ -40,6 +42,12 @@ func (w *Watcher) Run() {
 			w.mu.Unlock()
 		}
 		wall = time.Now().Round(0)
+		if isBlind := w.isBlind(); isBlind != wasBlind {
+			w.mu.Lock()
+			w.settled = time.Now().Add(settleAtStart)
+			w.mu.Unlock()
+			last, wasBlind = "", isBlind
+		}
 		if now := fingerprint(); now != last {
 			last = now
 			w.refresh()
@@ -48,10 +56,19 @@ func (w *Watcher) Run() {
 	}
 }
 
+func (w *Watcher) isBlind() bool { return w.IsBlind != nil && w.IsBlind() }
+
+func (w *Watcher) look() []Device {
+	if w.isBlind() {
+		return nil
+	}
+	return list()
+}
+
 func (w *Watcher) refresh() {
 	w.refreshing.Lock() // so an older list never comes after a newer one
 	defer w.refreshing.Unlock()
-	list := list()
+	list := w.look()
 	w.mu.Lock()
 	var unknown []Device
 	plugged := map[string]bool{}

@@ -11,7 +11,8 @@ import (
 	"github.com/emr/sidelong/agent/internal/link"
 )
 
-// config is what the agent remembers, in a file that only this user can read.
+// config is what the agent remembers, in a file that only this user can read. If it's installed for all accounts of a Windows computer,
+// they share one, because the computer has one place in the workspace.
 type config struct {
 	Private []byte `json:"private"`
 	Public  []byte `json:"public"`
@@ -31,7 +32,12 @@ type pairedMac struct {
 
 var configMu sync.Mutex
 
-func configFile() string { return inFolder("agent.json") }
+func configFile() string {
+	if folder := sharedFolder(); folder != "" {
+		return filepath.Join(folder, "agent.json")
+	}
+	return inFolder("agent.json")
+}
 
 func inFolder(name string) string {
 	dir, err := os.UserConfigDir()
@@ -41,7 +47,7 @@ func inFolder(name string) string {
 	return filepath.Join(dir, "sidelong-agent", name)
 }
 
-// logFile keeps the last few thousand lines that the agent logged, next to its config. In the background on Windows nobody else does.
+// logFile keeps the last few thousand lines that the agent logged. In the background on Windows nobody else does.
 type logFile struct {
 	path string
 	most int64
@@ -56,6 +62,7 @@ func (l *logFile) Write(line []byte) (int, error) {
 		os.Rename(l.path, l.path+".old")
 	}
 	if l.file == nil {
+		os.MkdirAll(filepath.Dir(l.path), 0o700)
 		f, err := os.OpenFile(l.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 		if err != nil {
 			return 0, err

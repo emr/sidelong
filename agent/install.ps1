@@ -1,68 +1,145 @@
 # Makes this Windows computer part of a Sidelong workspace. In PowerShell:
 #   $env:SIDELONG_MAC='192.168.1.20'; irm https://github.com/emr/sidelong/raw/main/agent/install.ps1 | iex
 # with your Mac's address, as Sidelong shows it. Without one it looks for the Mac.
-# It needs no administrator, unless the Mac's firewall lets nothing in (see below): it installs for you alone, and starts when you sign in.
+# It installs for you alone and needs no administrator, unless the Mac's firewall lets nothing in (see below). If this PC has several
+# accounts, it offers to install for all of them, which does. It starts when you sign in.
 # To remove it: powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\sidelong-agent\uninstall.ps1"
+# or, if it's there for all accounts: powershell -ExecutionPolicy Bypass -File "$env:ProgramFiles\Sidelong agent\uninstall.ps1"
 & {
     $ErrorActionPreference = 'Stop'
-    $folder = Join-Path $env:LOCALAPPDATA 'Programs\sidelong-agent'
-    $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    $own = Join-Path $env:LOCALAPPDATA 'Programs\sidelong-agent'
+    $shared = Join-Path $(if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }) 'Sidelong agent'
+    $data = Join-Path $env:ProgramData 'sidelong-agent'     # its settings, when it's there for all accounts
+    $run = 'Software\Microsoft\Windows\CurrentVersion\Run'
     $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'amd64' }
+    $names = 'sidelong-agent', 'sidelong-agentw'
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-    Get-Process sidelong-agent, sidelong-agentw -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$folder\*" } | Stop-Process -Force
-    Start-Sleep -Milliseconds 300
-    New-Item -ItemType Directory -Force $folder | Out-Null
+    function Quote($text) { "'" + [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($text) + "'" }
+
+    # Runs a script as administrator, for which Windows asks.
+    function Invoke-Elevated($script) {
+        $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes("`$ErrorActionPreference = 'Stop'`ntrap { exit 1 }`n$script"))
+        $process = Start-Process powershell -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-EncodedCommand', $encoded
+        if ($process.ExitCode) { throw 'The administrator''s part failed.' }
+    }
+
+    # Lets the Mac connect to the agent in this folder, from your own network only.
+    function Get-FirewallScript($folder) {
+        "Remove-NetFirewallRule -Name 'sidelong-agent*' -ErrorAction SilentlyContinue"
+        foreach ($name in $names) {
+            $file = Quote (Join-Path $folder "$name.exe")
+            # One that Windows made when somebody said no would win.
+            "Get-NetFirewallApplicationFilter -Program $file -ErrorAction SilentlyContinue | Remove-NetFirewallRule"
+            "New-NetFirewallRule -Name '$name' -DisplayName 'Sidelong agent' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 24812 -RemoteAddress LocalSubnet -Program $file | Out-Null"
+        }
+    }
+    function Test-Firewall { @(Get-NetFirewallRule -Name $names -ErrorAction SilentlyContinue).Count -eq 2 }
+
+    # Only the account on the screen sees the keyboards, mice and monitors, so each one needs an agent.
+    $profiles = @(Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList' |
+        Where-Object { $_.PSChildName -match '^S-1-(5-21|12-1)-' } | ForEach-Object { $_.GetValue('ProfileImagePath') } |
+        Where-Object { $_ -and (Test-Path -LiteralPath $_) })
+    $isForAll = Test-Path (Join-Path $shared 'sidelong-agentw.exe')
+    if (-not $isForAll -and $profiles.Count -gt 1) {
+        $answer = Read-Host "This PC has $($profiles.Count) accounts. Install Sidelong's agent for all of them? Windows asks for an administrator. [Y/n]"
+        $isForAll = $answer.Trim() -in '', 'y', 'yes'
+    }
+    $folder = if ($isForAll) { $shared } else { $own }
+
+    $new = Join-Path $env:TEMP "sidelong-agent-$PID"
+    New-Item -ItemType Directory -Force $new | Out-Null
     $ProgressPreference = 'SilentlyContinue'    # the progress bar makes downloads many times slower
-    foreach ($name in 'sidelong-agent', 'sidelong-agentw') {
-        $file = Join-Path $folder "$name.exe"
+    foreach ($name in $names) {
+        $file = Join-Path $new "$name.exe"
         if ($env:SIDELONG_AGENT) {              # a folder with ones you built yourself
             Copy-Item (Join-Path $env:SIDELONG_AGENT "$name-windows-$arch.exe") $file -Force
         } else {
             Invoke-WebRequest -UseBasicParsing "https://github.com/emr/sidelong/releases/latest/download/$name-windows-$arch.exe" -OutFile $file
         }
     }
-    # Changes the firewall, for which Windows asks.
-    function Invoke-Elevated($script) {
-        $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))
-        Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile', '-EncodedCommand', $encoded
-    }
-    @"
+
+    if ($isForAll) {
+        # This account's comes first.
+        $homes = (@($env:USERPROFILE) + @($profiles | Where-Object { $_ -ne $env:USERPROFILE }) | ForEach-Object { Quote $_ }) -join ', '
+        $script = @"
+`$names = 'sidelong-agent', 'sidelong-agentw'
+`$shared, `$data, `$new = $(Quote $shared), $(Quote $data), $(Quote $new)
+Get-Process `$names -ErrorAction SilentlyContinue | Stop-Process -Force
+Start-Sleep 1
+# Anyone can make a folder in ProgramData, so only one that an administrator made counts. This leaves alone what a link points to.
+if (-not (Test-Path "`$shared\sidelong-agentw.exe")) {
+    if (Test-Path `$data) { cmd /c rd /s /q `$data }
+    New-Item -ItemType Directory `$data | Out-Null
+}
+New-Item -ItemType Directory -Force `$shared | Out-Null
+# All accounts keep their settings there. They're one computer to your Mac.
+icacls `$data /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)M' | Out-Null
+foreach (`$name in `$names) { Copy-Item "`$new\`$name.exe" `$shared -Force }
+# One that was there for a single account goes. If it's paired with a Mac, this PC stays so.
+`$settings = @($homes | ForEach-Object { "`$_\AppData\Roaming\sidelong-agent\agent.json" } | Where-Object { Test-Path -LiteralPath `$_ })
+if (-not (Test-Path "`$data\agent.json")) {
+    `$paired = `$settings | Where-Object { try { (Get-Content -Raw -LiteralPath `$_ | ConvertFrom-Json).mac } catch {} } | Select-Object -First 1
+    if (`$paired) { Copy-Item -LiteralPath `$paired "`$data\agent.json" }
+}
+foreach (`$file in `$settings + @($homes | ForEach-Object { foreach (`$name in 'sidelong-agent.exe', 'sidelong-agentw.exe', 'uninstall.ps1') { "`$_\AppData\Local\Programs\sidelong-agent\`$name" } })) {
+    Remove-Item -LiteralPath `$file -Force -ErrorAction SilentlyContinue
+}
+Set-ItemProperty 'HKLM:\$run' 'Sidelong agent' "``"`$shared\sidelong-agentw.exe``" run"
+if (Get-NetFirewallRule -Name 'sidelong-agent*' -ErrorAction SilentlyContinue) {
+$((Get-FirewallScript $shared) -join "`n")
+}
+@'
+if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(544)) {
+    Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "``"`$PSCommandPath``""
+    return
+}
+Get-Process sidelong-agent, sidelong-agentw -ErrorAction SilentlyContinue | Stop-Process -Force
+Start-Sleep 1
+Remove-NetFirewallRule -Name 'sidelong-agent*' -ErrorAction SilentlyContinue
+Remove-ItemProperty 'HKLM:\$run' 'Sidelong agent' -ErrorAction SilentlyContinue
+Remove-Item (Join-Path `$env:ProgramData 'sidelong-agent'), `$PSScriptRoot -Recurse -Force
+'@ | Set-Content -Encoding UTF8 "`$shared\uninstall.ps1"
+"@
+        Write-Host 'Windows asks you for an administrator, to install it for all accounts.'
+        Invoke-Elevated $script
+        Remove-ItemProperty "HKCU:\$run" 'Sidelong agent' -ErrorAction SilentlyContinue
+    } else {
+        Get-Process $names -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$own\*" } | Stop-Process -Force
+        Start-Sleep -Milliseconds 300
+        New-Item -ItemType Directory -Force $own | Out-Null
+        foreach ($name in $names) { Copy-Item (Join-Path $new "$name.exe") $own -Force }
+        @"
 if (Get-NetFirewallRule -Name 'sidelong-agent*' -ErrorAction SilentlyContinue) {
     try { Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', "Remove-NetFirewallRule -Name 'sidelong-agent*'" } catch {}
 }
-Get-Process sidelong-agent, sidelong-agentw -ErrorAction SilentlyContinue | Where-Object { `$_.Path -like "$folder\*" } | Stop-Process -Force
+Get-Process sidelong-agent, sidelong-agentw -ErrorAction SilentlyContinue | Where-Object { `$_.Path -like "$own\*" } | Stop-Process -Force
 Start-Sleep -Milliseconds 300
-Remove-ItemProperty '$run' 'Sidelong agent' -ErrorAction SilentlyContinue
+Remove-ItemProperty 'HKCU:\$run' 'Sidelong agent' -ErrorAction SilentlyContinue
 Remove-Item (Join-Path `$env:APPDATA 'sidelong-agent') -Recurse -Force -ErrorAction SilentlyContinue
-Remove-Item '$folder' -Recurse -Force
-"@ | Set-Content -Encoding UTF8 (Join-Path $folder 'uninstall.ps1')
+Remove-Item '$own' -Recurse -Force
+"@ | Set-Content -Encoding UTF8 (Join-Path $own 'uninstall.ps1')
+    }
+    Remove-Item $new -Recurse -Force
 
     $agent = Join-Path $folder 'sidelong-agent.exe'
     if ($env:SIDELONG_MAC) { & $agent join $env:SIDELONG_MAC } else { & $agent join }
     if ($LASTEXITCODE -eq 3) {
         # The Mac's firewall lets nothing in, so the Mac connects to this computer. Its own firewall has to let it.
-        $names = 'sidelong-agent', 'sidelong-agentw'
-        $isOpen = @(Get-NetFirewallRule -Name $names -ErrorAction SilentlyContinue).Count -eq 2
-        $rules = "Remove-NetFirewallRule -Name 'sidelong-agent*' -ErrorAction SilentlyContinue`n"
-        foreach ($name in $names) {
-            $file = (Join-Path $folder "$name.exe") -replace "'", "''"
-            # One that Windows made when somebody said no would win.
-            $rules += "Get-NetFirewallApplicationFilter -Program '$file' -ErrorAction SilentlyContinue | Remove-NetFirewallRule`n" +
-                "New-NetFirewallRule -Name '$name' -DisplayName 'Sidelong agent' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 24812 -RemoteAddress LocalSubnet -Program '$file'`n"
-        }
+        $isOpen = Test-Firewall
         if (-not $isOpen) {
             Write-Host 'Windows asks you to let the agent accept connections from your own network.'
-            try { Invoke-Elevated $rules; $isOpen = $true } catch { Write-Host "Without that, Sidelong can't connect to this computer." }
+            try { Invoke-Elevated ((Get-FirewallScript $folder) -join "`n"); $isOpen = $true } catch { Write-Host "Without that, Sidelong can't connect to this computer." }
         }
         if ($isOpen) { & $agent join --wait }
     }
     $joined = $LASTEXITCODE -eq 0
 
     $background = Join-Path $folder 'sidelong-agentw.exe'
-    Set-ItemProperty $run 'Sidelong agent' "`"$background`" run"
+    if (-not $isForAll) { Set-ItemProperty "HKCU:\$run" 'Sidelong agent' "`"$background`" run" }
     Start-Process $background run
     # It's there already, and goes on by itself once this computer has joined.
     if (-not $joined) { Write-Host 'Open the workspace setup in Sidelong, then run this command again as it shows it.'; return }
     Write-Host 'It runs in the background from now on, and starts when you sign in.'
+    if ($isForAll) { Write-Host 'In accounts that are signed in now, it starts the next time they sign in.' }
 }
