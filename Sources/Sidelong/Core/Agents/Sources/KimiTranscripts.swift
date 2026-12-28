@@ -41,7 +41,7 @@ struct KimiTranscripts: TranscriptReader {
                     let shown = request.object("display"), input = shown?.object("detail") ?? shown ?? request.object("input") ?? [:]
                     t.ask(o.string("id"), .approval, Transcript.summary(request.string("toolName") ?? "tool", input), Transcript.whole(input), at: at)
                 case "question":
-                    t.ask(o.string("id"), .answer, Transcript.question(request), Transcript.choices(request), at: at)
+                    t.askQuestion(o.string("id"), request, at: at)
                 default: t.touch(at)
                 }
             case "interaction.resolved": t.answered(o.string("id"), at: at)

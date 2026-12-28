@@ -67,7 +67,7 @@ struct AntigravityTranscripts: TranscriptReader {
             if over.contains(status) { t.toolFinished(id, at: at) }
             if status == waiting {
                 let isQuestion = step[56].has(22) || step[56].has(20)
-                t.ask(id, isQuestion ? .answer : .approval, isQuestion ? Transcript.question(input) : nil, isQuestion ? Transcript.choices(input) : nil, at: at)
+                if isQuestion { t.askQuestion(id, input, at: at) } else { t.ask(id, .approval, nil, at: at) }
             }
         }
     }

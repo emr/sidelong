@@ -107,7 +107,7 @@ struct CursorTranscripts: TranscriptReader {
         let input = m.string("input").flatMap(JSONFile.object) as JSONObject? ?? [:], status = m.string("status") ?? ""
         t.toolStarted(call, tool, input, at: at)
         if tool == "ask_question", m.string("answer") == "pending", !["cancelled", "error"].contains(status) {
-            t.ask(call, .answer, Transcript.question(input), Transcript.choices(input), at: at)
+            t.askQuestion(call, input, at: at)
         } else if status != "loading" { t.toolFinished(call, at: at) }
     }
 }

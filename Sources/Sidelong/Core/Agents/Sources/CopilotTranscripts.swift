@@ -69,7 +69,7 @@ struct CopilotTranscripts: TranscriptReader {
             case "tool.execution_start":
                 let id = data.string("toolCallId"), name = data.string("toolName"), input = data.object("arguments") ?? [:]
                 t.toolStarted(id, name, input, at: at)
-                if name == "ask_user" { t.ask(id, .answer, Transcript.question(input), Transcript.choices(input), at: at) }
+                if name == "ask_user" { t.askQuestion(id, input, at: at) }
                 if name == "exit_plan_mode" { t.ask(id, .approval, "Plan", at: at) }
             case "tool.execution_complete": t.toolFinished(data.string("toolCallId"), at: at)
             case "assistant.turn_end" where t.pending.isEmpty && !goesOn && t.turnOver != true:

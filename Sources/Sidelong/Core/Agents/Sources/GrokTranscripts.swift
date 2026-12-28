@@ -44,7 +44,7 @@ struct GrokTranscripts: TranscriptReader {
                 let id = u.string("toolCallId"), input = u.object("rawInput") ?? [:]
                 t.toolStarted(id, u.string("title"), input, at: at)
                 switch u.object("_meta")?.object("x.ai/tool")?.string("name") ?? u.string("title") {
-                case "ask_user_question": t.ask(id, .answer, Transcript.question(input), Transcript.choices(input), at: at)
+                case "ask_user_question": t.askQuestion(id, input, at: at)
                 case "exit_plan_mode": t.ask(id, .approval, "Plan", at: at)
                 default: break
                 }

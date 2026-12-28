@@ -84,7 +84,7 @@ struct ClineTranscripts: TranscriptReader {
         for call in calls {
             let input = call.object("input") ?? [:]
             t.toolStarted(call.string("id"), call.string("name"), input, at: at)
-            if call.string("name") == "ask_question" { t.ask(call.string("id"), .answer, Transcript.question(input), Transcript.choices(input), at: at) }
+            if call.string("name") == "ask_question" { t.askQuestion(call.string("id"), input, at: at) }
         }
         if calls.isEmpty, text != nil { t.endTurn(at: at) }
     }

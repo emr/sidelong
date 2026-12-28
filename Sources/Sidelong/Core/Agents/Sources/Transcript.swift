@@ -69,6 +69,11 @@ struct Transcript: Equatable, Sendable {
         touch(date)
     }
 
+    /// The agent asks the user with a tool, whose arguments have the question.
+    mutating func askQuestion(_ id: String?, _ input: JSONObject, at date: Date?) {
+        ask(id, .answer, Self.question(input), Self.choices(input), at: date)
+    }
+
     /// What came of them isn't known.
     mutating func forgetCalls() { pending = []; asked = [] }
 
