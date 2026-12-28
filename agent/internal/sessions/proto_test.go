@@ -327,7 +327,7 @@ func TestCursor(t *testing.T) {
 		home():              `{"configPath":{"fsPath":"/home/me/.config/Cursor/Workspaces/1767348/workspace.json"}}`,
 	} {
 		place = `,"workspaceIdentifier":` + where
-		expect(t, read("completed", said, "", ""), want, "Lanterns", "", &yes)
+		expect(t, read("completed", said, "", ""), filepath.FromSlash(want), "Lanterns", "", &yes)
 	}
 }
 

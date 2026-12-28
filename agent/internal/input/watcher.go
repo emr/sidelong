@@ -20,8 +20,12 @@ type Watcher struct {
 	asking     map[string]int       // tries left, by ID: two conversations with one device would take each other's answers
 	receivers  map[string]*follower // by their channel
 	settled    time.Time
+	wasBlind   bool
 	refreshing sync.Mutex
 }
+
+// Tests put made-up devices here.
+var listAll = list
 
 const (
 	pollEvery     = 250 * time.Millisecond
@@ -42,14 +46,8 @@ func (w *Watcher) Run() {
 			w.mu.Unlock()
 		}
 		wall = time.Now().Round(0)
-		if isBlind := w.isBlind(); isBlind != wasBlind {
-			w.mu.Lock()
-			w.settled = time.Now().Add(settleAtStart)
-			w.mu.Unlock()
-			last, wasBlind = "", isBlind
-		}
-		if now := fingerprint(); now != last {
-			last = now
+		if now, isBlind := fingerprint(), w.isBlind(); now != last || isBlind != wasBlind {
+			last, wasBlind = now, isBlind
 			w.refresh()
 		}
 		time.Sleep(pollEvery)
@@ -58,18 +56,19 @@ func (w *Watcher) Run() {
 
 func (w *Watcher) isBlind() bool { return w.IsBlind != nil && w.IsBlind() }
 
-func (w *Watcher) look() []Device {
-	if w.isBlind() {
-		return nil
-	}
-	return list()
-}
-
 func (w *Watcher) refresh() {
 	w.refreshing.Lock() // so an older list never comes after a newer one
 	defer w.refreshing.Unlock()
-	list := w.look()
+	isBlind := w.isBlind()
+	var list []Device
+	if !isBlind {
+		list = listAll()
+	}
 	w.mu.Lock()
+	if isBlind != w.wasBlind {
+		w.wasBlind = isBlind
+		w.settled = time.Now().Add(settleAtStart)
+	}
 	var unknown []Device
 	plugged := map[string]bool{}
 	for i, d := range list {
@@ -89,9 +88,10 @@ func (w *Watcher) refresh() {
 			w.asking[d.ID] = 5 // also for one that's being asked: it may just have come back
 		}
 	}
-	for path := range w.receivers {
+	for path, f := range w.receivers {
 		if !plugged[path] {
-			delete(w.receivers, path) // its follower notices
+			delete(w.receivers, path)
+			close(f.dropped)
 		}
 	}
 	same := equal(list, w.list)
@@ -113,12 +113,7 @@ func (w *Watcher) behind(d Device) (devices []Device, tells bool) {
 	}
 	f := newFollower()
 	w.receivers[d.hidpp] = f
-	isPlugged := func() bool {
-		w.mu.Lock()
-		defer w.mu.Unlock()
-		return w.receivers[d.hidpp] == f
-	}
-	go f.follow(d, isPlugged, func(devices []Device) {
+	go f.follow(d, func(devices []Device) {
 		w.mu.Lock()
 		f.devices, f.tells = devices, f.tells || devices != nil
 		w.mu.Unlock()
@@ -265,7 +260,7 @@ func (d Device) behind() []Device {
 	if err != nil {
 		return nil
 	}
-	w := newWire(parts, nil)
+	w := newWire(parts, nil, nil)
 	defer w.close()
 	r := newReceiver(w)
 	if r.start(true) != nil {

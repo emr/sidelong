@@ -62,48 +62,54 @@
     if ($isForAll) {
         # This account's comes first.
         $homes = (@($env:USERPROFILE) + @($profiles | Where-Object { $_ -ne $env:USERPROFILE }) | ForEach-Object { Quote $_ }) -join ', '
+        # Nobody but administrators can get at the settings' folder before it's ready, and none is used that somebody else made. In
+        # other accounts' folders this only reads, because they could lead anywhere. Their own agents quit by themselves.
         $script = @"
 `$names = 'sidelong-agent', 'sidelong-agentw'
 `$shared, `$data, `$new = $(Quote $shared), $(Quote $data), $(Quote $new)
 Get-Process `$names -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep 1
-# Anyone can make a folder in ProgramData, so only one that an administrator made counts. This leaves alone what a link points to.
 if (-not (Test-Path "`$shared\sidelong-agentw.exe")) {
+    `$made = "`$data-`$([guid]::NewGuid())"
+    `$rights = New-Object Security.AccessControl.DirectorySecurity
+    `$rights.SetSecurityDescriptorSddlForm('D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)')
+    [IO.Directory]::CreateDirectory(`$made, `$rights) | Out-Null
+    # If one account's agent is paired with a Mac, this PC stays so.
+    foreach (`$folder in $homes) {
+        try { `$text = [IO.File]::ReadAllText("`$folder\AppData\Roaming\sidelong-agent\agent.json"); `$mac = (ConvertFrom-Json `$text).mac } catch { continue }
+        if (`$mac) { [IO.File]::WriteAllText("`$made\agent.json", `$text); break }
+    }
+    icacls `$made /grant '*S-1-5-32-545:(OI)(CI)M' | Out-Null
+    if (`$LASTEXITCODE) { exit 1 }
     if (Test-Path `$data) { cmd /c rd /s /q `$data }
-    New-Item -ItemType Directory `$data | Out-Null
+    Rename-Item `$made (Split-Path -Leaf `$data)
 }
 New-Item -ItemType Directory -Force `$shared | Out-Null
-# All accounts keep their settings there. They're one computer to your Mac.
-icacls `$data /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)M' | Out-Null
 foreach (`$name in `$names) { Copy-Item "`$new\`$name.exe" `$shared -Force }
-# One that was there for a single account goes. If it's paired with a Mac, this PC stays so.
-`$settings = @($homes | ForEach-Object { "`$_\AppData\Roaming\sidelong-agent\agent.json" } | Where-Object { Test-Path -LiteralPath `$_ })
-if (-not (Test-Path "`$data\agent.json")) {
-    `$paired = `$settings | Where-Object { try { (Get-Content -Raw -LiteralPath `$_ | ConvertFrom-Json).mac } catch {} } | Select-Object -First 1
-    if (`$paired) { Copy-Item -LiteralPath `$paired "`$data\agent.json" }
-}
-foreach (`$file in `$settings + @($homes | ForEach-Object { foreach (`$name in 'sidelong-agent.exe', 'sidelong-agentw.exe', 'uninstall.ps1') { "`$_\AppData\Local\Programs\sidelong-agent\`$name" } })) {
-    Remove-Item -LiteralPath `$file -Force -ErrorAction SilentlyContinue
-}
 Set-ItemProperty 'HKLM:\$run' 'Sidelong agent' "``"`$shared\sidelong-agentw.exe``" run"
 if (Get-NetFirewallRule -Name 'sidelong-agent*' -ErrorAction SilentlyContinue) {
 $((Get-FirewallScript $shared) -join "`n")
 }
 @'
-if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(544)) {
+if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(544)) {
+    Get-Process sidelong-agent, sidelong-agentw -ErrorAction SilentlyContinue | Stop-Process -Force
+    Start-Sleep 1
+    Remove-NetFirewallRule -Name 'sidelong-agent*' -ErrorAction SilentlyContinue
+    Remove-ItemProperty 'HKLM:\$run' 'Sidelong agent' -ErrorAction SilentlyContinue
+    cmd /c rd /s /q "`$env:ProgramData\sidelong-agent"
+    Remove-Item `$PSScriptRoot -Recurse -Force
+} else {
     Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "``"`$PSCommandPath``""
-    return
+    # Its log. The other accounts keep theirs.
+    if (-not (Test-Path `$PSScriptRoot)) { Remove-Item (Join-Path `$env:APPDATA 'sidelong-agent') -Recurse -Force -ErrorAction SilentlyContinue }
 }
-Get-Process sidelong-agent, sidelong-agentw -ErrorAction SilentlyContinue | Stop-Process -Force
-Start-Sleep 1
-Remove-NetFirewallRule -Name 'sidelong-agent*' -ErrorAction SilentlyContinue
-Remove-ItemProperty 'HKLM:\$run' 'Sidelong agent' -ErrorAction SilentlyContinue
-Remove-Item (Join-Path `$env:ProgramData 'sidelong-agent'), `$PSScriptRoot -Recurse -Force
 '@ | Set-Content -Encoding UTF8 "`$shared\uninstall.ps1"
 "@
         Write-Host 'Windows asks you for an administrator, to install it for all accounts.'
         Invoke-Elevated $script
+        # The one that was there for this account alone.
         Remove-ItemProperty "HKCU:\$run" 'Sidelong agent' -ErrorAction SilentlyContinue
+        Remove-Item $own, (Join-Path $env:APPDATA 'sidelong-agent\agent.json') -Recurse -Force -ErrorAction SilentlyContinue
     } else {
         Get-Process $names -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$own\*" } | Stop-Process -Force
         Start-Sleep -Milliseconds 300

@@ -19,3 +19,14 @@ func sharedFolder() string {
 	}
 	return filepath.Join(data, "sidelong-agent")
 }
+
+// isReplaced tells whether this agent is for one account, and there's one for all of them by now. install.ps1 leaves the other accounts'
+// alone, because an administrator shouldn't delete by a path that somebody else can bend.
+func isReplaced() bool {
+	programs, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0)
+	if err != nil || sharedFolder() != "" {
+		return false
+	}
+	_, err = os.Stat(filepath.Join(programs, "Sidelong agent", "sidelong-agentw.exe"))
+	return err == nil
+}

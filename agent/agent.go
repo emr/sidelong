@@ -113,6 +113,10 @@ func (a *agent) run() {
 	wait := time.Second
 	var next *link.Conn
 	for {
+		if next != nil && a.isResting() {
+			next.Close()
+			next = nil
+		}
 		a.waitForTurn()
 		conn := next
 		if next = nil; conn == nil {
@@ -124,9 +128,13 @@ func (a *agent) run() {
 			a.serve(conn)
 			log.Println("disconnected")
 		}
+		pause := wait
+		if a.isInBackground() {
+			pause = max(pause, 3*time.Second) // the agent of the account on the screen may just have connected, and this one rests soon
+		}
 		select {
 		case next = <-a.arrivals:
-		case <-time.After(wait):
+		case <-time.After(pause):
 		}
 		wait = min(wait*2, 15*time.Second)
 		a.waitForMac()
@@ -316,7 +324,8 @@ func (a *agent) serve(conn *link.Conn) {
 		a.mu.Unlock()
 	}
 	defer gone()
-	if conn.Send("hello", whoami()) != nil {
+	// The Mac takes the newest connection.
+	if a.isResting() || conn.Send("hello", whoami()) != nil {
 		return
 	}
 	go conn.KeepAlive()
@@ -495,18 +504,20 @@ func (a *agent) switchMonitor(key string, code, lg int) {
 func (a *agent) watchMonitors() {
 	var list []monitor.Monitor
 	inputs, misses := map[string]*int{}, map[string]int{}
-	last := time.Now().Round(0)
+	last, wasBlind := time.Now().Round(0), false
 	for tick := 0; ; tick++ {
 		if now := time.Now().Round(0); now.Sub(last) > 30*time.Second {
 			clear(inputs) // the computer slept, and the monitor may have been switched meanwhile
 		}
 		last = time.Now().Round(0)
-		if a.isInBackground() {
+		isBlind := a.isInBackground()
+		if isBlind {
 			list = nil
 			clear(inputs)
-		} else if tick%5 == 0 || list == nil {
+		} else if tick%5 == 0 || wasBlind {
 			list = monitor.List()
 		}
+		wasBlind = isBlind
 		a.mu.Lock()
 		shared := a.config.Rules.Inputs
 		a.mu.Unlock()

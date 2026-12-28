@@ -3,3 +3,5 @@
 package main
 
 func sharedFolder() string { return "" }
+
+func isReplaced() bool { return false }

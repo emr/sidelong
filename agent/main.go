@@ -64,6 +64,10 @@ func main() {
 			log.SetOutput(&logFile{path: inFolder("agent.log"), most: 1 << 20})
 		}
 		log.Println("version", version)
+		if isReplaced() {
+			log.Println("there's an agent for all accounts now, which does this")
+			return
+		}
 		newAgent(c).run()
 	case "status":
 		status(c)

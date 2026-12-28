@@ -3,6 +3,7 @@ package input
 import (
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -318,18 +319,9 @@ func TestFollower(t *testing.T) {
 	f := newFakeReceiver()
 	openParts = func(Device) ([]channel, error) { return []channel{f}, nil }
 	defer func() { openParts = openReceiver }()
-	plugged := make(chan struct{})
-	isPlugged := func() bool {
-		select {
-		case <-plugged:
-			return false
-		default:
-			return true
-		}
-	}
 	told := make(chan []Device, 16)
 	follower := newFollower()
-	go follower.follow(Device{hidpp: "x"}, isPlugged, func(d []Device) { told <- d })
+	go follower.follow(Device{hidpp: "x"}, func(d []Device) { told <- d })
 	wait := func(count int) []Device {
 		t.Helper()
 		for {
@@ -355,12 +347,81 @@ func TestFollower(t *testing.T) {
 	f.mu.Lock()
 	f.unplugged = true
 	f.mu.Unlock()
-	close(plugged)
+	close(follower.dropped)
 	f.reports <- nil
 	wait(0)
 	<-follower.over
 	if err := follower.send(1, 1); !errors.Is(err, errGone) {
 		t.Error(err)
+	}
+}
+
+// counted tells how many receivers are open.
+type counted struct {
+	*fakeReceiver
+	open *atomic.Int32
+}
+
+func (c counted) close() { c.open.Add(-1) }
+
+func TestAnotherAccountOnTheScreen(t *testing.T) {
+	var open atomic.Int32
+	openParts = func(Device) ([]channel, error) {
+		open.Add(1)
+		return []channel{counted{newFakeReceiver(), &open}}, nil
+	}
+	listAll = func() []Device { return []Device{{ID: "r", IsReceiver: true, hidpp: "x"}, {ID: "m", Kind: "mouse"}} }
+	defer func() { openParts, listAll = openReceiver, list }()
+	var isBlind atomic.Bool
+	type change struct {
+		count    int
+		settling bool
+	}
+	changes := make(chan change, 64)
+	w := &Watcher{
+		Changed:   func(list []Device, settling bool) { changes <- change{len(list), settling} },
+		IsBlind:   isBlind.Load,
+		receivers: map[string]*follower{},
+	}
+	wait := func(count int) {
+		t.Helper()
+		for {
+			select {
+			case c := <-changes:
+				if !c.settling {
+					t.Fatal("nothing came or left by itself")
+				}
+				if c.count == count {
+					return
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("it didn't tell")
+			}
+		}
+	}
+	for range 3 {
+		w.mu.Lock()
+		w.settled = time.Time{}
+		w.wasBlind = !isBlind.Load()
+		w.mu.Unlock()
+		w.refresh()
+		wait(6)
+		isBlind.Store(true)
+		w.mu.Lock()
+		w.settled = time.Time{}
+		f := w.receivers["x"]
+		w.mu.Unlock()
+		w.refresh()
+		wait(0)
+		select {
+		case <-f.over:
+		case <-time.After(5 * time.Second):
+			t.Fatal("it's still followed")
+		}
+		if n := open.Load(); n != 0 {
+			t.Fatal(n, "still open")
+		}
+		isBlind.Store(false)
 	}
 }
 
