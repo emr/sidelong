@@ -46,7 +46,6 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     private static let copilotKey = "runtimes.showsCopilotCloud", hadCopilotKey = "runtimes.copilotCloud"
     /// A server that can't be reached for a while usually can be again, without the user.
     private static let patience: TimeInterval = 10 * 60
-    private static let projectsName = RuntimeSession.Source.claudeProjects.rawValue
 
     private let multica = MulticaClient(), orca = OrcaClient(), claudeProjects = ClaudeProjectsClient(), copilotCloud = CopilotCloud()
     private let agents: AgentStore
@@ -256,7 +255,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         func hurry(_ p: inout Poll) { if Date().timeIntervalSince(p.last) >= minAge { p.due = .distantPast } }
         hurry(&multicaPoll); hurry(&orcaPoll); hurry(&serverPoll)
         // Services in the cloud are asked less often: a window that comes to the front doesn't shorten the wait after an error.
-        if reason == .user || failures[Self.projectsName] == nil && Date().timeIntervalSince(projectsPoll.last) >= 60 {
+        if reason == .user || failures[RuntimeSession.Source.claudeProjects.rawValue] == nil && Date().timeIntervalSince(projectsPoll.last) >= 60 {
             projectsPoll.due = .distantPast
         }
         if reason == .user || readings.copilot.tasks != nil && Date().timeIntervalSince(copilotPoll.last) >= 60 { copilotPoll.due = .distantPast }
@@ -270,12 +269,9 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         UserDefaults.standard.set(on, forKey: Self.projectsKey)
         if !on {
             projectsTask?.cancel()
-            inbox.forget(.claudeProjects)
-            beforeClear = nil
+            forget(.claudeProjects)
             readings.projectThreads = []
             readings.projectAlerts = ClaudeCloud.Alerts()
-            failures[Self.projectsName] = nil
-            history.forget(.claudeProjects)
             Task { await claudeProjects.forget() }
         }
         projectsPoll.due = .distantPast
@@ -288,16 +284,21 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         showsCopilotCloud = on
         UserDefaults.standard.set(on, forKey: Self.copilotKey)
         if !on {
-            inbox.forget(.copilotCloud)
-            beforeClear = nil
+            forget(.copilotCloud)
             readings.copilot = CopilotCloud.Followed()
-            failures[RuntimeSession.Source.copilotCloud.rawValue] = nil
-            history.forget(.copilotCloud)
             saveHistorySoon()
         }
         copilotPoll.due = .distantPast
         if timer != nil { pollIfDue() }
         rebuild()
+    }
+
+    /// Nothing stays of a cloud that the user turned off, and Undo doesn't bring it back.
+    private func forget(_ source: RuntimeSession.Source) {
+        inbox.forget(source)
+        beforeClear = nil
+        failures[source.rawValue] = nil
+        history.forget(source)
     }
 
     /// The switch in the settings stays.
@@ -437,7 +438,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         let step = ClaudeCloud.next(readings.projectThreads, result)
         readings.projectThreads = step.threads
         if case .success = result { readings.projectAlerts.update(step.threads, isWhole: step.problem == nil, now: Date()) }
-        failures[Self.projectsName] = step.problem
+        failures[RuntimeSession.Source.claudeProjects.rawValue] = step.problem
         if step.isBreak { projectsBreak = Date().addingTimeInterval(step.wait) }
         return step.problem == nil && hasNewCloudQuestion ? min(step.wait, ClaudeCloud.activeWait) : step.wait
     }
@@ -486,7 +487,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     }
 
     private func updateInbox(_ made: RuntimeRows) {
-        let rows = made.forInbox(isProjectsRead: showsClaudeProjects && failures[Self.projectsName] == nil), now = Date()
+        let rows = made.forInbox(isProjectsRead: showsClaudeProjects && failures[RuntimeSession.Source.claudeProjects.rawValue] == nil), now = Date()
         func worked(_ s: RuntimeSession, _ h: RuntimeHost) -> TimeInterval? { history.worked(s, on: h) ?? made.worked(s.id) }
         func updated(_ inbox: Inbox) -> Inbox {
             var new = inbox
