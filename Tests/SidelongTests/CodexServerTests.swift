@@ -113,6 +113,22 @@ final class CodexServerTests: XCTestCase {
         XCTAssertEqual(found.map(\.turnOver), [false, true, false, true, false])
     }
 
+    /// `codex exec` writes no logs, so one that's newer than them is no longer the server's.
+    func testWhatIsOpenAndGoesOnElsewhere() throws {
+        func found(at seconds: TimeInterval) -> Transcript? {
+            var t = Transcript(id: "a")
+            t.prompt("Go", at: Date(timeIntervalSince1970: seconds))
+            return CodexTranscripts(root: home.url).complete([t]).first
+        }
+        XCTAssertEqual(found(at: 6)?.runner?.pid, 41)
+        XCTAssertNil(found(at: 60)?.runner)
+        XCTAssertEqual(found(at: 6)?.isClosed, false)
+        try home.write("thread-writer-locks/b.lock", "")
+        XCTAssertEqual(found(at: 6)?.isClosed, true)
+        try home.write("thread-writer-locks/a.lock", "")
+        XCTAssertEqual(found(at: 6)?.isClosed, false)
+    }
+
     func testDoesntAskAServerThatCodexHasntUsed() throws {
         try serve([message(thread(1, #"{"type":"idle"}"#))])
         var t = Transcript(id: "elsewhere")

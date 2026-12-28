@@ -255,9 +255,11 @@ func TestSessionsByTheProcessThatRanThem(t *testing.T) {
 			[]process{{pid: 7, cwd: "/home/me/a", started: started, kind: server}}, "a 7 idle,asking 7 waiting,"},
 		"a daemon's, with and without a terminal": {[]transcript{made("a", "/home/me/a", time.Minute, 7, true), made("b", "/home/me/b", time.Minute, 7, true)},
 			[]process{{pid: 7, cwd: "/home/me/b", started: started, kind: daemon}, {pid: 8, cwd: "/home/me/a", started: started}}, "a 8 idle,b 0 idle,"},
-		"an app that's back": {[]transcript{back, app}, []process{{pid: 9, cwd: "/x", started: now.Add(-time.Minute), kind: server}}, "b 9 idle,asking 0 idle,"},
-		"an app that isn't":  {[]transcript{app}, []process{{pid: 9, cwd: "/x", started: now.Add(-time.Minute), kind: server}}, ""},
-		"started at the top": {[]transcript{made("a", "/", 2*time.Hour, 0, true), made("closed", "/home/me/a", 0, 0, true)}, []process{{pid: 7, cwd: "/", started: started}}, "a 7 idle,"},
+		"an app that's back":       {[]transcript{back, app}, []process{{pid: 9, cwd: "/x", started: now.Add(-time.Minute), kind: server}}, "b 9 idle,asking 0 idle,"},
+		"an app that isn't":        {[]transcript{app}, []process{{pid: 9, cwd: "/x", started: now.Add(-time.Minute), kind: server}}, ""},
+		"a terminal isn't the app": {[]transcript{app}, []process{{pid: 9, cwd: "/home/me", started: started}}, ""},
+		"nor in its folder":        {[]transcript{app}, []process{{pid: 9, cwd: "/home/me/a", started: started}}, ""},
+		"started at the top":       {[]transcript{made("a", "/", 2*time.Hour, 0, true), made("closed", "/home/me/a", 0, 0, true)}, []process{{pid: 7, cwd: "/", started: started}}, "a 7 idle,"},
 	} {
 		got := ""
 		for _, s := range open("codex", c.all, c.running, false, now, "/home/me") {
@@ -266,6 +268,64 @@ func TestSessionsByTheProcessThatRanThem(t *testing.T) {
 		if got != c.want {
 			t.Errorf("%s: %s", name, got)
 		}
+	}
+}
+
+func TestServersThatDontSayWhatTheyRun(t *testing.T) {
+	now := time.Now()
+	started := now.Add(-25 * time.Hour)
+	made := func(id, cwd string, ago time.Duration) transcript {
+		x := transcript{id: id}
+		x.prompt("Go", now.Add(-ago))
+		x.cwd = cwd
+		x.endTurn(time.Time{})
+		return x
+	}
+	list := func(tellsProcess bool, all []transcript, running ...process) (got string) {
+		for _, s := range open("opencode", all, running, tellsProcess, now, "/home/me") {
+			got += fmt.Sprintf("%s %d,", s.SessionID, s.PID)
+		}
+		return got
+	}
+	asking := made("asking", "/home/me/a", 2*time.Hour)
+	asking.ask("q", answer, "Which map?", now.Add(-2*time.Hour))
+	other := made("b", "/home/me/b", time.Minute)
+	for _, k := range []kind{server, daemon} {
+		if got := list(false, []transcript{made("home", "/home/me", 0), other, asking}, process{pid: 7, cwd: "/home/me", started: started, kind: k}); got != "home 7,b 0,asking 0," {
+			t.Error(k, got)
+		}
+	}
+	if got := list(false, []transcript{made("new", "/home/me/a", 0), other, asking}, process{pid: 7, cwd: "/home/me/a", started: started, kind: server}); got != "new 7,asking 0," {
+		t.Error(got)
+	}
+
+	// An open session comes before a closed one.
+	terminal := process{pid: 8, cwd: "/home/me/a", started: started}
+	closed, open := made("closed", "/home/me/a", 0), made("open", "/home/me/a", 2*time.Hour)
+	closed.isClosed = true
+	if a, b := list(false, []transcript{closed, open}, terminal), list(false, []transcript{closed}, terminal); a != "open 8," || b != "closed 8," {
+		t.Error(a, b)
+	}
+	closed.runner, open.runner = owner{7, now}, owner{7, now.Add(-2 * time.Hour)}
+	hub := process{pid: 7, cwd: "/", started: started, kind: daemon}
+	if got := list(false, []transcript{closed, open}, hub, terminal); got != "open 8," {
+		t.Error(got)
+	}
+	closed.turnOver = &no
+	if got := list(false, []transcript{closed, open}, hub, terminal); got != "open 8,closed 0," {
+		t.Error(got)
+	}
+
+	// Cline says who started a session, which can be its background server.
+	x := made("a", "/home/me/a", time.Minute)
+	x.owner = owner{7, now.Add(-2 * time.Hour)}
+	if a, b := list(true, []transcript{x}, hub, terminal), list(true, []transcript{x}, hub); a != "a 8," || b != "a 0," {
+		t.Error(a, b)
+	}
+	x.owner = owner{} // it's gone, and another one opened it again
+	new := process{pid: 8, cwd: "/home/me/a", started: now.Add(-20 * time.Second)}
+	if a, b, c := list(true, []transcript{x}, hub, terminal), list(true, []transcript{x}, hub), list(true, []transcript{x}, new); a != "a 8," || b+c != "" {
+		t.Error(a, b, c)
 	}
 }
 

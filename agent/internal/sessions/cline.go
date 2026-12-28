@@ -11,8 +11,8 @@ import (
 // ~/.cline/data/sessions/<session>/<session>.messages.json what was said.
 func cline(root string) reader {
 	isDatabase := hasExt(".db")
-	// It tells which sessions are open. Its background process doesn't belong to one, so there are no commands.
-	return reader{tool: "cline", tellsProcess: true,
+	// It tells which process started a session, but not which one opened it again.
+	return reader{tool: "cline", commands: []string{"cline"}, server: "--cline-hub-daemon", tellsProcess: true,
 		companions: func(file string) []string {
 			if isDatabase(file) {
 				return writeAheadLog(file)

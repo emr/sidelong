@@ -98,6 +98,12 @@ func codex(root string) reader {
 			}
 			codexTitles(root, all)
 			codexRunners(root, all)
+			// While a process has a session open, there's a file for it. Older versions have none of this.
+			if locks := filepath.Join(root, "thread-writer-locks"); exists(locks) {
+				for i, t := range all {
+					all[i].isClosed = !exists(filepath.Join(locks, t.id+".lock"))
+				}
+			}
 			server := readObject(filepath.Join(root, "app-server-daemon", "daemon.pid")).whole("pid")
 			var open []string
 			for _, t := range all {
@@ -203,8 +209,10 @@ func codexRunners(root string, all []transcript) {
 		}
 		// "pid:4711:<a random id>"
 		if parts := strings.Split(rows[0].str("process"), ":"); len(parts) == 3 {
-			if pid, err := strconv.ParseInt(parts[1], 10, 32); err == nil {
-				all[i].runner = owner{int32(pid), rows[0].time("ts")}
+			pid, err := strconv.ParseInt(parts[1], 10, 32)
+			// When the session is newer than the logs, one that doesn't log has gone on with it: `codex exec`.
+			if last := (owner{int32(pid), rows[0].time("ts")}); err == nil && all[i].lastActivity.Before(last.since.Add(5*time.Second)) {
+				all[i].runner = last
 			}
 		}
 	}

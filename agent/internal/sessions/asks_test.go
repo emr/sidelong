@@ -122,6 +122,30 @@ func TestCodexServer(t *testing.T) {
 	}
 }
 
+// `codex exec` writes no logs, so one that's newer than them is no longer the server's.
+func TestWhatIsOpenAndGoesOnElsewhere(t *testing.T) {
+	root := t.TempDir()
+	database(t, filepath.Join(root, "logs_1.sqlite"), `
+		CREATE TABLE logs (id INTEGER PRIMARY KEY, ts INTEGER, ts_nanos INTEGER, thread_id TEXT, process_uuid TEXT);
+		INSERT INTO logs VALUES (1, 100, 0, 'a', 'pid:7:x');`)
+	found := func(at int64) transcript {
+		x := transcript{id: "a"}
+		x.prompt("Go", time.Unix(at, 0))
+		return codex(root).complete([]transcript{x})[0]
+	}
+	if a, b := found(104), found(160); a.runner.pid != 7 || a.isClosed || b.runner.pid != 0 {
+		t.Fatalf("%+v %+v", a, b)
+	}
+	write(t, root, "thread-writer-locks/b.lock", "")
+	if !found(104).isClosed {
+		t.Fatal("it has no lock")
+	}
+	write(t, root, "thread-writer-locks/a.lock", "")
+	if found(104).isClosed {
+		t.Fatal("it has a lock")
+	}
+}
+
 func unmask(in *bufio.Reader) (object, error) {
 	head, err := in.Peek(4)
 	if err != nil {
@@ -247,7 +271,7 @@ func TestWhatIsSent(t *testing.T) {
 	other.touch(now.Add(-time.Hour))
 	other.app = chatGPT
 	told.touch(now)
-	found := open("codex", []transcript{told, x, other}, []process{{pid: 7, cwd: "/", started: now.Add(-2 * time.Hour)}}, false, now, "/home/me")
+	found := open("codex", []transcript{told, x, other}, []process{{pid: 7, cwd: "/", started: now.Add(-2 * time.Hour), kind: server}}, false, now, "/home/me")
 	if len(found) != 3 || found[0].PID != 9 || found[1].PID != 0 || found[2].Entrypoint != chatGPT {
 		t.Fatalf("%+v", found)
 	}

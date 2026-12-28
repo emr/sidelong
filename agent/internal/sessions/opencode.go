@@ -13,7 +13,7 @@ func openCode(root string) reader { return openCodeLike("opencode", root, "openc
 func kilo(root string) reader     { return openCodeLike("kilo-code", root, "kilo", "kilo", "kilocode") }
 
 func openCodeLike(tool, root, name string, commands ...string) reader {
-	return reader{tool: tool, commands: commands, companions: writeAheadLog,
+	return reader{tool: tool, commands: commands, server: "serve", companions: writeAheadLog,
 		files: func() []string { hits, _ := filepath.Glob(filepath.Join(root, name+"*.db")); return hits },
 		read: func(file string) (found []transcript, ok bool) {
 			db, err := openDatabase(file)

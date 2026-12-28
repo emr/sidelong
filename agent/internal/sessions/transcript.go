@@ -21,6 +21,7 @@ type transcript struct {
 	asked                 []question // what has no answer yet
 	owner                 owner      // the process that has it open, for a tool that tells
 	runner                owner      // the process that worked on it last, and when, for a tool that only tells that
+	isClosed              bool       // the tool tells which sessions are open, and this one isn't
 	app, group            string     // the app that runs it, for one outside a terminal, and what that calls its project
 }
 
@@ -251,17 +252,16 @@ func (s *logSource) scan(procs *processes, now time.Time) []Session {
 	if s.complete != nil {
 		all = s.complete(all)
 	}
-	var alive []transcript
-	for _, t := range all {
-		if t.owner.pid != 0 {
-			if !procs.alive(t.owner.pid, t.owner.since) {
-				continue // it crashed
-			}
+	for i := range all {
+		if t := &all[i]; t.owner.pid == 0 {
+			continue
+		} else if procs.alive(t.owner.pid, t.owner.since) {
 			t.endTurnUnlessSince(procs.byPID[t.owner.pid].started)
+		} else {
+			t.owner = owner{} // it crashed, or another process opened it again: then that runs in its folder
 		}
-		alive = append(alive, t)
 	}
-	return open(s.tool, alive, running, s.tellsProcess, now, home())
+	return open(s.tool, all, running, s.tellsProcess, now, home())
 }
 
 // transcripts returns the latest ones, newest first. The folders are listed every 20 s, the files in use looked at every
@@ -308,6 +308,24 @@ func (s *logSource) transcripts(now time.Time) (all []transcript) {
 	return all
 }
 
+// turn is when it gets a process of its folder: first what's open in a terminal, then what may be, then an app's.
+func (t transcript) turn() int {
+	switch {
+	case t.app != "":
+		return 2
+	case t.isClosed:
+		return 1
+	}
+	return 0
+}
+
+func earlier(a, b time.Time) time.Time {
+	if a.IsZero() || b.Before(a) {
+		return b
+	}
+	return a
+}
+
 func samePath(a, b string) bool {
 	if len(a) > 1 && a[1] == ':' { // Windows: any case, either slash
 		return strings.EqualFold(strings.ReplaceAll(a, "/", `\`), strings.ReplaceAll(b, "/", `\`))
@@ -325,11 +343,16 @@ func open(tool string, all []transcript, running []process, tellsProcess bool, n
 		by *process
 	}
 	var left []unmatched
-	taken, servers := map[int32]bool{}, map[int32]bool{}
+	taken, servers, tells := map[int32]bool{}, map[int32]bool{}, tellsProcess
 	for _, t := range all {
 		if t.cwd == "" {
 			continue
 		}
+		// A server isn't the terminal it's in.
+		if slices.ContainsFunc(running, func(p process) bool { return p.kind != oneSession && t.owner.pid != 0 && p.has(t.owner.pid) }) {
+			t.owner, t.runner = owner{}, t.owner
+		}
+		tells = tells || t.runner.pid != 0
 		if t.owner.pid != 0 {
 			taken[t.owner.pid] = true
 			out = append(out, t.session(tool, t.owner.pid, now))
@@ -363,7 +386,7 @@ func open(tool string, all []transcript, running []process, tellsProcess bool, n
 	byFolder := map[string][]process{}
 	var folders []string
 	for _, p := range running {
-		if p.kind == daemon || servers[p.pid] || taken[p.pid] || slices.ContainsFunc(p.programs, func(pid int32) bool { return taken[pid] }) {
+		if p.kind == daemon && tells || servers[p.pid] || taken[p.pid] || slices.ContainsFunc(p.programs, func(pid int32) bool { return taken[pid] }) {
 			continue
 		}
 		if byFolder[p.cwd] == nil {
@@ -372,13 +395,8 @@ func open(tool string, all []transcript, running []process, tellsProcess bool, n
 		byFolder[p.cwd] = append(byFolder[p.cwd], p)
 	}
 	sort.Strings(folders)
-	var anywhere time.Time // since when some run sessions of any folder
-	earlier := func(a, b time.Time) time.Time {
-		if a.IsZero() || b.Before(a) {
-			return b
-		}
-		return a
-	}
+	var anywhere, apps time.Time       // since when some run sessions of any folder, and those of an app
+	inFolder := map[string]time.Time{} // since when a server runs those of a folder
 	for _, cwd := range folders {
 		procs := byFolder[cwd]
 		var since time.Time
@@ -386,9 +404,9 @@ func open(tool string, all []transcript, running []process, tellsProcess bool, n
 			since = earlier(since, p.started)
 		}
 		free, used := len(procs), map[string]bool{}
-		for _, ofApp := range []bool{false, true} {
+		for turn := range 3 {
 			for _, t := range left {
-				if free == 0 || (t.app != "") != ofApp || t.by != nil && t.by.kind == server || !samePath(t.cwd, cwd) ||
+				if free == 0 || t.turn() != turn || t.by != nil && t.by.kind == server || t.by == nil && t.runner.pid != 0 || !samePath(t.cwd, cwd) ||
 					t.lastActivity.Before(since.Add(-5*time.Second)) {
 					continue
 				}
@@ -403,11 +421,21 @@ func open(tool string, all []transcript, running []process, tellsProcess bool, n
 			}
 		}
 		left = slices.DeleteFunc(left, func(t unmatched) bool { return used[t.id] })
-		if !tellsProcess && free > 0 && (cwd == "/" || samePath(cwd, home) || strings.HasSuffix(strings.ToLower(cwd), `\system32`)) {
-			anywhere = earlier(anywhere, since)
+		if tellsProcess {
+			continue
+		}
+		isTop := cwd == "/" || samePath(cwd, home) || strings.HasSuffix(strings.ToLower(cwd), `\system32`)
+		for _, p := range procs {
+			if p.kind != oneSession {
+				if inFolder[cwd] = earlier(inFolder[cwd], p.started); isTop {
+					apps = earlier(apps, p.started)
+				}
+			}
+			if isTop && (p.kind != oneSession || free > 0) {
+				anywhere = earlier(anywhere, p.started)
+			}
 		}
 	}
-	apps := anywhere
 	for _, t := range left {
 		if t.app != "" && t.by != nil {
 			apps = earlier(apps, t.by.started)
@@ -423,11 +451,19 @@ func open(tool string, all []transcript, running []process, tellsProcess bool, n
 			}
 		case t.app != "":
 			started = apps
+		default:
+			for cwd, since := range inFolder {
+				if samePath(t.cwd, cwd) {
+					started = earlier(started, since)
+				}
+			}
 		}
 		if started.IsZero() && t.by == nil {
 			continue
 		}
-		t.endTurnUnlessSince(started)
+		if t.endTurnUnlessSince(started); t.isClosed && t.app == "" && !t.goesOn() {
+			continue
+		}
 		most := 30 * time.Minute
 		if t.app != "" || len(t.asked) > 0 || t.by != nil && len(t.pending) > 0 {
 			most = 24 * time.Hour

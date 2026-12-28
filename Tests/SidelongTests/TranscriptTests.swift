@@ -272,10 +272,65 @@ final class TranscriptTests: XCTestCase {
     func testAnAppsSessionsStayForADay() {
         var idle = transcript("a", "/Users/me/a", 7200, over: true)
         idle.app = "chatgpt"; idle.group = "Atlas"
-        let found = sessions([idle, transcript("b", "/Users/me/b", 7200, over: true)], [ToolProcess(pid: 7, cwd: "/", started: now.addingTimeInterval(-90000))])
-        XCTAssertEqual(found.map(\.id), ["codex:a"])
-        XCTAssertEqual(found.first?.entrypoint, "chatgpt")
-        XCTAssertEqual(found.first?.group, "Atlas")
+        func found(_ kind: ToolProcess.Kind) -> [AgentSession] {
+            sessions([idle, transcript("b", "/Users/me/b", 7200, over: true)], [ToolProcess(pid: 7, cwd: "/", started: now.addingTimeInterval(-90000), kind: kind)])
+        }
+        XCTAssertEqual(found(.server).map(\.id), ["codex:a"])
+        XCTAssertEqual(found(.server).first?.entrypoint, "chatgpt")
+        XCTAssertEqual(found(.server).first?.group, "Atlas")
+        XCTAssertEqual(found(.one).count, 0, "a terminal isn't the app")
+        let inItsFolder = ToolProcess(pid: 9, cwd: "/Users/me/a", started: now.addingTimeInterval(-90000))
+        XCTAssertEqual(sessions([ran(idle, 7, 7200)], [inItsFolder]).count, 0, "nor is one in the thread's folder")
+    }
+
+    /// What asks isn't gone because the server also has a chat in its own folder.
+    func testAServerThatDoesntSayWhatItRuns() {
+        var asking = transcript("asking", "/Users/me/a", 7200, over: false)
+        asking.ask("q", .answer, "Which map?", at: now.addingTimeInterval(-7200))
+        let started = now.addingTimeInterval(-90000)
+        for kind in [ToolProcess.Kind.server, .daemon] {
+            let found = sessions([transcript("home", "/Users/me", 5, over: true), transcript("b", "/Users/me/b", 60, over: true), asking],
+                                 [ToolProcess(pid: 7, cwd: "/Users/me", started: started, kind: kind)])
+            XCTAssertEqual(found.map(\.id), ["codex:home", "codex:b", "codex:asking"])
+            XCTAssertEqual(found.map(\.pid), [7, nil, nil])
+        }
+        // One in a project has only the sessions there.
+        let found = sessions([transcript("new", "/Users/me/a", 5, over: true), transcript("b", "/Users/me/b", 60, over: true), asking],
+                             [ToolProcess(pid: 7, cwd: "/Users/me/a", started: started, kind: .server)])
+        XCTAssertEqual(found.map(\.id), ["codex:new", "codex:asking"])
+    }
+
+    func testAnOpenSessionComesBeforeAClosedOne() {
+        let started = now.addingTimeInterval(-90000), terminal = ToolProcess(pid: 8, cwd: "/Users/me/a", started: started)
+        var closed = transcript("closed", "/Users/me/a", 5, over: true), open = transcript("open", "/Users/me/a", 7200, over: true)
+        closed.isClosed = true
+        XCTAssertEqual(sessions([closed, open], [terminal]).map(\.id), ["codex:open"])
+        // Older versions of the tool don't tell.
+        XCTAssertEqual(sessions([closed], [terminal]).map(\.id), ["codex:closed"])
+        // A daemon doesn't keep what's closed either.
+        let daemon = ToolProcess(pid: 7, cwd: "/", started: started, kind: .daemon)
+        closed = ran(closed, 7, 5); open = ran(open, 7, 7200)
+        let found = sessions([closed, open], [daemon, terminal])
+        XCTAssertEqual(found.map(\.id), ["codex:open"])
+        XCTAssertEqual(found.map(\.pid), [8])
+        closed.turnOver = false
+        XCTAssertEqual(sessions([closed, open], [daemon, terminal]).map(\.id), ["codex:open", "codex:closed"])
+    }
+
+    /// Cline says who started a session, which can be its background server.
+    func testASessionStartedByAServerIsTheTerminalsThatShowsIt() {
+        let started = now.addingTimeInterval(-90000), hub = ToolProcess(pid: 7, cwd: "/", started: started, kind: .daemon)
+        var t = transcript("a", "/Users/me/a", 60, over: true)
+        t.process = .init(pid: 7, since: now.addingTimeInterval(-7200))
+        func pids(_ running: [ToolProcess]) -> [Int32?] {
+            TranscriptSource.sessions(.cline, [t], running, tellsProcess: true, now: now, home: "/Users/me").map(\.pid)
+        }
+        XCTAssertEqual(pids([hub, ToolProcess(pid: 8, cwd: "/Users/me/a", started: started)]), [8])
+        XCTAssertEqual(pids([hub]), [nil])
+        t.process = nil     // its process is gone, and another one opened it again
+        XCTAssertEqual(pids([hub, ToolProcess(pid: 8, cwd: "/Users/me/a", started: started)]), [8])
+        XCTAssertEqual(pids([hub]), [])
+        XCTAssertEqual(pids([ToolProcess(pid: 8, cwd: "/Users/me/a", started: now.addingTimeInterval(-20))]), [], "it crashed")
     }
 
     func testATranscriptThatNamesItsProcessIsOpen() {

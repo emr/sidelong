@@ -4,8 +4,9 @@ import Foundation
 /// ~/.cline/data/sessions/<session>/<session>.messages.json what was said.
 struct ClineTranscripts: TranscriptReader {
     let tool = AITool.cline
-    /// It tells which sessions are open. Its background process doesn't belong to one.
-    let commands: Set<String> = []
+    let commands: Set<String> = ["cline"]
+    let server: String? = "--cline-hub-daemon"
+    /// It tells which process started a session, but not which one opened it again.
     let tellsProcess = true
     var root = AgentFiles.folder("CLINE_DIR", ".cline")
 

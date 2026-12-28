@@ -22,6 +22,8 @@ struct Transcript: Equatable, Sendable {
     var process: Process?
     /// The process that worked on it last, and when, for a tool that only tells that.
     var runner: Process?
+    /// The tool tells which sessions are open, and this one isn't.
+    var isClosed = false
     /// The app that runs it, for one outside a terminal, what that calls its project, and the link that opens it there.
     var app: String?
     var group: String?
@@ -178,10 +180,13 @@ final class TranscriptSource: AgentSessionSource, @unchecked Sendable {
     func scan(_ processes: ProcessTable) -> [AgentSession] {
         let running = processes.tools(named: reader.commands, server: reader.server)
         guard !running.isEmpty || reader.tellsProcess else { return [] }   // costs nothing for tools that aren't in use
-        let transcripts = reader.complete(transcripts()).compactMap { t -> Transcript? in
+        let transcripts = reader.complete(transcripts()).map { t in
             guard let p = t.process else { return t }
-            guard let start = processes.start(of: p.pid, sessionFrom: p.since) else { return nil }  // it crashed
             var t = t
+            guard let start = processes.start(of: p.pid, sessionFrom: p.since) else {
+                t.process = nil     // it crashed, or another process opened it again: then that runs in its folder
+                return t
+            }
             t.endTurn(unlessSince: start)
             return t
         }
@@ -222,6 +227,8 @@ final class TranscriptSource: AgentSessionSource, @unchecked Sendable {
                          home: String = AgentFiles.home.path) -> [AgentSession] {
         var out: [AgentSession] = [], left: [(t: Transcript, by: ToolProcess?)] = [], taken: Set<Int32> = []
         for var t in transcripts where t.cwd != nil {
+            // A server isn't the terminal it's in.
+            if let p = t.process, running.contains(where: { $0.has(p.pid) && $0.kind != .one }) { (t.process, t.runner) = (nil, p) }
             if let p = t.process {
                 taken.insert(p.pid)
                 out.append(session(tool, t, pid: p.pid, now: now))
@@ -237,22 +244,28 @@ final class TranscriptSource: AgentSessionSource, @unchecked Sendable {
                 out.append(session(tool, t.inTerminal, pid: p.pid, now: now))
             } else { left.append((t, nil)) }
         }
-        let servers = Set(left.compactMap { $0.by?.pid })
-        let free = running.filter { p in p.kind != .daemon && !servers.contains(p.pid) && !taken.contains(where: p.has) }
+        let servers = Set(left.compactMap { $0.by?.pid }), tells = tellsProcess || transcripts.contains { $0.runner != nil }
+        let free = running.filter { p in !(p.kind == .daemon && tells) && !servers.contains(p.pid) && !taken.contains(where: p.has) }
         var anywhere: [ToolProcess] = []
         for (cwd, processes) in Dictionary(grouping: free, by: \.cwd).sorted(by: { $0.key < $1.key }) {
             let since = processes.map(\.started).min()!.addingTimeInterval(-5)
-            let here = left.filter { $0.by?.kind != .server && same($0.t.cwd!, cwd) && $0.t.lastActivity ?? .distantPast >= since }.map(\.t)
-            let mine = (here.filter { $0.app == nil } + here.filter { $0.app != nil }).prefix(processes.count)
+            let here = left.filter { t, by in
+                (by == nil ? t.runner == nil : by?.kind != .server) && same(t.cwd!, cwd) && t.lastActivity ?? .distantPast >= since
+            }.map(\.t)
+            let inTerminal = here.filter { $0.app == nil }
+            let mine = (inTerminal.filter { !$0.isClosed } + inTerminal.filter(\.isClosed) + here.filter { $0.app != nil }).prefix(processes.count)
             // With several in one folder there's no telling which process is whose.
             out += mine.map { session(tool, $0.inTerminal, pid: processes.count == 1 ? processes[0].pid : nil, now: now) }
             left.removeAll { l in mine.contains { $0.id == l.t.id } }
-            if !tellsProcess, cwd == "/" || cwd == home, mine.count < processes.count { anywhere += processes }
+            if !tellsProcess, cwd == "/" || cwd == home { anywhere += processes.filter { $0.kind != .one || mine.count < processes.count } }
         }
         let apps = left.filter { $0.t.app != nil }.compactMap(\.by)
+        let inFolders = tellsProcess ? [] : free.filter { $0.kind != .one }
         for (var t, by) in left {
-            guard let started = by?.started ?? (t.app == nil ? anywhere : anywhere + apps).map(\.started).min() else { continue }
+            let maybe = t.app == nil ? anywhere + inFolders.filter { same($0.cwd, t.cwd!) } : anywhere.filter { $0.kind != .one } + apps
+            guard let started = by?.started ?? maybe.map(\.started).min() else { continue }
             t.endTurn(unlessSince: started)
+            if t.isClosed, t.app == nil, t.turnOver != false { continue }
             let stays = t.app != nil || !t.asked.isEmpty || by != nil && !t.pending.isEmpty
             guard now.timeIntervalSince(t.lastActivity ?? .distantPast) < (stays ? 24 * 3600 : 30 * 60) else { continue }
             out.append(session(tool, t, pid: by?.kind == .server ? by?.pid : nil, now: now))

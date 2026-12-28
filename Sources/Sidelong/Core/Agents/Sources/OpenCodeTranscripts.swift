@@ -5,6 +5,7 @@ import Foundation
 struct OpenCodeTranscripts: TranscriptReader {
     var log = OpenCodeLog()
     var commands: Set<String> = ["opencode"]
+    let server: String? = "serve"
 
     static let kilo = OpenCodeTranscripts(log: .kilo, commands: ["kilo", "kilocode"])
 
