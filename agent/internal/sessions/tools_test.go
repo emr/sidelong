@@ -168,8 +168,10 @@ func TestMistralVibe(t *testing.T) {
 	effect := func(status, name, input string) string {
 		return entry(fmt.Sprintf(`"id":"e","type":"effect","state":{"status":"%s"},"detail":{"toolName":"%s","input":%s}`, status, name, input))
 	}
+	var second []string
 	read := func(status string, journal ...string) transcript {
 		root := t.TempDir()
+		write(t, root, "logs/session/unified/s1/journal/0000000000000002.jsonl", second...)
 		write(t, root, "logs/session/unified/s1/listing-summary.json",
 			`{"entry":{"session":{"id":"s1","title":"Maps","status":`+status+`,"updatedAt":1767348009000},"metadata":{"cwd":"/home/me/atlas-web","parent_session_id":null}}}`)
 		write(t, root, "logs/session/unified/s1/journal/0000000000000001.jsonl", journal...)
@@ -216,6 +218,14 @@ func TestMistralVibe(t *testing.T) {
 	next := strings.NewReplacer("Fix the map", "And the river", "1767348005000", "1767348007000").Replace(prompt)
 	if x = read(running, prompt, step, step, next, step, step); x.lastPrompt != "And the river" || x.turnStarted.UnixMilli() != 1767348007000 {
 		t.Fatalf("%+v", x)
+	}
+	// It can go on in a second file.
+	asking, answered := effect("running", "ui.ask_user_question", `{"questions":[{"question":"Which map?"}]}`), effect("completed", "ui.ask_user_question", "{}")
+	for _, rest := range [][]string{nil, {answered}, {answered, step, step, step}} {
+		second = rest
+		if x = read(running, prompt, asking); x.lastPrompt != "Fix the map" || (len(x.asked) > 0) != (rest == nil) {
+			t.Fatalf("%+v", x)
+		}
 	}
 }
 

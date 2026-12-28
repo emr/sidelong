@@ -118,8 +118,29 @@ func TestOtherLogs(t *testing.T) {
 	}
 	long = append(long, `{"type":"turn.ended","time":1767348002000,"turnId":1,"reason":"completed"}`)
 	for _, after := range [][]string{nil, steps} {
-		write(t, root, wire, append(long, after...)...)
-		expect(t, one(t, kimi(filepath.Join(root, "kimi"))), "", "", "", &yes)
+		write(t, root, wire, append(slices.Clip(long), after...)...)
+		if got := one(t, kimi(filepath.Join(root, "kimi"))); !got.isOver() || got.lastPrompt != "Fix the map" {
+			t.Fatalf("%+v", got)
+		}
+	}
+	// It's read again and again while it grows.
+	reader, log := kimi(filepath.Join(root, "kimi")), []string{}
+	next := `{"type":"turn.prompt","time":1767348003000,"turnId":2,"input":[{"type":"text","text":"Rest"}]}`
+	for _, step := range []struct {
+		lines  []string
+		prompt string
+		isOver bool
+	}{{long[:1], "Fix the map", false}, {steps, "Fix the map", false}, {steps, "Fix the map", false}, {long[len(long)-1:], "Fix the map", true},
+		{steps, "Fix the map", true}, {[]string{next}, "Rest", false}, {steps, "Rest", false}} {
+		log = append(log, step.lines...)
+		write(t, root, wire, log...)
+		if got := one(t, reader); got.isOver() != step.isOver || got.lastPrompt != step.prompt {
+			t.Fatalf("%+v", got)
+		}
+	}
+	write(t, root, wire, long[0])
+	if got := one(t, reader); got.lastPrompt != "Fix the map" { // another file
+		t.Fatalf("%+v", got)
 	}
 
 	write(t, root, "droid/x/s1.jsonl", `{"type":"session_start","title":"Fix","cwd":"/home/me/a"}`,

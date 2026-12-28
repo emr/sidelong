@@ -292,6 +292,14 @@ final class ToolReaderTests: XCTestCase {
         t = try vibe(running, prompt, step, step, next, step, step)
         XCTAssertEqual(t.lastPrompt, "And the river")
         XCTAssertEqual(t.turnStarted, utc("2026-01-02T10:00:07Z"))
+        // It can go on in a second file.
+        let asking = effect("running", "ui.ask_user_question", #"{"questions":[{"question":"Which map?"}]}"#)
+        for (rest, isAsking) in [([], true), ([effect("completed", "ui.ask_user_question", "{}")], false), ([effect("completed", "ui.ask_user_question", "{}"), step, step, step], false)] {
+            try home.write("logs/session/unified/s1/journal/0000000000000002.jsonl", rest.joined(separator: "\n"))
+            t = try vibe(running, prompt, asking)
+            XCTAssertEqual(t.lastPrompt, "Fix the map")
+            XCTAssertEqual(t.asked.count, isAsking ? 1 : 0)
+        }
     }
 
     func testAToolThatIsntInstalledShowsNothing() {

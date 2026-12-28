@@ -8,6 +8,8 @@ struct VibeTranscripts: TranscriptReader {
     let tellsProcess = true
     var root = AgentFiles.folder("VIBE_HOME", ".vibe")
 
+    private let journal = TurnLog(["\"role\":\"user\""], begins: Self.isPrompt)
+
     private var logs: URL { root.appendingPathComponent("logs/session") }
 
     func files() -> [URL] {
@@ -31,15 +33,16 @@ struct VibeTranscripts: TranscriptReader {
         t.cwd = metadata.string("cwd"); t.title = session.string("title") ?? session.string("preview")
         var lastTurn: String?
         for part in companions(of: file) {
-            guard let log = JSONFile.turn(part, tail: 256 << 10, from: ["\"role\":\"user\""], Self.isPrompt) else { continue }
+            guard let end = journal.end(of: part) else { continue }
             func read(_ o: JSONObject) {
                 add(o, to: &t)
                 for d in o.object("payload")?.objects("delta") ?? [] {
                     lastTurn = d.object("state")?.object("latestTurn")?.string("status") ?? lastTurn
                 }
             }
-            if let start = log.start { read(start) }
-            JSONFile.lines(log.tail, containing: ["\"projection_delta\"", "\"callback_re"], read)
+            if !end.isWhole { t.forgetCalls() }
+            end.before.forEach(read)
+            JSONFile.lines(end.tail, containing: ["\"projection_delta\"", "\"callback_re"], read)
         }
         let status = session.object("status"), at = session.date("updatedAt")
         switch status?.string("type") {
@@ -51,7 +54,7 @@ struct VibeTranscripts: TranscriptReader {
         return [t]
     }
 
-    private static func isPrompt(_ o: JSONObject) -> Bool {
+    @Sendable private static func isPrompt(_ o: JSONObject) -> Bool {
         (o.object("payload")?.objects("delta") ?? []).contains { $0.object("entry")?.string("type") == "message" && $0.object("entry")?.string("role") == "user" }
     }
 

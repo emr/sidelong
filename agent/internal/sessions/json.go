@@ -92,58 +92,41 @@ func lines(data []byte, body func(object), markers ...string) {
 
 // ends returns the first `head` and last `tail` bytes of a file, cut to whole lines; all of it when it's small.
 func ends(path string, head, tail int64) (start, end []byte, ok bool) {
+	start, end, _, ok = endsFrom(path, head, tail)
+	return start, end, ok
+}
+
+// endsFrom also says where the end begins.
+func endsFrom(path string, head, tail int64) (start, end []byte, from int64, ok bool) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, nil, false
+		return nil, nil, 0, false
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return nil, nil, false
+		return nil, nil, 0, false
 	}
 	size := info.Size()
 	if size <= head+tail {
 		all, err := io.ReadAll(f)
-		return all, all, err == nil
+		return all, all, 0, err == nil
 	}
 	start, end = make([]byte, head), make([]byte, tail)
 	if _, err := f.ReadAt(start, 0); err != nil {
-		return nil, nil, false
+		return nil, nil, 0, false
 	}
 	n, err := f.ReadAt(end, size-tail)
 	if err != nil && err != io.EOF {
-		return nil, nil, false
+		return nil, nil, 0, false
 	}
 	end = end[:n]
 	start = start[:max(bytes.LastIndexByte(start, '\n'), 0)]
 	_, end, _ = bytes.Cut(end, []byte{'\n'})
 	if len(end) == 0 && tail < 16<<20 { // the last line can be longer than that, for example with a picture in it
-		return ends(path, head, tail*4)
+		return endsFrom(path, head, tail*4)
 	}
-	return start, end, true
-}
-
-// turn returns the last `size` bytes of a log, cut to whole lines, and if no turn begins in them, the last line before in which
-// one does.
-func turn(path string, size int64, begins func(object) bool, markers ...string) (start object, tail []byte, ok bool) {
-	_, tail, ok = ends(path, 0, size)
-	find := func(data []byte) (last object) {
-		lines(data, func(o object) {
-			if begins(o) {
-				last = o
-			}
-		}, markers...)
-		return last
-	}
-	if !ok || find(tail) != nil {
-		return nil, tail, ok
-	}
-	for _, more := range []int64{1 << 20, 4 << 20, 16 << 20} {
-		if _, data, _ := ends(path, 0, more); start == nil {
-			start = find(data)
-		}
-	}
-	return start, tail, true
+	return start, end, size - tail + int64(n-len(end)), true
 }
 
 // parseTime reads ISO 8601 text (without a zone it's UTC), or seconds or milliseconds since 1970.

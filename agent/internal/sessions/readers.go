@@ -524,6 +524,8 @@ func amp(root string) reader {
 // kimi: ~/.kimi-code/sessions/<folder>/<session>/agents/main/wire.jsonl and state.json. Older versions don't log the end of
 // a turn; then a session counts as running while its log grows.
 func kimi(root string) reader {
+	wire := turnLog{markers: []string{`"turn.prompt"`, `"turn.ended"`}, begins: func(o object) bool { return o.str("type") == "turn.prompt" },
+		ends: func(o object) bool { return o.str("type") == "turn.ended" }}
 	return reader{tool: "kimi-code", commands: []string{"kimi", "kimi-code"},
 		files: func() []string {
 			return walk(filepath.Join(root, "sessions"), func(p string) bool {
@@ -531,8 +533,7 @@ func kimi(root string) reader {
 			})
 		},
 		read: func(file string) ([]transcript, bool) {
-			start, tail, ok := turn(file, 256<<10, func(o object) bool { return o.str("type") == "turn.prompt" || o.str("type") == "turn.ended" },
-				`"turn.prompt"`, `"turn.ended"`)
+			before, tail, _, ok := wire.end(file)
 			if !ok {
 				return nil, true
 			}
@@ -576,8 +577,8 @@ func kimi(root string) reader {
 					t.touch(at)
 				}
 			}
-			if start != nil {
-				read(start)
+			for _, o := range before {
+				read(o)
 			}
 			lines(tail, read)
 			if !logsEnds {

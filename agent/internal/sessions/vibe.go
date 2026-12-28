@@ -16,6 +16,7 @@ func vibe(root string) reader {
 		parts, _ := filepath.Glob(filepath.Join(filepath.Dir(file), "journal", "*.jsonl")) // sorted
 		return parts[max(0, len(parts)-2):]
 	}
+	turns := turnLog{markers: []string{`"role":"user"`}, begins: isVibePrompt}
 	return reader{tool: "mistral-vibe", companions: journal, tellsProcess: true,
 		files: func() []string {
 			hits, _ := filepath.Glob(filepath.Join(logs, "unified", "*", "listing-summary.json"))
@@ -37,15 +38,21 @@ func vibe(root string) reader {
 			}
 			lastTurn := ""
 			for _, part := range journal(file) {
-				start, tail, _ := turn(part, 256<<10, isVibePrompt, `"role":"user"`)
+				before, tail, isWhole, ok := turns.end(part)
+				if !ok {
+					continue
+				}
 				read := func(o object) {
 					t.addVibe(o)
 					for _, d := range o.obj("payload").objs("delta") {
 						lastTurn = first(d.obj("state").obj("latestTurn").str("status"), lastTurn)
 					}
 				}
-				if start != nil {
-					read(start)
+				if !isWhole { // what came of them isn't known
+					t.pending, t.asked = nil, nil
+				}
+				for _, o := range before {
+					read(o)
 				}
 				lines(tail, read, `"projection_delta"`, `"callback_re`)
 			}

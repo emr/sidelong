@@ -45,38 +45,31 @@ enum JSONFile {
         }
     }
 
-    /// The first `head` and last `tail` bytes of a file, cut to whole lines; all of it when it's small.
-    static func ends(_ url: URL, head: Int, tail: Int) -> (head: Data, tail: Data)? {
+    /// The first `head` and last `tail` bytes of a file, cut to whole lines, and where the tail begins; all of it when it's small.
+    static func ends(_ url: URL, head: Int, tail: Int) -> (head: Data, tail: Data, from: Int)? {
         guard let file = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? file.close() }
         guard let size = try? file.seekToEnd() else { return nil }
         guard size > UInt64(head + tail) else {
             guard (try? file.seek(toOffset: 0)) != nil, let all = try? file.readToEnd() else { return nil }
-            return (all, all)
+            return (all, all, 0)
         }
         // Reading no bytes returns nil, as the end of a file does.
         guard (try? file.seek(toOffset: 0)) != nil, var first = head == 0 ? Data() : try? file.read(upToCount: head),
               (try? file.seek(toOffset: size - UInt64(tail))) != nil, var last = try? file.readToEnd() else { return nil }
         first = first.lastIndex(of: 0x0A).map { first[..<$0] } ?? Data()
-        last = last.firstIndex(of: 0x0A).map { last[($0 + 1)...] } ?? Data()
+        let start = last.firstIndex(of: 0x0A).map { $0 + 1 } ?? last.endIndex
+        last = last[start...]
         // The last line can be longer than that, for example with a picture in it.
         if last.isEmpty, tail < 16 << 20 { return ends(url, head: head, tail: tail * 4) }
-        return (first, last)
+        return (first, last, Int(size) - tail + start)
     }
 
-    /// The last `tail` bytes of a log, cut to whole lines, and if no turn begins in them, the last line before in which one does.
-    static func turn(_ url: URL, tail: Int, from markers: [String], _ begins: (JSONObject) -> Bool) -> (start: JSONObject?, tail: Data)? {
-        guard let end = ends(url, head: 0, tail: tail)?.tail else { return nil }
-        func start(in data: Data) -> JSONObject? {
-            var last: JSONObject?
-            lines(data, containing: markers) { if begins($0) { last = $0 } }
-            return last
-        }
-        guard start(in: end) == nil else { return (nil, end) }
-        for more in [1 << 20, 4 << 20, 16 << 20] where more > tail {
-            if let data = ends(url, head: 0, tail: more)?.tail, let start = start(in: data) { return (start, end) }
-        }
-        return (nil, end)
+    static func part(_ url: URL, _ range: Range<Int>) -> Data? {
+        guard let file = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? file.close() }
+        guard (try? file.seek(toOffset: UInt64(range.lowerBound))) != nil else { return nil }
+        return try? file.read(upToCount: range.count)
     }
 
     private static func autoreleasing(_ body: () -> Void) {

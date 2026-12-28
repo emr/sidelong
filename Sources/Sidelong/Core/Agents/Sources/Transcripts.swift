@@ -312,12 +312,12 @@ struct KimiTranscripts: TranscriptReader {
     let tool = AITool.kimi
     let commands: Set<String> = ["kimi", "kimi-code"]
     var root = AgentFiles.folder("KIMI_CODE_HOME", ".kimi-code")
+    private let wire = TurnLog(["\"turn.prompt\"", "\"turn.ended\""], begins: { $0.string("type") == "turn.prompt" }, ends: { $0.string("type") == "turn.ended" })
 
     func files() -> [URL] { KimiLog(root: root).files().filter { $0.deletingLastPathComponent().lastPathComponent == "main" } }
 
     func read(_ file: URL) -> [Transcript]? {
-        guard let log = JSONFile.turn(file, tail: 256 << 10, from: ["\"turn.prompt\"", "\"turn.ended\""], { ["turn.prompt", "turn.ended"].contains($0.string("type")) })
-        else { return [] }
+        guard let end = wire.end(of: file) else { return [] }
         let session = file.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let state = JSONFile.object(session.appendingPathComponent("state.json")) ?? [:]
         var t = Transcript(id: session.lastPathComponent)
@@ -352,8 +352,8 @@ struct KimiTranscripts: TranscriptReader {
             default: t.touch(at)
             }
         }
-        if let start = log.start { read(start) }
-        JSONFile.lines(log.tail, read)
+        end.before.forEach(read)
+        JSONFile.lines(end.tail, read)
         if !logsEnds { t.turnOver = nil }
         return [t]
     }

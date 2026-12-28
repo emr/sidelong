@@ -71,7 +71,20 @@ final class TranscriptTests: XCTestCase {
         for log in [steps + "\n" + end, end + "\n" + steps] {
             try home.write(path, prompt + "\n" + log)
             XCTAssertEqual(read(KimiTranscripts(root: home.url))?.turnOver, true)
+            XCTAssertEqual(read(KimiTranscripts(root: home.url))?.lastPrompt, "Go")
         }
+        // It's read again and again while it grows.
+        let reader = KimiTranscripts(root: home.url)
+        var log = ""
+        for (line, prompt, isOver) in [(prompt, "Go", false), (steps, "Go", false), (steps, "Go", false), (end, "Go", true), (steps, "Go", true),
+                                       (prompt.replacingOccurrences(of: "Go", with: "Rest"), "Rest", false), (steps, "Rest", false)] {
+            log += line + "\n"
+            try home.write(path, log)
+            XCTAssertEqual(read(reader)?.lastPrompt, prompt)
+            XCTAssertEqual(read(reader)?.turnOver, isOver)
+        }
+        try home.write(path, prompt)
+        XCTAssertEqual(read(reader)?.lastPrompt, "Go", "another file")
         for log in [old, old + "\n" + steps] {
             try home.write(path, log)
             XCTAssertNil(read(KimiTranscripts(root: home.url))?.turnOver)
