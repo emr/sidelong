@@ -216,7 +216,7 @@ struct Inbox: Equatable {
         }
         var session = s
         session.state = .done
-        let result = AgentResult(session: session, host: h.id, endsWithProcess: h.isCurrent && s.local?.pid != nil, end: end, platform: s.platform)
+        let result = AgentResult(session: session, host: h.id, endsWithProcess: h.isCurrent && s.local?.pid != nil && s.local?.isShared == false, end: end, platform: s.platform)
         if let i = mine.first { results[i] = result } else { results.append(result) }
         // Until Orca had been read, its session looked like one of its own.
         for i in mine.dropFirst().reversed() { results.remove(at: i) }

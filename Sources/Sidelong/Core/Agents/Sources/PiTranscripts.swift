@@ -65,9 +65,47 @@ struct PiTranscripts: TranscriptReader {
             for call in m.objects("content") where call.string("type") == "toolCall" {
                 let input = call.object("arguments") ?? [:], id = call.string("id"), name = call.string("name") ?? "tool"
                 t.toolStarted(id, name, input, at: at)
-                if Self.questions.contains(name) { t.ask(id, .answer, Transcript.question(input), Transcript.choices(input), at: at) }
+                if Self.questions.contains(name) {
+                    let form = input.string("html").map(Form.init)
+                    t.ask(id, .answer, form?.question ?? Transcript.question(input), form?.ask ?? Transcript.choices(input), at: at)
+                }
             }
         default: break
+        }
+    }
+
+    /// The first question of an HTML form, which is what Oh My Pi's agents ask with.
+    private struct Form {
+        let question: String?
+        let ask: AgentAsk?
+
+        init(_ html: String) {
+            let fields = html.matches(of: #/<(input|select|textarea|card)\b[^>]*>/#.ignoresCase())
+            func name(_ tag: Substring) -> Substring? { tag.firstMatch(of: #/\bname\s*=\s*["']?([^"'\s>]+)/#.ignoresCase())?.1 }
+            // It's the title of the group, or right before it.
+            let before = html[..<(fields.first?.range.lowerBound ?? html.endIndex)]
+                .matches(of: #/<(legend|p|h[1-6])\b[^>]*>(.*?)</\1>/#.ignoresCase().dotMatchesNewlines())
+            question = (before.last { $0.1.lowercased() == "legend" } ?? before.last).map { Self.words($0.2) }
+            guard let first = fields.first, let mine = name(first.0) else { ask = nil; return }
+            let choices: [String]
+            if first.1.lowercased() == "select" {
+                let list = html[first.range.upperBound...]
+                choices = list[..<(list.firstRange(of: "</select>")?.lowerBound ?? list.endIndex)]
+                    .matches(of: #/<option\b[^>]*>([^<]*)/#.ignoresCase()).map { Self.words($0.1) }
+            } else {
+                choices = html.matches(of: #/<label\b[^>]*>(.*?)</label>/#.ignoresCase().dotMatchesNewlines()).compactMap { label in
+                    guard let box = label.1.firstMatch(of: #/<input\b[^>]*\btype\s*=\s*["']?(?:radio|checkbox)\b[^>]*>/#.ignoresCase()), name(box.0) == mine else { return nil }
+                    return Self.words(label.1)
+                }
+            }
+            let answers = choices.filter { !$0.isEmpty }.prefix(6).map { AgentText.clean($0, max: 80) }
+            ask = answers.isEmpty ? nil : AgentAsk(choices: answers, more: Set(fields.compactMap { name($0.0) }).count - 1)
+        }
+
+        private static func words(_ html: Substring) -> String {
+            var text = String(html.replacing(#/<[^>]*>/#, with: " "))
+            for (code, sign) in [("&nbsp;", " "), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&amp;", "&")] { text = text.replacing(code, with: sign) }
+            return AgentText.clean(text.replacing(#/[ \t]+/#, with: " "))
         }
     }
 }

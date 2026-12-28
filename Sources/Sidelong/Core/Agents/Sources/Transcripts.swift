@@ -124,7 +124,6 @@ struct GrokTranscripts: TranscriptReader {
         var t = Transcript(id: summary.object("info")?.string("id") ?? folder.lastPathComponent)
         t.cwd = summary.object("info")?.string("cwd") ?? folder.deletingLastPathComponent().lastPathComponent.removingPercentEncoding
         t.title = summary.string("generated_title") ?? summary.string("session_summary")
-        t.isOpen = false        // unless it's in the list
         var words = "", speaker = ""   // messages come in chunks
         JSONFile.lines(ends.tail) { o in
             guard let u = o.object("params")?.object("update"), let kind = u.string("sessionUpdate") else { return }
@@ -151,7 +150,7 @@ struct GrokTranscripts: TranscriptReader {
             default: break
             }
         }
-        if t.turnOver == false, t.asked.isEmpty, let since = approval(in: companions(of: file)[0]) { t.ask(t.pending.last?.id, .approval, nil, at: since) }
+        if t.turnOver == false, t.asked.isEmpty, let since = approval(in: companions(of: file)[0]) { t.ask(t.held?.id, .approval, nil, at: since) }
         return [t]
     }
 
@@ -163,14 +162,20 @@ struct GrokTranscripts: TranscriptReader {
         return since
     }
 
-    func complete(_ transcripts: [Transcript]) -> [Transcript] {
+    private var open: [JSONObject] {
         let data = try? Data(contentsOf: root.appendingPathComponent("active_sessions.json"))
-        let open = data.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [Any] }?.compactMap { $0 as? JSONObject }
+        return data.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [Any] }?.compactMap { $0 as? JSONObject } ?? []
+    }
+
+    /// Every terminal is in the list. A `grok -p` or an editor's `grok agent` isn't, so they get what was used in their folder.
+    func terminals() -> Set<Int32> { Set(open.compactMap { $0.whole("pid") }) }
+
+    func complete(_ transcripts: [Transcript]) -> [Transcript] {
+        let open = open
         return transcripts.map { t in
             var t = t
-            guard let open else { t.isOpen = nil; return t }
             if let o = open.last(where: { $0.string("session_id") == t.id }), let pid: Int32 = o.whole("pid"), let since = o.date("opened_at") {
-                t.process = .init(pid: pid, since: since); t.isOpen = nil
+                t.process = .init(pid: pid, since: since)
             }
             return t
         }
@@ -306,7 +311,8 @@ struct KimiTranscripts: TranscriptReader {
                 let request = o.object("request") ?? [:]
                 switch o.string("kind") {
                 case "approval":
-                    let input = request.object("input") ?? request.object("args") ?? [:]
+                    // What it shows the user: a command, a path, an address, or for other tools' own calls all of their input.
+                    let shown = request.object("display"), input = shown?.object("detail") ?? shown ?? request.object("input") ?? [:]
                     t.ask(o.string("id"), .approval, Transcript.summary(request.string("toolName") ?? "tool", input), Transcript.whole(input), at: at)
                 case "question":
                     t.ask(o.string("id"), .answer, Transcript.question(request), Transcript.choices(request), at: at)

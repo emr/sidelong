@@ -31,8 +31,11 @@ struct Transcript: Equatable, Sendable {
     var group: String?
     var link: URL?
 
-    /// `whole` is what `summary` leaves out of it.
-    struct PendingTool: Equatable, Sendable { let id: String, summary: String; var started: Date? = nil, whole: AgentAsk? = nil }
+    /// `whole` is what `summary` leaves out of it. With `wantsMore` it asks for more rights than the agent has.
+    struct PendingTool: Equatable, Sendable {
+        let id: String, summary: String
+        var started: Date? = nil, whole: AgentAsk? = nil, wantsMore = false
+    }
 
     struct Process: Equatable, Sendable { let pid: Int32, since: Date }
 
@@ -55,12 +58,20 @@ struct Transcript: Equatable, Sendable {
 
     /// It waits for the user. `id` is that of the request or of the tool call it's about, `ask` what `text` leaves out.
     mutating func ask(_ id: String?, _ kind: Question.Kind, _ text: String?, _ ask: AgentAsk? = nil, at date: Date?) {
-        let known = pending.last { $0.id == id }
+        // Of a question only the tool's name says nothing.
+        let known = pending.last { $0.id == id && (kind == .approval || $0.summary.contains(": ")) }
         asked.removeAll { $0.id == id ?? "" }
-        asked.append(Question(id: id ?? "", kind: kind, text: (text ?? known?.summary).map { AgentText.clean($0, max: 160) }, since: date,
+        asked.append(Question(id: id ?? "", kind: kind, text: (text ?? known?.summary).map { AgentText.clean($0, max: 240) }, since: date,
                               ask: ask ?? (kind == .approval ? known?.whole : nil)))
         turnOver = false
         touch(date)
+    }
+
+    /// The call that waits for the user when the tool only tells that one does: the only one, or the only one that wants more. Naming
+    /// another one would have the user approve what they didn't read.
+    var held: PendingTool? {
+        let held = pending.count == 1 ? pending : pending.filter(\.wantsMore)
+        return held.count == 1 ? held[0] : nil
     }
 
     mutating func answered(_ id: String?, at date: Date?) {
@@ -77,7 +88,9 @@ struct Transcript: Equatable, Sendable {
     }
 
     mutating func toolStarted(_ id: String?, _ name: String?, _ input: JSONObject, at date: Date?) {
-        pending.append(PendingTool(id: id ?? "", summary: Self.summary(name ?? "tool", input), started: date, whole: Self.whole(input)))
+        // As Codex and its older versions say it.
+        let wantsMore = input.string("sandbox_permissions") == "require_escalated" || input.bool("with_escalated_permissions") == true
+        pending.append(PendingTool(id: id ?? "", summary: Self.summary(name ?? "tool", input), started: date, whole: Self.whole(input), wantsMore: wantsMore))
         lastEvent = .tool; turnOver = false; failure = nil
         touch(date)
     }
@@ -140,10 +153,17 @@ struct Transcript: Equatable, Sendable {
     /// The answers to choose from, of the first question.
     static func choices(_ input: JSONObject) -> AgentAsk? {
         let questions = input.objects("questions"), first = questions.first ?? input
-        let choices = (first["options"] as? [Any] ?? first["choices"] as? [Any] ?? []).compactMap { c -> String? in
+        let choices = (first["options"] as? [Any] ?? first["choices"] as? [Any] ?? field(input)).compactMap { c -> String? in
             c as? String ?? (c as? JSONObject).flatMap { $0.string("label") ?? $0.string("title") ?? $0.string("text") }
         }
         return choices.isEmpty ? nil : AgentAsk(choices: choices.prefix(6).map { AgentText.clean($0, max: 80) }, more: max(questions.count - 1, 0))
+    }
+
+    /// The answers of a form with one field, which is how Copilot asks. The order of several isn't known here.
+    private static func field(_ input: JSONObject) -> [Any] {
+        guard let fields = input.object("requestedSchema")?.object("properties"), fields.count == 1, let field = fields.first?.value as? JSONObject else { return [] }
+        let one = field.object("items") ?? field
+        return ["enumNames", "enum", "oneOf", "anyOf"].lazy.compactMap { one[$0] as? [Any] }.first ?? []
     }
 
     /// "Bash: npm test", "read_file: main.swift".
@@ -183,10 +203,14 @@ protocol TranscriptReader: Sendable {
     var commands: Set<String> { get }
     /// The words in its arguments that make it a server, which runs the sessions of any folder.
     var servers: Set<String> { get }
+    /// The words that make it a single run, which works on one prompt from start to end.
+    var runs: Set<String> { get }
     /// The commands are of an app that runs its sessions, which say so (`Transcript.app`).
     var isApp: Bool { get }
     /// It tells which process has a session open (`Transcript.process`, set by `complete`), whatever that is called.
     var tellsProcess: Bool { get }
+    /// Of a tool that tells: the processes of its terminals, also before their first prompt.
+    func terminals() -> Set<Int32>
     func files() -> [URL]
     func companions(of file: URL) -> [URL]
     /// The sessions in a file: one, or for a database the latest few. Nil when it can't be read right now.
@@ -197,8 +221,10 @@ protocol TranscriptReader: Sendable {
 
 extension TranscriptReader {
     var servers: Set<String> { [] }
+    var runs: Set<String> { [] }
     var isApp: Bool { false }
     var tellsProcess: Bool { false }
+    func terminals() -> Set<Int32> { [] }
     func companions(of file: URL) -> [URL] { [] }
     func complete(_ transcripts: [Transcript]) -> [Transcript] { transcripts }
 }
@@ -219,7 +245,7 @@ final class TranscriptSource: AgentSessionSource, @unchecked Sendable {
     init(_ reader: any TranscriptReader) { self.reader = reader; tool = reader.tool }
 
     func scan(_ processes: ProcessTable) -> [AgentSession] {
-        let running = processes.tools(named: reader.commands, servers: reader.servers).map { p in
+        let running = processes.tools(named: reader.commands, servers: reader.servers, runs: reader.runs).map { p in
             var p = p
             if reader.isApp { p.kind = .app }
             return p
@@ -229,7 +255,12 @@ final class TranscriptSource: AgentSessionSource, @unchecked Sendable {
             guard let p = t.process else { return reader.tellsProcess && t.isOpen == false ? nil : t }
             return t.ran(since: processes.start(of: p.pid, sessionFrom: p.since))
         }
-        return Self.sessions(tool, transcripts, running, tellsProcess: reader.tellsProcess, now: Date())
+        return Self.sessions(tool, transcripts, Self.unlisted(running, reader.terminals()), tellsProcess: reader.tellsProcess, now: Date())
+    }
+
+    /// Without the terminals that the tool tells of: they have the session that it says, or none yet.
+    static func unlisted(_ running: [ToolProcess], _ terminals: Set<Int32>) -> [ToolProcess] {
+        running.filter { p in p.kind != .one || !terminals.contains(where: p.has) }
     }
 
     /// The latest transcripts, newest first. The folders are listed every 20 s, the files in use looked at every time.
@@ -294,15 +325,21 @@ final class TranscriptSource: AgentSessionSource, @unchecked Sendable {
             }
         }
         let servers = Set(left.compactMap { $0.by?.pid })
-        let tells = tellsProcess || transcripts.contains { $0.runner != nil || $0.isOpen != nil }
+        let logs = transcripts.contains { $0.runner != nil }, tells = tellsProcess || logs || transcripts.contains { $0.isOpen != nil }
         let free = running.filter { p in p.kind != .app && !(p.kind == .daemon && tells) && !servers.contains(p.pid) && !taken.contains(where: p.has) }
-        // Those that a terminal can have.
-        func isFree(_ t: Transcript, _ by: ToolProcess?) -> Bool { by == nil ? t.runner == nil : by?.kind == .daemon && t.isOpen != false }
-        // An open one that no process is known to work on is that of one that began with it, such as `codex exec`. Without one it was
-        // killed. It can also be too new to know.
+        func began(_ t: Transcript) -> Date { t.turnStarted ?? t.lastActivity ?? .distantPast }
+        func isNew(_ t: Transcript) -> Bool { now.timeIntervalSince(began(t)) < lag }
+        let hasServer = running.contains { $0.kind == .server }
+        // Those that a terminal can have. An app's own can be too new to know.
+        func isFree(_ t: Transcript, _ by: ToolProcess?) -> Bool {
+            if let by { return by.kind == .daemon && t.isOpen != false }
+            return t.runner == nil && !(t.app != nil && t.isOpen == true && hasServer && isNew(t))
+        }
+        // Where the logs tell who works on a session, an open one that no process is known to work on is that of a single run, such as
+        // `codex exec`, which has no logs. Without one it was killed. It can also be too new to know.
         func fits(_ t: Transcript, _ by: ToolProcess?, _ processes: [ToolProcess]) -> Bool {
-            guard !tellsProcess, by == nil, t.isOpen == true, let prompt = t.turnStarted, now.timeIntervalSince(prompt) >= lag else { return true }
-            return processes.contains { (-5...120).contains(prompt.timeIntervalSince($0.started)) }
+            guard logs, !tellsProcess, by == nil, t.isOpen == true, !isNew(t) else { return true }
+            return processes.contains { $0.isRun && $0.started <= began(t).addingTimeInterval(5) }
         }
         // First what's open, then what may be, then an app's, unless it's known that a terminal went on with it. A closed one can be of a
         // terminal with an older version, which doesn't tell.
@@ -316,7 +353,8 @@ final class TranscriptSource: AgentSessionSource, @unchecked Sendable {
                 for (t, by) in here where turn(t, by) == n && mine.count < (t.isOpen == false ? terminals : processes).count { mine.append(t) }
             }
             // With several in one folder there's no telling which process is whose.
-            out += mine.map { session(tool, $0.inTerminal, pid: processes.count == 1 ? processes[0].pid : nil, now: now) }
+            let only = processes.count == 1 ? processes[0] : nil
+            out += mine.map { session(tool, $0.inTerminal, pid: only?.pid, isShared: only?.kind != .one, now: now) }
             left.removeAll { l in mine.contains { $0.id == l.t.id } }
             if terminals.count > mine.count {
                 unused += terminals.dropFirst(mine.count)
@@ -324,10 +362,12 @@ final class TranscriptSource: AgentSessionSource, @unchecked Sendable {
             }
             if !tellsProcess, cwd == "/" || cwd == home { anywhere += processes.filter { $0.kind != .one || mine.count < processes.count } }
         }
-        // A terminal can have a session of another folder open. A tool that tells which process began it calls it open for longer.
-        if !tellsProcess, let since = unused.map(\.started).min()?.addingTimeInterval(-5) {
+        // A terminal can have a session of another folder open. A tool that tells which process began it calls it open for longer: then
+        // only a prompt since that is gone shows that another one has it.
+        if let since = unused.map(\.started).min()?.addingTimeInterval(-5) {
             let mine = left.filter { t, by in
-                t.isOpen == true && isFree(t, by) && (t.app == nil || by != nil) && t.lastActivity ?? .distantPast >= since && fits(t, by, unused)
+                t.isOpen == true && isFree(t, by) && (t.app == nil || by != nil) && fits(t, by, unused)
+                    && (tellsProcess ? by == nil && began(t) >= since : t.lastActivity ?? .distantPast >= since)
             }.prefix(unused.count).map(\.t)
             out += mine.map { session(tool, $0.inTerminal, pid: unused.count == 1 && isSure ? unused[0].pid : nil, now: now) }
             left.removeAll { l in mine.contains { $0.id == l.t.id } }
@@ -343,7 +383,7 @@ final class TranscriptSource: AgentSessionSource, @unchecked Sendable {
             if t.isOpen == false, t.app == nil, by?.kind != .server, t.turnOver != false { continue }
             let stays = t.app != nil || !t.asked.isEmpty || by != nil && !t.pending.isEmpty
             guard now.timeIntervalSince(t.lastActivity ?? .distantPast) < (stays ? 24 * 3600 : 30 * 60) else { continue }
-            out.append(session(tool, t, pid: by?.kind == .server ? by?.pid : nil, now: now))
+            out.append(session(tool, t, pid: by?.kind == .server ? by?.pid : nil, isShared: true, now: now))
         }
         return out
     }
@@ -354,7 +394,7 @@ final class TranscriptSource: AgentSessionSource, @unchecked Sendable {
         return plain(a) == plain(b)
     }
 
-    private static func session(_ tool: AITool, _ t: Transcript, pid: Int32?, now: Date) -> AgentSession {
+    private static func session(_ tool: AITool, _ t: Transcript, pid: Int32?, isShared: Bool = false, now: Date) -> AgentSession {
         let quiet = now.timeIntervalSince(t.lastActivity ?? .distantPast)
         let busy = switch t.turnOver {
         // Some tools try again by themselves after an error.
@@ -365,7 +405,7 @@ final class TranscriptSource: AgentSessionSource, @unchecked Sendable {
         }
         // Some tools log a request also when it's approved right away, by a rule.
         let question = t.asked.first { now.timeIntervalSince($0.since ?? .distantPast) >= 2 }
-        return AgentSession(id: "\(tool.id):\(t.id)", tool: tool, pid: pid, sessionId: t.id, cwd: t.cwd ?? "?",
+        return AgentSession(id: "\(tool.id):\(t.id)", tool: tool, pid: pid, isShared: isShared && pid != nil, sessionId: t.id, cwd: t.cwd ?? "?",
                             project: ProjectName.from(cwd: t.cwd ?? "?"), group: t.group, title: t.title.map { AgentText.clean($0, max: 120) }, entrypoint: t.app, link: t.link,
                             status: question != nil ? .waiting : busy ? .busy : .idle,
                             since: question.map { $0.since ?? t.lastActivity } ?? (busy ? t.turnStarted ?? t.lastActivity : t.lastActivity),

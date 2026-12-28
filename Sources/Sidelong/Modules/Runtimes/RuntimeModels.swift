@@ -193,11 +193,13 @@ struct IdleAgent: Identifiable, Equatable, Sendable {
     var isBot = false
     var isRead = false
     var said: String? = nil
+    /// Why its last piece of work stopped, if with an error that `local` doesn't tell.
+    var failure: String? = nil
 
     /// What it did last.
     var session: RuntimeSession {
-        RuntimeSession(id: id, source: source, agent: name, launcher: launcher, title: title, state: .done, since: lastActive, activity: local?.headline,
-                       said: said, folder: folder, local: local, url: url, isRead: isRead, isFailed: local?.hasFailed == true, emoji: emoji, isBot: isBot)
+        RuntimeSession(id: id, source: source, agent: name, launcher: launcher, title: title, state: .done, since: lastActive, activity: failure ?? local?.headline,
+                       said: said, folder: folder, local: local, url: url, isRead: isRead, isFailed: failure != nil || local?.hasFailed == true, emoji: emoji, isBot: isBot)
     }
 }
 

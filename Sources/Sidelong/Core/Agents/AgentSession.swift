@@ -50,6 +50,8 @@ struct AgentSession: Identifiable, Equatable, Sendable {
     let id: String
     let tool: AITool
     var pid: Int32? = nil
+    /// The process has other sessions too, and goes on when this one is closed.
+    var isShared = false
     var sessionId: String? = nil
     /// The id claude.ai knows it by, when it's connected there (Remote Control).
     var bridgeSessionId: String? = nil

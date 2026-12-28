@@ -103,6 +103,7 @@ actor CopilotCloud {
         for t in tasks {
             let id = lineId(t), name = t.repository ?? "GitHub"
             let isNew = now.timeIntervalSince(t.updated ?? .distantPast) < AgentSession.recentlyDoneWindow
+            let failure: String? = switch t.state { case .failed: "Stopped with an error"; case .timedOut: "Took too long"; default: nil }
             let state: RuntimeSession.State? = switch t.state {
             case .queued: .queued
             case .working: .running
@@ -113,13 +114,12 @@ actor CopilotCloud {
             guard let state else {
                 // Who stopped it knows.
                 host.idle.append(IdleAgent(id: id, name: name, title: t.title, source: .copilotCloud, lastActive: t.updated, url: t.url,
-                                           isRead: t.state == .stopped))
+                                           isRead: t.state == .stopped, failure: failure))
                 continue
             }
             host.sessions.append(RuntimeSession(
                 id: id, source: .copilotCloud, agent: name, title: t.title, state: state, since: state == .running ? t.started ?? t.updated : t.updated,
-                activity: t.state == .failed ? "Stopped with an error" : t.state == .timedOut ? "Took too long" : nil, folder: nil, url: t.url,
-                isFailed: t.state == .failed || t.state == .timedOut))
+                activity: failure, folder: nil, url: t.url, isFailed: failure != nil))
         }
         return host
     }

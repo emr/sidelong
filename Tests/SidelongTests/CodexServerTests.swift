@@ -113,6 +113,31 @@ final class CodexServerTests: XCTestCase {
         XCTAssertEqual(found.map(\.turnOver), [false, true, false, true, false])
     }
 
+    func testTheDatabasesCanBeElsewhere() throws {
+        try home.database("db/logs_1.sqlite", "CREATE TABLE logs (id INTEGER PRIMARY KEY, ts INTEGER)")
+        for line in [#"sqlite_home = "db""#, "sqlite_home='\(home.url.path)/db'   # not here"] {
+            try home.write("config.toml", "model = \"x\"\n\(line)\n\n[features]\nx = true\n")
+            XCTAssertEqual(CodexServer.newest("logs", in: home.url)?.lastPathComponent, "logs_1.sqlite")
+        }
+        try home.write("config.toml", "[profiles.x]\nsqlite_home = \"db\"\n")
+        XCTAssertEqual(CodexServer.newest("logs", in: home.url)?.lastPathComponent, "logs_2.sqlite")
+    }
+
+    /// The server tells that a session waits for an approval, but not for which call.
+    func testAnApprovalOfOneOfSeveralCalls() throws {
+        let waits = #"{"type":"active","activeFlags":["waitingOnApproval"]}"#
+        try serve([message(thread(1, waits)), message(thread(2, waits))])
+        let found = CodexTranscripts(root: home.url).complete(["a", "b"].map { id in
+            var t = Transcript(id: id)
+            t.prompt("Go", at: Date(timeIntervalSince1970: 1))
+            t.toolStarted("1", "exec_command", ["cmd": "make install", "sandbox_permissions": id == "a" ? "require_escalated" : "use_default"], at: Date(timeIntervalSince1970: 3))
+            t.toolStarted("2", "exec_command", ["cmd": "ls"], at: Date(timeIntervalSince1970: 3))
+            return t
+        })
+        XCTAssertEqual(found.map { $0.asked.map(\.text) }, [["Bash: make install"], [nil]])
+        XCTAssertEqual(found.map { $0.asked.map(\.kind) }, [[.approval], [.approval]])
+    }
+
     /// The logs come late, and `codex exec` has none: then what the server says isn't about the last prompt.
     func testTheServerIsBehindTheSession() throws {
         let idle = #"{"type":"idle"}"#

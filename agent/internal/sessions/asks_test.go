@@ -123,6 +123,50 @@ func TestCodexServer(t *testing.T) {
 	}
 }
 
+func TestWhereCodexsDatabasesAre(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CODEX_SQLITE_HOME", "")
+	for settings, want := range map[string]string{
+		"": root, `sqlite_home = "db"`: filepath.Join(root, "db"), `sqlite_home='~/db' # here`: filepath.Join(home(), "db"), "[profiles.x]\nsqlite_home = \"db\"": root,
+		"model = \"x\"\nsqlite_home = \"" + strings.ReplaceAll(filepath.Join(root, "x"), `\`, `\\`) + "\"\r\n[features]": filepath.Join(root, "x"),
+	} {
+		write(t, root, "config.toml", settings)
+		if got := codexDatabases(root); got != want {
+			t.Errorf("%s: %s", settings, got)
+		}
+	}
+	t.Setenv("CODEX_SQLITE_HOME", filepath.Join(root, "y"))
+	for settings, want := range map[string]string{"": "y", `sqlite_home = "db"`: "db"} {
+		write(t, root, "config.toml", settings)
+		if got := codexDatabases(root); got != filepath.Join(root, want) {
+			t.Error(settings, got)
+		}
+	}
+}
+
+// Some tools only tell that a call waits, not which.
+func TestWhichCallIsHeld(t *testing.T) {
+	x := transcript{id: "a"}
+	add := func(id string, input object) string {
+		x.toolStarted(id, "shell", input, time.Time{})
+		return x.held()
+	}
+	if got := x.held() + add("a", object{"command": "rm -r maps"}); got != "a" {
+		t.Fatal(got)
+	}
+	if got := add("b", object{"command": "ls"}); got != "" {
+		t.Fatal(got)
+	}
+	x.ask(x.held(), approval, "", time.Time{})
+	asks(t, x, approval, "")
+	if got := add("c", object{"cmd": "make install", "sandbox_permissions": "require_escalated"}); got != "c" {
+		t.Fatal(got)
+	}
+	if got := add("d", object{"command": "make", "with_escalated_permissions": true}); got != "" {
+		t.Fatal(got)
+	}
+}
+
 func TestWhatCodexHasOpen(t *testing.T) {
 	root := t.TempDir()
 	isOpen := func() *bool { return codex(root).complete([]transcript{{id: "a"}})[0].isOpen }
@@ -246,9 +290,14 @@ func TestKimiAsks(t *testing.T) {
 	root := t.TempDir()
 	wire := "sessions/wd/s1/agents/main/wire.jsonl"
 	asking := []string{`{"type":"turn.prompt","time":1767348000000,"turnId":1,"input":[{"type":"text","text":"Go"}]}`,
-		`{"type":"interaction.request","time":1767348001000,"id":"i","kind":"approval","request":{"toolName":"Shell","input":{"command":"make"}}}`}
+		`{"type":"interaction.request","time":1767348001000,"id":"i","kind":"approval","request":{"toolName":"Bash","action":"Running: make","display":{"kind":"command","command":"make","cwd":"/x","description":"Build it"}}}`}
 	write(t, root, wire, asking...)
 	asks(t, one(t, kimi(root)), approval, "Bash: make")
+	for display, want := range map[string]string{`{"kind":"file_io","operation":"edit","path":"/x/river.svg"}`: "Tool: river.svg", `{"kind":"url_fetch","url":"https://example.com/map"}`: "Tool: https://example.com/map",
+		`{"kind":"generic","summary":"Approve Tool","detail":{"query":"rivers"}}`: "Tool: rivers"} {
+		write(t, root, wire, `{"type":"interaction.request","time":1767348001000,"id":"i","kind":"approval","request":{"toolName":"Tool","display":`+display+`}}`)
+		asks(t, one(t, kimi(root)), approval, want)
+	}
 	write(t, root, wire, append(asking, `{"type":"interaction.resolved","time":1767348002000,"id":"i"}`)...)
 	asks(t, one(t, kimi(root)), "", "")
 	for line, want := range map[string]string{`"completed"`: "turnEnd", `"cancelled"`: "interrupted", `"failed","error":{"message":"Overloaded"}`: "failed"} {

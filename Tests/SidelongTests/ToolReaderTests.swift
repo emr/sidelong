@@ -82,6 +82,8 @@ final class ToolReaderTests: XCTestCase {
         t = try XCTUnwrap(cline("pending", prompt, call).first)
         XCTAssertEqual(t.lastPrompt, "Now the legend")
         XCTAssertEqual(t.asked, [.init(id: "c", kind: .approval, text: "Bash: make; ls", since: utc("2026-01-02T10:00:09Z"))])
+        let calls = #"{"role":"assistant","ts":1767348006000,"content":[{"type":"tool_use","id":"c","name":"run_commands","input":{"commands":["make"]}},{"type":"tool_use","id":"d","name":"read_files","input":{"path":"/x"}}]}"#
+        XCTAssertEqual(try cline("pending", prompt, calls).first?.asked, [.init(id: "", kind: .approval, text: nil, since: utc("2026-01-02T10:00:09Z"))], "either")
         t = try XCTUnwrap(cline("running", prompt, call, result).first)
         XCTAssertEqual(t.pending, [])
         XCTAssertEqual(t.turnOver, false)
@@ -129,6 +131,23 @@ final class ToolReaderTests: XCTestCase {
         XCTAssertEqual(try pi(call, inside).asked.map(\.text), ["bash"])
         XCTAssertEqual(try pi(call, inside, result).asked, [])
         XCTAssertEqual(try pi(assistant("toolUse", #"{"type":"toolCall","id":"q","name":"ask","arguments":{"questions":[{"id":"a","question":"Which map?"}]}}"#)).asked.map(\.text), ["Which map?"])
+        func form(_ html: String) throws -> Transcript.Question? {
+            let input = String(decoding: try JSONSerialization.data(withJSONObject: ["html": html]), as: UTF8.self)
+            return try pi(assistant("toolUse", #"{"type":"toolCall","id":"q","name":"ask","arguments":\#(input)}"#)).asked.first
+        }
+        var asked = try form("""
+            <form><p>Both maps are done.</p><fieldset><legend>Which <b>map</b> &amp; color?</legend>
+            <label><input type="radio" name="map" value="r" checked> The river</label> <label><input name='map' type='radio' value="c">The
+            coast</label></fieldset><p>And how?</p><label>Notes <input type="text" name="notes"></label></form>
+            """)
+        XCTAssertEqual(asked?.text, "Which map & color?")
+        XCTAssertEqual(asked?.ask, AgentAsk(choices: ["The river", "The coast"], more: 1))
+        asked = try form(#"<form><p>Which map?</p><select name="map"><option value="r">The river</option><option>The coast</select></form>"#)
+        XCTAssertEqual(asked?.text, "Which map?")
+        XCTAssertEqual(asked?.ask, AgentAsk(choices: ["The river", "The coast"]))
+        asked = try form("<form><input name=\"map\"></form>")
+        XCTAssertNil(asked?.text)
+        XCTAssertNil(asked?.ask)
         t = try pi(call, result, assistant("stop", #"{"type":"text","text":"Done."}"#))
         XCTAssertEqual(t.turnOver, true)
         XCTAssertEqual(t.lastReply, "Done.")
@@ -180,9 +199,12 @@ final class ToolReaderTests: XCTestCase {
         XCTAssertNil(t.isOpen)
         let reader = GrokTranscripts(root: home.url), read = reader.files().flatMap { reader.read($0) ?? [] }
         try home.write("active_sessions.json", "[]")
-        XCTAssertEqual(reader.complete(read).map(\.isOpen), [false], "it was closed")
+        XCTAssertEqual(reader.complete(read).map(\.process), [nil], "it was closed, or is one of `grok -p`")
+        XCTAssertEqual(reader.terminals(), [])
+        try home.write("active_sessions.json", #"[{"session_id":"s1","pid":4711,"opened_at":"2026-01-02T09:00:00Z"},{"session_id":"new","pid":4712,"opened_at":"2026-01-02T09:00:00Z"}]"#)
+        XCTAssertEqual(reader.terminals(), [4711, 4712])
         try FileManager.default.removeItem(at: home.folder("active_sessions.json"))
-        XCTAssertEqual(reader.complete(read).map(\.isOpen), [nil], "an older version doesn't tell")
+        XCTAssertEqual(reader.terminals(), [], "an older version doesn't tell")
         XCTAssertEqual(try grok([prompt, call], "permission_requested", "permission_resolved").asked, [])
         t = try grok([prompt, #""sessionUpdate":"tool_call","toolCallId":"q","title":"Ask","_meta":{"x.ai/tool":{"name":"ask_user_question"}},"rawInput":{"questions":[{"question":"Which map?"}]}"#])
         XCTAssertEqual(t.asked.map(\.text), ["Which map?"])

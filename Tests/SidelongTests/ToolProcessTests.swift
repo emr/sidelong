@@ -13,6 +13,7 @@ final class ToolProcessTests: XCTestCase {
         XCTAssertEqual(found.map(\.kind), [.one, .daemon, .server, .daemon])
         XCTAssertEqual(found.map(\.programs), [[11], [], [21], []])
         XCTAssertTrue(found[0].has(10) && found[0].has(11) && !found[0].has(12))
+        XCTAssertEqual(ProcessTable.tools(hits, servers: [12, 20, 21, 30], runs: [10, 11]) { $0 == 40 ? nil : "/x" }.map(\.isRun), [true, false, false, false])
     }
 
     func testThisProcess() {

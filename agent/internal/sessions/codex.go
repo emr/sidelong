@@ -10,7 +10,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,7 +22,7 @@ import (
 // codex: ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl. As in Sidelong's Core/Agents/Sources/CodexTranscripts.swift and
 // CodexServer.swift.
 func codex(root string) reader {
-	return reader{tool: "codex", commands: []string{"codex"}, servers: []string{"app-server"},
+	return reader{tool: "codex", commands: []string{"codex"}, servers: []string{"app-server"}, runs: []string{"exec", "e", "review"},
 		files: func() []string { return walk(filepath.Join(root, "sessions"), hasExt(".jsonl")) },
 		read: func(file string) ([]transcript, bool) {
 			head, tail, ok := ends(file, 256<<10, 256<<10)
@@ -121,11 +123,11 @@ func codex(root string) reader {
 				case state == idle && !t.isNewer():
 					t.stop(time.Time{})
 				case (state == approval || state == answer) && len(t.asked) == 0:
-					call := pendingTool{started: t.lastActivity}
+					at := t.lastActivity
 					if n := len(t.pending); n > 0 {
-						call = t.pending[n-1]
+						at = t.pending[n-1].started
 					}
-					t.ask(call.id, state, "", call.started)
+					t.ask(t.held(), state, "", at)
 				}
 			}
 			return all
@@ -180,7 +182,7 @@ func codexTitles(root string, all []transcript) {
 
 // newestDatabase: Codex's databases have a number: "state_5.sqlite". It goes up when their shape changes.
 func newestDatabase(root, name string) (newest string) {
-	files, _ := filepath.Glob(filepath.Join(root, name+"_*.sqlite"))
+	files, _ := filepath.Glob(filepath.Join(codexDatabases(root), name+"_*.sqlite"))
 	most := -1
 	for _, f := range files {
 		number := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(f), name+"_"), ".sqlite")
@@ -189,6 +191,32 @@ func newestDatabase(root, name string) (newest string) {
 		}
 	}
 	return newest
+}
+
+var sqliteHome = regexp.MustCompile(`^\s*sqlite_home\s*=\s*(?:"([^"]+)"|'([^']+)')`)
+
+// codexDatabases: the user can keep them in another folder: `sqlite_home` in config.toml, or else an environment variable.
+func codexDatabases(root string) string {
+	settings, _ := os.ReadFile(filepath.Join(root, "config.toml"))
+	path := ""
+	for line := range strings.Lines(string(settings)) {
+		if strings.HasPrefix(strings.TrimSpace(line), "[") { // it's before the tables
+			break
+		}
+		if hit := sqliteHome.FindStringSubmatch(line); hit != nil {
+			path = first(strings.ReplaceAll(hit[1], `\\`, `\`), hit[2])
+		}
+	}
+	if path = first(path, os.Getenv("CODEX_SQLITE_HOME")); path == "" {
+		return root
+	}
+	if rest, ok := strings.CutPrefix(path, "~"); ok {
+		return filepath.Join(home(), rest)
+	}
+	if !filepath.IsAbs(path) {
+		return filepath.Join(root, path)
+	}
+	return path
 }
 
 // codexRunners adds the process that wrote each session's latest log line, and when. Older versions don't log that.

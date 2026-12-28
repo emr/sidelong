@@ -56,9 +56,9 @@ struct CursorTranscripts: TranscriptReader {
             var t = Transcript(id: id)
             t.cwd = Self.folder(row); t.title = row.string("name")
             for m in messages(of: id, db) { Self.add(m, to: &t) }
-            let updated = [row.date("updated"), t.lastActivity].compactMap { $0 }.max(), call = t.pending.last, isStopped = row.string("status") == "aborted"
+            let updated = [row.date("updated"), t.lastActivity].compactMap { $0 }.max(), isStopped = row.string("status") == "aborted"
             if row.count("blocked") == 1 {
-                if t.asked.isEmpty { t.ask(call?.id, .approval, nil, at: call?.started ?? updated) }
+                if t.asked.isEmpty { t.ask(t.held?.id, .approval, nil, at: t.pending.last?.started ?? updated) }
             } else if row.count("generating") > 0 || row.string("status") == "generating" {
                 t.turnOver = false
             } else if t.asked.isEmpty || isStopped {

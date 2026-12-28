@@ -20,6 +20,7 @@ type process struct {
 	// Only filled in by tools():
 	cwd      string
 	kind     kind
+	isRun    bool    // it works on one prompt and ends, such as `codex exec`
 	programs []int32 // the programs it started, if it's their launcher
 }
 
@@ -135,26 +136,31 @@ func (p process) runs(session time.Time) bool {
 }
 
 // tools returns the processes of the tool whose command is called one of `names`. A launcher and the program it starts
-// count once. One with an argument of `servers` is a server.
-func (p *processes) tools(names, servers []string) (found []process) {
-	hits := map[int32]bool{} // whether it's a server
+// count once. One with an argument of `servers` is a server, one with an argument of `runs` a single run.
+func (p *processes) tools(names, servers, runs []string) (found []process) {
+	hits, isRun := map[int32]bool{}, map[int32]bool{} // the first says whether it's a server
 	for pid, x := range p.byPID {
 		if slices.Contains(names, x.name) {
 			hits[pid] = false
-			if len(servers) > 0 {
+			if len(servers)+len(runs) > 0 {
 				arguments, _ := (&ps.Process{Pid: pid}).CmdlineSlice()
 				if len(arguments) > 0 && base(arguments[0]) == "codex-linux-sandbox" { // Codex, for a command that it runs
 					delete(hits, pid)
 					continue
 				}
 				hits[pid] = slices.ContainsFunc(arguments, func(a string) bool { return slices.Contains(servers, a) })
+				isRun[pid] = slices.ContainsFunc(arguments, func(a string) bool { return slices.Contains(runs, a) })
 			}
 		}
 	}
-	return p.grouped(hits, func(pid int32) string {
+	found = p.grouped(hits, func(pid int32) string {
 		cwd, _ := (&ps.Process{Pid: pid}).Cwd()
 		return trimFolder(cwd)
 	})
+	for i := range found {
+		found[i].isRun = isRun[found[i].pid]
+	}
+	return found
 }
 
 func (p *processes) grouped(hits map[int32]bool, folder func(int32) string) (found []process) {

@@ -322,6 +322,11 @@ final class InboxTests: XCTestCase {
         see(row(.working, 60, at: 60), at: 60)
         see(row(.stopped, 70, at: 70), at: 70)
         XCTAssertEqual(ids, [], "the user stopped it")
+        see(row(.working, 80, at: 80), at: 80)
+        see(row(.failed, 81, at: 120), at: 120)
+        XCTAssertEqual(ids, [id])
+        XCTAssertEqual(inbox.results.first?.session.isFailed, true, "also when it's seen late")
+        XCTAssertEqual(inbox.results.first?.session.activity, "Stopped with an error")
         see(row(.done, 80, at: 80), at: 80)
         XCTAssertEqual(ids, [id])
         inbox.forget(.copilotCloud)
@@ -357,6 +362,20 @@ final class InboxTests: XCTestCase {
         see(mac([], idle: [IdleAgent(id: "a", name: "atlas", source: .local, lastActive: start + 60, local: local)]), at: 45)
         XCTAssertEqual(ids, ["a"])
         XCTAssertEqual(inbox.results.first?.session.local?.pid, 7)
+    }
+
+    /// An editor's server runs all its sessions: one that's no longer listed wasn't closed by the user.
+    func testASessionOfASharedProcessIsntClosedWithIt() {
+        func done(_ id: String, isShared: Bool) -> RuntimeSession {
+            var s = session(id, .done, 1)
+            s.local = AgentSession(id: id, tool: .codex, pid: 7, isShared: isShared, cwd: "", project: "", status: .idle)
+            return s
+        }
+        see(mac([session("a", .running), session("b", .running)]), at: 0)
+        see(mac([done("a", isShared: true), done("b", isShared: false)]), at: 1)
+        XCTAssertEqual(ids.sorted(), ["a", "b"])
+        see(mac([]), at: 40)
+        XCTAssertEqual(ids, ["a"])
     }
 
     func testQuestionsOfLongAgoAreForgotten() {

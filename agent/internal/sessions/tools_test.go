@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -87,6 +88,7 @@ func TestCline(t *testing.T) {
 	if x.lastPrompt != "Now the legend" {
 		t.Fatal(x.lastPrompt)
 	}
+	asks(t, read("pending", prompt+strings.Replace(call, `"content":[`, `"content":[{"type":"tool_use","id":"d","name":"read_files","input":{"path":"/x"}},`, 1)), approval, "")
 	expect(t, read("running", prompt+call+result), "/home/me/atlas-web", "Maps", "", &no)
 	asks(t, read("running", prompt+call+result+`,{"role":"assistant","content":[{"type":"tool_use","id":"q","name":"ask_question","input":{"question":"Which map?"}}]}`), answer, "Which map?")
 	expect(t, read("idle", prompt+call+result+`,{"role":"assistant","content":[{"type":"text","text":"Done."}]}`), "/home/me/atlas-web", "Maps", "", &yes)
@@ -123,6 +125,12 @@ func TestPi(t *testing.T) {
 	asks(t, read(call, inside, result), "", "")
 	expect(t, x, "/home/me/atlas-web", "Maps", "", &no)
 	asks(t, read(says("toolUse", `{"type":"toolCall","id":"q","name":"ask","arguments":{"questions":[{"question":"Which map?"}]}}`, "")), answer, "Which map?")
+	for form, want := range map[string]string{
+		`<form><p>Both maps are done.</p><fieldset><legend>Which <b>map</b> &amp; color?</legend><label><input type='radio' name='map'> The river</label></fieldset><p>And how?</p><input name='how'></form>`: "Which map & color?",
+		`<form><h2>Maps</h2><p>Which\nmap?</p><select name='map'><option>The river</select></form>`:                                                                                                           "Which map?",
+		`<form><input name='map'></form>`: ""} {
+		asks(t, read(says("toolUse", `{"type":"toolCall","id":"q","name":"ask","arguments":{"html":"`+form+`"}}`, "")), answer, want)
+	}
 	expect(t, read(says("stop", `{"type":"text","text":"Done."}`, "")), "/home/me/atlas-web", "Maps", "", &yes)
 	if x = read(says("error", "", `,"errorMessage":"Out of credits"`)); x.failure != "Out of credits" {
 		t.Fatalf("%+v", x)
@@ -215,14 +223,16 @@ func TestGrokAsksAndFails(t *testing.T) {
 	if x.owner.pid != 4711 || x.owner.since.IsZero() || x.isOpen != nil {
 		t.Fatalf("%+v", x)
 	}
-	// It was closed, or an older version doesn't tell.
-	root, closed := t.TempDir(), transcript{id: "s1", isOpen: &no}
-	if all := grok(root).complete([]transcript{closed}); all[0].isOpen != nil {
-		t.Fatalf("%+v", all[0])
+	// It was closed, is one of `grok -p`, or an older version doesn't tell.
+	root := t.TempDir()
+	for _, list := range []string{"", "[]", `[{"session_id":"new","pid":4711}]`} {
+		write(t, root, "active_sessions.json", list)
+		if all := grok(root).complete([]transcript{{id: "s1"}}); all[0].owner.pid != 0 || all[0].isClosed() {
+			t.Fatalf("%+v", all[0])
+		}
 	}
-	write(t, root, "active_sessions.json", "[]")
-	if all := grok(root).complete([]transcript{closed}); !all[0].isClosed() {
-		t.Fatalf("%+v", all[0])
+	if got := grok(root).terminals(); !slices.Equal(got, []int32{4711}) {
+		t.Fatal(got)
 	}
 	asks(t, read("permission_resolved", call), "", "")
 	asks(t, read("turn_started", `"sessionUpdate":"tool_call","toolCallId":"q","title":"Ask","_meta":{"x.ai/tool":{"name":"ask_user_question"}},"rawInput":{"questions":[{"question":"Which map?"}]}`), answer, "Which map?")

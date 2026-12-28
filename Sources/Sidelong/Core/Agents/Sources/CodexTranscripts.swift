@@ -8,6 +8,7 @@ struct CodexTranscripts: TranscriptReader {
     let tool = AITool.codex
     let commands: Set<String> = ["codex"]
     let servers: Set<String> = ["app-server"]
+    let runs: Set<String> = ["exec", "e", "review"]
     var root = AgentFiles.folder("CODEX_HOME", ".codex")
 
     func files() -> [URL] { AgentFiles.list(root.appendingPathComponent("sessions")) { $0.pathExtension == "jsonl" } }
@@ -77,8 +78,7 @@ struct CodexTranscripts: TranscriptReader {
             guard let i = all.firstIndex(where: { $0.id == id }) else { continue }
             switch state {
             case .waiting(let kind) where all[i].asked.isEmpty:
-                let call = all[i].pending.last
-                all[i].ask(call?.id, kind, nil, at: call?.started ?? all[i].lastActivity)
+                all[i].ask(all[i].held?.id, kind, nil, at: all[i].pending.last?.started ?? all[i].lastActivity)
             // It was closed, or stopped without a note. But the logs come up to ten seconds late, and `codex exec` has none.
             case .idle where !all[i].isNewer(than: all[i].runner!): all[i].endTurn(.interrupted, at: nil)
             default: break

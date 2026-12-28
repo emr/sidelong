@@ -290,6 +290,12 @@ func grok(root string) reader {
 		}
 		return []string{filepath.Join(filepath.Dir(file), "events.jsonl")}
 	}
+	list := func() []object {
+		data, _ := os.ReadFile(filepath.Join(root, "active_sessions.json"))
+		var open any
+		json.Unmarshal(data, &open)
+		return objects(open)
+	}
 	return reader{tool: "grok", commands: []string{"grok"}, companions: events, tellsProcess: true,
 		files: func() []string {
 			return append(walk(filepath.Join(root, "sessions"), hasName("updates.jsonl")), hostFiles(filepath.Join(root, "agent-host"))...)
@@ -306,8 +312,7 @@ func grok(root string) reader {
 			}
 			escaped, _ := url.PathUnescape(filepath.Base(filepath.Dir(dir)))
 			t := transcript{id: first(summary.obj("info").str("id"), filepath.Base(dir)),
-				cwd: first(summary.obj("info").str("cwd"), escaped), title: first(summary.str("generated_title"), summary.str("session_summary")),
-				isOpen: &no} // unless it's in the list
+				cwd: first(summary.obj("info").str("cwd"), escaped), title: first(summary.str("generated_title"), summary.str("session_summary"))}
 			text, speaker := "", "" // messages come in chunks
 			lines(tail, func(o object) {
 				u := o.obj("params").obj("update")
@@ -362,27 +367,22 @@ func grok(root string) reader {
 				}
 			}, `"permission_re`, `"turn_`)
 			if t.goesOn() && len(t.asked) == 0 && !since.IsZero() {
-				id := ""
-				if n := len(t.pending); n > 0 {
-					id = t.pending[n-1].id
-				}
-				t.ask(id, approval, "", since)
+				t.ask(t.held(), approval, "", since)
 			}
 			return []transcript{t}, true
 		},
-		complete: func(all []transcript) []transcript {
-			data, _ := os.ReadFile(filepath.Join(root, "active_sessions.json"))
-			var open any
-			json.Unmarshal(data, &open)
-			if _, tells := open.([]any); !tells {
-				for i := range all {
-					all[i].isOpen = nil
-				}
+		// Every terminal is in the list. A `grok -p` or an editor's `grok agent` isn't, so they get what was used in their folder.
+		terminals: func() (found []int32) {
+			for _, o := range list() {
+				found = append(found, o.whole("pid"))
 			}
-			for _, o := range objects(open) {
+			return found
+		},
+		complete: func(all []transcript) []transcript {
+			for _, o := range list() {
 				for i := range all {
 					if pid := o.whole("pid"); pid > 0 && all[i].id == o.str("session_id") {
-						all[i].owner, all[i].isOpen = owner{pid, o.time("opened_at")}, nil
+						all[i].owner = owner{pid, o.time("opened_at")}
 					}
 				}
 			}
@@ -513,9 +513,12 @@ func kimi(root string) reader {
 					t.stop(at)
 				case kind == "interaction.request" && o.str("kind") == "approval":
 					request := o.obj("request")
-					input := request.obj("input")
+					// What it shows the user: a command, a path, an address, or for other tools' own calls all of their input.
+					input := request.obj("display")
 					if input == nil {
-						input = request.obj("args")
+						input = request.obj("input")
+					} else if detail := input.obj("detail"); detail != nil {
+						input = detail
 					}
 					t.ask(o.str("id"), approval, callSummary(first(request.str("toolName"), "tool"), input), at)
 				case kind == "interaction.request" && o.str("kind") == "question":

@@ -11,6 +11,8 @@ struct ToolProcess: Equatable, Sendable {
     let cwd: String
     let started: Date
     var kind = Kind.one
+    /// It works on one prompt and ends, such as `codex exec`.
+    var isRun = false
     /// The programs it started, if it's their launcher.
     var programs: Set<Int32> = []
 
@@ -19,14 +21,16 @@ struct ToolProcess: Equatable, Sendable {
 
 extension ProcessTable {
     /// The processes of the tool whose command is called one of `names`. A launcher and the program it starts count once.
-    /// One with an argument of `servers` is a server.
-    func tools(named names: Set<String>, servers words: Set<String> = []) -> [ToolProcess] {
+    /// One with an argument of `servers` is a server, one with an argument of `runs` a single run.
+    func tools(named names: Set<String>, servers: Set<String> = [], runs: Set<String> = []) -> [ToolProcess] {
         let hits = all.filter { names.contains(ProcessNames.shared.name(of: $0)) }
-        let servers = words.isEmpty ? [] : hits.map(\.pid).filter { Self.arguments($0)?.dropFirst().contains(where: words.contains) ?? false }
-        return Self.tools(hits, servers: Set(servers), folder: Self.workingDirectory)
+        let words = servers.union(runs)
+        let said = words.isEmpty ? [] : hits.map { ($0.pid, words.intersection(Self.arguments($0.pid)?.dropFirst() ?? [])) }
+        func pids(_ some: Set<String>) -> Set<Int32> { Set(said.filter { !some.isDisjoint(with: $0.1) }.map(\.0)) }
+        return Self.tools(hits, servers: pids(servers), runs: pids(runs), folder: Self.workingDirectory)
     }
 
-    static func tools(_ hits: [Process], servers: Set<Int32>, folder: (Int32) -> String?) -> [ToolProcess] {
+    static func tools(_ hits: [Process], servers: Set<Int32>, runs: Set<Int32> = [], folder: (Int32) -> String?) -> [ToolProcess] {
         let pids = Set(hits.map(\.pid))
         func isStarted(by launcher: Int32, _ p: Process) -> Bool { p.ppid == launcher && servers.contains(p.pid) == servers.contains(launcher) }
         return hits.filter { !(pids.contains($0.ppid) && isStarted(by: $0.ppid, $0)) }.compactMap { p in
@@ -34,7 +38,7 @@ extension ProcessTable {
             // The first one in a terminal starts the daemon.
             let isDaemon = p.ppid <= 1 || pids.contains(p.ppid)
             return ToolProcess(pid: p.pid, cwd: cwd, started: p.start, kind: !servers.contains(p.pid) ? .one : isDaemon ? .daemon : .server,
-                               programs: Set(hits.filter { isStarted(by: p.pid, $0) }.map(\.pid)))
+                               isRun: runs.contains(p.pid), programs: Set(hits.filter { isStarted(by: p.pid, $0) }.map(\.pid)))
         }
     }
 

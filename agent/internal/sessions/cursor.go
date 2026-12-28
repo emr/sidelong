@@ -92,14 +92,14 @@ func cursorChats(file string) (found []transcript, ok bool) {
 		if t.lastActivity.After(updated) {
 			updated = t.lastActivity
 		}
-		call := pendingTool{started: updated}
+		called := updated
 		if n := len(t.pending); n > 0 {
-			call = t.pending[n-1]
+			called = t.pending[n-1].started
 		}
 		switch status := row.str("status"); {
 		case row.whole("blocked") == 1:
 			if len(t.asked) == 0 {
-				t.ask(call.id, approval, "", call.started)
+				t.ask(t.held(), approval, "", called)
 			}
 		case row.whole("generating") > 0 || status == "generating":
 			t.turnOver = &no

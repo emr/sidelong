@@ -65,7 +65,7 @@ struct ClineTranscripts: TranscriptReader {
             t.lastPrompt = t.lastPrompt ?? state.lastPrompt; t.turnOver = t.turnOver ?? state.turnOver
             // When it's over in the middle of the work, the user stopped it.
             if state.turnOver == true { if t.turnOver != true { t.endTurn(.interrupted, at: state.lastActivity) } }
-            else if let approval = state.asked.first { t.ask(t.pending.last?.id, .approval, nil, at: approval.since) }
+            else if let approval = state.asked.first { t.ask(t.held?.id, .approval, nil, at: approval.since) }
             return t
         }
     }

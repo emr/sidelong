@@ -347,6 +347,16 @@ func TestServersThatDontSayWhatTheyRun(t *testing.T) {
 	if a, b, c := list(true, []transcript{x}, hub, terminal), list(true, []transcript{x}, hub), list(true, []transcript{x}, new); a != "a 8," || b+c != "" {
 		t.Error(a, b, c)
 	}
+	terminal.cwd, new.cwd = "/home/me/b", "/home/me/b"
+	if a, b := list(true, []transcript{x}, hub, terminal), list(true, []transcript{x}, new); a != "a 8," || b != "" {
+		t.Error("from another folder", a, b)
+	}
+
+	// Grok has a list of its terminals. What runs without one isn't in it.
+	launcher := process{pid: 7, programs: []int32{8}}
+	if got := unlisted([]process{launcher, {pid: 9}, {pid: 10, kind: server}}, []int32{8, 10}); len(got) != 2 || got[0].pid != 9 {
+		t.Error(got)
+	}
 }
 
 func TestSessionsThatAnotherProcessGoesOnWith(t *testing.T) {
@@ -379,7 +389,15 @@ func TestSessionsThatAnotherProcessGoesOnWith(t *testing.T) {
 	killed.runner, killed.isOpen = owner{7, now.Add(-5 * time.Minute)}, &yes
 	unlogged, apps := killed, killed
 	unlogged.runner, apps.app, apps.isOpen = owner{}, "chatgpt", &no
-	hub, terminal, its := since(7, "/", day, daemon), since(8, "/home/me/a", day, oneSession), since(9, "/home/me/a", 62*time.Second, oneSession)
+	hub, terminal, its := since(7, "/", day, daemon), since(8, "/home/me/a", day, oneSession), since(9, "/home/me/a", 10*time.Minute, oneSession)
+	its.isRun = true
+	later := its
+	later.started = now.Add(-20 * time.Second)
+	// The prompt can be too long ago to know when it was.
+	long := unlogged
+	long.turnStarted = time.Time{}
+	logged := made("logged", "/x", 24*time.Hour, true)
+	logged.runner = owner{7, now.Add(-24 * time.Hour)}
 	// The process of a new thread is known some seconds later.
 	new, mine := made("new", "/home/me/a", 2*time.Second, false), made("mine", "/home/me/a", time.Minute, true)
 	new.app, new.isOpen, mine.runner, mine.isOpen = "chatgpt", &yes, owner{7, now.Add(-time.Minute)}, &yes
@@ -397,7 +415,7 @@ func TestSessionsThatAnotherProcessGoesOnWith(t *testing.T) {
 		"closed":                         {[]transcript{closed}, []process{exec}, ""},
 		"open in another folder, unsaid": {[]transcript{unknown}, []process{since(8, "/home/me/b", day, oneSession)}, ""},
 		"open in another folder":         {[]transcript{elsewhere}, []process{since(8, "/home/me/b", 100*time.Second, oneSession)}, "open 8 idle,"},
-		"began with no terminal there":   {[]transcript{elsewhere}, []process{since(8, "/home/me/b", day, oneSession)}, ""},
+		"began with no terminal there":   {[]transcript{elsewhere, logged}, []process{since(8, "/home/me/b", day, oneSession)}, ""},
 		"a daemon's in another folder":   {[]transcript{daemons}, []process{since(7, "/", day, daemon), since(8, "/home/me/b", day, oneSession)}, "open 8 idle,"},
 		"either has it":                  {[]transcript{elsewhere}, []process{since(8, "/home/me/b", 100*time.Second, oneSession), since(9, "/home/me/c", 100*time.Second, oneSession)}, "open 0 idle,"},
 		"it crashed":                     {[]transcript{elsewhere}, []process{since(8, "/home/me/b", 20*time.Second, oneSession)}, ""},
@@ -405,11 +423,17 @@ func TestSessionsThatAnotherProcessGoesOnWith(t *testing.T) {
 		"one of two has its own":         {[]transcript{here, elsewhere}, []process{since(8, "/home/me/b", 100*time.Second, oneSession), since(9, "/home/me/b", 100*time.Second, oneSession)}, "here 0 idle,open 0 idle,"},
 		"its run was killed":             {[]transcript{killed}, []process{hub}, ""},
 		"next to an unused terminal":     {[]transcript{killed}, []process{hub, terminal}, ""},
-		"without logs":                   {[]transcript{unlogged}, []process{hub, terminal}, ""},
+		"without logs":                   {[]transcript{unlogged, logged}, []process{hub, terminal}, ""},
+		"the logs can't be read":         {[]transcript{unlogged}, []process{hub, terminal}, "k 8 busy,"},
+		"long ago":                       {[]transcript{long, logged}, []process{hub, terminal}, ""},
+		"it runs since long ago":         {[]transcript{long, logged}, []process{hub, its}, "k 9 busy,"},
+		"the next run has another one":   {[]transcript{killed}, []process{hub, later}, ""},
 		"its run goes on":                {[]transcript{killed}, []process{hub, its}, "k 9 busy,"},
-		"without logs too":               {[]transcript{unlogged}, []process{hub, its}, "k 9 busy,"},
+		"without logs too":               {[]transcript{unlogged, logged}, []process{hub, its}, "k 9 busy,"},
 		"an app's, killed in a terminal": {[]transcript{apps}, []process{since(7, "/", day, server)}, "k 7 idle,"},
 		"a new one of an app":            {[]transcript{new, mine}, []process{hub, since(9, "/", day, server), terminal}, "mine 8 idle,new 0 busy,"},
+		"next to an unused terminal too": {[]transcript{new}, []process{hub, since(9, "/", day, server), terminal}, "new 0 busy,"},
+		"the app isn't open":             {[]transcript{new}, []process{hub, terminal}, "new 8 busy,"},
 	} {
 		got := ""
 		for _, s := range open("codex", c.all, c.running, false, now, "/home/me") {

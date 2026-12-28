@@ -58,11 +58,7 @@ func cline(root string) reader {
 						t.stop(state.lastActivity)
 					}
 				} else if len(state.asked) > 0 {
-					id := ""
-					if n := len(t.pending); n > 0 {
-						id = t.pending[n-1].id
-					}
-					t.ask(id, approval, "", state.asked[0].since)
+					t.ask(t.held(), approval, "", state.asked[0].since)
 				}
 				open = append(open, t)
 			}

@@ -51,11 +51,24 @@ struct CodexServer {
 
     /// Codex's databases have a number: "state_5.sqlite". It goes up when their shape changes.
     static func newest(_ name: String, in root: URL) -> URL? {
-        let files = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+        let files = (try? FileManager.default.contentsOfDirectory(at: databases(root), includingPropertiesForKeys: nil)) ?? []
         return files.compactMap { file -> (URL, Int)? in
             guard file.pathExtension == "sqlite", file.lastPathComponent.hasPrefix(name + "_") else { return nil }
             return Int(file.deletingPathExtension().lastPathComponent.dropFirst(name.count + 1)).map { (file, $0) }
         }.max { $0.1 < $1.1 }?.0
+    }
+
+    /// The user can keep them in another folder: `sqlite_home` in config.toml, or else an environment variable.
+    private static func databases(_ root: URL) -> URL {
+        let settings = (try? String(contentsOf: root.appendingPathComponent("config.toml"), encoding: .utf8)) ?? ""
+        for line in settings.split(whereSeparator: \.isNewline) {
+            if line.trimmingCharacters(in: .whitespaces).hasPrefix("[") { break }     // it's before the tables
+            guard let hit = line.wholeMatch(of: #/\s*sqlite_home\s*=\s*(?:"([^"]+)"|'([^']+)')\s*(?:#.*)?/#), let path = hit.1 ?? hit.2 else { continue }
+            let full = (String(path) as NSString).expandingTildeInPath
+            return full.hasPrefix("/") ? URL(fileURLWithPath: full) : root.appendingPathComponent(full)
+        }
+        guard let path = ProcessInfo.processInfo.environment["CODEX_SQLITE_HOME"], !path.isEmpty else { return root }
+        return URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
     }
 
     /// A WebSocket on a Unix socket, for a few small messages.

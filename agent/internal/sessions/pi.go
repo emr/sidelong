@@ -1,8 +1,11 @@
 package sessions
 
 import (
+	"html"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -67,6 +70,24 @@ func piFamily(tool, root string, commands ...string) reader {
 		}}
 }
 
+var formField, formText, anyTag = regexp.MustCompile(`(?i)<(?:input|select|textarea|card)\b`), regexp.MustCompile(`(?is)<(legend|p|h[1-6])\b[^>]*>(.*?)</(?:legend|p|h[1-6])>`),
+	regexp.MustCompile(`<[^>]*>`)
+
+// formQuestion is the first question of an HTML form, which is what Oh My Pi's agents ask with: the title of a group, or what's
+// right before the first field.
+func formQuestion(form string) (found string) {
+	if at := formField.FindStringIndex(form); at != nil {
+		form = form[:at[0]]
+	}
+	isTitle := false
+	for _, hit := range formText.FindAllStringSubmatch(form, -1) {
+		if legend := strings.EqualFold(hit[1], "legend"); legend || !isTitle {
+			found, isTitle = hit[2], legend
+		}
+	}
+	return strings.Join(strings.Fields(html.UnescapeString(anyTag.ReplaceAllString(found, " "))), " ")
+}
+
 func (t *transcript) addPi(m object, at time.Time) {
 	text := words(m["content"])
 	switch m.str("role") {
@@ -96,7 +117,7 @@ func (t *transcript) addPi(m object, at time.Time) {
 			t.toolStarted(id, name, input, at)
 			switch name {
 			case "ask", "ask-user", "ask_user", "ask_user_question", "question":
-				t.ask(id, answer, askedIn(input), at)
+				t.ask(id, answer, first(formQuestion(input.str("html")), askedIn(input)), at)
 			}
 		}
 	}
