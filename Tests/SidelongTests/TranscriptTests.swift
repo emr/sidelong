@@ -83,7 +83,7 @@ final class TranscriptTests: XCTestCase {
             XCTAssertEqual(read(reader)?.lastPrompt, prompt)
             XCTAssertEqual(read(reader)?.turnOver, isOver)
         }
-        try home.write(path, prompt)
+        try home.write(path, prompt + "\n" + steps)
         XCTAssertEqual(read(reader)?.lastPrompt, "Go", "another file")
         for log in [old, old + "\n" + steps] {
             try home.write(path, log)

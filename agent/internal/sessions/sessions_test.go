@@ -138,7 +138,7 @@ func TestOtherLogs(t *testing.T) {
 			t.Fatalf("%+v", got)
 		}
 	}
-	write(t, root, wire, long[0])
+	write(t, root, wire, append([]string{long[0]}, steps...)...)
 	if got := one(t, reader); got.lastPrompt != "Fix the map" { // another file
 		t.Fatalf("%+v", got)
 	}
