@@ -3,14 +3,14 @@ import Foundation
 /// Amp: ~/.local/share/amp/threads/*.json.
 struct AmpLog: UsageLog {
     let tool = AITool.amp
-    var root = AgentFiles.data("amp/threads")
+    var root = AmpTranscripts().root
 
-    func files() -> [URL] { AgentFiles.list(root) { $0.pathExtension == "json" } }
+    func files() -> [URL] { AmpTranscripts(root: root).files() }
 
     func parse(_ file: URL) -> [UsageEntry]? {
         guard let thread = JSONFile.object(file) else { return [] }
         let id = thread.string("id") ?? file.lastPathComponent
-        let cwd = Self.cwd(thread)
+        let cwd = AmpTranscripts.cwd(thread)
         let answers = thread.objects("messages").filter { $0.string("role") == "assistant" && $0.object("usage") != nil }
         // The ledger has every request, but only the messages know about the cache.
         let events = thread.object("usageLedger")?.objects("events") ?? []
@@ -30,10 +30,5 @@ struct AmpLog: UsageLog {
                          cacheWrite: usage.count("cacheCreationInputTokens"), cacheRead: usage.count("cacheReadInputTokens"),
                          output: usage.count("outputTokens"))
         }
-    }
-
-    /// The folder the thread was started in.
-    static func cwd(_ thread: JSONObject) -> String? {
-        thread.object("env")?.object("initial")?.objects("trees").first?.string("uri").flatMap { URL(string: $0)?.path }
     }
 }

@@ -5,16 +5,13 @@ import Foundation
 struct OpenCodeLog: UsageLog {
     var tool = AITool.openCode
     /// What the files' names start with.
-    var name = "opencode"
-    var root = AgentFiles.data("opencode")
+    var name = OpenCodeTranscripts().name
+    var root = OpenCodeTranscripts().root
 
-    static let kilo = OpenCodeLog(tool: .kilo, name: "kilo", root: AgentFiles.data("kilo"))
+    static let kilo = OpenCodeLog(tool: .kilo, name: OpenCodeTranscripts.kilo.name, root: OpenCodeTranscripts.kilo.root)
 
-    func files() -> [URL] {
-        let all = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
-        return all.filter { $0.pathExtension == "db" && $0.lastPathComponent.hasPrefix(name) }
-    }
-    func companions(of file: URL) -> [URL] { [URL(fileURLWithPath: file.path + "-wal")] }
+    func files() -> [URL] { OpenCodeTranscripts(name: name, root: root).files() }
+    func companions(of file: URL) -> [URL] { OpenCodeTranscripts(name: name, root: root).companions(of: file) }
 
     func parse(_ file: URL) -> [UsageEntry]? {
         guard let db = SQLiteFile(file) else { return nil }

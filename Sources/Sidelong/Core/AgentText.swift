@@ -37,7 +37,7 @@ enum AgentText {
         case "AskUserQuestion":
             let questions = input["questions"] as? [[String: Any]] ?? []
             let choices = (questions.first?["options"] as? [[String: Any]] ?? []).compactMap { $0["label"] as? String }
-            return choices.isEmpty ? nil : AgentAsk(choices: choices.prefix(6).map { clean($0, max: 80) }, more: questions.count - 1)
+            return AgentAsk(choices: choices, questions: questions.count)
         case "Read", "Edit", "Write", "NotebookEdit":
             return (s("file_path") ?? s("notebook_path")).map { AgentAsk(what: ($0 as NSString).abbreviatingWithTildeInPath) }
         default:

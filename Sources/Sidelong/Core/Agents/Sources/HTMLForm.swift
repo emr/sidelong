@@ -125,7 +125,7 @@ struct HTMLForm {
         if first.type == "checkbox", group.count == 1, !first.isAsked, let own = label(first) { question = own; return }
         question = (isGroup ? nil : label(first)) ?? first.before
         let choices = isGroup ? group.compactMap(label) : first.options.map(Self.words).filter { !$0.isEmpty }
-        if !choices.isEmpty { ask = AgentAsk(choices: choices.prefix(6).map { AgentText.clean($0, max: 80) }, more: max(0, Set(fields.compactMap(\.name)).count - 1)) }
+        ask = AgentAsk(choices: choices, questions: Set(fields.compactMap(\.name)).count)
     }
 
     private static func attributes(_ tag: String) -> [String: String] {

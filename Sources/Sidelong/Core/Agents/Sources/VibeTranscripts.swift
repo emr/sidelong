@@ -13,13 +13,12 @@ struct VibeTranscripts: TranscriptReader {
     private var logs: URL { root.appendingPathComponent("logs/session") }
 
     func files() -> [URL] {
-        let sessions = (try? FileManager.default.contentsOfDirectory(at: logs.appendingPathComponent("unified"), includingPropertiesForKeys: nil)) ?? []
-        return sessions.map { $0.appendingPathComponent("listing-summary.json") }.filter(AgentFiles.exists)
+        AgentFiles.inside(logs.appendingPathComponent("unified")).map { $0.appendingPathComponent("listing-summary.json") }.filter(AgentFiles.exists)
     }
 
     /// The journal's newest two parts: a turn can go on in a second one.
     func companions(of file: URL) -> [URL] {
-        let parts = (try? FileManager.default.contentsOfDirectory(at: file.deletingLastPathComponent().appendingPathComponent("journal"), includingPropertiesForKeys: nil)) ?? []
+        let parts = AgentFiles.inside(file.deletingLastPathComponent().appendingPathComponent("journal"))
         return parts.filter { $0.pathExtension == "jsonl" }.sorted { $0.lastPathComponent < $1.lastPathComponent }.suffix(2)
     }
 
@@ -66,7 +65,7 @@ struct VibeTranscripts: TranscriptReader {
             if p.string("kind") == "approval" {
                 t.ask(p.string("callback_id"), .approval, Transcript.summary(Self.name(effect), effect.object("input") ?? [:]),
                       Transcript.whole(effect.object("input") ?? [:]), at: what.date("createdAt"))
-            } else { t.ask(p.string("callback_id"), .answer, Transcript.question(detail), Transcript.choices(detail), at: what.date("createdAt")) }
+            } else { t.askQuestion(p.string("callback_id"), detail, at: what.date("createdAt")) }
         case "callback_resolved": t.answered(p.string("callback_id"), at: nil)
         default:
             for entry in p.objects("delta").compactMap({ $0.object("entry") }) {
@@ -79,7 +78,7 @@ struct VibeTranscripts: TranscriptReader {
                     guard entry.object("state")?.string("status") == "running" else { continue }
                     let name = Self.name(detail), input = detail.object("input") ?? [:]
                     t.toolStarted(id, name, input, at: at)
-                    if name == "ask_user_question" { t.ask(id, .answer, Transcript.question(input), Transcript.choices(input), at: at) }
+                    if name == "ask_user_question" { t.askQuestion(id, input, at: at) }
                 default: break
                 }
             }

@@ -12,7 +12,7 @@ final class SQLiteFile {
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         // Without a write-ahead log nobody has the database open. A read-only connection can't create the files that go
         // with one, so read the database as a plain file then.
-        let mode = FileManager.default.fileExists(atPath: url.path + "-wal") ? "mode=ro" : "mode=ro&immutable=1"
+        let mode = FileManager.default.fileExists(atPath: Self.writeAheadLog(of: url).path) ? "mode=ro" : "mode=ro&immutable=1"
         var handle: OpaquePointer?
         guard sqlite3_open_v2(url.absoluteString + "?" + mode, &handle, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK,
               let handle else {
@@ -24,6 +24,9 @@ final class SQLiteFile {
     }
 
     deinit { sqlite3_close(db) }
+
+    /// The file next to a database that holds its newest rows, while a program has it open.
+    static func writeAheadLog(of file: URL) -> URL { URL(fileURLWithPath: file.path + "-wal") }
 
     func hasTable(_ name: String) -> Bool {
         !(query("SELECT 1 AS n FROM sqlite_master WHERE type IN ('table', 'view') AND name = ?", [name]) ?? []).isEmpty

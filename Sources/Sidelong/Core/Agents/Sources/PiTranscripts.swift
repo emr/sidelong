@@ -13,10 +13,7 @@ struct PiTranscripts: TranscriptReader {
     private static let questions: Set<String> = ["ask", "ask-user", "ask_user", "ask_user_question", "question"]
 
     /// Those of subagents are in folders further down.
-    func files() -> [URL] {
-        func list(_ folder: URL) -> [URL] { (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] }
-        return list(root).flatMap(list).filter { $0.pathExtension == "jsonl" }
-    }
+    func files() -> [URL] { AgentFiles.inside(root).flatMap(AgentFiles.inside).filter { $0.pathExtension == "jsonl" } }
 
     func read(_ file: URL) -> [Transcript]? {
         guard let ends = JSONFile.ends(file, head: 64 << 10, tail: 256 << 10) else { return [] }

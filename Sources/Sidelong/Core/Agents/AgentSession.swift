@@ -123,6 +123,14 @@ struct AgentAsk: Equatable, Sendable {
     var more = 0
 }
 
+extension AgentAsk {
+    /// The answers to the first of so many questions; nil when there are none to choose from.
+    init?(choices: [String], questions: Int) {
+        guard !choices.isEmpty else { return nil }
+        self.init(choices: choices.prefix(6).map { AgentText.clean($0, max: 80) }, more: max(questions - 1, 0))
+    }
+}
+
 enum ProjectName {
     /// The project a working directory belongs to: its folder name. Agents in isolated worktrees
     /// (<project>/.claude/worktrees/agent-…) count under <project>.

@@ -2,23 +2,8 @@ import Foundation
 
 /// How a session reads wherever it is shown.
 extension AgentSession {
-    /// Short status for the row's right side.
-    func label(now: Date) -> String {
-        switch status {
-        case .waiting: "Needs you"
-        case .busy: "Running"
-        case .shell: "Shell running"
-        case .idle: recentlyDone(now: now) ? "Done" : "Idle"
-        }
-    }
-
     func recentlyDone(now: Date) -> Bool {
         status == .idle && now.timeIntervalSince(since ?? .distantPast) < AgentSession.recentlyDoneWindow
-    }
-
-    /// Plain-text marker for the menu-bar dropdown, which shows only text.
-    var symbolText: String {
-        switch status { case .waiting: "✋"; case .busy: "●"; case .shell: "⌨"; case .idle: "○" }
     }
 
     /// What it's doing or what it needs, in one line.
@@ -61,7 +46,7 @@ extension AgentSession {
     }
 
     /// `waitingFor` values, as what you need to do.
-    static func waitingLabel(_ w: String) -> String {
+    private static func waitingLabel(_ w: String) -> String {
         switch w {
         case "permission prompt": "Approve"
         case "input needed": "Answer a question"

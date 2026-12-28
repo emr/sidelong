@@ -4,7 +4,7 @@ import Foundation
 /// fails, the limits Codex last wrote to its own session log.
 struct CodexLimits: LimitsClient {
     let tool = AITool.codex
-    var root = AgentFiles.folder("CODEX_HOME", ".codex")
+    var root = CodexTranscripts().root
     private static let endpoint = URL(string: "https://chatgpt.com/backend-api/wham/usage")!
 
     func fetch() async throws -> LimitsReading {

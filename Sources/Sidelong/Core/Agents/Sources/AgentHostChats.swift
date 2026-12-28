@@ -7,19 +7,15 @@ import Foundation
 enum AgentHostChats {
     /// The databases of the hosts with their data in these folders. A second backend or host has a folder inside.
     static func files(_ roots: [URL]) -> [URL] {
-        let more = roots.flatMap { root in ["backends", "hosts"].flatMap { folders(root.appendingPathComponent($0)) } }
+        let more = roots.flatMap { root in ["backends", "hosts"].flatMap { AgentFiles.inside(root.appendingPathComponent($0)) } }
         return (roots + more).flatMap { host -> [URL] in
-            let chats = folders(host.appendingPathComponent("sessions")), helpers = chats.isEmpty ? [] : subagents(host) ?? []
+            let chats = AgentFiles.inside(host.appendingPathComponent("sessions")), helpers = chats.isEmpty ? [] : subagents(host) ?? []
             return chats.filter { !helpers.contains($0.lastPathComponent) }.map { $0.appendingPathComponent("session.sqlite") }.filter(AgentFiles.exists)
         }
     }
 
-    private static func folders(_ url: URL) -> [URL] {
-        (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)) ?? []
-    }
-
     static func companions(of file: URL) -> [URL] {
-        [URL(fileURLWithPath: file.path + "-wal"), file.deletingLastPathComponent().appendingPathComponent("meta.json")]
+        [SQLiteFile.writeAheadLog(of: file), file.deletingLastPathComponent().appendingPathComponent("meta.json")]
     }
 
     static func read(_ file: URL) -> [Transcript]? {
@@ -107,7 +103,7 @@ enum AgentHostChats {
     private static func start(_ id: String?, _ name: String?, _ input: JSONObject, at date: Date?, _ t: inout Transcript) {
         guard !t.pending.contains(where: { $0.id == id }) else { return }
         t.toolStarted(id, name, input, at: date)
-        if name == question { t.ask(id, .answer, Transcript.question(input), Transcript.choices(input), at: date) }
+        if name == question { t.askQuestion(id, input, at: date) }
     }
 
     /// The chats that another one started, which the host keeps next to the sessions. Nil when that can't be read right now.

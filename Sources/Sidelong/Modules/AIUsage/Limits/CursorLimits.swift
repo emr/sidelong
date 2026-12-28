@@ -4,7 +4,7 @@ import Foundation
 /// state database. Versions that encrypt that login are left alone: unlocking it would need another app's Keychain item.
 struct CursorLimits: LimitsClient {
     let tool = AITool.cursor
-    var database = AgentFiles.home.appendingPathComponent("Library/Application Support/Cursor/User/globalStorage/state.vscdb")
+    var database = CursorTranscripts().database
     private static let endpoint = URL(string: "https://cursor.com/api/usage-summary")!
 
     func fetch() async throws -> LimitsReading {

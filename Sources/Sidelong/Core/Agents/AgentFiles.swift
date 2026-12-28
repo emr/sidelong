@@ -23,6 +23,11 @@ enum AgentFiles {
         return all.compactMap { $0 as? URL }.filter(include)
     }
 
+    /// What's directly in `folder`. Empty when it can't be read.
+    static func inside(_ folder: URL) -> [URL] {
+        (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+    }
+
     static func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
 
     /// Date and size: a file that keeps both hasn't changed. Files next to a database hold its newest rows.
