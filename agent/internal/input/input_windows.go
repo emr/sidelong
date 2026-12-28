@@ -1,14 +1,10 @@
 package input
 
 import (
-	"errors"
-	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
-	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -16,35 +12,26 @@ import (
 )
 
 var (
-	user32             = windows.NewLazySystemDLL("user32.dll")
-	hid                = windows.NewLazySystemDLL("hid.dll")
-	cfgmgr             = windows.NewLazySystemDLL("cfgmgr32.dll")
-	getRawDeviceList   = user32.NewProc("GetRawInputDeviceList")
-	getRawDeviceInfo   = user32.NewProc("GetRawInputDeviceInfoW")
-	registerRawDevices = user32.NewProc("RegisterRawInputDevices")
-	getRawInputData    = user32.NewProc("GetRawInputData")
-	registerClass      = user32.NewProc("RegisterClassExW")
-	createWindow       = user32.NewProc("CreateWindowExW")
-	defWindowProc      = user32.NewProc("DefWindowProcW")
-	getMessage         = user32.NewProc("GetMessageW")
-	dispatchMessage    = user32.NewProc("DispatchMessageW")
-	postThreadMessage  = user32.NewProc("PostThreadMessageW")
-	getProductString   = hid.NewProc("HidD_GetProductString")
-	getPreparsedData   = hid.NewProc("HidD_GetPreparsedData")
-	freePreparsedData  = hid.NewProc("HidD_FreePreparsedData")
-	getCaps            = hid.NewProc("HidP_GetCaps")
-	interfaceListSize  = cfgmgr.NewProc("CM_Get_Device_Interface_List_SizeW")
-	interfaceList      = cfgmgr.NewProc("CM_Get_Device_Interface_ListW")
-	locateNode         = cfgmgr.NewProc("CM_Locate_DevNodeW")
-	getParent          = cfgmgr.NewProc("CM_Get_Parent")
-	getDeviceID        = cfgmgr.NewProc("CM_Get_Device_IDW")
-	deviceListSize     = cfgmgr.NewProc("CM_Get_Device_ID_List_SizeW")
-	deviceList         = cfgmgr.NewProc("CM_Get_Device_ID_ListW")
-	getProperty        = cfgmgr.NewProc("CM_Get_DevNode_PropertyW")
-	hidInterface       = windows.GUID{Data1: 0x4D1E55B2, Data2: 0xF16F, Data3: 0x11CF, Data4: [8]byte{0x88, 0xCB, 0x00, 0x11, 0x11, 0x00, 0x00, 0x30}}
+	user32            = windows.NewLazySystemDLL("user32.dll")
+	hid               = windows.NewLazySystemDLL("hid.dll")
+	cfgmgr            = windows.NewLazySystemDLL("cfgmgr32.dll")
+	getRawDeviceList  = user32.NewProc("GetRawInputDeviceList")
+	getRawDeviceInfo  = user32.NewProc("GetRawInputDeviceInfoW")
+	getProductString  = hid.NewProc("HidD_GetProductString")
+	getPreparsedData  = hid.NewProc("HidD_GetPreparsedData")
+	freePreparsedData = hid.NewProc("HidD_FreePreparsedData")
+	getCaps           = hid.NewProc("HidP_GetCaps")
+	interfaceListSize = cfgmgr.NewProc("CM_Get_Device_Interface_List_SizeW")
+	interfaceList     = cfgmgr.NewProc("CM_Get_Device_Interface_ListW")
+	locateNode        = cfgmgr.NewProc("CM_Locate_DevNodeW")
+	getParent         = cfgmgr.NewProc("CM_Get_Parent")
+	getDeviceID       = cfgmgr.NewProc("CM_Get_Device_IDW")
+	deviceListSize    = cfgmgr.NewProc("CM_Get_Device_ID_List_SizeW")
+	deviceList        = cfgmgr.NewProc("CM_Get_Device_ID_ListW")
+	getProperty       = cfgmgr.NewProc("CM_Get_DevNode_PropertyW")
+	hidInterface      = windows.GUID{Data1: 0x4D1E55B2, Data2: 0xF16F, Data3: 0x11CF, Data4: [8]byte{0x88, 0xCB, 0x00, 0x11, 0x11, 0x00, 0x00, 0x30}}
 	// Whether a Bluetooth device is connected. Windows' headers don't have this one.
-	connected  = windows.DEVPROPKEY{FmtID: windows.DEVPROPGUID{Data1: 0x83DA6326, Data2: 0x97A6, Data3: 0x4088, Data4: [8]byte{0x94, 0x53, 0xA1, 0x92, 0x3F, 0x57, 0x3B, 0x29}}, PID: 15}
-	errTimeout = errors.New("timeout")
+	connected = windows.DEVPROPKEY{FmtID: windows.DEVPROPGUID{Data1: 0x83DA6326, Data2: 0x97A6, Data3: 0x4088, Data4: [8]byte{0x94, 0x53, 0xA1, 0x92, 0x3F, 0x57, 0x3B, 0x29}}, PID: 15}
 )
 
 type rawDevice struct {
@@ -331,165 +318,4 @@ func takesReports(path string, length uint16) bool {
 	var caps [32]uint16 // HIDP_CAPS: usage, usage page, longest input, longest output, …
 	getCaps.Call(data, uintptr(unsafe.Pointer(&caps[0])))
 	return caps[1] == 0xFF43 || caps[1] >= 0xFF00 && caps[2] == length && caps[3] == length
-}
-
-func openFile(path string, access uint32) (windows.Handle, error) {
-	p, err := windows.UTF16PtrFromString(path)
-	if err != nil {
-		return 0, err
-	}
-	return windows.CreateFile(p, access, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING,
-		windows.FILE_FLAG_OVERLAPPED, 0)
-}
-
-type fileChannel struct{ handle windows.Handle }
-
-func open(path string) (channel, error) {
-	h, err := openFile(path, windows.GENERIC_READ|windows.GENERIC_WRITE)
-	if err != nil {
-		return nil, err
-	}
-	return fileChannel{h}, nil
-}
-
-// openReceiver opens what carries a receiver's messages. Windows only lets each part have its own.
-func openReceiver(d Device) ([]channel, error) {
-	short, err := open(d.hidppShort)
-	if err != nil {
-		return nil, err
-	}
-	long, err := open(d.hidpp)
-	if err != nil {
-		short.close()
-		return nil, err
-	}
-	return []channel{short, long}, nil
-}
-
-func (c fileChannel) close() { windows.CloseHandle(c.handle) }
-
-func (c fileChannel) write(report []byte) error {
-	_, err := c.transfer(time.Second, func(o *windows.Overlapped) error {
-		return windows.WriteFile(c.handle, report, nil, o)
-	})
-	return err
-}
-
-func (c fileChannel) read(timeout time.Duration) ([]byte, error) {
-	buf := make([]byte, 64)
-	n, err := c.transfer(timeout, func(o *windows.Overlapped) error { return windows.ReadFile(c.handle, buf, nil, o) })
-	if errors.Is(err, errTimeout) {
-		return nil, nil
-	}
-	return buf[:n], err
-}
-
-func (c fileChannel) transfer(timeout time.Duration, start func(*windows.Overlapped) error) (uint32, error) {
-	event, err := windows.CreateEvent(nil, 1, 0, nil)
-	if err != nil {
-		return 0, err
-	}
-	defer windows.CloseHandle(event)
-	o := &windows.Overlapped{HEvent: event}
-	if err := start(o); err != nil && !errors.Is(err, windows.ERROR_IO_PENDING) {
-		return 0, err
-	}
-	var n uint32
-	if r, _ := windows.WaitForSingleObject(event, uint32(timeout.Milliseconds())+1); r != windows.WAIT_OBJECT_0 {
-		windows.CancelIoEx(c.handle, o)
-		// The buffer is in use until it's really cancelled. Or it was done just before.
-		if windows.GetOverlappedResult(c.handle, o, &n, true) == nil {
-			return n, nil
-		}
-		return 0, errTimeout
-	}
-	err = windows.GetOverlappedResult(c.handle, o, &n, false)
-	return n, err
-}
-
-type windowClass struct {
-	size, style                        uint32
-	procedure                          uintptr
-	classExtra, windowExtra            int32
-	instance, icon, cursor, background uintptr
-	menu, name                         *uint16
-	smallIcon                          uintptr
-}
-
-type rawInputDevice struct {
-	page, usage uint16
-	flags       uint32
-	window      uintptr
-}
-
-type message struct {
-	window       uintptr
-	id           uint32
-	wide, long   uintptr
-	time         uint32
-	x, y, unused int32
-}
-
-type rawKey struct {
-	kind, size           uint32
-	device, wide         uintptr
-	scan, flags, _, vkey uint16
-	message, extra       uint32
-	_                    [16]byte
-}
-
-var keyDown func(device uintptr)
-
-var windowProcedure = syscall.NewCallback(func(window, id, wide, long uintptr) uintptr {
-	const inputMessage, inputData, keyboard, released = 0x00FF, 0x10000003, 1, 1
-	if id == inputMessage && keyDown != nil {
-		var k rawKey
-		size := uint32(unsafe.Sizeof(k))
-		n, _, _ := getRawInputData.Call(long, inputData, uintptr(unsafe.Pointer(&k)), uintptr(unsafe.Pointer(&size)), 16+unsafe.Sizeof(uintptr(0)))
-		if int32(n) > 0 && k.kind == keyboard && k.flags&released == 0 {
-			keyDown(k.device)
-		}
-	}
-	r, _, _ := defWindowProc.Call(window, id, wide, long)
-	return r
-})
-
-// watchKeys gets raw input in a window that never shows. Windows then tells which keyboard a key is on.
-func watchKeys(w *Watcher, wanted map[string]bool, pressed func(string), stop <-chan struct{}) {
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-	name := windows.StringToUTF16Ptr("SidelongAgentKeys")
-	class := windowClass{procedure: windowProcedure, name: name}
-	class.size = uint32(unsafe.Sizeof(class))
-	registerClass.Call(uintptr(unsafe.Pointer(&class)))
-	const messageOnly = ^uintptr(2)
-	window, _, _ := createWindow.Call(0, uintptr(unsafe.Pointer(name)), 0, 0, 0, 0, 0, 0, messageOnly, 0, 0, 0)
-	if window == 0 {
-		return
-	}
-	keyDown = func(device uintptr) {
-		if id := w.keyboard(rawName(device)); wanted[id] {
-			pressed(id)
-		}
-	}
-	const background, remove = 0x100, 0x1
-	device := rawInputDevice{page: 1, usage: 6, flags: background, window: window}
-	registerRawDevices.Call(uintptr(unsafe.Pointer(&device)), 1, unsafe.Sizeof(device))
-	thread := windows.GetCurrentThreadId()
-	go func() {
-		<-stop
-		const quit = 0x0012
-		postThreadMessage.Call(uintptr(thread), quit, 0, 0)
-	}()
-	var m message
-	for {
-		if r, _, _ := getMessage.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0); int32(r) <= 0 {
-			break
-		}
-		dispatchMessage.Call(uintptr(unsafe.Pointer(&m)))
-	}
-	device = rawInputDevice{page: 1, usage: 6, flags: remove}
-	registerRawDevices.Call(uintptr(unsafe.Pointer(&device)), 1, unsafe.Sizeof(device))
-	user32.NewProc("DestroyWindow").Call(window)
-	keyDown = nil
 }

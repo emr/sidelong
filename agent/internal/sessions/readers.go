@@ -1,21 +1,15 @@
 package sessions
 
 import (
-	"database/sql"
 	"encoding/json"
-	"errors"
-	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
+	"slices"
 	"strings"
-	"time"
-
-	"modernc.org/sqlite"
 )
 
-// The tools whose sessions can be read, as in Sidelong's Core/Agents/Sources/Transcripts.swift: when a tool's files
-// change shape, change both.
+// The tools whose sessions can be read, as in Sidelong's Core/Agents/AgentSources.swift. Each has its reader there too, in
+// Core/Agents/Sources: when a tool's files change shape, change both.
 func readers() []reader {
 	return []reader{
 		codex(folder("CODEX_HOME", ".codex")), gemini(folder("", ".gemini/tmp")), qwen(folder("", ".qwen/projects")),
@@ -30,11 +24,51 @@ func readers() []reader {
 	}
 }
 
-func hasExt(ext string) func(string) bool {
-	return func(p string) bool { return filepath.Ext(p) == ext }
-}
-func hasName(name string) func(string) bool {
-	return func(p string) bool { return filepath.Base(p) == name }
+// Installed lists the AI tools of this user, by Sidelong's names for them.
+func Installed() []string {
+	local, roaming := os.Getenv("LOCALAPPDATA"), os.Getenv("APPDATA")
+	at := func(root string, path string) string {
+		if root == "" {
+			return ""
+		}
+		return filepath.Join(root, path)
+	}
+	h := home()
+	known := []struct {
+		name  string
+		paths []string
+	}{
+		{"Claude Code", []string{at(h, ".claude/projects")}},
+		{"Claude Desktop", []string{at(roaming, "Claude"), at(local, "AnthropicClaude"), at(h, ".config/Claude")}},
+		{"Codex", []string{at(h, ".codex/sessions")}},
+		{"Gemini CLI", []string{at(h, ".gemini/tmp")}},
+		{"Copilot", []string{at(h, ".copilot/session-state")}},
+		{"Cursor", []string{at(roaming, "Cursor"), at(h, ".config/Cursor")}},
+		{"OpenCode", []string{dataFolder("opencode")}},
+		{"Grok Build", []string{at(h, ".grok/sessions"), at(h, ".grok/agent-host")}},
+		{"Qwen Code", []string{at(h, ".qwen/projects")}},
+		{"Amp", []string{dataFolder("amp")}},
+		{"Droid", []string{at(h, ".factory/sessions")}},
+		{"Goose", []string{gooseFolder()}},
+		{"Kimi Code", []string{at(h, ".kimi-code")}},
+		{"Kilo Code", []string{dataFolder("kilo")}},
+		{"Cline", []string{at(h, ".cline/data")}},
+		{"Pi", []string{at(h, ".pi/agent")}},
+		{"Oh My Pi", []string{at(h, ".omp/agent")}},
+		{"Auggie", []string{at(h, ".augment/sessions-v2")}},
+		{"Devin", []string{devinFolder()}},
+		{"Mistral Vibe", []string{at(h, ".vibe/logs")}},
+		{"Antigravity", []string{at(h, ".gemini/antigravity-cli")}},
+		{"Multica", []string{at(h, ".multica")}},
+		{"Orca", []string{at(roaming, "Orca"), at(roaming, "orca"), at(h, ".config/Orca"), at(h, ".config/orca"), at(h, ".orca")}},
+	}
+	found := []string{}
+	for _, k := range known {
+		if slices.ContainsFunc(k.paths, func(p string) bool { return p != "" && exists(p) }) {
+			found = append(found, k.name)
+		}
+	}
+	return found
 }
 
 // gemini: ~/.gemini/tmp/<project>/chats/session-*.jsonl. A message is written again when it changes.
@@ -126,314 +160,6 @@ func qwen(root string) reader {
 			})
 			return []transcript{t}, true
 		}}
-}
-
-// copilot, in the terminal, in VS Code and in its own app: ~/.copilot/session-state/<session>/events.jsonl and workspace.yaml.
-// While a session is open, there's a file with the process id next to them.
-func copilot(root string) reader {
-	sessions := filepath.Join(root, "session-state")
-	workspace := func(file string) []string { return []string{filepath.Join(filepath.Dir(file), "workspace.yaml")} }
-	return reader{tool: "copilot-cli", commands: []string{"copilot"}, companions: workspace, tellsProcess: true,
-		files: func() []string { hits, _ := filepath.Glob(filepath.Join(sessions, "*", "events.jsonl")); return hits },
-		read: func(file string) ([]transcript, bool) {
-			head, tail, ok := ends(file, 64<<10, 256<<10)
-			if !ok {
-				return nil, true
-			}
-			t := transcript{id: filepath.Base(filepath.Dir(file))}
-			lines(head, func(o object) { t.cwd = first(o.obj("data").obj("context").str("cwd"), t.cwd) }, `"session.start"`)
-			yaml, _ := os.ReadFile(workspace(file)[0])
-			for _, line := range strings.Split(string(yaml), "\n") {
-				key, value, _ := strings.Cut(line, ":")
-				switch value = strings.Trim(value, " \"'\r"); {
-				case value == "":
-				case key == "cwd":
-					t.cwd = value
-				case key == "name":
-					t.title = value
-				}
-			}
-			goesOn := false // the answer that just ended has tool calls, so there will be another one
-			// Helpers in the background work on after the answer, and again when the agent writes to them.
-			isAnswered := false
-			atWork := map[string]bool{} // those at work, with whether their answer goes on
-			helped := func(at time.Time, wasStopped bool) {
-				t.touch(at)
-				switch {
-				case !isAnswered:
-				case len(atWork) > 0:
-					t.turnOver = &no
-				case t.isOver():
-				case wasStopped:
-					t.stop(at)
-				default:
-					t.endTurn(at)
-				}
-			}
-			lines(tail, func(o object) {
-				at, data, kind, helper := o.time("timestamp"), o.obj("data"), o.str("type"), o.str("agentId")
-				switch {
-				case kind == "permission.requested" || kind == "program.permission_requested":
-					// The user's own hook has already decided some.
-					if data.boolean("resolvedByHook") {
-						return
-					}
-					what, text := data.obj("permissionRequest"), ""
-					if command := what.str("fullCommandText"); command != "" {
-						text = "Bash: " + command
-					}
-					for _, p := range t.pending {
-						if text == "" && p.id == what.str("toolCallId") {
-							text = p.summary
-						}
-					}
-					t.ask(data.str("requestId"), approval, first(text, what.str("intention")), at)
-				case kind == "permission.completed":
-					t.answered(data.str("requestId"), at)
-				case kind == "subagent.started" && data.str("executionMode") == "background":
-					if helper != "" {
-						atWork[helper] = true
-					}
-					t.touch(at)
-				case kind == "subagent.completed" || kind == "subagent.failed":
-					delete(atWork, helper)
-					helped(at, data.boolean("cancelled"))
-				case helper != "":
-					goesOn, isAtWork := atWork[helper]
-					switch kind {
-					case "user.message", "assistant.turn_start":
-						atWork[helper] = true
-					case "assistant.message":
-						if isAtWork {
-							atWork[helper] = len(data.objs("toolRequests")) > 0
-						}
-					case "assistant.turn_end":
-						if !goesOn {
-							delete(atWork, helper)
-						}
-					case "session.error":
-						delete(atWork, helper)
-					}
-					helped(at, false)
-				case kind == "session.resume":
-					if !data.boolean("sessionWasActive") {
-						clear(atWork) // none outlived the process
-					}
-				case kind == "user.message":
-					if data.str("source") == "" { // skills and other agents write in the user's name
-						isAnswered = false
-						t.prompt(data.str("content"), at)
-					}
-				case kind == "assistant.turn_start":
-					t.turnOver, goesOn, isAnswered = &no, false, false
-					t.touch(at)
-				case kind == "assistant.message":
-					t.reply(data.str("content"), at)
-					goesOn = len(data.objs("toolRequests")) > 0
-				case kind == "tool.execution_start":
-					id, input := data.str("toolCallId"), data.obj("arguments")
-					t.toolStarted(id, data.str("toolName"), input, at)
-					switch data.str("toolName") {
-					case "ask_user":
-						t.ask(id, answer, askedIn(input), at)
-					case "exit_plan_mode":
-						t.ask(id, approval, "Plan", at)
-					}
-				case kind == "tool.execution_complete":
-					t.toolFinished(data.str("toolCallId"), at)
-				case kind == "assistant.turn_end":
-					if len(t.pending) > 0 || goesOn || t.isOver() {
-						return
-					}
-					isAnswered = true
-					helped(at, false)
-				case kind == "session.error":
-					isAnswered = false
-					t.fail(data.str("message"), at)
-					code := data.str("errorCode")
-					if data.str("errorType") == "quota" || code == "user_weekly_rate_limited" || code == "user_global_rate_limited" {
-						t.lastEvent = "limited"
-					}
-				case kind == "abort" || kind == "session.shutdown":
-					if isAnswered = false; !t.isOver() {
-						t.stop(at)
-					}
-				}
-			})
-			return []transcript{t}, true
-		},
-		complete: func(all []transcript) []transcript {
-			for i, t := range all {
-				locks, _ := filepath.Glob(filepath.Join(sessions, t.id, "inuse.*.lock")) // "inuse.4711.lock"
-				for _, lock := range locks {
-					pid, err := strconv.ParseInt(strings.Split(filepath.Base(lock), ".")[1], 10, 32)
-					info, _ := os.Stat(lock)
-					if err == nil && info != nil && info.ModTime().After(all[i].owner.since) {
-						all[i].owner = owner{int32(pid), info.ModTime()}
-					}
-				}
-				if all[i].owner.pid == 0 {
-					all[i].isOpen = &no
-				}
-			}
-			return all
-		}}
-}
-
-// grok: ~/.grok/sessions/<escaped folder>/<session>/updates.jsonl, events.jsonl for the approvals, and summary.json.
-// ~/.grok/active_sessions.json has those open in terminals with their processes. Version 2 has its sessions in ~/.grok/agent-host.
-func grok(root string) reader {
-	isHost := hasExt(".sqlite")
-	events := func(file string) []string {
-		if isHost(file) {
-			return hostCompanions(file)
-		}
-		return []string{filepath.Join(filepath.Dir(file), "events.jsonl")}
-	}
-	list := func() []object {
-		data, _ := os.ReadFile(filepath.Join(root, "active_sessions.json"))
-		var open any
-		json.Unmarshal(data, &open)
-		return objects(open)
-	}
-	log := grokLog{latest: map[string]grokLine{}}
-	// An editor's `grok agent stdio` has all of its threads. `grok agent leader` runs those of the terminals.
-	return reader{tool: "grok", commands: []string{"grok"}, servers: []string{"agent"}, companions: events, tellsProcess: true,
-		files: func() []string {
-			return append(walk(filepath.Join(root, "sessions"), hasName("updates.jsonl")), hostFiles(filepath.Join(root, "agent-host"))...)
-		},
-		read: func(file string) ([]transcript, bool) {
-			if isHost(file) {
-				return readHost(file)
-			}
-			dir := filepath.Dir(file)
-			summary := readObject(filepath.Join(dir, "summary.json"))
-			_, tail, ok := ends(file, 0, 256<<10)
-			if !ok {
-				return nil, true
-			}
-			escaped, _ := url.PathUnescape(filepath.Base(filepath.Dir(dir)))
-			t := transcript{id: first(summary.obj("info").str("id"), filepath.Base(dir)),
-				cwd: first(summary.obj("info").str("cwd"), escaped), title: first(summary.str("generated_title"), summary.str("session_summary"))}
-			text, speaker := "", "" // messages come in chunks
-			lines(tail, func(o object) {
-				u := o.obj("params").obj("update")
-				kind, at := u.str("sessionUpdate"), o.time("timestamp")
-				if kind == "" {
-					return
-				}
-				if kind != speaker {
-					text = ""
-				}
-				speaker = kind
-				text += u.obj("content").str("text")
-				switch kind {
-				case "user_message_chunk":
-					t.prompt(text, at)
-				case "agent_message_chunk":
-					t.reply(text, at)
-					t.turnOver = &no
-				case "agent_thought_chunk":
-					t.lastEvent, t.turnOver = "thinking", &no
-					t.touch(at)
-				case "tool_call":
-					id, input := u.str("toolCallId"), u.obj("rawInput")
-					t.toolStarted(id, u.str("title"), input, at)
-					switch first(u.obj("_meta").obj("x.ai/tool").str("name"), u.str("title")) {
-					case "ask_user_question":
-						t.ask(id, answer, askedIn(input), at)
-					case "exit_plan_mode":
-						t.ask(id, approval, "Plan", at)
-					}
-				case "tool_call_update":
-					if s := u.str("status"); s == "completed" || s == "failed" {
-						t.toolFinished(u.str("toolCallId"), at)
-					}
-				case "turn_completed":
-					switch u.str("stop_reason") {
-					case "error":
-						t.fail(u.str("agent_result"), at)
-					case "cancelled":
-						t.stop(at)
-					default:
-						t.endTurn(at)
-					}
-				}
-			})
-			// The requests have no id, but come one after the other.
-			var since time.Time
-			_, latest, _ := ends(events(file)[0], 0, 32<<10)
-			lines(latest, func(o object) {
-				if since = (time.Time{}); o.str("type") == "permission_requested" {
-					since = o.time("ts")
-				}
-			}, `"permission_re`, `"turn_`)
-			if n := len(t.pending); t.goesOn() && len(t.asked) == 0 && !since.IsZero() {
-				id := ""
-				if n > 0 { // it writes down a call right before it asks for it, and the next one after the answer
-					id = t.pending[n-1].id
-				}
-				t.ask(id, approval, "", since)
-			}
-			return []transcript{t}, true
-		},
-		// Every terminal is in the list. A `grok -p` or an editor's `grok agent` isn't.
-		terminals: func() (found []int32) {
-			for _, o := range list() {
-				found = append(found, o.whole("pid"))
-			}
-			return found
-		},
-		complete: func(all []transcript) []transcript {
-			for _, o := range list() {
-				for i := range all {
-					if pid := o.whole("pid"); pid > 0 && all[i].id == o.str("session_id") {
-						all[i].owner = owner{pid, o.time("opened_at")}
-					}
-				}
-			}
-			if len(all) > 0 {
-				log.read(filepath.Join(root, "logs", "unified.jsonl"))
-			}
-			for i, t := range all {
-				if last, ok := log.latest[t.id]; ok && t.owner.pid == 0 && !exists(filepath.Join(root, "agent-host", "sessions", t.id)) {
-					if all[i].runner = last.by; last.isEnd {
-						all[i].isOpen = &no
-					}
-				}
-			}
-			return all
-		}}
-}
-
-// grokLog is Grok's own log. Each line has the process that wrote it and, if it's about one, the session.
-type grokLog struct {
-	stamp  stamp
-	latest map[string]grokLine // the last line of each session
-}
-
-type grokLine struct {
-	by    owner
-	isEnd bool
-}
-
-func (l *grokLog) read(file string) {
-	info, err := os.Stat(file)
-	if err != nil || l.stamp == (stamp{info.ModTime(), info.Size()}) {
-		return
-	}
-	// Only what's new, with a line that may have been half written.
-	most := int64(1 << 20)
-	if l.stamp.size > 0 && info.Size() >= l.stamp.size {
-		most = min(most, info.Size()-l.stamp.size+8<<10)
-	}
-	l.stamp = stamp{info.ModTime(), info.Size()}
-	_, tail, _ := ends(file, 0, most)
-	lines(tail, func(o object) {
-		if id, pid := o.str("sid"), o.whole("pid"); id != "" && pid > 0 {
-			l.latest[id] = grokLine{owner{pid, o.time("ts")}, strings.HasPrefix(o.str("msg"), "session_end")}
-		}
-	}, `"sid"`)
 }
 
 // droid: ~/.factory/sessions/<escaped folder>/<session>.jsonl.
@@ -570,7 +296,7 @@ func kimi(root string) reader {
 					}
 					t.ask(o.str("id"), approval, callSummary(first(request.str("toolName"), "tool"), input), at)
 				case kind == "interaction.request" && o.str("kind") == "question":
-					t.ask(o.str("id"), answer, askedIn(o.obj("request")), at)
+					t.askQuestion(o.str("id"), o.obj("request"), at)
 				case kind == "interaction.resolved":
 					t.answered(o.str("id"), at)
 				default:
@@ -588,62 +314,6 @@ func kimi(root string) reader {
 		}}
 }
 
-func writeAheadLog(file string) []string { return []string{file + "-wal"} }
-
-// query returns a database's rows by column name; nil and false when it can't be read, e.g. because it's locked. One of another
-// shape has none.
-func query(db *sql.DB, text string, values ...any) ([]object, bool) {
-	isShape := func(err error) bool {
-		var problem *sqlite.Error
-		return errors.As(err, &problem) && problem.Code()&0xff == 1 // SQLITE_ERROR
-	}
-	rows, err := db.Query(text, values...)
-	if err != nil {
-		return nil, isShape(err)
-	}
-	defer rows.Close()
-	names, _ := rows.Columns()
-	var out []object
-	for rows.Next() {
-		cells, into := make([]any, len(names)), make([]any, len(names))
-		for i := range cells {
-			into[i] = &cells[i]
-		}
-		if rows.Scan(into...) != nil {
-			return nil, false
-		}
-		o := object{}
-		for i, name := range names {
-			if b, ok := cells[i].([]byte); ok { // some tools keep JSON text in blobs
-				cells[i] = string(b)
-			}
-			if at, ok := cells[i].(time.Time); ok {
-				cells[i] = at.Format(time.RFC3339Nano)
-			}
-			o[name] = cells[i]
-		}
-		out = append(out, o)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, isShape(err)
-	}
-	return out, true
-}
-
-// openDatabase opens another program's database read-only. Without a write-ahead log nobody has it open, and reading it as
-// a plain file then keeps SQLite from wanting to create one.
-func openDatabase(file string) (*sql.DB, error) {
-	path := (&url.URL{Path: filepath.ToSlash(file)}).EscapedPath()
-	if filepath.VolumeName(file) != "" {
-		path = "/" + path
-	}
-	mode := "?mode=ro&_pragma=busy_timeout(500)"
-	if !exists(file + "-wal") {
-		mode += "&immutable=1"
-	}
-	return sql.Open("sqlite", "file://"+path+mode)
-}
-
 func gooseFolder() string {
 	if app := os.Getenv("APPDATA"); app != "" {
 		return filepath.Join(app, "Block", "goose", "data", "sessions")
@@ -654,19 +324,18 @@ func gooseFolder() string {
 // goose: ~/.local/share/goose/sessions/sessions.db.
 func goose(root string) reader {
 	return reader{tool: "goose", commands: []string{"goose", "goosed"}, companions: writeAheadLog,
-		files: func() []string { hits, _ := filepath.Glob(filepath.Join(root, "sessions.db")); return hits },
+		files: glob(root, "sessions.db"),
 		read: func(file string) (found []transcript, ok bool) {
-			db, err := openDatabase(file)
-			if err != nil {
+			db := openDatabase(file)
+			if db == nil {
 				return nil, false
 			}
-			defer db.Close()
-			all, ok := query(db, "SELECT * FROM sessions ORDER BY updated_at DESC LIMIT 10")
+			defer db.close()
+			all := db.query("SELECT * FROM sessions ORDER BY updated_at DESC LIMIT 10")
 			for _, s := range all {
 				t := transcript{id: s.str("id"), cwd: s.str("working_dir"), title: first(s.str("description"), s.str("name"))}
-				messages, read := query(db, `SELECT role, content_json, created_timestamp FROM messages WHERE session_id = ?
+				messages := db.query(`SELECT role, content_json, created_timestamp FROM messages WHERE session_id = ?
 					ORDER BY created_timestamp DESC, id DESC LIMIT 10`, t.id)
-				ok = ok && read
 				for i := len(messages) - 1; i >= 0; i-- {
 					m := messages[i]
 					var content any
@@ -703,6 +372,6 @@ func goose(root string) reader {
 				}
 				found = append(found, t)
 			}
-			return found, ok
+			return found, !db.failed
 		}}
 }

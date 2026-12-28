@@ -4,14 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
-	"net/url"
 	"os"
-	"path/filepath"
-	"regexp"
 	"strconv"
-	"strings"
 	"time"
-	"unicode/utf8"
 )
 
 // object is JSON whose shape other programs decide, read leniently. As in Sidelong's Core/JSON.swift.
@@ -129,6 +124,17 @@ func endsFrom(path string, head, tail int64) (start, end []byte, from int64, ok 
 	return start, end, size - tail + int64(n-len(end)), true
 }
 
+func part(file string, from, to int64) ([]byte, bool) {
+	f, err := os.Open(file)
+	if err != nil {
+		return nil, false
+	}
+	defer f.Close()
+	data := make([]byte, to-from)
+	n, err := f.ReadAt(data, from)
+	return data[:n], err == nil || err == io.EOF
+}
+
 // parseTime reads ISO 8601 text (without a zone it's UTC), or seconds or milliseconds since 1970.
 func parseTime(v any) time.Time {
 	switch v := v.(type) {
@@ -154,129 +160,3 @@ func parseTime(v any) time.Time {
 	}
 	return time.Time{}
 }
-
-// clean makes one line of at most `most` characters.
-func clean(s string, most int) string {
-	var parts []string
-	for _, l := range strings.FieldsFunc(s, func(r rune) bool { return r == '\n' || r == '\r' || r == 0x2028 || r == 0x2029 }) {
-		if l = strings.TrimSpace(l); l != "" {
-			parts = append(parts, l)
-		}
-	}
-	s = strings.Join(parts, " ")
-	if utf8.RuneCountInString(s) > most {
-		return string([]rune(s)[:most-1]) + "…"
-	}
-	return s
-}
-
-var markdown = regexp.MustCompile("\\*\\*|`|(?m)^#{1,6} ")
-
-func plain(s string, most int) string { return clean(markdown.ReplaceAllString(s, ""), most) }
-
-// lastParagraph is where a question or the outcome usually is.
-func lastParagraph(s string) string {
-	last := ""
-	for _, p := range strings.Split(s, "\n\n") {
-		if strings.TrimSpace(p) != "" {
-			last = p
-		}
-	}
-	return last
-}
-
-// base is the last part of a path of any system.
-func base(path string) string {
-	path = strings.TrimRight(path, `/\`)
-	return path[strings.LastIndexAny(path, `/\`)+1:]
-}
-
-// toolSummary is "Bash: Build the app" or "Edit: main.go". As in Sidelong's Core/AgentText.swift.
-func toolSummary(name string, input object) string {
-	short := name
-	switch {
-	case name == "AskUserQuestion":
-		short = "Question"
-	case name == "Agent" || name == "Task":
-		short = "Subagent"
-	case strings.HasPrefix(name, "mcp__"):
-		short = name[strings.LastIndex(name, "__")+2:]
-	}
-	detail := ""
-	switch name {
-	case "Bash":
-		detail = first(input.str("description"), input.str("command"))
-	case "AskUserQuestion":
-		if q := input.objs("questions"); len(q) > 0 {
-			detail = q[0].str("question")
-		}
-	case "Read", "Edit", "Write", "NotebookEdit":
-		detail = base(input.str("file_path"))
-	default:
-		for _, key := range []string{"description", "command", "file_path", "pattern", "url", "query", "prompt", "to"} {
-			detail = first(detail, input.str(key))
-		}
-	}
-	if detail == "" {
-		return short
-	}
-	return short + ": " + clean(detail, 200)
-}
-
-// words is a message's text: plain, or the text blocks in a list of blocks.
-func words(content any) string {
-	if s, ok := content.(string); ok {
-		return s
-	}
-	var parts []string
-	for _, b := range objects(content) {
-		switch kind := b.str("type"); kind {
-		case "", "text", "Text", "input_text", "output_text":
-			if s := b.str("text"); s != "" && (kind != "" || b["type"] == nil) {
-				parts = append(parts, s)
-			}
-		}
-	}
-	return strings.Join(parts, "\n\n")
-}
-
-func home() string { h, _ := os.UserHomeDir(); return h }
-
-// folder is where a tool keeps its files: the folder its environment variable names, else `path` in the home folder.
-func folder(variable, path string) string {
-	if set := os.Getenv(variable); variable != "" && set != "" {
-		return set
-	}
-	return filepath.Join(home(), filepath.FromSlash(path))
-}
-func dataFolder(name string) string {
-	return filepath.Join(folder("XDG_DATA_HOME", ".local/share"), filepath.FromSlash(name))
-}
-
-// walk lists the files below a folder that `include` accepts.
-func walk(root string, include func(path string) bool) (found []string) {
-	filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-		if err == nil && !d.IsDir() && include(path) {
-			found = append(found, path)
-		}
-		return nil
-	})
-	return found
-}
-
-// uriPath: "file:///home/me/a%20b/" is /home/me/a b, and "file:///c:/work" is c:\work.
-func uriPath(text string) string {
-	u, err := url.Parse(text)
-	if err != nil {
-		return ""
-	}
-	if path := strings.TrimSuffix(u.Path, "/"); path != "" && !strings.HasSuffix(path, ":") {
-		u.Path = path
-	}
-	if len(u.Path) > 2 && u.Path[2] == ':' {
-		return filepath.FromSlash(u.Path[1:])
-	}
-	return u.Path
-}
-
-func exists(path string) bool { _, err := os.Stat(path); return err == nil }

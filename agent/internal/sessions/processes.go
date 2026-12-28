@@ -1,9 +1,7 @@
 package sessions
 
 import (
-	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -219,86 +217,4 @@ func (p *processes) ancestors(pid int32, stop map[int32]bool) (found []string, s
 		at = x.parent
 	}
 	return found, false
-}
-
-var shells = []string{"bash", "zsh", "sh"}
-
-// claudeCommands: Claude Code runs each Bash call as a direct child `bash -c "source <shell snapshot> … eval '<command>' …"`.
-func (p *processes) claudeCommands(pid int32) (found []Command) {
-	for _, x := range p.byPID {
-		if x.parent != pid || !slices.Contains(shells, x.name) {
-			continue
-		}
-		arguments, _ := (&ps.Process{Pid: x.pid}).CmdlineSlice()
-		if len(arguments) == 0 || !strings.Contains(arguments[len(arguments)-1], "shell-snapshots") {
-			continue
-		}
-		command := first(clean(evalCommand(arguments[len(arguments)-1]), 160), "shell command")
-		found = append(found, Command{PID: x.pid, Command: command, Started: millis(x.started)})
-	}
-	slices.SortFunc(found, func(a, b Command) int {
-		if a.Started != b.Started {
-			return int(b.Started - a.Started)
-		}
-		return int(b.PID - a.PID)
-	})
-	return found
-}
-
-var evalPattern = regexp.MustCompile(`(?s)eval '((?:[^']|'"'"'|'\\'')*)'`)
-
-// evalCommand is the text inside `eval '…'`, with single quotes unescaped.
-func evalCommand(script string) string {
-	m := evalPattern.FindStringSubmatch(script)
-	if m == nil {
-		return ""
-	}
-	return strings.NewReplacer(`'"'"'`, "'", `'\''`, "'").Replace(m[1])
-}
-
-// Installed lists the AI tools of this user, by Sidelong's names for them.
-func Installed() []string {
-	local, roaming := os.Getenv("LOCALAPPDATA"), os.Getenv("APPDATA")
-	at := func(root string, path string) string {
-		if root == "" {
-			return ""
-		}
-		return filepath.Join(root, path)
-	}
-	h := home()
-	known := []struct {
-		name  string
-		paths []string
-	}{
-		{"Claude Code", []string{at(h, ".claude/projects")}},
-		{"Claude Desktop", []string{at(roaming, "Claude"), at(local, "AnthropicClaude"), at(h, ".config/Claude")}},
-		{"Codex", []string{at(h, ".codex/sessions")}},
-		{"Gemini CLI", []string{at(h, ".gemini/tmp")}},
-		{"Copilot", []string{at(h, ".copilot/session-state")}},
-		{"Cursor", []string{at(roaming, "Cursor"), at(h, ".config/Cursor")}},
-		{"OpenCode", []string{dataFolder("opencode")}},
-		{"Grok Build", []string{at(h, ".grok/sessions"), at(h, ".grok/agent-host")}},
-		{"Qwen Code", []string{at(h, ".qwen/projects")}},
-		{"Amp", []string{dataFolder("amp")}},
-		{"Droid", []string{at(h, ".factory/sessions")}},
-		{"Goose", []string{gooseFolder()}},
-		{"Kimi Code", []string{at(h, ".kimi-code")}},
-		{"Kilo Code", []string{dataFolder("kilo")}},
-		{"Cline", []string{at(h, ".cline/data")}},
-		{"Pi", []string{at(h, ".pi/agent")}},
-		{"Oh My Pi", []string{at(h, ".omp/agent")}},
-		{"Auggie", []string{at(h, ".augment/sessions-v2")}},
-		{"Devin", []string{devinFolder()}},
-		{"Mistral Vibe", []string{at(h, ".vibe/logs")}},
-		{"Antigravity", []string{at(h, ".gemini/antigravity-cli")}},
-		{"Multica", []string{at(h, ".multica")}},
-		{"Orca", []string{at(roaming, "Orca"), at(roaming, "orca"), at(h, ".config/Orca"), at(h, ".config/orca"), at(h, ".orca")}},
-	}
-	found := []string{}
-	for _, k := range known {
-		if slices.ContainsFunc(k.paths, func(p string) bool { return p != "" && exists(p) }) {
-			found = append(found, k.name)
-		}
-	}
-	return found
 }

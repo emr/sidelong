@@ -13,6 +13,19 @@ import (
 
 const service = "_sidelong._tcp.local."
 
+// multicast is where multicast DNS goes to, out on each of multicastInterfaces.
+var multicast = &net.UDPAddr{IP: net.IPv4(224, 0, 0, 251), Port: 5353}
+
+func multicastInterfaces() (found []net.Interface) {
+	all, _ := net.Interfaces()
+	for _, i := range all {
+		if i.Flags&net.FlagUp != 0 && i.Flags&net.FlagMulticast != 0 && i.Flags&net.FlagLoopback == 0 {
+			found = append(found, i)
+		}
+	}
+	return found
+}
+
 // Mac is a Sidelong on this network.
 type Mac struct {
 	Name    string
@@ -25,24 +38,19 @@ func KeyID(key []byte) string { return base64.RawURLEncoding.EncodeToString(key)
 
 // Find asks the network for Sidelong (multicast DNS) until `ctx` ends or `found` returns true.
 func Find(ctx context.Context, found func(Mac) bool) {
-	group := &net.UDPAddr{IP: net.IPv4(224, 0, 0, 251), Port: 5353}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	answers := make(chan Mac)
-	interfaces, _ := net.Interfaces()
-	for _, i := range interfaces {
-		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagMulticast == 0 || i.Flags&net.FlagLoopback != 0 {
-			continue
-		}
+	for _, i := range multicastInterfaces() {
 		// Joining the group (rather than waiting for a direct answer) gets past firewalls, which let mDNS through.
-		c, err := net.ListenMulticastUDP("udp4", &i, group)
+		c, err := net.ListenMulticastUDP("udp4", &i, multicast)
 		if err != nil {
 			continue
 		}
 		go func() { <-ctx.Done(); c.Close() }()
 		go func() {
 			for ctx.Err() == nil {
-				c.WriteToUDP(question(), group)
+				c.WriteToUDP(question(), multicast)
 				select {
 				case <-ctx.Done():
 				case <-time.After(time.Second):

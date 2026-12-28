@@ -18,10 +18,7 @@ func vibe(root string) reader {
 	}
 	turns := turnLog{markers: []string{`"role":"user"`}, begins: isVibePrompt}
 	return reader{tool: "mistral-vibe", companions: journal, tellsProcess: true,
-		files: func() []string {
-			hits, _ := filepath.Glob(filepath.Join(logs, "unified", "*", "listing-summary.json"))
-			return hits
-		},
+		files: glob(logs, "unified", "*", "listing-summary.json"),
 		read: func(file string) ([]transcript, bool) {
 			entry := readObject(file).obj("entry")
 			session, metadata := entry.obj("session"), entry.obj("metadata")
@@ -104,7 +101,7 @@ func (t *transcript) addVibe(o object) {
 		if p.str("kind") == "approval" {
 			t.ask(p.str("callback_id"), approval, callSummary(name(detail.obj("effect")), detail.obj("effect").obj("input")), at)
 		} else {
-			t.ask(p.str("callback_id"), answer, askedIn(detail), at)
+			t.askQuestion(p.str("callback_id"), detail, at)
 		}
 	case "callback_resolved":
 		t.answered(p.str("callback_id"), time.Time{})
@@ -124,7 +121,7 @@ func (t *transcript) addVibe(o object) {
 				}
 				t.toolStarted(id, name(detail), detail.obj("input"), at)
 				if name(detail) == "ask_user_question" {
-					t.ask(id, answer, askedIn(detail.obj("input")), at)
+					t.askQuestion(id, detail.obj("input"), at)
 				}
 			}
 		}
