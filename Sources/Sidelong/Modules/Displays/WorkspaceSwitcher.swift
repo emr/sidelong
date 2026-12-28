@@ -532,22 +532,12 @@ final class WorkspaceSwitcher: ObservableObject {
         return shows[m.id] == 0 ? missing(m) : []
     }
 
-    struct Choice: Identifiable { let title: String, input: WorkspaceConfig.Input; var id: String { title } }
-
-    func choices(_ m: WorkspaceConfig.Monitor, for computer: ComputerID) -> [Choice] {
-        let read = m.inputs[computer]?.read
-        // An LG that doesn't tell what it shows needs LG's command. On others, switching finds out.
-        let isLG = m.identity.maker == MonitorIdentity.lg && (shows[m.id] == 0 || m.inputs.values.contains { $0.lg != nil })
-        guard isLG else { return MonitorPort.choices(m.identity.maker).map { Choice(title: $0.title, input: .init(write: $0.code, read: read)) } }
-        return MonitorPort.allCases.flatMap { port in
-            port.lgCodes.enumerated().map { n, code in
-                Choice(title: port.title + (n > 0 ? ", other code" : ""), input: .init(write: port.rawValue, read: read, lg: code))
-            }
-        }
+    func choices(_ m: WorkspaceConfig.Monitor, for computer: ComputerID) -> [WorkspaceConfig.Monitor.Choice] {
+        m.choices(for: computer, tellsNothing: shows[m.id] == 0)
     }
 
     /// The user's answer.
-    func choose(_ choice: Choice, for computer: ComputerID, on m: WorkspaceConfig.Monitor) {
+    func choose(_ choice: WorkspaceConfig.Monitor.Choice, for computer: ComputerID, on m: WorkspaceConfig.Monitor) {
         edit(m) { $0.use(choice.input, for: computer) }
         if failed?.monitor == m.id { (problem, failed) = (nil, nil) }
         update()
