@@ -266,7 +266,7 @@ final class WorkspaceSwitcher: ObservableObject {
             if s.computer == .mac {
                 inputs.send(s.device, to: s.host) { [weak self] _ in self?.rules.stayed(s.device, on: .mac) }
             } else {
-                store.send("send", ["device": s.device, "host": s.host], to: s.computer)
+                store.send("send", encoding: AgentMessage.Send(device: s.device, host: s.host), to: s.computer)
             }
         }
         confirmLater(move.to, since: Date())
@@ -280,11 +280,7 @@ final class WorkspaceSwitcher: ObservableObject {
             if ways.isEmpty, trying[m.id]?.isEmpty ?? false { continue }
             askedAt[m.id] = Date()
             // Some monitors only listen to the computer they show, so every computer that has it asks for the same input.
-            for (id, key) in m.keys {
-                var body: [String: Any] = ["monitor": key, "code": input.write]
-                if let lg = input.lg { body["lg"] = lg }
-                store.send("switch", body, to: id)
-            }
+            for (id, key) in m.keys { store.send("switch", encoding: AgentMessage.Switch(monitor: key, code: input.write, lg: input.lg), to: id) }
             screens.select(input, on: m.identity)
         }
     }

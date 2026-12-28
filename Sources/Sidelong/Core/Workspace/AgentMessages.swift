@@ -3,6 +3,9 @@ import Foundation
 /// What a workspace's Mac and its agents tell each other. The other half is agent/agent.go, or `WorkspaceMember` on another
 /// Mac; agent/README.md has the list.
 enum AgentMessage {
+    /// Nil when it doesn't have the shape of `kind`.
+    static func body<T: Decodable>(_ data: Data, _ kind: T.Type = T.self) -> T? { try? JSONDecoder().decode(kind, from: data) }
+
     struct Hello: Codable { let name: String, os: String, user: String, home: String, version: String, commit: Data? }
     struct Pair: Codable { let name: String, nonce: Data }
     struct Reveal: Codable { let nonce: Data }
@@ -25,8 +28,8 @@ enum AgentMessage {
     }
     struct DeviceName: Codable { let device: String }
     struct Move: Codable { let to: ComputerID }
-    struct Switch: Decodable { let monitor: String, code: Int, lg: Int? }
-    struct Send: Decodable { let device: String, host: Int }
+    struct Switch: Codable { let monitor: String, code: Int, lg: Int? }
+    struct Send: Codable { let device: String, host: Int }
 
     struct Rules: Codable, Equatable {
         /// This computer's input on each shared monitor, by its key.

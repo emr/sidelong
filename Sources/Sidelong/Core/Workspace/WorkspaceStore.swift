@@ -420,7 +420,7 @@ final class WorkspaceStore: ObservableObject {
             guard let self, let connection else { return }
             switch type {
             case "hello":
-                guard joining[id] == nil, let hello = try? JSONDecoder().decode(AgentMessage.Hello.self, from: data) else { return connection.close() }
+                guard joining[id] == nil, let hello = AgentMessage.body(data, AgentMessage.Hello.self) else { return connection.close() }
                 // One that was removed and doesn't know it yet.
                 guard hello.commit != nil else {
                     connection.send("closed")
@@ -428,10 +428,10 @@ final class WorkspaceStore: ObservableObject {
                 }
                 let nonce = Data((0..<16).map { _ in UInt8.random(in: .min ... .max) })
                 joining[id] = Joining(hello: hello, nonce: nonce, key: key, handshake: handshake)
-                connection.send("pair", ["name": Self.macName, "nonce": nonce.base64EncodedString()])
+                connection.send("pair", encoding: AgentMessage.Pair(name: Self.macName, nonce: nonce))
             case "reveal":
                 guard let j = joining[id], !requests.contains(where: { $0.id == id }),
-                      let theirs = (try? JSONDecoder().decode(AgentMessage.Reveal.self, from: data))?.nonce, theirs.count == 16,
+                      let theirs = AgentMessage.body(data, AgentMessage.Reveal.self)?.nonce, theirs.count == 16,
                       Noise.Pairing.commitment(theirs, handshake: handshake) == j.hello.commit else { return connection.close() }
                 let code = Noise.Pairing.code(agent: theirs, mac: j.nonce, handshake: handshake)
                 requests.append(Request(id: id, name: String(j.hello.name.prefix(40)), os: j.hello.os, code: code))
@@ -481,7 +481,7 @@ final class WorkspaceStore: ObservableObject {
     }
 
     private func received(_ type: String, _ data: Data, _ id: ComputerID) {
-        func body<T: Decodable>(_ kind: T.Type) -> T? { try? JSONDecoder().decode(kind, from: data) }
+        func body<T: Decodable>(_ kind: T.Type) -> T? { AgentMessage.body(data, kind) }
         switch type {
         case "hello":
             guard let hello = body(AgentMessage.Hello.self) else { return }

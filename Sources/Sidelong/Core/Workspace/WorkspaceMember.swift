@@ -347,15 +347,13 @@ final class WorkspaceMember: ObservableObject {
         onEvent?(.disconnected)
     }
 
-    private func body<T: Decodable>(_ data: Data, _ kind: T.Type = T.self) -> T? { try? JSONDecoder().decode(kind, from: data) }
-
     /// Before this Mac has joined: agree on a code. Each side's number is fixed before it learns the other's.
     private func answered(_ type: String, _ data: Data, _ key: Data) {
         guard let p = pairing, let name = joining?.mac.name else { return }
         switch type {
         case "pair":
             // Once is enough: after the first, the other side knows this side's number.
-            guard !p.isAsked, let theirs: AgentMessage.Pair = body(data), theirs.nonce.count == 16 else { return fail("\(name) gave a wrong answer.") }
+            guard !p.isAsked, let theirs: AgentMessage.Pair = AgentMessage.body(data), theirs.nonce.count == 16 else { return fail("\(name) gave a wrong answer.") }
             pairing?.isAsked = true
             link?.send("reveal", encoding: AgentMessage.Reveal(nonce: p.nonce))
             joining?.step = .code(Noise.Pairing.code(agent: p.nonce, mac: theirs.nonce, handshake: p.handshake))
@@ -391,7 +389,7 @@ final class WorkspaceMember: ObservableObject {
             forget()
             problem = "\(name) removed this Mac from its workspace."
         case "rules":
-            guard var new: AgentMessage.Rules = body(data) else { return }
+            guard var new: AgentMessage.Rules = AgentMessage.body(data) else { return }
             // 0 is none.
             for key in new.inputs.keys where new.inputs[key]?.lg == 0 { new.inputs[key]?.lg = nil }
             guard new != main?.rules else { return }
@@ -399,17 +397,17 @@ final class WorkspaceMember: ObservableObject {
             save()
             onEvent?(.rules)
         case "workspace":
-            guard let new: AgentMessage.Workspace = body(data) else { return }
+            guard let new: AgentMessage.Workspace = AgentMessage.body(data) else { return }
             workspace = new
             if let name = new.computers.first(where: { $0.id == .mac })?.name, name != main?.name {
                 main?.name = name
                 save()
             }
         case "switch":
-            guard let s: AgentMessage.Switch = body(data) else { return }
+            guard let s: AgentMessage.Switch = AgentMessage.body(data) else { return }
             onEvent?(.select(monitor: s.monitor, .init(write: s.code, lg: s.lg == 0 ? nil : s.lg)))
         case "send":
-            if let s: AgentMessage.Send = body(data) { onEvent?(.send(device: s.device, host: s.host)) }
+            if let s: AgentMessage.Send = AgentMessage.body(data) { onEvent?(.send(device: s.device, host: s.host)) }
         default: break      // from a newer Sidelong
         }
     }
