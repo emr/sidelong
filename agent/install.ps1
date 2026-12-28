@@ -32,9 +32,9 @@ if (Get-NetFirewallRule -Name 'sidelong-agent*' -ErrorAction SilentlyContinue) {
     try { Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', "Remove-NetFirewallRule -Name 'sidelong-agent*'" } catch {}
 }
 Get-Process sidelong-agent, sidelong-agentw -ErrorAction SilentlyContinue | Where-Object { `$_.Path -like "$folder\*" } | Stop-Process -Force
+Start-Sleep -Milliseconds 300
 Remove-ItemProperty '$run' 'Sidelong agent' -ErrorAction SilentlyContinue
 Remove-Item (Join-Path `$env:APPDATA 'sidelong-agent') -Recurse -Force -ErrorAction SilentlyContinue
-Start-Sleep -Milliseconds 300
 Remove-Item '$folder' -Recurse -Force
 "@ | Set-Content -Encoding UTF8 (Join-Path $folder 'uninstall.ps1')
 

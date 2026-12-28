@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/user"
 	"runtime"
@@ -59,6 +60,10 @@ func main() {
 			fail(err)
 		}
 	case "run":
+		if runtime.GOOS == "windows" {
+			log.SetOutput(&logFile{path: inFolder("agent.log"), most: 1 << 20})
+		}
+		log.Println("version", version)
 		newAgent(c).run()
 	case "status":
 		status(c)

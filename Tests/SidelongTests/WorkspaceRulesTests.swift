@@ -280,6 +280,25 @@ final class WorkspaceRulesTests: XCTestCase {
         XCTAssertEqual(rules.monitorShows(pc, now: now)?.to, pc)
     }
 
+    /// The monitor shows the Mac on, so the command to show the PC got lost.
+    func testAMonitorThatDidNotGetTheSwitch() {
+        XCTAssertFalse(rules.isOnItsWay("a", now: now), "nothing moved yet")
+        _ = rules.move(to: pc, now: now)
+        later(15)
+        rules.saw(.mac, on: "a")
+        XCTAssertTrue(rules.isOnItsWay("a", now: now))
+        rules.saw(pc, on: "a")
+        XCTAssertFalse(rules.isOnItsWay("a", now: now))
+        XCTAssertTrue(rules.isOnItsWay("b", now: now))
+        // Later the user may have chosen the Mac with the monitor's own buttons.
+        later(60)
+        XCTAssertFalse(rules.isOnItsWay("b", now: now))
+        // One that brought the workspace is there already.
+        XCTAssertEqual(rules.monitorShows(.mac, on: "a", now: now)?.to, .mac)
+        XCTAssertFalse(rules.isOnItsWay("a", now: now))
+        XCTAssertTrue(rules.isOnItsWay("b", now: now))
+    }
+
     /// The PC's own keyboard, the same model as the Mac's, woke up while the Mac slept.
     func testATwinThatStaysIsNotAVisit() {
         XCTAssertNil(devices([keychron], on: pc, settling: true))

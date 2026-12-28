@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import OSLog
 
 /// Moves the workspace: it feeds `WorkspaceRules` with what this Mac and the agents see, and does what they say. It also
 /// finds the shared monitors and learns their inputs while the user sets the workspace up.
@@ -57,6 +58,8 @@ final class WorkspaceSwitcher: ObservableObject {
     /// Those that tell the code they were just given, until it's clear that they stay: some repeat any code, and go back by
     /// themselves when there's no picture.
     private var onTrial: Set<String> = []
+    /// Those that were asked in the same way again, because nobody could tell what they show.
+    private var silent: Set<String> = []
     /// The computer whose input Sidelong is looking for, by trying several.
     @Published private(set) var searching: ComputerID?
     /// Monitors that became part of the workspace again, by id, and the input they had then, once it's known. That moves nothing:
@@ -65,6 +68,8 @@ final class WorkspaceSwitcher: ObservableObject {
     /// The computers that could ever tell what a monitor shows, by monitor id.
     private var readers: [String: Set<ComputerID>] = [:]
     private let readQueue = DispatchQueue(label: "workspace.read", qos: .utility)
+    /// Why the workspace moved or didn't: `log show --predicate 'category == "workspace"' --last 1h`. No names, only computers' ids.
+    private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Sidelong", category: "workspace")
 
     init(store: WorkspaceStore) { self.store = store }
 
@@ -199,6 +204,7 @@ final class WorkspaceSwitcher: ObservableObject {
     private func changed(_ change: WorkspaceStore.Change) {
         switch change {
         case .connection(let id, let isConnected):
+            Self.log.notice("\(id.raw, privacy: .public) \(isConnected ? "connected" : "is gone", privacy: .public)")
             (sentRules[id], sentViews[id]) = (nil, nil)
             if isConnected { rules.online.insert(id) } else {
                 awaySince[id] = Date()
@@ -228,6 +234,7 @@ final class WorkspaceSwitcher: ObservableObject {
 
     private func devices(_ list: [InputDevice], on computer: ComputerID, settling: Bool, visited: [InputDevice] = []) {
         let before = rules.known.count
+        Self.log.notice("\(computer.raw, privacy: .public) has \(list.count) devices\(settling ? ", settling" : "", privacy: .public)")
         perform(rules.devices(list, on: computer, settling: settling, visited: visited, now: Date()))
         // The keyboard whose key presses counted in the older setup file keeps doing so.
         if computer == .mac, rules.known.count > before, let name = DisplaysSetup.current?.macKeyboard {
@@ -256,6 +263,7 @@ final class WorkspaceSwitcher: ObservableObject {
 
     private func perform(_ move: WorkspaceRules.Move?) {
         guard let move else { return }
+        Self.log.notice("moves to \(move.to.raw, privacy: .public), sending \(move.send.count) devices")
         failed = nil
         stopTrying()
         joining = [:]
@@ -306,30 +314,42 @@ final class WorkspaceSwitcher: ObservableObject {
         guard rules.current == target else { return stopTrying() }
         var waits = false
         var again: [String: WorkspaceConfig.Input] = [:], stuck: [(monitor: WorkspaceConfig.Monitor, shows: ComputerID?)] = []
+        let isRepeat = !silent.isEmpty
         for m in monitors {
+            // It got there, and only another one was asked again. The user may have gone on with its own buttons since.
+            if isRepeat, trying[m.id] == nil, !rules.isOnItsWay(m.id, now: Date()) { continue }
             let sent = trying[m.id] ?? m.inputs[target].map { [$0] } ?? []
             // The Mac's answer may be from before the switch. An agent's holds until it says otherwise.
             let codes = (readings[m.id] ?? [:]).filter { $0.key != .mac || $0.value.at > since }.map(\.value.code)
             let tells = readers[m.id]?.contains(target) ?? false
-            switch m.outcome(after: sent, to: target, codes: codes, isOn: store.isConnected(target), tells: tells, isMac: store.computer(target)?.os == "mac") {
+            let outcome = m.outcome(after: sent, to: target, codes: codes, isOn: store.isConnected(target), tells: tells, isMac: store.computer(target)?.os == "mac",
+                                    wasSilent: silent.contains(m.id))
+            Self.log.notice("monitor tells \(codes, privacy: .public) after \(sent.count) tries: \(String(describing: outcome), privacy: .public)")
+            switch outcome {
             case .arrived(var way):
                 if way.isGuess, !sent.isEmpty, onTrial.insert(m.id).inserted {
                     (trying[m.id], waits) = (sent, true)
                     continue
                 }
                 trying[m.id] = nil
+                rules.saw(target, on: m.id)
                 guard !sent.isEmpty else { continue }
                 if way.isGuess { way.works = true }
                 if way != m.inputs[target] { edit(m) { $0.use(way, for: target) } }
+            case .tryNext(let way) where codes.isEmpty && sent == [way] && !rules.isOnItsWay(m.id, now: Date()):
+                trying[m.id] = nil      // it was there, and the user went on to something else, such as a game console
             case .tryNext(let way):
+                if codes.isEmpty, sent == [way] { silent.insert(m.id) } else { silent.remove(m.id) }
                 (again[m.id], trying[m.id]) = (way, sent + [way])
                 onTrial.remove(m.id)
                 if m.inputs[target]?.isGuess ?? false, store.isConnected(target) { searching = target }
             case .stuck:
                 // The user may have switched the monitor while Sidelong was finding out. It looks again next time.
-                if let i = m.inputs[target], i.works == true, store.isConnected(target) { edit(m) { $0.use(.init(write: i.read), for: target) } }
+                if !silent.contains(m.id), let i = m.inputs[target], i.works == true, store.isConnected(target) { edit(m) { $0.use(.init(write: i.read), for: target) } }
                 stuck.append((m, codes.lazy.compactMap { self.computer(on: m, showing: $0) }.first))
-            case .unknown: trying[m.id] = nil
+            case .unknown:
+                // One that was asked twice isn't asked again while another monitor still is.
+                if sent.count < 2 { trying[m.id] = nil }
             }
         }
         update()        // the agents need to know the way that works
@@ -340,7 +360,7 @@ final class WorkspaceSwitcher: ObservableObject {
         let wasThere = store.isConnected(target)
         // Some monitors only listen to the computer they show. If that one is away, it's asked once it's back.
         if let actual, store.isConnected(actual) {
-            perform(rules.monitorShows(actual, now: Date()))
+            perform(rules.monitorShows(actual, on: m.id, now: Date()))
             check?.cancel()
             (check, trying) = (nil, [:])
         }
@@ -348,7 +368,7 @@ final class WorkspaceSwitcher: ObservableObject {
     }
 
     /// Ends the search for a way to switch the monitors.
-    private func stopTrying() { (trying, onTrial, searching) = ([:], [], nil) }
+    private func stopTrying() { (trying, onTrial, silent, searching) = ([:], [], [], nil) }
 
     private func sendRules() {
         let receivers = rules.known.filter(\.isSwitchedReceiver).map(\.device.receiverUnit).sorted()
@@ -452,10 +472,13 @@ final class WorkspaceSwitcher: ObservableObject {
         if let code, shows[monitor] != code { shows[monitor] = code }
         // No input has the code 0: some LG monitors answer it whatever they show.
         guard let code, code != 0 else {
-            readings[monitor]?[computer] = nil
+            if readings[monitor]?.removeValue(forKey: computer) != nil { Self.log.notice("\(computer.raw, privacy: .public) gets no answer") }
+            // Many only answer the computer they show, so it may be on this Mac now.
+            if computer != .mac { lastRead = .distantPast }
             return
         }
         let before = readings[monitor]?[computer]?.code
+        if before != code { Self.log.notice("\(computer.raw, privacy: .public) reads input \(code)") }
         readings[monitor, default: [:]][computer] = (code, Date())
         readers[monitor, default: []].insert(computer)
         let isJoining = joining[monitor].map { $0 == nil || $0 == code } ?? false
@@ -464,6 +487,16 @@ final class WorkspaceSwitcher: ObservableObject {
         rules.saw(shown, on: monitor)
         if isJoining, rules.current != nil { return }
         if let failed, failed.monitor == monitor, failed.target == shown { self.failed = nil }
+        if let awaySince, let current = rules.current, m.inputs[current] != m.inputs[shown], trying[monitor]?.allSatisfy({ $0 == m.inputs[current] }) ?? true,
+           rules.missedMove(shown, on: monitor, awaySince: awaySince, now: Date()) {
+            // The others that didn't get there can be switched now too, but not one that's being asked in another way.
+            var ways: [String: WorkspaceConfig.Input] = [:]
+            for m in monitors where rules.isOnItsWay(m.id, now: Date()) && (trying[m.id].map { $0.last == m.inputs[current] } ?? true) {
+                (ways[m.id], trying[m.id]) = (m.inputs[current], nil)
+            }
+            if !ways.isEmpty { showMonitors(current, ways: ways) }
+            return confirmLater(current, since: Date())
+        }
         if trying[monitor] != nil, shown != rules.current { return }
         // One computer's old answer can come after another's new one: only a change counts. Except on a monitor that only
         // answers the computer it shows. Then the Mac's answer is the only one, and tells that the monitor is back. Unless it
@@ -471,12 +504,7 @@ final class WorkspaceSwitcher: ObservableObject {
         let hasLeft = rules.current.flatMap { m.inputs[$0] }.map { $0 != m.inputs[.mac] } ?? false
         let isBack = computer == .mac && shown == .mac && check == nil && readings[monitor]?.count == 1 && hasLeft
         guard before != code || rules.current == nil || isBack else { return }
-        if let awaySince, let current = rules.current, m.inputs[current] != m.inputs[shown],
-           rules.missedMove(shown, on: monitor, awaySince: awaySince, now: Date()) {
-            showMonitors(current)
-            return confirmLater(current, since: Date())
-        }
-        perform(rules.monitorShows(shown, now: Date()))
+        perform(rules.monitorShows(shown, on: monitor, now: Date()))
     }
 
     private func computer(on m: WorkspaceConfig.Monitor, showing code: Int) -> ComputerID? {
@@ -521,7 +549,7 @@ final class WorkspaceSwitcher: ObservableObject {
             guard let since = candidates[m.id]?.since, Date().timeIntervalSince(since) >= 4 else { continue }
             candidates[m.id] = nil
             edit(m) { $0.inputs[missing[0]] = input(m, code) }
-            perform(rules.monitorShows(missing[0], now: Date()))
+            perform(rules.monitorShows(missing[0], on: m.id, now: Date()))
         }
     }
 

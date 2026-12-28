@@ -210,7 +210,7 @@ struct WorkspaceRules {
     }
 
     /// A shared monitor now shows this computer (nil: none of them).
-    mutating func monitorShows(_ computer: ComputerID?, now: Date) -> Move? {
+    mutating func monitorShows(_ computer: ComputerID?, on monitor: String? = nil, now: Date) -> Move? {
         // It still tells the old input for a moment after a switch.
         if computer != current, now.timeIntervalSince(movedAt) < Self.settling { return nil }
         guard let computer else { return nil }
@@ -220,7 +220,9 @@ struct WorkspaceRules {
             isUnsure = false
             return nil
         }
-        return move(to: computer, now: now)
+        let next = move(to: computer, now: now)
+        if let monitor { arrived.insert(monitor) }      // it's there already, and only tells what changes
+        return next
     }
 
     /// Any computer read this from a monitor, whether it's news or not.
@@ -230,9 +232,14 @@ struct WorkspaceRules {
     /// the monitor by itself needs it for that, so it has to be asked now. Not when the move is long ago: then the user has
     /// chosen that computer with the monitor's own buttons.
     func missedMove(_ computer: ComputerID?, on monitor: String, awaySince: Date, now: Date) -> Bool {
-        guard let current, computer != nil, computer != current, !isUnsure, !arrived.contains(monitor) else { return false }
         // An agent that went to sleep is only noticed after a while.
-        return movedAt > awaySince.addingTimeInterval(-20) && now.timeIntervalSince(movedAt) < 60
+        computer != nil && computer != current && isOnItsWay(monitor, now: now) && movedAt > awaySince.addingTimeInterval(-20)
+    }
+
+    /// Whether the last move is recent, and this monitor hasn't shown its computer since: it didn't get the switch. Later the user
+    /// may have chosen another computer with the monitor's own buttons.
+    func isOnItsWay(_ monitor: String, now: Date) -> Bool {
+        current != nil && !isUnsure && !arrived.contains(monitor) && now.timeIntervalSince(movedAt) < 60
     }
 
     /// A key was pressed on a keyboard. Only counts when the user chose so.

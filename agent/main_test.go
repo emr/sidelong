@@ -2,6 +2,8 @@ package main
 
 import (
 	"net"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -71,5 +73,22 @@ func TestReceiversAreAListOfTheirOwn(t *testing.T) {
 	a.devicesChanged([]input.Device{receiver}, false)
 	if a.devices.List == nil || len(a.visited) != 1 {
 		t.Fatalf("%+v %+v", a.devices, a.visited)
+	}
+}
+
+func TestLogFile(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "agent.log")
+	os.WriteFile(file, []byte("before\n"), 0o600)
+	l := &logFile{path: file, most: 20}
+	for _, line := range []string{"one\n", "two two two\n", "three\n"} {
+		if n, err := l.Write([]byte(line)); err != nil || n != len(line) {
+			t.Fatal(n, err)
+		}
+	}
+	defer l.file.Close()
+	now, _ := os.ReadFile(file)
+	old, _ := os.ReadFile(file + ".old")
+	if string(now) != "three\n" || string(old) != "before\none\ntwo two two\n" {
+		t.Fatalf("%q, before that %q", now, old)
 	}
 }

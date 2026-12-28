@@ -365,6 +365,7 @@ func (a *agent) devicesChanged(list []input.Device, settling bool) {
 			now.List = append(now.List, d)
 		}
 	}
+	log.Println(len(now.List), "keyboards and mice here")
 	a.mu.Lock()
 	before, moving := a.devices, a.config.Rules.Receivers
 	a.devices = now
@@ -448,6 +449,13 @@ func (a *agent) watchMonitors() {
 		a.monitors = now
 		a.mu.Unlock()
 		if !same {
+			for _, m := range now {
+				if m.Input != nil {
+					log.Println(m.Name, "shows input", *m.Input)
+				} else {
+					log.Println(m.Name, "doesn't answer")
+				}
+			}
 			a.send("monitors", map[string]any{"list": now})
 		}
 		time.Sleep(time.Second)

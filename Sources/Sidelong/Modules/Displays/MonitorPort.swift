@@ -93,8 +93,8 @@ extension WorkspaceConfig.Monitor {
     /// How a switch to a computer went, from what the monitor tells now. `sent`: the ways it was asked in so far. The usual
     /// one comes first, then the others, then the usual one again: a command can get lost. `isOn`: the computer is.
     /// `tells`: it has told what this monitor shows before, so it would tell now. `isMac`: a Mac often gets no answer through
-    /// its HDMI port, which says nothing.
-    func outcome(after sent: [WorkspaceConfig.Input], to computer: ComputerID, codes: [Int], isOn: Bool, tells: Bool, isMac: Bool = false) -> Outcome {
+    /// its HDMI port, which says nothing. `wasSilent`: nobody could tell anything after the first try.
+    func outcome(after sent: [WorkspaceConfig.Input], to computer: ComputerID, codes: [Int], isOn: Bool, tells: Bool, isMac: Bool = false, wasSilent: Bool = false) -> Outcome {
         guard let usual = inputs[computer] else { return .unknown }
         let shown = codes.map(computers), others = otherWays(to: computer, isOn: isOn), isRetry = sent.count > 1
         if shown.contains(where: { $0.contains(computer) }) { return .arrived(sent.last ?? usual) }
@@ -103,8 +103,14 @@ extension WorkspaceConfig.Monitor {
         let lgCodes = MonitorPort(rawValue: usual.write)?.lgCodes ?? []
         let isGuess = lgCodes.count > 1 && usual.lg == lgCodes.first || usual.isGuess && isOn && computer != .mac && !isMac
         let isKnown = lgCodes.dropFirst().contains(usual.lg ?? 0)       // only one that worked, or that the user chose
-        let isLost = codes.isEmpty ? isOn && !others.isEmpty && (isRetry || isGuess && tells) : isRetry || isGuess
-        guard isLost || shown.contains(where: { !$0.isEmpty }) else { return .unknown }
+        let triedOthers = sent.contains { $0 != usual }
+        let isLost = codes.isEmpty ? isOn && !others.isEmpty && (triedOthers || isGuess && tells) : isRetry || isGuess
+        guard isLost || shown.contains(where: { !$0.isEmpty }) else {
+            // It would tell if the monitor showed it. The same way once more can't undo another one that worked.
+            return codes.isEmpty && isOn && tells && sent == [usual] ? .tryNext(usual) : .unknown
+        }
+        // Now somebody can tell, so the first try may have worked, and the user pressed the monitor's own button since.
+        if isRetry, wasSilent { return .stuck }
         if let new = ([usual] + others).first(where: { !sent.contains($0) }) { return .tryNext(new) }
         let isLast = sent.filter { $0 == usual }.count > 1
         // Without an answer, one of the ways may have worked. The usual one again would undo that, unless it's right for sure.

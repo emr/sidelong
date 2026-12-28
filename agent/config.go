@@ -31,12 +31,43 @@ type pairedMac struct {
 
 var configMu sync.Mutex
 
-func configFile() string {
+func configFile() string { return inFolder("agent.json") }
+
+func inFolder(name string) string {
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		dir = "."
 	}
-	return filepath.Join(dir, "sidelong-agent", "agent.json")
+	return filepath.Join(dir, "sidelong-agent", name)
+}
+
+// logFile keeps the last few thousand lines that the agent logged, next to its config. In the background on Windows nobody else does.
+type logFile struct {
+	path string
+	most int64
+	file *os.File
+	size int64
+}
+
+func (l *logFile) Write(line []byte) (int, error) {
+	if l.file != nil && l.size > l.most {
+		l.file.Close()
+		l.file = nil
+		os.Rename(l.path, l.path+".old")
+	}
+	if l.file == nil {
+		f, err := os.OpenFile(l.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			return 0, err
+		}
+		l.file, l.size = f, 0
+		if i, err := f.Stat(); err == nil {
+			l.size = i.Size()
+		}
+	}
+	n, err := l.file.Write(line)
+	l.size += int64(n)
+	return n, err
 }
 
 // loadConfig reads the file, or starts one with a new key.

@@ -2,7 +2,7 @@
 
 Runs on the other computers of a desk, on Linux or Windows, so Sidelong on the Mac can include them. Another Mac runs Sidelong itself, which speaks the same protocol (Core/Workspace/WorkspaceMember.swift). You don't need to read this to use it: Sidelong shows the command to run.
 
-It tells Sidelong about this computer's monitors, keyboards, mice and AI agents, and switches a monitor's input or a Logitech Easy-Switch device when Sidelong asks. It sends one-line summaries of the AI sessions, never transcripts. It never tells which key was pressed, and only watches a keyboard that you chose in Sidelong.
+It tells Sidelong about this computer's monitors, keyboards, mice and AI agents, and switches a monitor's input or a Logitech Easy-Switch device when Sidelong asks. It sends one-line summaries of the AI sessions, never transcripts. It never tells which key was pressed, and only watches a keyboard that you chose in Sidelong. On Windows it keeps a short log, `agent.log`, next to its settings in `%APPDATA%\sidelong-agent`.
 
 - `./build.sh` builds it for every system. `go test ./...` tests it.
 - `internal/link` is the connection, `internal/monitor`, `internal/input` and `internal/sessions` are what it reads.

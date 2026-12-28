@@ -92,7 +92,7 @@ final class MonitorPortTests: XCTestCase {
         XCTAssertEqual(m.outcome(after: ways(m, pc, 1), to: pc, codes: [5], isOn: false, tells: false), .tryNext(.init(write: 6)))
         // The Mac often gets no answer. The PC does, unless the monitor shows an empty input.
         m.inputs[.mac] = .init(write: 5)
-        XCTAssertEqual(m.outcome(after: ways(m, .mac, 1), to: .mac, codes: [], isOn: true, tells: true), .unknown)
+        XCTAssertEqual(m.outcome(after: ways(m, .mac, 1), to: .mac, codes: [], isOn: true, tells: false), .unknown)
         XCTAssertEqual(m.outcome(after: ways(m, pc, 1), to: pc, codes: [], isOn: true, tells: true), .tryNext(.init(write: 15, read: 6, works: true)))
         let end = attempts(&m, to: pc, from: 5) { _ in nil }
         XCTAssertEqual(end.0, .stuck)
@@ -116,7 +116,14 @@ final class MonitorPortTests: XCTestCase {
         // One that shows a game console, or tells nothing, is left alone.
         let m = monitor("GSM", [.mac: .init(write: 17), pc: .init(write: 15)])
         XCTAssertEqual(m.outcome(after: ways(m, pc, 1), to: pc, codes: [18], isOn: true, tells: true), .unknown)
-        XCTAssertEqual(m.outcome(after: ways(m, pc, 1), to: pc, codes: [], isOn: true, tells: true), .unknown)
+        XCTAssertEqual(m.outcome(after: ways(m, pc, 1), to: pc, codes: [], isOn: true, tells: false), .unknown)
+        // The computer would tell if the monitor showed it, so the command got lost. Without an answer to the next one either, it stays.
+        let usual = m.inputs[pc]!
+        XCTAssertEqual(m.outcome(after: [usual], to: pc, codes: [], isOn: true, tells: true), .tryNext(usual))
+        XCTAssertEqual(m.outcome(after: [usual, usual], to: pc, codes: [], isOn: true, tells: true), .unknown)
+        XCTAssertEqual(m.outcome(after: [usual, usual], to: pc, codes: [17], isOn: true, tells: true, wasSilent: true), .stuck, "the user went back")
+        XCTAssertEqual(m.outcome(after: [usual], to: pc, codes: [], isOn: false, tells: true), .unknown, "it's off")
+        XCTAssertEqual(m.outcome(after: [], to: pc, codes: [], isOn: true, tells: true), .unknown, "it showed the computer already")
         // Nobody answers after the last attempt: the message only comes if the computer usually would.
         XCTAssertEqual(m.outcome(after: ways(m, pc, 3), to: pc, codes: [], isOn: true, tells: true), .stuck)
         XCTAssertEqual(m.outcome(after: ways(m, pc, 2), to: pc, codes: [], isOn: true, tells: false), .unknown, "it may be there")
@@ -134,6 +141,9 @@ final class MonitorPortTests: XCTestCase {
         let pc = ComputerID("pc")
         var m = monitor("SAM", [.mac: .init(write: 17), pc: .init(write: 18)])
         let obeys: (WorkspaceConfig.Input) -> Int? = { [5: 17, 6: 18][$0.write] }
+        // The PC was off, so only the usual way could be tried, twice. Now it's on.
+        let usual = m.inputs[pc]!
+        XCTAssertEqual(m.outcome(after: [usual, usual], to: pc, codes: [17], isOn: true, tells: true), .tryNext(.init(write: 6, read: 18, works: true)))
         var (how, tries) = attempts(&m, to: pc, from: 17, obeys: obeys)
         XCTAssertEqual(how, .arrived(.init(write: 6, read: 18, works: true)))
         XCTAssertEqual(tries, 2)
