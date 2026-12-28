@@ -19,6 +19,25 @@ final class LimitsTests: XCTestCase {
         XCTAssertEqual(old.map(\.label), ["5h", "Opus"])
     }
 
+    func testClaudesWindowFromTheLogs() {
+        let now = utc("2026-01-02T12:00:00Z")
+        func entry(_ time: String, _ tool: AITool = .claudeCode) -> UsageEntry {
+            UsageEntry(key: time, tool: tool, timestamp: utc("2026-01-02T\(time):00Z"), model: "m", project: "p")
+        }
+        // The second message is in the first one's window. The third opens the next, at the hour.
+        let entries = [entry("05:10"), entry("06:00"), entry("10:30"), entry("11:50"), entry("11:55", .codex)]
+        let start = Calendar.current.dateInterval(of: .hour, for: entries[2].timestamp)!.start
+        let limit = ClaudeLimits.estimate(from: entries, now: now)
+        XCTAssertEqual(limit?.key, "claude-code:session")
+        XCTAssertEqual(limit?.label, "5h")
+        XCTAssertEqual(limit?.windowStart, start)
+        XCTAssertEqual(limit?.resetsAt, start + 5 * 3600)
+        XCTAssertEqual(limit?.isEstimated, true)
+        XCTAssertNil(limit?.usedPercent)
+        XCTAssertNil(ClaudeLimits.estimate(from: entries, now: now + 4 * 3600), "it's over")
+        XCTAssertNil(ClaudeLimits.estimate(from: [entries[4]], now: now), "another tool's")
+    }
+
     func testCodex() throws {
         let reading = try CodexLimits().parse(json(#"""
             {"plan_type":"plus","rate_limit":{"primary_window":{"used_percent":12,"limit_window_seconds":18000,"reset_at":1767348000},
@@ -51,6 +70,7 @@ final class LimitsTests: XCTestCase {
         XCTAssertEqual(reading.plan, "Individual Pro")
         XCTAssertEqual(reading.limits.count, 1)
         XCTAssertEqual(reading.limits[0].used, 75)
+        XCTAssertEqual(reading.limits[0].amount, "75 of 300")
         XCTAssertEqual(reading.limits[0].windowStart, utc("2026-01-01T00:00:00Z"))
     }
 

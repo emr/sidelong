@@ -12,7 +12,7 @@ extension APICostModule {
     /// The last 31 days, which are UTC. The list of this month's models names the colors, so others are gray.
     fileprivate var days: [DayBar] {
         let named = Set(byModel.map(\.model))
-        return DayBar.last(31, in: Self.utc, daily.map { r in
+        return DayBar.last(31, in: .utc, daily.map { r in
             (r.day, BarPart(value: r.usd, color: named.contains(r.model) ? color(r.model) : .gray))
         })
     }

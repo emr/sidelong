@@ -58,7 +58,7 @@ final class CoreTests: XCTestCase {
     @MainActor
     func testDaysWithoutUseKeepTheirPlace() {
         func part(_ value: Double) -> BarPart { BarPart(value: value, color: .blue) }
-        let days = DayBar.last(4, until: utc("2026-01-02T12:00:00Z"), in: APICostModule.utc, [
+        let days = DayBar.last(4, until: utc("2026-01-02T12:00:00Z"), in: .utc, [
             (utc("2026-01-02T01:00:00Z"), part(1)), (utc("2026-01-02T02:00:00Z"), part(2)), (utc("2025-12-31T23:00:00Z"), part(3)),
             (utc("2025-12-29T23:00:00Z"), part(4)), (utc("2026-01-03T00:00:00Z"), part(5)),
         ])

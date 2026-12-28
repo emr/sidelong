@@ -34,3 +34,25 @@ struct ClaudeLimits: LimitsClient {
         }
     }
 }
+
+extension ClaudeLimits {
+    /// The 5-hour window as the logs tell, for while the service's own numbers are missing. Nil when none is open.
+    static func estimate(from entries: [UsageEntry], now: Date) -> UsageLimit? {
+        guard let start = windowStart(entries, now: now) else { return nil }
+        return UsageLimit(id: "session", tool: .claudeCode, label: UsageLimit.label(windowLength), windowStart: start,
+                          resetsAt: start.addingTimeInterval(windowLength), isEstimated: true)
+    }
+
+    private static let windowLength: TimeInterval = 5 * 3600
+
+    /// Claude's session windows start at the hour of the first message after the last window, and last 5 hours. Entries
+    /// are sorted by time.
+    private static func windowStart(_ entries: [UsageEntry], now: Date) -> Date? {
+        var start: Date?
+        for e in entries where e.tool == .claudeCode && e.timestamp > now.addingTimeInterval(-2 * windowLength) {
+            if let s = start, e.timestamp < s.addingTimeInterval(windowLength) { continue }
+            start = Calendar.current.dateInterval(of: .hour, for: e.timestamp)?.start ?? e.timestamp
+        }
+        return start.flatMap { now < $0.addingTimeInterval(windowLength) ? $0 : nil }
+    }
+}
