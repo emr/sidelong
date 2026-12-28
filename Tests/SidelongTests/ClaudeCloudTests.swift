@@ -218,6 +218,7 @@ final class ClaudeCloudTests: XCTestCase {
         XCTAssertEqual(["a", "b", "c", "d"].map(state), [.needsYou, .needsYou, .running, .done])
         XCTAssertEqual(host?.sessions.first { $0.id == "b" }?.activity, "Stopped with an error")
         XCTAssertEqual(host?.idle.count, ClaudeCloud.maxIdle)
+        XCTAssertEqual(ClaudeCloud.row(threads, sessions: [], now: now).others.count, 9 - ClaudeCloud.maxIdle)
     }
 
     func testAThreadOnThisMacShowsOnce() {
@@ -277,6 +278,17 @@ final class ClaudeCloudTests: XCTestCase {
         }
         XCTAssertEqual(row(.ready, reply: 86400, end: 60, .shell)?.isRead, false)
         XCTAssertNil(row(.ready, reply: 86400, end: 3600), "finished more than a day ago")
+        // The terminal's session isn't news of its own any more, but what the user read is from before it.
+        var ready = thread(.ready, since: now - 7200, sessions: ["01abc"])
+        let session = AgentSession(id: "same", tool: .claudeCode, bridgeSessionId: "session_01abc", cwd: "/tmp/garden", project: "garden", status: .idle,
+                                   since: now - 3600, lastActivity: now - 3600)
+        let unread = ClaudeCloud.row([ready], sessions: [session], now: now).host
+        XCTAssertEqual(unread?.sessions.map(\.since), [now - 3600])
+        ready.isRead = true
+        let idle = ClaudeCloud.row([ready], sessions: [session], now: now).host
+        XCTAssertEqual(idle?.sessions.count, 0)
+        XCTAssertEqual(idle?.idle.map(\.isRead), [false])
+        XCTAssertEqual(idle?.idle.map(\.lastActive), [now - 3600])
     }
 
     // MARK: Notifications

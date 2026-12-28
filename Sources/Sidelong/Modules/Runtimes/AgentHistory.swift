@@ -174,6 +174,12 @@ struct AgentHistory: Equatable, Codable {
                 }
             }
         }
+        // One that ended long ago, such as while the Mac slept, is idle by now.
+        for h in hosts {
+            for s in h.idle.map(\.session) where s.source != .multica {
+                for id in s.historyIds(on: h) where stopped[id] == nil { (stopped[id], said[id]) = (s.since, s.lastWords) }
+            }
+        }
         // Until Multica's line for a run is there, its session looks like an agent of its own.
         for s in hosts.flatMap(\.sessions) where s.source == .multica && s.state == .running {
             guard let since = s.since, let id = s.local?.historyId, working[id] == nil else { continue }

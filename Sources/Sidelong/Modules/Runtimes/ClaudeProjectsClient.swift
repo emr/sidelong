@@ -23,6 +23,8 @@ actor ClaudeProjectsClient {
         var sessions: Set<String> = []
         /// It waits for a permission, which isn't a message in the thread.
         var isPrompt = false
+        /// It asks a question with choices.
+        var hasDecision = false
         /// The user has read all its messages. Not while it asks a question with choices: whether that counts as unread isn't known,
         /// and a card too many is better than a question nobody saw.
         var isRead = false
@@ -182,7 +184,7 @@ actor ClaudeProjectsClient {
                               state: state, since: t.date("last_reply_at") ?? t.date("created_at"),
                               url: t.string("thread_url").flatMap(link),
                               sessions: Set(sessions.compactMap { $0.string("id").map(bareId) }),
-                              isPrompt: t.bool("thread_waits_on_live_prompt") == true,
+                              isPrompt: t.bool("thread_waits_on_live_prompt") == true, hasDecision: !t.objects("open_decisions").isEmpty,
                               isRead: [.needsYou, .ready, .quiet].contains(state) && t.bool("has_unread") == false
                                   && t.bool("thread_waits_on_live_prompt") == false && t.objects("open_decisions").isEmpty,
                               steps: sessions.lazy.compactMap(steps).first)

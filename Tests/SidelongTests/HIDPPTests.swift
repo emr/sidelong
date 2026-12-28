@@ -95,8 +95,8 @@ private final class FakeReceiver: HIDPPChannel {
 final class HIDPPTests: XCTestCase {
     private func settle(_ receiver: HIDPP.Receiver) throws { for _ in 0..<10 { try receiver.wait(0.01) } }
 
-    private func started(_ fake: FakeReceiver) throws -> HIDPP.Receiver {
-        let receiver = HIDPP.Receiver(fake, pause: 0.2)
+    private func started(_ fake: FakeReceiver, pause: TimeInterval = 0.2) throws -> HIDPP.Receiver {
+        let receiver = HIDPP.Receiver(fake, pause: pause)
         try receiver.start()
         try settle(receiver)
         return receiver
@@ -143,10 +143,11 @@ final class HIDPPTests: XCTestCase {
     func testADeviceThatIsBusyIsAskedAgain() throws {
         let fake = FakeReceiver()
         fake.devices[1]!.busy = 1
-        let receiver = try started(fake)
+        // Long enough for a Mac with a lot to do, on which the rest took more than 0.2 s.
+        let receiver = try started(fake, pause: 3)
         XCTAssertNil(receiver.devices[1])
         XCTAssertNotNil(receiver.devices[2])
-        Thread.sleep(forTimeInterval: 0.2)
+        Thread.sleep(forTimeInterval: 3)
         try receiver.wait(0.01)
         XCTAssertEqual(receiver.devices[1]?.hosts, 3)
     }

@@ -6,7 +6,7 @@ extension APICostModule {
     var cards: [BoardCard] {
         let problems = services.filter { $0.hasKey == true }.compactMap { s in s.error.map { "\(s.service.name): \($0)" } }
         guard isConnected, lastUpdated != nil || !problems.isEmpty else { return [] }
-        return [BoardCard(id: id, rank: .facts) { isOpen, _ in AnyView(APICostCard(module: self, problems: problems, isOpen: isOpen)) }]
+        return [BoardCard(id: id, rank: .facts, swipe: .hide(news: Set(problems))) { isOpen, _ in AnyView(APICostCard(module: self, problems: problems, isOpen: isOpen)) }]
     }
 
     /// The last 31 days, which are UTC. The list of this month's models names the colors, so others are gray.

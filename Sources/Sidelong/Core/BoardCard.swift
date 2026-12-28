@@ -14,8 +14,17 @@ struct BoardCard: Identifiable {
     var count = 1
     /// The lanes in the module's `work` of the agents it's about. They need no card of their own for what they did before.
     var lanes: Set<String> = []
+    /// What a swipe to the right does. Without it, the card only gives way a little: it's about what goes on now, or is over.
+    var swipe: Swipe? = nil
     /// What it shows with others on top of it, which is its first lines, or opened. It brings its own padding.
     let content: @MainActor (_ isOpen: Bool, _ now: Date) -> AnyView
+
+    enum Swipe {
+        /// The module takes note, and no longer has the card. The name says what that means, such as "Later".
+        case clear(_ name: String, @MainActor () -> Undo?)
+        /// The card is hidden until it has something to say that it didn't have by then, or until the next day.
+        case hide(news: Set<String> = [])
+    }
 
     /// From the back to the front. Of the facts, those listed first lie nearest.
     static func pile(_ cards: [BoardCard]) -> [BoardCard] {

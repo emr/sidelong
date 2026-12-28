@@ -44,7 +44,7 @@ push the tag `vX.Y.Z`. `.github/workflows/release.yml` builds and publishes it. 
 Sources/Sidelong/
   App/       shell: @main app, dashboard window, menu bar, ModuleRegistry + ModuleCatalog. DashboardView has the
              buttons at the top, the dock at the bottom and between them StackView: the modules' `cards` as a pile, and behind
-             them what's over, which StackHistory makes from their `work`.
+             them what's over, which StackHistory makes from their `work`. ClearedCards remembers the cards swiped away.
              SidePanel shows the same DashboardView at the screen's edge, on a sheet of glass; StatusItem is the menu-bar icon that opens it; AlertCenter shows the
              modules' `alerts` as notifications, each once (AlertLog), unless another app has told the user: no app may ask macOS
              whether another one is allowed to notify, so ShownNotification reads in the system's log what was shown. Updater installs new releases with Sparkle, only in release builds
@@ -88,7 +88,8 @@ Sources/Sidelong/
                     suits the platform, open, a row for each group (a project, a Multica agent, an Orca bot, a tool's session).
                     Codex's sessions in the ChatGPT app are a platform of their own, by project. PlatformMarks has the marks and
                     the closed pictures. What needs the user has a yellow card of its own (AgentQuestion), one for all threads of
-                    a project.
+                    a project, and what's done is on one violet card for all platforms. Inbox keeps both: until when a question
+                    is put off, and which results the user hasn't seen to yet.
                     SessionWindow opens the window a session runs in, with Open on its card. If it needed the
                     user, it then is no longer yellow (SeenSessions). AgentHistory remembers when each agent worked in the last
                     week, on what, what it said at the end and when it waited for the user, because no tool tells: it only
@@ -123,6 +124,10 @@ and days from it, except for the `lanes` that a card says it's about: that card 
 `EarlierWork` (`Core/PieceList.swift`) and the lanes it finds in the environment. `Core/WorkHistory.swift` cuts a lane into
 pieces and days.
 
+A card leaves with a swipe to the right (`Core/Swipes.swift`), if its `swipe` says what that does: `clear` runs the module's own
+action and gets back how to undo it, `hide` leaves it to the shell until the next day, or until the card has `news`. A card of
+something that's going on has none and springs back. Rows can have it too, with `.swipeable`.
+
 A module whose data takes a moment sets `isLoading` until its first reading is in (or has failed): at launch the pile waits for
 all of them behind blank cards, so nothing on screen moves.
 
@@ -142,8 +147,8 @@ made-up file in `Tests/`: `swift test`.
 - The window is one vertical column. It runs full screen on a portrait XENEON EDGE touchscreen
   (540×1920 pt, often at 130% UI scale), so lay modules out to fit ~380–540 pt wide and keep tap targets reasonable.
 - There is one design, the pile. Don't add views, or a switch between any.
-- Most urgent in front, at the bottom, which is the easiest to reach: agents that need the user, then the other agents, limits
-  and usage, and at the back what's over. Setups go above the pile (`makeBanner()`). The display buttons are docked below it
+- Most urgent in front, at the bottom, which is the easiest to reach: agents that need the user, then what's done, the agents at
+  work, limits and usage, and at the back what's over. Setups go above the pile (`makeBanner()`). The display buttons are docked below it
   and don't scroll away.
 - Colors, fonts and shared controls come from `Core/Theme.swift` and `Core/Components.swift`. The dashboard is light or dark
   as macOS says, so every color has both: never write a plain `Color` in a view, and look at a change in both. Yellow only
@@ -158,6 +163,10 @@ made-up file in `Tests/`: `swift test`.
   and the panel is frosted, so a change needs a look there too. Corners in corners run parallel (`Theme.Radius`).
 - The state of agents is told by marks (`MarkCounts`), the same on every platform's card, each with a shape of its own besides
   its color. Orca's chats have speech bubbles for some of them. A mark has a number only where there are several, or in a card's first line, which has the totals.
+- Words, the same everywhere: a platform (Claude Projects, Multica, Codex) has groups (a project, an agent, a bot), a group has
+  pieces of work (a thread, a task, a session), and it runs on a computer. Never "machine" or "runtime" on screen.
+- A gesture is never the only way: what a swipe does is also in the card's context menu and an accessibility action, and
+  everything can be undone. Nothing opens because the pointer rests on it.
 - Little text: one line per item, with icons and colors (`CountBadge`) instead of words that repeat them. No captions,
   explanations, section titles or "updated at" lines on screen: details open with a tap (tooltips don't work on the
   touchscreen), rare facts and actions go in a "…" menu (`MoreMenu`), settings behind the top bar's button. Only problems and things that

@@ -77,16 +77,16 @@ extension WorkLane {
 
 /// One of the last days, with who worked then. It begins at four in the morning, so a night that goes on past twelve stays whole.
 struct WorkDay: Identifiable {
-    /// How many days ago it was. Yesterday is 1.
+    /// How many days ago it was. Today is 0.
     let id: Int
     let start: Date
-    /// With only their work of that day, the one that worked most first.
+    /// With only their work of that day, the one that worked most first. Today it's the one that worked last.
     let lanes: [WorkLane]
     let worked: TimeInterval
     let waited: TimeInterval
 
     var name: String { Self.name(id) }
-    static func name(_ ago: Int) -> String { ago == 1 ? "Yesterday" : "\(ago) days ago" }
+    static func name(_ ago: Int) -> String { ago == 0 ? "Earlier today" : ago == 1 ? "Yesterday" : "\(ago) days ago" }
 
     /// When today and the six days before it began, today first.
     static func starts(now: Date, in calendar: Calendar = .current) -> [Date] {
@@ -97,16 +97,19 @@ struct WorkDay: Identifiable {
     /// How many days ago it was, from what `starts` says. Seven for anything before.
     static func ago(_ date: Date, _ starts: [Date]) -> Int { starts.firstIndex { date >= $0 } ?? starts.count }
 
-    /// The days before today on which someone worked, the latest first.
-    static func past(_ lanes: [WorkLane], now: Date, in calendar: Calendar = .current) -> [WorkDay] {
+    /// The days on which someone worked, the latest first. Today's is only about the lanes that aren't among the ones with these ids.
+    static func all(_ lanes: [WorkLane], besides shown: Set<String> = [], now: Date, in calendar: Calendar = .current) -> [WorkDay] {
         let starts = starts(now: now, in: calendar)
-        return (1..<starts.count).compactMap { day in
+        return starts.indices.compactMap { day in
             let there = lanes.compactMap { l -> WorkLane? in
+                guard day > 0 || !shown.contains(l.id) else { return nil }
                 var lane = l
-                lane.blocks = l.blocks.compactMap { $0.part(from: starts[day], to: starts[day - 1], now: now) }
+                lane.blocks = l.blocks.compactMap { $0.part(from: starts[day], to: day > 0 ? starts[day - 1] : .distantFuture, now: now) }
                 return lane.blocks.isEmpty ? nil : lane
             }
-            let worked = there.map { (lane: $0, time: $0.worked(now: now)) }.filter { $0.time >= 60 }.sorted { ($0.time, $1.lane.id) > ($1.time, $0.lane.id) }
+            let worked = there.map { l in
+                (lane: l, time: l.worked(now: now), last: day > 0 ? Date.distantPast : l.blocks.map { $0.end ?? now }.max() ?? Date.distantPast)
+            }.filter { $0.time >= 60 }.sorted { ($0.last, $0.time, $1.lane.id) > ($1.last, $1.time, $0.lane.id) }
             guard !worked.isEmpty else { return nil }
             return WorkDay(id: day, start: starts[day], lanes: worked.map(\.lane), worked: worked.reduce(0) { $0 + $1.time },
                            waited: there.flatMap(\.blocks).reduce(0) { $0 + $1.waited })

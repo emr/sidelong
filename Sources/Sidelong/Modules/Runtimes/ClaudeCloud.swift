@@ -16,7 +16,8 @@ enum ClaudeCloud {
         private(set) var since: [String: Date] = [:]
         /// How much earlier it may have been, because no reading worked in between.
         private(set) var delay: [String: TimeInterval] = [:]
-        private var read: Date?
+        /// The last reading of all of them.
+        private(set) var read: Date?
         /// What each thread was like, to tell its next question from the last one.
         private var known: [String: Known] = [:]
         private var isFirst = true
@@ -76,12 +77,12 @@ enum ClaudeCloud {
     private static func pause(_ retryAfter: TimeInterval?) -> TimeInterval { max(retryAfter ?? 0, errorWait) }
 
     /// The row of the threads, nil without any. A thread can run on this Mac: then its line has that session's details,
-    /// and `merged` holds the session's id, because it needs no line of its own.
+    /// and `merged` holds the session's id, because it needs no line of its own. `others` are the idle threads without a line.
     static func row(_ threads: [ClaudeProjectsClient.Thread], sessions: [AgentSession],
-                    now: Date) -> (host: RuntimeHost?, merged: Set<String>) {
-        guard !threads.isEmpty else { return (nil, []) }
+                    now: Date) -> (host: RuntimeHost?, merged: Set<String>, others: [IdleAgent]) {
+        guard !threads.isEmpty else { return (nil, [], []) }
         var host = RuntimeHost(id: hostId, name: "Claude cloud", isCloud: true, isOnline: true)
-        var merged = Set<String>(), idle: [String: Int] = [:]
+        var merged = Set<String>(), idle: [String: Int] = [:], others: [IdleAgent] = []
         for t in threads.sorted(by: { ($0.since ?? .distantPast) > ($1.since ?? .distantPast) }) {
             let local = sessions.first { s in s.bridgeSessionId.map { t.sessions.contains(ClaudeProjectsClient.bareId($0)) } ?? false }
             if let local { merged.insert(local.id) }
@@ -91,20 +92,30 @@ enum ClaudeCloud {
             case .ready: now.timeIntervalSince(t.since ?? .distantPast) < PlatformStatus.lately ? .done : nil
             case .quiet: now.timeIntervalSince(t.since ?? .distantPast) < AgentSession.recentlyDoneWindow ? .done : nil
             }
-            var since = t.since, activity = t.state == .failed ? "Stopped with an error" : nil
+            var since = t.since
+            var activity: String? = switch t.state {
+            case .failed: "Stopped with an error"
+            // What about isn't known, so of one that only waits for a reply the title says more.
+            case .needsYou: t.isPrompt ? "Asks for your permission" : t.hasDecision ? "Asks you to choose" : nil
+            case .working, .ready, .quiet: nil
+            }
             // A prompt on this Mac isn't in the thread.
-            var isRead = t.isRead && local?.status != .waiting, isReady = t.state == .ready
+            var isRead = t.isRead && local?.status != .waiting
+            // It went on in the terminal after the thread's last reply. Usually a turn ends seconds after that.
+            let wentOn = local.map { ($0.lastActivity ?? $0.since ?? .distantPast).timeIntervalSince(t.since ?? .distantPast) > 120 } ?? false
+            if let local, wentOn, state == nil || state == .done {
+                since = local.since
+                // What the user read in the thread is from before that.
+                if state == nil || t.isRead { (state, isRead) = (nil, false) }
+            }
             // The more urgent of the two counts.
             if let local, let own = RuntimeSession.State(local, now: now) {
-                // It went on in the terminal after the thread's last reply. Usually a turn ends seconds after that.
-                let wentOn = (local.lastActivity ?? local.since ?? .distantPast).timeIntervalSince(t.since ?? .distantPast) > 120
                 let isLater = wentOn && own == .done && state ?? .done == .done
                 if isLater || wentOn && own == .background && state != .needsYou { isRead = false }
                 if own.rawValue < state?.rawValue ?? Int.max || isLater {
                     state = own
                     since = local.since
                     activity = local.headline
-                    isReady = false
                 } else if own == .needsYou {
                     activity = local.headline       // it says what for
                 }
@@ -118,14 +129,14 @@ enum ClaudeCloud {
                                                     state: state, since: since, activity: activity, folder: nil,
                                                     local: local, url: t.url,
                                                     isRead: isRead, isFailed: t.state == .failed || hasFailed,
-                                                    listedFor: isReady ? PlatformStatus.lately : AgentSession.recentlyDoneWindow,
                                                     steps: t.steps, emoji: t.emoji))
-            } else if idle[t.project, default: 0] < maxIdle {
+            } else {
+                let agent = IdleAgent(id: t.id, name: t.project, title: t.title, source: .claudeProjects, lastActive: since, url: t.url,
+                                      emoji: t.emoji, isRead: isRead)
                 idle[t.project, default: 0] += 1
-                host.idle.append(IdleAgent(id: t.id, name: t.project, title: t.title,
-                                           source: .claudeProjects, lastActive: t.since, url: t.url, emoji: t.emoji))
+                if idle[t.project]! <= maxIdle { host.idle.append(agent) } else { others.append(agent) }
             }
         }
-        return (host, merged)
+        return (host, merged, others)
     }
 }

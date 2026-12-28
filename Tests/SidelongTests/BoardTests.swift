@@ -152,8 +152,8 @@ final class WorkHistoryTests: XCTestCase {
 
     func testTheDaysBefore() {
         let day = 24 * 60.0
-        let days = WorkDay.past([lane("a", [block(day + 60, day + 30), block(60, 30)], waits: [block(day + 30, day + 20)]).settled(now: now), lane("b", [block(day + 90, day)]),
-                                 lane("c", [block(3 * day, 3 * day - 60)]), lane("d", [block(9 * day, 9 * day - 60)])], now: now, in: calendar)
+        let days = WorkDay.all([lane("a", [block(day + 60, day + 30), block(60, 30)], waits: [block(day + 30, day + 20)]).settled(now: now), lane("b", [block(day + 90, day)]),
+                                 lane("c", [block(3 * day, 3 * day - 60)]), lane("d", [block(9 * day, 9 * day - 60)])], besides: ["a"], now: now, in: calendar)
         XCTAssertEqual(days.map(\.name), ["Yesterday", "3 days ago"])
         XCTAssertEqual(days[0].lanes.map(\.id), ["b", "a"], "the one that worked most first")
         XCTAssertEqual(days[0].lanes[1].blocks.count, 1, "only what it did then")
@@ -165,10 +165,11 @@ final class WorkHistoryTests: XCTestCase {
     func testANightIsPartOfTwoDays() {
         // It worked from 22:00 to 1:00 and from 3:00 to 6:00, and has waited since.
         let agent = lane("a", [block(14 * 60, 11 * 60, "Maps"), block(9 * 60, 6 * 60, "Maps")], waits: [block(11 * 60, 9 * 60), block(6 * 60, nil)]).settled(now: now)
-        let yesterday = WorkDay.past([agent], now: now, in: calendar)
-        XCTAssertEqual(yesterday.map(\.id), [1])
-        XCTAssertEqual([yesterday[0].worked, yesterday[0].waited], [4 * 3600, 2 * 3600])
-        let later = WorkDay.past([agent], now: now + 2 * 24 * 3600, in: calendar)
+        let days = WorkDay.all([agent], now: now, in: calendar)
+        XCTAssertEqual(days.map(\.id), [0, 1])
+        XCTAssertEqual(days.map(\.worked), [2 * 3600, 4 * 3600])
+        XCTAssertEqual(days[1].waited, 2 * 3600)
+        let later = WorkDay.all([agent], now: now + 2 * 24 * 3600, in: calendar)
         XCTAssertEqual(later.map(\.id), [2, 3])
         XCTAssertEqual(later.map(\.worked), [2 * 3600, 4 * 3600])
         XCTAssertEqual(later[0].waited, 6 * 3600)
@@ -185,7 +186,11 @@ final class WorkHistoryTests: XCTestCase {
                      lane("before", [block(300, 200)]), lane("one request", [block(100, 100)]), lane("gone since yesterday", [block(day + 200, day + 100), block(90, 90)])]
         let limits = BoardCard(id: "limits", rank: .facts) { _, _ in AnyView(EmptyView()) }
         let pile = BoardCard.pile([limits] + BoardCard.past(lanes, shown: ["works"], now: now, in: calendar))
-        XCTAssertEqual(pile.map(\.id), ["past|\(Int(utc("2026-01-04T04:00:00Z").timeIntervalSince1970))", "past|before", "past|put away", "limits"])
+        let today = utc("2026-01-05T04:00:00Z"), yesterday = utc("2026-01-04T04:00:00Z")
+        XCTAssertEqual(pile.map(\.id), [yesterday, today].map { "past|\(Int($0.timeIntervalSince1970))" } + ["limits"])
+        let days = WorkDay.all(lanes, besides: ["works"], now: now, in: calendar)
+        XCTAssertEqual(days[0].lanes.map(\.id), ["put away", "before"], "of today the latest first")
+        XCTAssertEqual(days[1].lanes.map(\.id), ["gone since yesterday", "works"], "yesterday is about everyone")
     }
 }
 

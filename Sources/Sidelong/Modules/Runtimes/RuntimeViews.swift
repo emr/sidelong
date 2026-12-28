@@ -92,7 +92,7 @@ struct RuntimesMenuItems: View {
             }
         }
         let machines = module.machines
-        if !machines.isEmpty { Text("Machines: \(machines.filter(\.isOnline).count) of \(machines.count) online") }
+        if !machines.isEmpty { Text("Computers: \(machines.filter(\.isOnline).count) of \(machines.count) online") }
     }
 
     private func line(_ g: PlatformStatus.Group, _ platform: AgentPlatform) -> String {

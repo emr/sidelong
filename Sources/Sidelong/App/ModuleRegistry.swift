@@ -23,6 +23,8 @@ enum ModuleCatalog {
 @MainActor
 final class ModuleRegistry: ObservableObject {
     let all: [any MonitorModule]
+    /// What the user swiped away, in the window or on the side panel.
+    let cleared = ClearedCards()
     @Published private(set) var disabled: Set<String> { didSet { UserDefaults.standard.set(disabled.sorted(), forKey: Self.disabledKey) } }
     private var subscriptions: [AnyCancellable] = []
     private static let disabledKey = "app.disabledModules"
@@ -44,6 +46,7 @@ final class ModuleRegistry: ObservableObject {
         for m in modules {
             m.changes.sink { [weak self] in self?.objectWillChange.send() }.store(in: &subscriptions)
         }
+        cleared.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &subscriptions)
         for m in enabled { m.start() }
         Task { [weak self] in
             try? await Task.sleep(for: Self.launchLimit)

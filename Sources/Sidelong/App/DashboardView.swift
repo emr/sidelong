@@ -31,6 +31,7 @@ struct DashboardView: View {
     @EnvironmentObject var modules: ModuleRegistry
     @AppStorage("app.uiScale") private var uiScale = 1.0
     @ObservedObject private var updater = Updater.shared
+    @StateObject private var swipes = Swipes()
     /// As tall as last time, so nothing moves at launch.
     @State private var dockHeight = CGFloat(UserDefaults.standard.object(forKey: dockKey) as? Double ?? 120)
     private static let dockKey = "app.dockHeight"
@@ -41,10 +42,14 @@ struct DashboardView: View {
         GeometryReader { geo in
             content(height: geo.size.height / s)
                 .frame(width: geo.size.width / s, height: geo.size.height / s)
+                .coordinateSpace(.named(Swipes.space))
                 .scaleEffect(s, anchor: .topLeading)
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
         }
+        .background { SwipeAnchor(role: .dashboard, swipes: swipes) }
         .background { if !isPanel { Theme.background.ignoresSafeArea() } }   // the panel has its own
+        .environmentObject(swipes)
+        .onChange(of: s, initial: true) { swipes.scale = s }
     }
 
     private func content(height: CGFloat) -> some View {
@@ -81,6 +86,7 @@ struct DashboardView: View {
         HStack(spacing: 8) {
             Logo(size: 36)
             Spacer()
+            UndoButton(cleared: modules.cleared)
             if isPanel { PinButton() }
             SettingsButton()
         }
@@ -120,6 +126,24 @@ struct DashboardView: View {
     /// The mask only hides the cards behind the top bar and the dock: without this, a tap beside a button would still reach them.
     private var tapStop: some View {
         Color.clear.contentShape(Rectangle()).onTapGesture {}.accessibilityHidden(true)
+    }
+}
+
+/// Takes back the last swipe, for a few seconds.
+private struct UndoButton: View {
+    @ObservedObject var cleared: ClearedCards
+
+    var body: some View {
+        ZStack {
+            if cleared.undo != nil {
+                Button { withAnimation(.snappy) { cleared.takeBack() } } label: {
+                    Label("Undo", systemImage: "arrow.uturn.backward").font(.system(size: 15, weight: .semibold))
+                        .padding(.horizontal, 16).frame(height: 40).glass(in: Capsule(), isButton: true).contentShape(Capsule())
+                }
+                .buttonStyle(.plain).opensOnFirstClick().keyboardShortcut("z").transition(.opacity)
+            }
+        }
+        .animation(.snappy, value: cleared.undo != nil)
     }
 }
 
@@ -183,6 +207,8 @@ struct SettingsButton: View {
             UpdateSettings()
             HStack {
                 Button("Refresh") { modules.refreshAll(.user) }
+                let hidden = modules.enabled.flatMap(\.cards).filter { !modules.cleared.isShown($0, now: Date()) }.count
+                if hidden > 0 { Button("Show \(hidden) Hidden") { modules.cleared.showAll() } }
                 Spacer()
                 Button("Quit") { NSApp.terminate(nil) }
             }

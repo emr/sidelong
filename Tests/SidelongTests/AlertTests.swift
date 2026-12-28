@@ -201,7 +201,7 @@ final class AlertTests: XCTestCase {
         XCTAssertNil(made(session(.done, last: .failed)))
         XCTAssertEqual(made(session(.done), worked: 24 * 60).map { [$0.body] }, ["Done after 24m: All tests pass."])
         XCTAssertEqual(made(session(.done), worked: 24 * 60)?.kind, .news)
-        XCTAssertEqual(made(session(.done), worked: 24 * 60)?.until, started + 1800)
+        XCTAssertEqual(made(session(.done), worked: 24 * 60)?.until, started + Inbox.waits)
         XCTAssertNil(made(session(.needsYou))?.until)
         XCTAssertNil(made(session(.done, last: .interrupted), worked: 24 * 60), "the user stopped it")
         // A tool whose log doesn't say that it's done may only be at a long build.

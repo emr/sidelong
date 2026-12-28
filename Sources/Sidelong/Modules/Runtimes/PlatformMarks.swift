@@ -186,7 +186,7 @@ struct Tile: View {
     }
 }
 
-/// The name of a machine other than this Mac. Its system's logo tells which one, unless there are more like it. Claude
+/// The name of a computer other than this Mac. Its system's logo tells which one, unless there are more like it. Claude
 /// Projects are always in the cloud, so they don't say it.
 struct MachineName: View {
     let host: RuntimeHost
@@ -348,7 +348,7 @@ struct GroupTiles: View {
     }
 }
 
-/// The team, on the machines it works on.
+/// The team, on the computers it works on.
 struct TeamTiles: View {
     let groups: [PlatformStatus.Group]
     @ObservedObject var module: RuntimesModule
@@ -379,28 +379,38 @@ struct TeamTiles: View {
     }
 }
 
-/// Each session's project, and when it worked in the last two hours. The card's first line counts the ones that don't fit.
-struct Timelines: View {
+/// Each session's project, and what it works on, which tells those in the same project apart.
+struct SessionLines: View {
     let groups: [PlatformStatus.Group]
     @ObservedObject var module: RuntimesModule
     let now: Date
+    private static let most = 4
 
     var body: some View {
-        VStack(spacing: 4) {
-            ForEach(groups.mostUrgent(4)) { g in
+        // One more takes no more room than their number.
+        let shown = groups.count > Self.most + 1 ? groups.mostUrgent(Self.most) : groups
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(shown) { g in
+                let s = g.items[0].session
                 HStack(spacing: 8) {
                     MarkIcon(mark: g.mark, size: 18).frame(width: 22)
-                    HStack(spacing: 5) {
-                        Text(g.name).font(.system(size: 14, weight: .semibold)).minimumScaleFactor(0.85)
-                        MachineName(host: g.host, module: module).foregroundStyle(Theme.secondary)
-                    }
-                    .lineLimit(1).frame(width: 122, alignment: .leading)
-                    SessionBars(item: g.items[0], host: g.host, module: module, now: now)
+                    Text(g.name).font(.system(size: 14, weight: .semibold)).layoutPriority(1)
+                    MachineName(host: g.host, module: module).foregroundStyle(Theme.secondary)
+                    Text(s.title ?? s.activity ?? "").foregroundStyle(Theme.secondary)
+                    Spacer(minLength: 0)
+                    if let since = module.history.since(of: s, on: g.host) { Text(Fmt.ago(since, now: now)).monospacedDigit().foregroundStyle(Theme.secondary).fixedSize() }
                 }
-                .frame(height: 22)
+                .font(.system(size: 14)).lineLimit(1).frame(height: 22)
             }
+            if shown.count < groups.count { MoreCount(count: groups.count - shown.count) }
         }
     }
+}
+
+/// How many more lines there are on the opened card.
+struct MoreCount: View {
+    let count: Int
+    var body: some View { Text("+\(count)").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.secondary).padding(.leading, 30).accessibilityLabel("\(count) more") }
 }
 
 /// Lays views next to each other, and goes on below when a line is full.

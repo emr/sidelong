@@ -89,6 +89,9 @@ struct AgentSession: Identifiable, Equatable, Sendable {
     var pendingTool: String? = nil
     /// Why it stopped, if with an error.
     var failure: String? = nil
+    /// While it waits: what exactly it asks. Only for the screen, because a command can hold secrets: it's never saved, sent to
+    /// another computer or put in a notification.
+    var ask: AgentAsk? = nil
     /// The most recent command started in the background.
     var background: String? = nil
     var lastEvent: LastEvent? = nil
@@ -106,6 +109,16 @@ struct AgentSession: Identifiable, Equatable, Sendable {
     var isActive: Bool { status != .idle }
     /// Its turn stopped with an error, which is the last thing it said.
     var hasFailed: Bool { (status == .idle || status == .shell) && (lastEvent == .failed || lastEvent == .limited) }
+}
+
+/// What an agent wants a permission for, or an answer to, as it is rather than as the agent describes it.
+struct AgentAsk: Equatable, Sendable {
+    /// The command to run, or the file to change.
+    var what: String? = nil
+    /// The answers to choose from.
+    var choices: [String] = []
+    /// It asks this many other questions after the one with these answers.
+    var more = 0
 }
 
 enum ProjectName {

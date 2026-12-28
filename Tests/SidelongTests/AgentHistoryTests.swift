@@ -279,6 +279,15 @@ final class AgentHistoryTests: XCTestCase {
         XCTAssertEqual(history.all(of: runs[1], on: host([])), [Turn(start: at(0), projects: ["fence", "pond"])])
     }
 
+    func testATurnThatEndedWhileTheMacSlept() {
+        see(session(.running, since: at(0)), now: at(1))
+        let idle = IdleAgent(id: session(.running, since: at(0)).id, name: "atlas", source: .local, lastActive: at(40))
+        var h = host([])
+        h.idle = [idle]
+        history.update([h], now: at(400))
+        XCTAssertEqual(history.worked(idle.session, on: h), 40 * 60)
+    }
+
     func testClaudeProjectsStayInMemory() {
         see(session(.running, since: at(0), source: .claudeProjects), now: at(1))
         let done = session(.done, since: at(5), source: .claudeProjects)

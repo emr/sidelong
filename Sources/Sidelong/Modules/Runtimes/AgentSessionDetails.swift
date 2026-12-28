@@ -37,18 +37,12 @@ struct AgentSessionDetails: View {
             if let p = session.lastPrompt { detailLine("You", p) }
             if let r = session.lastReply, session.status != .idle { detailLine(session.tool.name, r) }
             if let b = session.background, session.commands.isEmpty { detailLine("Last background command", b) }
-            if let t = session.lastActivity {
-                let ago = Fmt.ago(t, now: now)
-                detailLine("Last activity", ago == "now" ? ago : ago + " ago")
-            }
             HStack(spacing: 6) {
-                Text((session.cwd as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle)
-                Spacer()
-                Text(([session.permissionMode.map { "\($0) mode" }, session.kind == "interactive" ? nil : session.kind,
-                       session.pid.map { "pid \($0)" }].compactMap { $0 }).joined(separator: " · "))
-                    .fixedSize()
+                Text((session.cwd as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle).opacity(0.7)
+                Spacer(minLength: 0)
+                let facts = [session.permissionMode.map { "\($0) mode" }, session.kind == "interactive" ? nil : session.kind, session.pid.map { "pid \($0)" }].compactMap { $0 }
+                if !facts.isEmpty { MoreMenu(label: "About this session") { ForEach(facts, id: \.self) { Text($0) } } }
             }
-            .opacity(0.7)
         }
     }
 

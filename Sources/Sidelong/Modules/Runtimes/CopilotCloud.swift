@@ -94,12 +94,14 @@ actor CopilotCloud {
         return tasks.isEmpty ? 15 * 60 : 5 * 60
     }
 
+    static func lineId(_ t: Task) -> String { "\(hostId):\(t.id)" }
+
     /// The row of the tasks, nil without any.
     static func row(_ tasks: [Task], now: Date) -> RuntimeHost? {
         guard !tasks.isEmpty else { return nil }
         var host = RuntimeHost(id: hostId, name: "GitHub", isCloud: true, isOnline: true)
         for t in tasks {
-            let id = "\(hostId):\(t.id)", name = t.repository ?? "GitHub"
+            let id = lineId(t), name = t.repository ?? "GitHub"
             let isNew = now.timeIntervalSince(t.updated ?? .distantPast) < AgentSession.recentlyDoneWindow
             let state: RuntimeSession.State? = switch t.state {
             case .queued: .queued
@@ -109,7 +111,9 @@ actor CopilotCloud {
             case .stopped, .paused: nil
             }
             guard let state else {
-                host.idle.append(IdleAgent(id: id, name: name, title: t.title, source: .copilotCloud, lastActive: t.updated, url: t.url))
+                // Who stopped it knows.
+                host.idle.append(IdleAgent(id: id, name: name, title: t.title, source: .copilotCloud, lastActive: t.updated, url: t.url,
+                                           isRead: t.state == .stopped))
                 continue
             }
             host.sessions.append(RuntimeSession(
