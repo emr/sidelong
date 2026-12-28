@@ -29,15 +29,21 @@ struct VibeTranscripts: TranscriptReader {
         let id = session.string("id").flatMap { $0.contains("/") ? nil : $0 }    // it's the name of a file as well
         var t = Transcript(id: id ?? file.deletingLastPathComponent().lastPathComponent)
         t.cwd = metadata.string("cwd"); t.title = session.string("title") ?? session.string("preview")
+        var lastTurn: String?
         for part in companions(of: file) {
             guard let ends = JSONFile.ends(part, head: 0, tail: 256 << 10) else { continue }
-            JSONFile.lines(ends.tail, containing: ["\"projection_delta\"", "\"callback_re"]) { add($0, to: &t) }
+            JSONFile.lines(ends.tail, containing: ["\"projection_delta\"", "\"callback_re"]) { o in
+                add(o, to: &t)
+                for d in o.object("payload")?.objects("delta") ?? [] {
+                    lastTurn = d.object("state")?.object("latestTurn")?.string("status") ?? lastTurn
+                }
+            }
         }
         let status = session.object("status"), at = session.date("updatedAt")
         switch status?.string("type") {
         case "running": t.turnOver = false; t.touch(at)
         case "failed": t.endTurn(at: at, failure: status?.string("message")?.components(separatedBy: "\n").first ?? "")
-        default: t.endTurn(at: at)
+        default: t.endTurn(lastTurn == "interrupted" ? .interrupted : .turnEnd, at: at)
         }
         return [t]
     }

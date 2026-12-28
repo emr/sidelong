@@ -61,6 +61,12 @@ final class CopilotCloudTests: XCTestCase {
         XCTAssertEqual(host.sessions[1].historyIds(on: host), ["copilot-cloud:in_progress"])
     }
 
+    func testWhenItsRefused() {
+        func isRefused(_ message: String) -> Bool { CopilotCloud.isRefused(CommandLineTool.Failure(message: message)) }
+        for m in ["To get started with GitHub CLI, please run: gh auth login", "gh: Bad credentials (HTTP 401)", "gh: Not Found (HTTP 404)"] { XCTAssertTrue(isRefused(m), m) }
+        for m in ["no answer", "unexpected EOF", "gh: Bad Gateway (HTTP 502)", "error connecting to api.github.com"] { XCTAssertFalse(isRefused(m), m) }
+    }
+
     func testPace() {
         func wait(_ states: CopilotCloud.Task.State...) -> TimeInterval {
             CopilotCloud.wait(after: states.map { .init(id: "t", title: nil, repository: nil, state: $0, started: nil, updated: nil, url: nil) })

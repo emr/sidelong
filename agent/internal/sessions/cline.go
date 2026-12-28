@@ -24,8 +24,12 @@ func cline(root string) reader {
 			if !exists(database) {
 				return nil
 			}
-			said, _ := filepath.Glob(filepath.Join(root, "data", "sessions", "*", "*.messages.json"))
-			return append(said, database)
+			found := []string{database}
+			folders, _ := filepath.Glob(filepath.Join(root, "data", "sessions", "*"))
+			for _, f := range folders { // those of its subagents are next to it
+				found = append(found, filepath.Join(f, filepath.Base(f)+".messages.json"))
+			}
+			return found
 		},
 		read: func(file string) ([]transcript, bool) {
 			if isDatabase(file) {
@@ -50,8 +54,8 @@ func cline(root string) reader {
 					t.turnOver = state.turnOver
 				}
 				if state.isOver() {
-					if !t.isOver() {
-						t.endTurn(state.lastActivity)
+					if !t.isOver() { // in the middle of the work: the user stopped it
+						t.stop(state.lastActivity)
 					}
 				} else if len(state.asked) > 0 {
 					id := ""

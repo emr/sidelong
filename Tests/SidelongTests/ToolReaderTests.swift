@@ -89,6 +89,10 @@ final class ToolReaderTests: XCTestCase {
         t = try XCTUnwrap(cline("idle", prompt, call, result, reply).first)
         XCTAssertEqual(t.turnOver, true)
         XCTAssertEqual(t.lastReply, "Done.")
+        XCTAssertEqual(t.lastEvent, .turnEnd)
+        t = try XCTUnwrap(cline("idle", prompt, call, result).first)
+        XCTAssertEqual(t.turnOver, true)
+        XCTAssertEqual(t.lastEvent, .interrupted)
         XCTAssertEqual(try cline("idle", prompt, error).first?.failure, "Out of credits")
         XCTAssertEqual(try cline("failed", ended: "'2026-01-02T10:00:09.000Z'").count, 0)
     }
@@ -179,6 +183,9 @@ final class ToolReaderTests: XCTestCase {
         t = try grok([prompt, #""sessionUpdate":"turn_completed","stop_reason":"error","agent_result":"Out of credits""#], "permission_requested")
         XCTAssertEqual(t.failure, "Out of credits")
         XCTAssertEqual(t.asked, [])
+        for (reason, end) in ["end_turn": AgentSession.LastEvent.turnEnd, "cancelled": .interrupted] {
+            XCTAssertEqual(try grok([prompt, #""sessionUpdate":"turn_completed","stop_reason":"\#(reason)""#]).lastEvent, end)
+        }
     }
 
     // MARK: Mistral Vibe
@@ -210,7 +217,12 @@ final class ToolReaderTests: XCTestCase {
         XCTAssertEqual(t.pending, [])
         XCTAssertEqual(t.turnOver, false)
         XCTAssertEqual(try vibe(running, prompt, effect("running", "ui.ask_user_question", #"{"questions":[{"question":"Which map?"}]}"#)).asked.map(\.text), ["Which map?"])
-        XCTAssertEqual(try vibe(#"{"type":"idle"}"#, prompt).turnOver, true)
+        for (status, end) in ["completed": AgentSession.LastEvent.turnEnd, "interrupted": .interrupted] {
+            t = try vibe(#"{"type":"idle"}"#, prompt, #"{"type":"projection_delta","payload":{"delta":[{"op":"set_envelope","state":{"latestTurn":{"status":"\#(status)"}}}]}}"#,
+                         effect("cancelled", "file_system.bash", "{}"))
+            XCTAssertEqual(t.turnOver, true)
+            XCTAssertEqual(t.lastEvent, end)
+        }
         XCTAssertEqual(try vibe(#"{"type":"failed","message":"Out of credits\nMore"}"#, prompt).failure, "Out of credits")
     }
 

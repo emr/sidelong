@@ -65,6 +65,7 @@ func TestCline(t *testing.T) {
 				('s3', 1e300, '2026-01-02T10:00:00.000Z', NULL, 'running', '/x', '/x', NULL, 0, 'x', '{}', '2026-01-02T10:00:10.000Z'),
 				('s2', 4711, '2026-01-02T10:00:00.000Z', '2026-01-02T10:00:00.000Z', 'failed', '/x', '/x', NULL, 0, 'x', '{}', '2026-01-02T10:00:10.000Z');`)
 		write(t, root, "data/sessions/s1/s1.messages.json", `{"messages":[`+messages+`]}`)
+		write(t, root, "data/sessions/s1/agent_1.messages.json", `{"messages":[{"role":"user","content":"Look for maps"},{"role":"assistant","content":"A helper's"}]}`)
 		write(t, root, "data/sessions/s2/s2.messages.json", `{"messages":[{"role":"user","content":"That's over"}]}`)
 		r, all := cline(root), []transcript{}
 		for _, file := range r.files() {
@@ -89,6 +90,9 @@ func TestCline(t *testing.T) {
 	expect(t, read("running", prompt+call+result), "/home/me/atlas-web", "Maps", "", &no)
 	asks(t, read("running", prompt+call+result+`,{"role":"assistant","content":[{"type":"tool_use","id":"q","name":"ask_question","input":{"question":"Which map?"}}]}`), answer, "Which map?")
 	expect(t, read("idle", prompt+call+result+`,{"role":"assistant","content":[{"type":"text","text":"Done."}]}`), "/home/me/atlas-web", "Maps", "", &yes)
+	if x = read("idle", prompt+call+result); !x.isOver() || x.lastEvent != "interrupted" {
+		t.Fatalf("%+v", x)
+	}
 	if x = read("idle", prompt+`,{"role":"assistant","metadata":{"displayRole":"error"},"content":[{"type":"text","text":"Out of credits"}]}`); x.failure != "Out of credits" {
 		t.Fatalf("%+v", x)
 	}
@@ -175,6 +179,16 @@ func TestMistralVibe(t *testing.T) {
 	if x = read(`{"type":"failed","message":"Out of credits\nMore"}`, prompt); x.failure != "Out of credits" {
 		t.Fatalf("%+v", x)
 	}
+	turn := func(status string) string {
+		return `{"type":"projection_delta","payload":{"delta":[{"op":"set_envelope","state":{"latestTurn":{"id":"t","status":"` + status + `"}}}]}}`
+	}
+	idle := `{"type":"idle"}`
+	if x = read(idle, prompt, turn("in_progress"), turn("completed")); x.lastEvent != "turnEnd" {
+		t.Fatalf("%+v", x)
+	}
+	if x = read(idle, prompt, turn("in_progress"), turn("interrupted"), effect("cancelled", "file_system.bash", "{}")); !x.isOver() || x.lastEvent != "interrupted" {
+		t.Fatalf("%+v", x)
+	}
 }
 
 func TestGrokAsksAndFails(t *testing.T) {
@@ -198,6 +212,9 @@ func TestGrokAsksAndFails(t *testing.T) {
 	asks(t, read("permission_resolved", call), "", "")
 	asks(t, read("turn_started", `"sessionUpdate":"tool_call","toolCallId":"q","title":"Ask","_meta":{"x.ai/tool":{"name":"ask_user_question"}},"rawInput":{"questions":[{"question":"Which map?"}]}`), answer, "Which map?")
 	if x = read("permission_requested", `"sessionUpdate":"turn_completed","stop_reason":"error","agent_result":"Out of credits"`); x.failure != "Out of credits" || len(x.asked) != 0 {
+		t.Fatalf("%+v", x)
+	}
+	if x = read("turn_started", `"sessionUpdate":"turn_completed","stop_reason":"cancelled"`); !x.isOver() || x.lastEvent != "interrupted" {
 		t.Fatalf("%+v", x)
 	}
 }

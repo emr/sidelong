@@ -136,7 +136,9 @@ struct GrokTranscripts: TranscriptReader {
                 }
             case "tool_call_update" where ["completed", "failed"].contains(u.string("status") ?? ""):
                 t.toolFinished(u.string("toolCallId"), at: at)
-            case "turn_completed": t.endTurn(at: at, failure: u.string("stop_reason") == "error" ? u.string("agent_result") ?? "" : nil)
+            case "turn_completed":
+                let reason = u.string("stop_reason")
+                t.endTurn(reason == "cancelled" ? .interrupted : .turnEnd, at: at, failure: reason == "error" ? u.string("agent_result") ?? "" : nil)
             default: break
             }
         }

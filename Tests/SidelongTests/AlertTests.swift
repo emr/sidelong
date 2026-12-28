@@ -189,6 +189,9 @@ final class AlertTests: XCTestCase {
         XCTAssertEqual(made(session(.needsYou))?.kind, .question)
         XCTAssertEqual(made(session(.done, .multica, isFailed: true)).map { [$0.body] }, ["Stopped with an error"])
         XCTAssertEqual(made(session(.done, .multica, isFailed: true))?.kind, .problem)
+        var late = session(.done, .copilotCloud, isFailed: true)
+        late.activity = "Took too long"
+        XCTAssertEqual(made(late).map { [$0.body] }, ["Took too long"])
         // The tool says what it was. Later its time only changes because of a dialog.
         XCTAssertEqual(made(session(.done, last: .failed), worked: 10).map { [$0.body] }, ["All tests pass."])
         XCTAssertEqual(made(session(.done, last: .failed), worked: 10)?.kind, .problem)

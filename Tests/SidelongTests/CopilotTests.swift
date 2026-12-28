@@ -64,6 +64,24 @@ final class CopilotTests: XCTestCase {
         XCTAssertEqual(t.lastEvent, .limited)
         XCTAssertEqual(try read(start, event("session.error", 3, #"{"errorType":"query","message":"No connection"}"#), event("assistant.turn_end", 4)).lastEvent, .failed)
         XCTAssertEqual(try read(start, event("abort", 3), event("assistant.turn_end", 4)).lastEvent, .interrupted)
+        for (code, end) in ["user_weekly_rate_limited": AgentSession.LastEvent.limited, "rate_limited": .failed] {
+            XCTAssertEqual(try read(start, event("session.error", 3, #"{"errorType":"rate_limit","errorCode":"\#(code)","message":"Wait"}"#)).lastEvent, end)
+        }
+    }
+
+    /// A helper in the background goes on after the turn.
+    func testATurnEndsWithItsHelpers() throws {
+        let turn = start + event("subagent.started", 2, #"{"toolCallId":"h","executionMode":"background"}"#)
+            + event("assistant.message", 3, #"{"content":"I'll tell you when it's done."}"#) + event("assistant.turn_end", 4)
+        var t = try read(turn, event("assistant.turn_end", 5, "{}", #","agentId":"h""#))
+        XCTAssertEqual(t.turnOver, false)
+        XCTAssertEqual(t.lastActivity, utc("2026-01-02T10:00:05Z"))
+        let done = event("subagent.completed", 6, #"{"toolCallId":"h"}"#)
+        t = try read(turn, done)
+        XCTAssertEqual(t.lastEvent, .turnEnd)
+        XCTAssertEqual(t.lastActivity, utc("2026-01-02T10:00:06Z"))
+        XCTAssertEqual(try read(turn, done, event("assistant.turn_start", 7)).turnOver, false, "it tells what the helper did")
+        XCTAssertEqual(try read(start, event("subagent.started", 2, #"{"toolCallId":"h","executionMode":"sync"}"#), event("assistant.turn_end", 4)).turnOver, true)
     }
 
     func testSubagentsAndSkillsDontCount() throws {

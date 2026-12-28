@@ -30,8 +30,9 @@ actor CopilotCloud {
         let reading: [(task: Task, repository: Int?)]
         do {
             reading = try Self.tasks(try await api(gh, "/agents/tasks?per_page=50&sort=updated_at&since=\(since)"))
-        } catch {
-            // The way of the CLI itself. If that fails too, the first reason is the one that tells something.
+        } catch where Self.isRefused(error) {
+            // The way of the CLI itself. If that fails too, the first reason is the one that tells something. Its ids are others,
+            // so it isn't for when the service just has a problem.
             guard let data = try? await CommandLineTool.run(gh, ["agent-task", "list", "--limit", "30", "--json", Self.listed.joined(separator: ",")]),
                   let list = Self.list(data) else { throw error }
             return list.filter { $0.updated.map { now.timeIntervalSince($0) < PlatformStatus.lately } ?? true }
@@ -40,8 +41,8 @@ actor CopilotCloud {
         for (var task, id) in reading {
             if task.repository == nil, let id {
                 if names[id] == nil {
-                    let data = try? await api(gh, "/repositories/\(id)")
-                    names[id] = .some(data.flatMap(JSONFile.object)?.string("name"))
+                    do { names[id] = .some(JSONFile.object(try await api(gh, "/repositories/\(id)"))?.string("name")) }
+                    catch { if Self.isRefused(error) { names[id] = .some(nil) } }
                 }
                 task.repository = names[id] ?? nil
             }
@@ -52,6 +53,12 @@ actor CopilotCloud {
 
     private func api(_ gh: String, _ path: String) async throws -> Data {
         try await CommandLineTool.run(gh, ["api", "--hostname", "github.com", path])
+    }
+
+    /// The user isn't signed in, or may not read it. Everything else can work the next time.
+    static func isRefused(_ error: Error) -> Bool {
+        let text = error.localizedDescription
+        return ["gh auth login", "(HTTP 401)", "(HTTP 403)", "(HTTP 404)"].contains { text.contains($0) }
     }
 
     /// The answer of GitHub's API, with the repository's number for a task that doesn't name it.

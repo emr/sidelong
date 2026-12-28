@@ -175,6 +175,24 @@ func TestCopilotAsks(t *testing.T) {
 	if got = read(`{"type":"abort"}`, `{"type":"assistant.turn_end"}`); got.lastEvent != "interrupted" {
 		t.Fatalf("%+v", got)
 	}
+	if got = read(`{"type":"session.error","data":{"errorType":"rate_limit","errorCode":"user_weekly_rate_limited","message":"Next week"}}`); got.lastEvent != "limited" {
+		t.Fatalf("%+v", got)
+	}
+	// A helper in the background goes on after the turn.
+	helped := append(done, `{"type":"subagent.started","timestamp":"2026-01-02T10:00:06Z","data":{"toolCallId":"h","executionMode":"background"}}`,
+		`{"type":"assistant.message","timestamp":"2026-01-02T10:00:07Z","data":{"content":"I'll tell you when it's done."}}`,
+		`{"type":"assistant.turn_end","timestamp":"2026-01-02T10:00:07Z"}`,
+		`{"type":"assistant.turn_end","agentId":"h","timestamp":"2026-01-02T10:00:08Z"}`)
+	if got = read(helped...); !got.goesOn() || got.lastActivity.Second() != 8 {
+		t.Fatalf("%+v", got)
+	}
+	helped = append(helped, `{"type":"subagent.completed","timestamp":"2026-01-02T10:00:09Z","data":{"toolCallId":"h"}}`)
+	if got = read(helped...); got.lastEvent != "turnEnd" || got.lastActivity.Second() != 9 {
+		t.Fatalf("%+v", got)
+	}
+	if got = read(append(helped, `{"type":"assistant.turn_start","timestamp":"2026-01-02T10:00:10Z"}`)...); !got.goesOn() {
+		t.Fatal("it tells what the helper did")
+	}
 	write(t, root, "session-state/s1/inuse.4711.lock", "4711")
 	if all := copilot(root).complete([]transcript{got}); all[0].owner.pid != 4711 {
 		t.Fatalf("%+v", all[0].owner)

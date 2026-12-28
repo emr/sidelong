@@ -271,14 +271,15 @@ func TestSessionsByTheProcessThatRanThem(t *testing.T) {
 
 func TestLaunchersAndDaemons(t *testing.T) {
 	procs := newProcesses()
-	for _, x := range []process{{pid: 1}, {pid: 2, parent: 1}, {pid: 10, parent: 2}, {pid: 11, parent: 10}, {pid: 12, parent: 11}, {pid: 20, parent: 2}, {pid: 21, parent: 20}, {pid: 30, parent: 1}} {
+	for _, x := range []process{{pid: 1}, {pid: 2, parent: 1}, {pid: 10, parent: 2}, {pid: 11, parent: 10}, {pid: 12, parent: 11}, {pid: 20, parent: 2}, {pid: 21, parent: 20}, {pid: 30, parent: 1},
+		{pid: 3, parent: 1, name: "systemd"}, {pid: 40, parent: 3}, {pid: 50, parent: 2, started: time.Unix(5, 0)}, {pid: 51, parent: 50, started: time.Unix(4, 0)}} {
 		procs.byPID[x.pid] = x
 	}
 	got := ""
-	for _, x := range procs.grouped(map[int32]bool{10: false, 11: false, 12: true, 20: true, 21: true, 30: true}, func(int32) string { return "/x" }) {
+	for _, x := range procs.grouped(map[int32]bool{10: false, 11: false, 12: true, 20: true, 21: true, 30: true, 40: true, 51: true}, func(int32) string { return "/x" }) {
 		got += fmt.Sprintln(x.pid, x.kind == server, x.kind == daemon, x.programs)
 	}
-	if got != "10 false false [11]\n12 false true []\n20 true false [21]\n30 false true []\n" {
+	if got != "10 false false [11]\n12 false true []\n20 true false [21]\n30 false true []\n40 false true []\n51 false true []\n" {
 		t.Fatal(got)
 	}
 }

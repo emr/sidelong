@@ -34,9 +34,15 @@ func vibe(root string) reader {
 			if t.id == "" || strings.ContainsAny(t.id, `/\`) { // it's the name of a file as well
 				t.id = filepath.Base(filepath.Dir(file))
 			}
+			lastTurn := ""
 			for _, part := range journal(file) {
 				if _, tail, ok := ends(part, 0, 256<<10); ok {
-					lines(tail, t.addVibe, `"projection_delta"`, `"callback_re`)
+					lines(tail, func(o object) {
+						t.addVibe(o)
+						for _, d := range o.obj("payload").objs("delta") {
+							lastTurn = first(d.obj("state").obj("latestTurn").str("status"), lastTurn)
+						}
+					}, `"projection_delta"`, `"callback_re`)
 				}
 			}
 			status, at := session.obj("status"), session.time("updatedAt")
@@ -48,7 +54,9 @@ func vibe(root string) reader {
 				why, _, _ := strings.Cut(status.str("message"), "\n")
 				t.fail(why, at)
 			default:
-				t.endTurn(at)
+				if t.endTurn(at); lastTurn == "interrupted" {
+					t.lastEvent = lastTurn
+				}
 			}
 			return []transcript{t}, true
 		},

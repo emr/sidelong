@@ -15,7 +15,7 @@ extension RuntimeSession {
         case .done where isFailed, .background where isFailed:
             // Its time changes too when the user opens and closes a dialog.
             if hasFailed, worked == nil { return nil }
-            (kind, body) = (.problem, hasFailed ? lastWords ?? "Stopped with an error" : "Stopped with an error")
+            (kind, body) = (.problem, (hasFailed ? lastWords : source == .copilotCloud ? activity : nil) ?? "Stopped with an error")
         case .done, .background:
             // Without an app it may be what the user has in front of them.
             guard let worked, worked >= Self.longWork, isSurelyDone, app != nil || !isHere else { return nil }

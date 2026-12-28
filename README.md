@@ -62,7 +62,8 @@ Sidelong finds the AI tools you use by itself:
 | Claude Code | ✓ | ✓ | ✓ |
 | Codex, also in the ChatGPT app | ✓ | ✓ | ✓ |
 | Gemini CLI | ✓ | ✓ | ✓ |
-| GitHub Copilot: CLI, VS Code, app and cloud agent | ✓ | ✓ | ✓ |
+| GitHub Copilot: CLI, VS Code and app | ✓ | ✓ | ✓ |
+| GitHub Copilot: cloud agent | ✓ | | |
 | Grok Build | ✓ | ✓ | ✓ |
 | Kimi Code | ✓ | ✓ | ✓ |
 | Cursor | | | ✓ |

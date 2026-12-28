@@ -62,7 +62,8 @@ struct ClineTranscripts: TranscriptReader {
             guard var t = transcripts.first(where: { $0.id == state.id && $0.process == nil }) else { return state }
             (t.cwd, t.title, t.process) = (state.cwd, state.title, state.process)
             t.lastPrompt = t.lastPrompt ?? state.lastPrompt; t.turnOver = t.turnOver ?? state.turnOver
-            if state.turnOver == true { if t.turnOver != true { t.endTurn(at: state.lastActivity) } }
+            // When it's over in the middle of the work, the user stopped it.
+            if state.turnOver == true { if t.turnOver != true { t.endTurn(.interrupted, at: state.lastActivity) } }
             else if let approval = state.asked.first { t.ask(t.pending.last?.id, .approval, nil, at: approval.since) }
             return t
         }

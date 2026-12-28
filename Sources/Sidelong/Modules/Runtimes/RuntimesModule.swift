@@ -59,7 +59,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     private var projectThreads: [ClaudeProjectsClient.Thread] = []
     private var projectAlerts = ClaudeCloud.Alerts()
     /// Nil until they were read once: without a plan or a login they can't be, which is no problem.
-    private var copilotTasks: [CopilotCloud.Task]?, copilotRead = Date.distantPast
+    private var copilotTasks: [CopilotCloud.Task]?, copilotFailsSince: Date?
     /// Set after Claude's service asked to wait: no calls until then, not even for the refresh button.
     private var projectsBreak = Date.distantPast
     private var historySaving: Task<Void, Never>?
@@ -381,16 +381,17 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         guard CopilotCloud.toolPath != nil else { return 300 }
         do {
             let tasks = try await copilotCloud.tasks()
-            copilotTasks = tasks; copilotRead = Date()
+            copilotTasks = tasks; copilotFailsSince = nil
             UserDefaults.standard.set(!tasks.isEmpty, forKey: Self.copilotKey)
             failures[RuntimeSession.Source.copilotCloud.rawValue] = nil
             return CopilotCloud.wait(after: tasks)
         } catch {
-            let problem = error.localizedDescription, isOffline = problem.contains("error connecting")
-            // The user has probably signed out.
-            if !isOffline, Date().timeIntervalSince(copilotRead) > 3600 { copilotTasks = nil }
-            failures[RuntimeSession.Source.copilotCloud.rawValue] = copilotTasks == nil || isOffline ? nil : problem
-            return copilotTasks == nil && !isOffline ? 6 * 3600 : 5 * 60
+            let since = copilotFailsSince ?? Date(), problem = error.localizedDescription
+            copilotFailsSince = since
+            // What it read is too old by now.
+            if Date().timeIntervalSince(since) > 3600 { copilotTasks = nil }
+            failures[RuntimeSession.Source.copilotCloud.rawValue] = copilotTasks == nil || problem.contains("error connecting") ? nil : problem
+            return copilotTasks == nil && CopilotCloud.isRefused(error) ? 30 * 60 : 5 * 60
         }
     }
 

@@ -159,9 +159,9 @@ func (p *processes) grouped(hits map[int32]bool, folder func(int32) string) (fou
 		if x.cwd = folder(pid); x.cwd == "" {
 			continue
 		}
-		if _, hasParent := p.byPID[x.parent]; serves {
+		if serves {
 			x.kind = server
-			if started || !hasParent || x.parent <= 1 { // the first one in a terminal starts the daemon
+			if started || p.isOrphan(x) { // the first one in a terminal starts the daemon
 				x.kind = daemon
 			}
 		}
@@ -174,6 +174,13 @@ func (p *processes) grouped(hits map[int32]bool, folder func(int32) string) (fou
 	}
 	slices.SortFunc(found, func(a, b process) int { return int(a.pid - b.pid) })
 	return found
+}
+
+// isOrphan: what started it is gone. On Linux systemd then takes its place, and on Windows maybe a newer process with the
+// same number.
+func (p *processes) isOrphan(x process) bool {
+	parent, ok := p.byPID[x.parent]
+	return !ok || x.parent <= 1 || parent.name == "systemd" || parent.started.After(x.started)
 }
 
 // trimFolder drops the backslash that Windows adds: "C:\work\" is "C:\work".
