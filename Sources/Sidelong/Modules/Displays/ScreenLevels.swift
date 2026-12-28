@@ -53,10 +53,14 @@ struct LevelProfiles: Equatable {
     typealias Levels = [LevelControl: Int]
     /// By screen, and by model for one that's new here. Sidelong 1.0 knew screens only by their name.
     private var saved: [Bool: [String: Levels]] = [:]
+    /// Screens that were here before.
+    private var seen: Set<String>
 
+    private static let seenKey = "displays.levels.screens"
     private static func key(night: Bool) -> String { night ? "displays.levels.night" : "displays.levels.day" }
 
     init(_ defaults: UserDefaults) {
+        seen = Set(defaults.stringArray(forKey: Self.seenKey) ?? [])
         // Levels saved before day/night profiles existed become the day profile.
         if defaults.object(forKey: Self.key(night: false)) == nil, let old = defaults.dictionary(forKey: "displays.levels") {
             defaults.set(old, forKey: Self.key(night: false))
@@ -76,24 +80,23 @@ struct LevelProfiles: Equatable {
             for (screen, levels) in saved[night] ?? [:] { for (c, v) in levels { d["\(screen)|\(c.rawValue)"] = v } }
             defaults.set(d, forKey: Self.key(night: night))
         }
+        defaults.set(seen.sorted(), forKey: Self.seenKey)
     }
 
-    /// The user has set something on this very screen.
-    private func hasOwn(_ s: ScreenInfo) -> Bool { [false, true].contains { saved[$0]?[s.key] != nil } }
+    /// One that's new here starts with what the user last set on another one of the model. Only once: from then on each has its own.
+    mutating func meet(_ s: ScreenInfo) {
+        guard seen.insert(s.key).inserted else { return }
+        for night in [false, true] where saved[night]?[s.key] == nil {
+            if let levels = saved[night]?[s.name] ?? saved[night]?[s.model] { saved[night]?[s.key] = levels }
+        }
+    }
 
-    /// The user has set something on it, or on another one of the model.
+    /// The user has set something on it, or it started with something.
     func know(_ s: ScreenInfo) -> Bool { [false, true].contains { !levels(of: s, night: $0).isEmpty } }
 
-    func levels(of s: ScreenInfo, night: Bool) -> Levels {
-        let saved = saved[night] ?? [:]
-        return saved[s.key] ?? (hasOwn(s) ? nil : saved[s.name] ?? saved[s.model]) ?? [:]
-    }
+    func levels(of s: ScreenInfo, night: Bool) -> Levels { saved[night]?[s.key] ?? [:] }
 
     mutating func set(_ c: LevelControl, _ v: Int, on s: ScreenInfo, night: Bool) {
-        if !hasOwn(s) {
-            let inherited = [false, true].map { ($0, levels(of: s, night: $0)) }
-            for (period, levels) in inherited where !levels.isEmpty { saved[period, default: [:]][s.key] = levels }
-        }
         for key in [s.key, s.model] { saved[night, default: [:]][key, default: [:]][c] = v }
     }
 }

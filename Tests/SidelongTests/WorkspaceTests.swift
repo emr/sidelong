@@ -555,6 +555,7 @@ final class WorkspaceModelTests: XCTestCase {
         XCTAssertEqual(MonitorPort.title(of: 19, "BNQ"), "USB-C")
         XCTAssertEqual(MonitorPort.title(of: 19, "HWP"), "DisplayPort 2")
         XCTAssertNil(MonitorPort.title(of: 19, "ACM"))
+        XCTAssertNil(MonitorPort.title(of: 16, "MSI"), "DisplayPort 2 or USB-C")
     }
 
     /// Some monitors fill the other byte with something that means nothing.

@@ -53,7 +53,9 @@ enum AppleDDC {
                     guard send(request, pause: 0.05) else { continue }
                     Thread.sleep(forTimeInterval: how.wait)
                     var reply = [UInt8](repeating: 0, count: DDCMessage.answerLength)
-                    guard calls?.read(service, address, UInt32(DDCMessage.computer), &reply, UInt32(reply.count)) == kIOReturnSuccess else { continue }
+                    let hasRead = calls?.read(service, address, UInt32(DDCMessage.computer), &reply, UInt32(reply.count)) == kIOReturnSuccess
+                    isFreeAt = Date()
+                    guard hasRead else { continue }
                     gotThrough = true
                     if let answer = DDCMessage.answer(in: reply, about: control) {
                         manner = n
@@ -95,20 +97,32 @@ enum AppleDDC {
         var at = Date.distantPast
         /// What was behind each screen's port so far, to know the monitor again when it's no screen any more.
         var edids: [String: [UInt8]] = [:]
+        /// `changes` when this was found.
+        var change = 0
     }
+    /// Held while it looks, which takes as long as the monitors do. So never on the main thread.
     private static let found = LockedValue(Found())
+    private static let changes = LockedValue(0)
 
     /// Screens were connected, disconnected or rearranged.
-    static func forget() { found.withLock { ($0.ports, $0.free, $0.at) = ([:], [], .distantPast) } }
+    static func forget() { changes.withLock { $0 += 1 } }
 
-    /// Nil when macOS has no port to it: a screen on a DisplayLink dock, on AirPlay, or one that isn't connected.
-    static func port(to monitor: String, among screens: [DDC.Screen]) -> Port? {
+    /// Nil when macOS has no port to it: a screen on a DisplayLink dock, on AirPlay, or one that isn't connected. `loosely`: only a part
+    /// of its name may be known.
+    static func port(to monitor: String, among screens: [DDC.Screen], loosely: Bool) -> Port? {
         found.withLock { found -> Port? in
+            let change = changes.withLock { $0 }
+            if found.change != change { (found.ports, found.free, found.at, found.change) = ([:], [], .distantPast, change) }
             func look() -> Port? {
                 if let screen = DDC.find(monitor, in: screens) { return found.ports[screen.key] }
-                let edid = found.edids[monitor]
-                let same = found.free.filter { p in edid.map { $0 == p.edid } ?? (p.edid.flatMap(MonitorIdentity.init)?.name == monitor) }
-                return same.count == 1 ? same[0] : nil
+                func free(_ isIt: (Port) -> Bool) -> Port? {
+                    let all = found.free.filter(isIt)
+                    return all.count == 1 ? all[0] : nil
+                }
+                func name(_ p: Port) -> String { p.edid.flatMap(MonitorIdentity.init)?.name ?? "" }
+                if let port = found.edids[monitor].map({ edid in free { $0.edid == edid } }) ?? free({ name($0) == monitor }) { return port }
+                guard loosely else { return nil }
+                return DDC.findLoosely(monitor, in: screens).map { found.ports[$0.key] } ?? free { DDC.isLoosely(monitor, name($0)) }
             }
             let port = found.screens == screens ? look() : nil
             if let port, !port.isDead { return port }
@@ -120,7 +134,9 @@ enum AppleDDC {
             var taken: Set<Int> = []
             found.ports = [:]
             for s in screens {
-                guard let i = Self.port(to: s.identity, at: s.location, in: nodes, except: taken), let port = entries[i].port else { continue }
+                func isTwin(_ other: DDC.Screen) -> Bool { other.key != s.key && isSame(other.identity, s.identity) }
+                guard let i = Self.port(to: s.identity, at: s.location, in: nodes, except: taken, hasTwin: screens.contains(where: isTwin)),
+                      let port = entries[i].port else { continue }
                 taken.insert(i)
                 found.ports[s.key] = port
                 if let edid = port.edid { found.edids[s.key] = edid }
@@ -138,23 +154,29 @@ enum AppleDDC {
         case port(path: String, MonitorIdentity?)
     }
 
-    /// Which port leads to a screen. `location`: the path of what draws it. Rather none than the wrong one.
-    static func port(to screen: MonitorIdentity, at location: String, in nodes: [Node], except taken: Set<Int> = []) -> Int? {
-        var known: [Int] = [], possible: [Int] = []
+    /// Which port leads to a screen. `location`: the path of what draws it. `hasTwin`: another screen says the same about itself. Rather
+    /// none than the wrong one.
+    static func port(to screen: MonitorIdentity, at location: String, in nodes: [Node], except taken: Set<Int> = [], hasTwin: Bool = false) -> Int? {
+        var known: [Int] = [], unread: [Int] = []
         for case (let i, .port(_, let identity)) in nodes.enumerated() where !taken.contains(i) {
-            guard let identity else { possible.append(i); continue }
-            if (identity.maker, identity.product, identity.serial) == (screen.maker, screen.product, screen.serial) { known.append(i) }
+            guard let identity else { unread.append(i); continue }
+            if isSame(identity, screen) { known.append(i) }
         }
-        if known.count == 1 { return known[0] }
-        possible = known.isEmpty ? possible : known
+        // A twin's port may be the only one that could be read.
+        if !hasTwin, known.count == 1 { return known[0] }
+        let possible = known.isEmpty ? unread : hasTwin ? (known + unread).sorted() : known
         guard let at = nodes.firstIndex(of: .screen(path: location)) else { return nil }
+        func number(of port: Int) -> Int? { if case .port(let path, _) = nodes[port] { Self.number(after: "/dcpext", in: path) } else { nil } }
         // "…/dispext1@…" draws what goes through "…/dcpext1@…". Where they have no number, a port comes after its screen.
-        if let n = number(after: "/dispext", in: location) {
-            let same = possible.filter { if case .port(let path, _) = nodes[$0] { number(after: "/dcpext", in: path) == n } else { false } }
+        let n = Self.number(after: "/dispext", in: location)
+        if n != nil {
+            let same = possible.filter { number(of: $0) == n }
             if same.count == 1 { return same[0] }
         }
-        return possible.first { $0 > at }
+        return possible.first { $0 > at && (n == nil || number(of: $0) == nil) }
     }
+
+    private static func isSame(_ a: MonitorIdentity, _ b: MonitorIdentity) -> Bool { (a.maker, a.product, a.serial) == (b.maker, b.product, b.serial) }
 
     private static func number(after prefix: String, in path: String) -> Int? {
         path.range(of: prefix).flatMap { Int(path[$0.upperBound...].prefix { $0.isNumber }) }
@@ -167,18 +189,27 @@ enum AppleDDC {
         defer { IOObjectRelease(root) }
         guard IORegistryEntryCreateIterator(root, kIOServicePlane, IOOptionBits(kIORegistryIterateRecursively), &all) == KERN_SUCCESS else { return [] }
         defer { IOObjectRelease(all) }
-        var nodes: [(Node, Port?)] = []
-        while case let entry = IOIteratorNext(all), entry != 0 {
-            defer { IOObjectRelease(entry) }
-            let isPort = IOObjectConformsTo(entry, "DCPAVServiceProxy") != 0
-            guard isPort || IOObjectConformsTo(entry, "IOMobileFramebuffer") != 0,
-                  let path = IORegistryEntryCopyPath(entry, kIOServicePlane)?.takeRetainedValue() as String? else { continue }
-            if !isPort { nodes.append((.screen(path: path), nil)); continue }
-            guard property(entry, "Location") as? String == "External", let port = Port(entry) else { continue }
-            nodes.append((.port(path: path, port.edid.flatMap(MonitorIdentity.init)), port))
+        var entries: [io_registry_entry_t] = []
+        // It ends early when the registry changes meanwhile, as it does while a monitor is plugged in.
+        for _ in 0..<3 {
+            entries.forEach { IOObjectRelease($0) }
+            entries = []
+            IOIteratorReset(all)
+            while case let entry = IOIteratorNext(all), entry != 0 {
+                if isPort(entry) || IOObjectConformsTo(entry, "IOMobileFramebuffer") != 0 { entries.append(entry) } else { IOObjectRelease(entry) }
+            }
+            if IOIteratorIsValid(all) != 0 { break }
         }
-        return nodes
+        defer { entries.forEach { IOObjectRelease($0) } }
+        return entries.compactMap { entry -> (Node, Port?)? in
+            guard let path = IORegistryEntryCopyPath(entry, kIOServicePlane)?.takeRetainedValue() as String? else { return nil }
+            guard isPort(entry) else { return (.screen(path: path), nil) }
+            guard property(entry, "Location") as? String == "External", let port = Port(entry) else { return nil }
+            return (.port(path: path, port.edid.flatMap(MonitorIdentity.init)), port)
+        }
     }
+
+    private static func isPort(_ entry: io_registry_entry_t) -> Bool { IOObjectConformsTo(entry, "DCPAVServiceProxy") != 0 }
 
     private static func property(_ entry: io_registry_entry_t, _ name: String) -> Any? {
         IORegistryEntryCreateCFProperty(entry, name as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()

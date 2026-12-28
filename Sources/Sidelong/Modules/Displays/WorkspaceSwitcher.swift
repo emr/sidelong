@@ -59,6 +59,9 @@ final class WorkspaceSwitcher: ObservableObject {
     private var onTrial: Set<String> = []
     /// The computer whose input Sidelong is looking for, by trying several.
     @Published private(set) var searching: ComputerID?
+    /// Monitors that just became part of the workspace again, by id, and the computers whose first answer about it only tells what it
+    /// shows.
+    private var joining: [String: Set<ComputerID>] = [:]
     /// The computers that could ever tell what a monitor shows, by monitor id.
     private var readers: [String: Set<ComputerID>] = [:]
     private let readQueue = DispatchQueue(label: "workspace.read", qos: .utility)
@@ -81,7 +84,7 @@ final class WorkspaceSwitcher: ObservableObject {
         let all = store.config.computers.map(\.id)
         return [.mac] + all.filter { id in
             store.isConnected(id) || !all.contains { other in
-                other != id && store.isConnected(other) && monitors.contains { $0.inputs[id] != nil && $0.inputs[id] == $0.inputs[other] }
+                other != id && store.isConnected(other) && store.config.monitors.contains { $0.inputs[id] != nil && $0.inputs[id] == $0.inputs[other] }
             }
         }
     }
@@ -436,7 +439,11 @@ final class WorkspaceSwitcher: ObservableObject {
     }
 
     /// What a computer read from a shared monitor; nil when its agent gets no answer any more.
-    private func heard(_ monitor: String, _ code: Int?, from computer: ComputerID, awaySince: Date?) {
+    private func heard(_ monitor: String, _ code: Int?, from computer: ComputerID, awaySince: Date? = nil) {
+        // The user may have left it out while it was read.
+        guard let m = monitors.first(where: { $0.id == monitor }) else { return }
+        // An older agent tells more than the byte that counts.
+        let code = code.map { $0 & 0xFF }
         if let code, shows[monitor] != code { shows[monitor] = code }
         // No input has the code 0: some LG monitors answer it whatever they show.
         guard let code, code != 0 else {
@@ -446,8 +453,10 @@ final class WorkspaceSwitcher: ObservableObject {
         let before = readings[monitor]?[computer]?.code
         readings[monitor, default: [:]][computer] = (code, Date())
         readers[monitor, default: []].insert(computer)
-        guard let m = monitors.first(where: { $0.id == monitor }), let shown = self.computer(on: m, showing: code) else { return }
+        let isJoining = joining[monitor]?.remove(computer) != nil
+        guard let shown = self.computer(on: m, showing: code) else { return }
         rules.saw(shown, on: monitor)
+        if isJoining { return }
         if let failed, failed.monitor == monitor, failed.target == shown { (problem, self.failed) = (nil, nil) }
         if trying[monitor] != nil, shown != rules.current { return }
         // One computer's old answer can come after another's new one: only a change counts. Except on a monitor that only
@@ -550,12 +559,25 @@ final class WorkspaceSwitcher: ObservableObject {
         if failed?.monitor == id { (problem, failed) = (nil, nil) }
     }
 
+    /// Whether a shared monitor shows another computer now. Some then don't answer this Mac.
+    func isAway(_ identity: MonitorIdentity) -> Bool {
+        monitors.contains { m in
+            guard m.identity.match(identity) != .different, let code = shows[m.id], code != 0 else { return false }
+            return !m.computers(showing: code).contains(.mac)
+        }
+    }
+
     /// Whether a monitor stays as it is when the workspace moves.
     func setStaysPut(_ id: String, _ on: Bool) {
         guard let m = store.config.monitors.first(where: { $0.id == id }) else { return }
         edit(m) { $0.staysPut = on ? true : nil }
-        (shows[id], readings[id], trying[id], candidates[id]) = (nil, nil, nil, nil)
+        (shows[id], readings[id], trying[id], candidates[id], joining[id]) = (nil, nil, nil, nil, nil)
         if failed?.monitor == id { (problem, failed) = (nil, nil) }
+        if !on {
+            joining[id] = Set(m.keys.keys).union([.mac])
+            // An agent only tells what's new.
+            for (computer, key) in m.keys { heard(id, store.agents[computer]?.monitors.first { $0.key == key }?.input, from: computer) }
+        }
         update()
     }
 
