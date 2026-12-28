@@ -1,5 +1,6 @@
 import SwiftUI
 
+/// Something that only the user knows, with the answers to choose from under it.
 struct SetupQuestion<Answers: View>: View {
     let text: String
     let answers: Answers

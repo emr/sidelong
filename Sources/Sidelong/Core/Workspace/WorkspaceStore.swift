@@ -46,7 +46,7 @@ final class WorkspaceStore: ObservableObject {
     /// The setup is on screen: new computers can join, and only then.
     @Published private(set) var isSettingUp = false
 
-    /// What `DisplaysModule` acts on.
+    /// What `WorkspaceSwitcher` acts on.
     var onChange: ((Change) -> Void)?
 
     /// This Mac's place in another Mac's workspace, when it joined one. Then it has none of its own.
