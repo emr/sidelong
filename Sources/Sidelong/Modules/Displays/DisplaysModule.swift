@@ -595,20 +595,28 @@ final class DisplaysModule: MonitorModule, ObservableObject {
         }
     }
 
-    /// Some monitors miss a change now and then, so the last one of a drag is sent again if it didn't arrive.
+    /// Some monitors miss changes, so the last one of a drag is sent again until the monitor tells that it has it.
     private func checkLevel(_ key: LevelKey, _ backend: LevelBackend, _ v: Int) {
         guard !backend.isApple, levelProblems[key.screen] == nil, let written = lastLevelWrite[key] else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-            guard self.lastLevelWrite[key] == written, self.switching == nil else { return }
+        // One that doesn't answer at the moment gets it later (`missed`).
+        let answers = haveAnswered.contains(key.screen) && silentRounds[key.screen] == nil
+        checkLevel(key, backend, LevelCheck(wanted: v, most: answers ? 6 : 2), written, after: 0.5)
+    }
+
+    private func checkLevel(_ key: LevelKey, _ backend: LevelBackend, _ check: LevelCheck, _ written: Date, after pause: TimeInterval) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + pause) {
+            guard self.lastLevelWrite[key] == written else { return }
+            guard self.switching == nil else { return self.missed(key) }
             self.levelQueue.async {
-                func read() -> DDC.Level? { try? backend.read(key.control) }
-                func again() -> DDC.Level? {
-                    try? backend.write(key.control, v)
-                    usleep(200_000)
-                    return read()
-                }
-                let first = read(), answer = if case .percent(let now) = first, now != v { again() } else { first }
-                DispatchQueue.main.async {
+                var check = check
+                let answer = try? backend.read(key.control)
+                if answer == .unsupported { return }
+                let told: Int? = if case .percent(let now) = answer { now } else { nil }
+                let next = check.next(told)
+                if next == .again { try? backend.write(key.control, check.wanted) }
+                DispatchQueue.main.async { [check] in
+                    guard self.lastLevelWrite[key] == written else { return }
+                    if next == .again { return self.checkLevel(key, backend, check, written, after: 0.3) }
                     if answer == nil { self.missed(key) }
                     self.checked(key, answer, written)
                     if self.unsettled.contains(key.screen) { self.checkAgain(key, backend, written) }

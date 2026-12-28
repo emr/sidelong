@@ -40,8 +40,9 @@ protocol DDCLink: Sendable {
 /// DDC/CI: brightness, contrast and inputs of monitors that aren't Apple's, on an Apple chip with `AppleDDC` and on an Intel Mac
 /// with `IntelDDC`. Blocking: call off the main actor.
 ///
-/// Through a MacBook's HDMI port DDC can be lossy: writes seem to work even when the monitor never got them, and about half of
-/// the reads get no answer. Those that do are accurate, so a switch is a burst of the same write, then a read to confirm, repeated.
+/// On the way to HDMI, in some adapters or a MacBook, DDC can be lossy: writes seem to work even when the monitor never got them,
+/// and many reads get no answer. Those that do are accurate, so a switch is a burst of the same write, then a read to confirm,
+/// repeated. A level is sent once, and again as long as `LevelCheck` says so.
 ///
 /// A monitor goes by its UUID, which also tells two of one model apart, or by its name.
 enum DDC {
@@ -229,6 +230,26 @@ struct LevelScale: Equatable {
 
     func percent(_ value: Int) -> Int { min(100, Int((Double(value) * 100 / Double(maximum)).rounded())) }
     func value(_ percent: Int) -> Int { Int((Double(percent) * Double(maximum) / 100).rounded()) }
+}
+
+/// Whether a monitor has got a change. Some miss it, or don't answer every question.
+struct LevelCheck {
+    enum Next { case arrived, again, givesUp }
+    let wanted: Int
+    /// How often it's asked.
+    let most: Int
+    private var rounds = 0
+
+    init(wanted: Int, most: Int) { (self.wanted, self.most) = (wanted, most) }
+
+    /// What it told now, nil without an answer. `again`: send it once more, and ask again.
+    mutating func next(_ told: Int?) -> Next {
+        rounds += 1
+        if told == wanted { return .arrived }
+        // Not every monitor has every step. This is the nearest one.
+        if let told, abs(told - wanted) <= 3, rounds >= 3 { return .arrived }
+        return rounds < most ? .again : .givesUp
+    }
 }
 
 /// A value shared between the main actor and the DDC queues.

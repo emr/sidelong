@@ -108,6 +108,76 @@ final class DDCTests: XCTestCase {
         XCTAssertNil(MonitorIdentity(edid: []))
     }
 
+    // MARK: Messages that get lost
+
+    /// A monitor behind an adapter that swallows the first messages after each answer it passes on.
+    private final class FakeCable: @unchecked Sendable {
+        let swallows: Int
+        var sent: [[UInt8]] = [], value = 70
+        private var toSwallow: Int, question: UInt8?
+        init(swallows: Int) { (self.swallows, toSwallow) = (swallows, swallows) }
+
+        func write(_ message: [UInt8]) -> Bool {
+            sent.append(message)
+            if toSwallow > 0 { toSwallow -= 1; return true }
+            if message[2] == 0x01 { question = message[3] } else { value = Int(message[4]) << 8 | Int(message[5]) }
+            return true
+        }
+
+        func read() -> [UInt8]? {
+            defer { (question, toSwallow) = (nil, swallows) }
+            guard let question else { return [0x6E, 0x80, 0xBE, 0, 0, 0, 0, 0, 0, 0, 0] }
+            let r: [UInt8] = [0x6E, 0x88, 0x02, 0, question, 0, 0, 100, 0, UInt8(value)]
+            return r + [r.reduce(0x50, ^)]
+        }
+    }
+
+    func testACableThatLosesMessages() {
+        let cable = FakeCable(swallows: 1), port = AppleDDC.Port(edid: nil, write: cable.write, read: cable.read)
+        XCTAssertEqual(port.ask(.brightness) { false }, .value(70, maximum: 100))
+        XCTAssertEqual(cable.sent.count, 3, "once, then twice in a row")
+        cable.sent = []
+        XCTAssertEqual(port.ask(.brightness) { false }, .value(70, maximum: 100))
+        XCTAssertEqual(cable.sent.count, 2, "now it's known")
+        cable.sent = []
+        port.change(.brightness, to: 40)
+        XCTAssertEqual(cable.sent.count, 3)
+        XCTAssertEqual(port.ask(.brightness) { false }, .value(40, maximum: 100))
+        XCTAssertFalse(port.isDead)
+    }
+
+    func testACableThatLosesNothing() {
+        let cable = FakeCable(swallows: 0), port = AppleDDC.Port(edid: nil, write: cable.write, read: cable.read)
+        port.change(.brightness, to: 60)
+        XCTAssertEqual(cable.sent.count, 3, "nobody knows yet")
+        XCTAssertEqual(port.ask(.brightness) { false }, .value(60, maximum: 100))
+        cable.sent = []
+        port.change(.brightness, to: 40)
+        XCTAssertEqual(cable.sent.count, 2)
+        XCTAssertEqual(port.ask(.brightness) { false }, .value(40, maximum: 100))
+        XCTAssertEqual(cable.sent.count, 3)
+    }
+
+    func testAPortWithoutAMonitor() {
+        let port = AppleDDC.Port(edid: nil, write: { _ in false }, read: { nil })
+        XCTAssertNil(port.ask(.brightness) { false })
+        XCTAssertTrue(port.isDead)
+        port.change(.brightness, to: 40)
+        XCTAssertTrue(port.isDead)
+    }
+
+    func testSendsAChangeUntilTheMonitorHasIt() {
+        var check = LevelCheck(wanted: 45, most: 6)
+        XCTAssertEqual([65, nil, 65, nil, 45].map { check.next($0) }, [.again, .again, .again, .again, .arrived])
+        check = LevelCheck(wanted: 45, most: 6)
+        XCTAssertEqual([Int?](repeating: 65, count: 6).map { check.next($0) }, [.again, .again, .again, .again, .again, .givesUp], "its brightness is locked")
+        check = LevelCheck(wanted: 45, most: 2)
+        XCTAssertEqual([nil, nil].map { check.next($0) }, [.again, .givesUp], "one that's asleep")
+        // One with only every fifth step. It could also have missed a small change.
+        check = LevelCheck(wanted: 47, most: 6)
+        XCTAssertEqual([45, 45, 45].map { check.next($0) }, [.again, .again, .arrived])
+    }
+
     // MARK: Brightness and contrast
 
     /// Keeps what it's told, up to what it can.
