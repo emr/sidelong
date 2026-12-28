@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// The same made-up sessions as in Sidelong's Tests/SidelongTests/TranscriptTests.swift.
+// The same made-up sessions as in Sidelong's Tests/SidelongTests/TranscriptTests.swift and OpenSessionTests.swift.
 
 func write(t *testing.T, root, path string, text ...string) string {
 	t.Helper()
