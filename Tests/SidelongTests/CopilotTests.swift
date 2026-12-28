@@ -16,7 +16,7 @@ final class CopilotTests: XCTestCase {
     private func read(_ events: String...) throws -> Transcript {
         try home.write("session-state/s1/workspace.yaml", "id: s1\ncwd: /Users/me/birdwatch\nclient_name: vscode-agent-host\nname: Add a bird\nuser_named: false\n")
         let file = try home.write("session-state/s1/events.jsonl", events.joined())
-        XCTAssertEqual(reader.files().map(\.path), [file.path])
+        XCTAssertEqual(reader.files().map { $0.resolvingSymlinksInPath().path }, [file.path])
         return try XCTUnwrap(reader.read(file)?.first)
     }
 

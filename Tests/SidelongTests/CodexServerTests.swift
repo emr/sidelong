@@ -1,6 +1,16 @@
 import XCTest
 @testable import Sidelong
 
+/// Outside the tests, which have a `bind` of their own on a Mac.
+private func give(_ socket: Int32, _ path: String) -> Int32 {
+    var address = sockaddr_un()
+    address.sun_family = sa_family_t(AF_UNIX)
+    withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(path.utf8)) }
+    return withUnsafePointer(to: &address) { p in
+        p.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(socket, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+    }
+}
+
 /// What Codex's own server says of its sessions, from a made-up one.
 final class CodexServerTests: XCTestCase {
     private var home: FakeHome!
@@ -32,13 +42,7 @@ final class CodexServerTests: XCTestCase {
         #else
         listener = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
         #endif
-        var address = sockaddr_un()
-        address.sun_family = sa_family_t(AF_UNIX)
-        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(short.path.utf8)) }
-        let bound = withUnsafePointer(to: &address) { p in
-            p.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(listener, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
-        }
-        XCTAssertEqual(bound, 0)
+        XCTAssertEqual(give(listener, short.path), 0)
         XCTAssertEqual(listen(listener, 1), 0)
         let folder = home.folder("app-server-control")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
