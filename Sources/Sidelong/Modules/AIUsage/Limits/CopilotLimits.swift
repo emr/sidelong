@@ -31,7 +31,7 @@ struct CopilotLimits: LimitsClient {
                   let entitlement = q.double("entitlement"), entitlement > 0 else { return nil }
             return UsageLimit(id: key, tool: tool, label: label, usedPercent: 100 - left, used: entitlement * (1 - left / 100),
                               limit: entitlement,
-                              windowStart: resets.flatMap { Self.utc.date(byAdding: .month, value: -1, to: $0) }, resetsAt: resets)
+                              windowStart: resets.flatMap { Calendar.utc.date(byAdding: .month, value: -1, to: $0) }, resetsAt: resets)
         }
         return LimitsReading(limits: limits, plan: planName(json.string("copilot_plan")))
     }
@@ -39,10 +39,4 @@ struct CopilotLimits: LimitsClient {
     private static func resetDate(_ json: JSONObject) -> Date? {
         json.date("quota_reset_date_utc") ?? json.string("quota_reset_date").flatMap { Timestamp.parse($0 + "T00:00:00Z") ?? Timestamp.parse($0) }
     }
-
-    private static let utc: Calendar = {
-        var c = Calendar(identifier: .gregorian)
-        c.timeZone = TimeZone(identifier: "UTC")!
-        return c
-    }()
 }
