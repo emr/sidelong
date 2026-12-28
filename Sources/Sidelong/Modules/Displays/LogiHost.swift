@@ -39,7 +39,7 @@ enum LogiHost {
             var d = try known.withLock { $0[key(name, serial)] } ?? describe(name, serial, talk)
             // It may have been paired since.
             if d.emptyHosts.contains(host) { d = try describe(name, serial, talk) }
-            guard let changer = d.changer, let hosts = d.hosts, host < hosts, !d.emptyHosts.contains(host) else { throw Failure.unsupported }
+            guard let changer = d.changer(to: host) else { throw Failure.unsupported }
             try talk.change(to: host, changer)
         }
     }
