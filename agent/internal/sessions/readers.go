@@ -71,13 +71,6 @@ func Installed() []string {
 	return found
 }
 
-func hasExt(ext string) func(string) bool {
-	return func(p string) bool { return filepath.Ext(p) == ext }
-}
-func hasName(name string) func(string) bool {
-	return func(p string) bool { return filepath.Base(p) == name }
-}
-
 // gemini: ~/.gemini/tmp/<project>/chats/session-*.jsonl. A message is written again when it changes.
 func gemini(root string) reader {
 	return reader{tool: "gemini-cli", commands: []string{"gemini"},

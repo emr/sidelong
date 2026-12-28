@@ -2,8 +2,6 @@ package sessions
 
 import (
 	"bytes"
-	"io"
-	"os"
 	"slices"
 )
 
@@ -82,15 +80,4 @@ func (l *turnLog) current(found []object) []object {
 		}
 	}
 	return found
-}
-
-func part(file string, from, to int64) ([]byte, bool) {
-	f, err := os.Open(file)
-	if err != nil {
-		return nil, false
-	}
-	defer f.Close()
-	data := make([]byte, to-from)
-	n, err := f.ReadAt(data, from)
-	return data[:n], err == nil || err == io.EOF
 }

@@ -163,7 +163,8 @@ func drop(all []pendingTool, id string) (left []pendingTool) {
 	return left
 }
 
-// callSummary is toolSummary for tools that name their commands and arguments differently.
+// callSummary is toolSummary for tools that name their commands and arguments differently. It and askedIn are as in Sidelong's
+// Core/Agents/Sources/ToolArguments.swift.
 func callSummary(name string, input object) string {
 	for _, key := range []string{"command", "cmd", "CommandLine"} {
 		if line := input.str(key); line != "" {
@@ -200,6 +201,23 @@ func callSummary(name string, input object) string {
 		}
 	}
 	return toolSummary(name, input)
+}
+
+// words is a message's text: plain, or the text blocks in a list of blocks.
+func words(content any) string {
+	if s, ok := content.(string); ok {
+		return s
+	}
+	var parts []string
+	for _, b := range objects(content) {
+		switch kind := b.str("type"); kind {
+		case "", "text", "Text", "input_text", "output_text":
+			if s := b.str("text"); s != "" && (kind != "" || b["type"] == nil) {
+				parts = append(parts, s)
+			}
+		}
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 func (t transcript) isClosed() bool     { return t.isOpen != nil && !*t.isOpen }
