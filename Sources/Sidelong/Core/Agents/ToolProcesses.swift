@@ -3,6 +3,8 @@ import Darwin
 
 /// A running coding tool.
 struct ToolProcess: Equatable, Sendable {
+    /// The folder of one that runs sessions of any project.
+    static let anywhere = "/"
     let pid: Int32
     let cwd: String
     let started: Date
@@ -10,13 +12,18 @@ struct ToolProcess: Equatable, Sendable {
 
 extension ProcessTable {
     /// The processes of the tool whose command is called one of `names`. A launcher and the program it starts count once.
-    func tools(named names: Set<String>) -> [ToolProcess] {
+    /// One with the argument `server` stays in the folder where it happened to be started, whatever it works on.
+    func tools(named names: Set<String>, server: String? = nil) -> [ToolProcess] {
         let hits = all.filter { names.contains(ProcessNames.shared.name(of: $0)) }
         let pids = Set(hits.map(\.pid))
         return hits.filter { !pids.contains($0.ppid) }.compactMap { p in
-            Self.workingDirectory(p.pid).map { ToolProcess(pid: p.pid, cwd: $0, started: p.start) }
+            let isServer = server.map { Self.arguments(p.pid)?.dropFirst().contains($0) ?? false } ?? false
+            return (isServer ? ToolProcess.anywhere : Self.workingDirectory(p.pid)).map { ToolProcess(pid: p.pid, cwd: $0, started: p.start) }
         }
     }
+
+    /// When the first process with one of these names was started.
+    func started(named names: Set<String>) -> Date? { all.lazy.filter { names.contains($0.comm) }.map(\.start).min() }
 
     static func workingDirectory(_ pid: Int32) -> String? {
         var info = proc_vnodepathinfo()

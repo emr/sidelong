@@ -54,6 +54,9 @@ func look(pid int32) process {
 	out.parent, _ = h.Ppid()
 	out.exe, _ = h.Exe()
 	out.name, _ = h.Name()
+	if out.name == "MainThread" { // what newer versions of Node call themselves on Linux, also inside a program of its own
+		out.name = base(out.exe)
+	}
 	if at, err := h.CreateTime(); err == nil {
 		out.started = time.UnixMilli(at)
 	}
@@ -108,8 +111,8 @@ func (p *processes) alive(pid int32, started time.Time) bool {
 }
 
 // tools returns the processes of the tool whose command is called one of `names`. A launcher and the program it starts
-// count once.
-func (p *processes) tools(names []string) (found []process) {
+// count once. One with the argument `server` stays in the folder where it happened to be started, whatever it works on.
+func (p *processes) tools(names []string, server string) (found []process) {
 	hits := map[int32]bool{}
 	for pid, x := range p.byPID {
 		if slices.Contains(names, x.name) {
@@ -124,6 +127,9 @@ func (p *processes) tools(names []string) (found []process) {
 		// Other users' processes don't tell their folder.
 		if cwd, err := (&ps.Process{Pid: pid}).Cwd(); err == nil && cwd != "" {
 			x.cwd = trimFolder(cwd)
+			if arguments, err := (&ps.Process{Pid: pid}).CmdlineSlice(); server != "" && err == nil && slices.Contains(arguments, server) {
+				x.cwd = anywhere
+			}
 			found = append(found, x)
 		}
 	}

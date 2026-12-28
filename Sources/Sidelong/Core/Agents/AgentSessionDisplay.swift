@@ -45,7 +45,7 @@ extension AgentSession {
             return commands.isEmpty ? (background.map { "Background: \($0)" } ?? "A background command is running")
                 : "Turn finished · \(commands.count == 1 ? "a command is" : "\(commands.count) commands are") still running"
         case .idle:
-            return lastReply ?? lastPrompt.map { "Last prompt: \($0)" } ?? "Waiting for a prompt"
+            return failure ?? lastReply ?? lastPrompt.map { "Last prompt: \($0)" } ?? "Waiting for a prompt"
         }
     }
 

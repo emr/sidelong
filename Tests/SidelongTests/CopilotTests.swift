@@ -1,0 +1,80 @@
+import XCTest
+@testable import Sidelong
+
+/// GitHub Copilot's sessions, from made-up files.
+final class CopilotTests: XCTestCase {
+    private var home: FakeHome!
+    private var reader: CopilotTranscripts { CopilotTranscripts(root: home.url) }
+
+    override func setUpWithError() throws { home = try FakeHome() }
+
+    private func event(_ type: String, _ second: Int, _ data: String = "{}", _ more: String = "") -> String {
+        #"{"type":"\#(type)","timestamp":"2026-01-02T10:00:\#(String(format: "%02d", second))Z","data":\#(data)\#(more)}"# + "\n"
+    }
+
+    /// The session after these events.
+    private func read(_ events: String...) throws -> Transcript {
+        try home.write("session-state/s1/workspace.yaml", "id: s1\ncwd: /Users/me/birdwatch\nclient_name: vscode-agent-host\nname: Add a bird\nuser_named: false\n")
+        let file = try home.write("session-state/s1/events.jsonl", events.joined())
+        XCTAssertEqual(reader.files().map(\.path), [file.path])
+        return try XCTUnwrap(reader.read(file)?.first)
+    }
+
+    private lazy var start = event("user.message", 0, #"{"content":"Add a bird"}"#) + event("assistant.turn_start", 1)
+    private lazy var calling = event("assistant.message", 2, #"{"content":"","toolRequests":[{"toolCallId":"c"}]}"#)
+        + event("tool.execution_start", 3, #"{"toolCallId":"c","toolName":"bash","arguments":{"command":"make"}}"#)
+    private let request = #"{"requestId":"r","permissionRequest":{"kind":"shell","toolCallId":"c","fullCommandText":"make"}}"#
+
+    func testATurnHasSeveralSteps() throws {
+        var t = try read(start, calling)
+        XCTAssertEqual(t.title, "Add a bird")
+        XCTAssertEqual(t.cwd, "/Users/me/birdwatch")
+        XCTAssertEqual(t.lastPrompt, "Add a bird")
+        XCTAssertEqual(t.pending.map(\.summary), ["Bash: make"])
+        XCTAssertEqual(t.turnOver, false)
+        let step = event("tool.execution_complete", 4, #"{"toolCallId":"c"}"#) + event("assistant.turn_end", 5)
+        t = try read(start, calling, step)
+        XCTAssertEqual(t.turnOver, false)
+        t = try read(start, calling, step, event("assistant.turn_start", 6), event("assistant.message", 7, #"{"content":"Done.","toolRequests":[]}"#), event("assistant.turn_end", 8))
+        XCTAssertEqual(t.turnOver, true)
+        XCTAssertEqual(t.lastReply, "Done.")
+        XCTAssertNil(t.failure)
+    }
+
+    func testApprovals() throws {
+        var t = try read(start, calling, event("permission.requested", 4, request))
+        XCTAssertEqual(t.asked, [.init(id: "r", kind: .approval, text: "Bash: make", since: utc("2026-01-02T10:00:04Z"))])
+        t = try read(start, calling, event("permission.requested", 4, request), event("permission.completed", 5, #"{"requestId":"r"}"#))
+        XCTAssertEqual(t.asked, [])
+        XCTAssertEqual(t.turnOver, false)
+        t = try read(start, calling, event("permission.requested", 4, #"{"requestId":"r","resolvedByHook":true,"permissionRequest":{}}"#))
+        XCTAssertEqual(t.asked, [])
+    }
+
+    func testAQuestionIsAToolCall() throws {
+        let asking = event("tool.execution_start", 3, #"{"toolCallId":"q","toolName":"ask_user","arguments":{"message":"Which bird?"}}"#)
+        XCTAssertEqual(try read(start, asking).asked.map(\.text), ["Which bird?"])
+        XCTAssertEqual(try read(start, asking, event("tool.execution_complete", 4, #"{"toolCallId":"q"}"#)).asked, [])
+    }
+
+    func testAnErrorIsAFailure() throws {
+        let t = try read(start, event("assistant.turn_end", 2), event("session.error", 3, #"{"errorType":"quota","message":"Out of credits"}"#), event("session.shutdown", 4))
+        XCTAssertEqual(t.turnOver, true)
+        XCTAssertEqual(t.failure, "Out of credits")
+    }
+
+    func testSubagentsAndSkillsDontCount() throws {
+        let t = try read(start, event("user.message", 2, #"{"content":"<skill>","source":"skill-pdf"}"#),
+                         event("assistant.turn_end", 3, "{}", #","agentId":"a1""#))
+        XCTAssertEqual(t.lastPrompt, "Add a bird")
+        XCTAssertEqual(t.turnOver, false)
+    }
+
+    func testTheProcessThatHasItOpen() throws {
+        let t = try read(start)
+        XCTAssertNil(reader.complete([t]).first?.process)
+        try home.write("session-state/s1/inuse.4711.lock", "4711\n")
+        try home.write("session-state/s1/inuse.4711.hold", "")
+        XCTAssertEqual(reader.complete([t]).first?.process?.pid, 4711)
+    }
+}

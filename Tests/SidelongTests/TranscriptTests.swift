@@ -58,6 +58,33 @@ final class TranscriptTests: XCTestCase {
         XCTAssertNil(read(KimiTranscripts(root: home.url))?.turnOver)
     }
 
+    func testCodexSaysWhatItAsksAndWhatWentWrong() throws {
+        let path = "sessions/2026/01/02/rollout-a.jsonl"
+        let start = #"{"timestamp":"2026-01-02T10:00:00Z","type":"session_meta","payload":{"id":"a","cwd":"/Users/me/atlas-web","originator":"Codex Desktop"}}"# + "\n"
+            + #"{"timestamp":"2026-01-02T10:00:01Z","type":"event_msg","payload":{"type":"task_started"}}"# + "\n"
+            + #"{"timestamp":"2026-01-02T10:00:02Z","type":"response_item","payload":{"type":"function_call","name":"request_user_input","call_id":"c1","arguments":"{\"questions\":[{\"question\":\"Which color?\"}]}"}}"# + "\n"
+        try home.write(path, start)
+        var t = read(CodexTranscripts(root: home.url))
+        XCTAssertEqual(t?.asked, [.init(id: "c1", kind: .answer, text: "Which color?", since: utc("2026-01-02T10:00:02Z"))])
+        XCTAssertEqual(t?.app, "chatgpt")
+        try home.write(path, start + #"{"timestamp":"2026-01-02T10:00:09Z","type":"response_item","payload":{"type":"function_call_output","call_id":"c1","output":"Red"}}"# + "\n"
+            + #"{"timestamp":"2026-01-02T10:00:10Z","type":"event_msg","payload":{"type":"task_complete","error":{"message":"{\"error\":{\"message\":\"No more credits\"}}"}}}"#)
+        t = read(CodexTranscripts(root: home.url))
+        XCTAssertEqual(t?.asked, [])
+        XCTAssertEqual(t?.turnOver, true)
+        XCTAssertEqual(t?.failure, "No more credits")
+    }
+
+    func testKimiSaysWhatItAsks() throws {
+        let path = "sessions/wd/s1/agents/main/wire.jsonl"
+        let asked = #"{"type":"turn.prompt","time":1767348000000,"turnId":1,"input":[{"type":"text","text":"Go"}]}"# + "\n"
+            + #"{"type":"interaction.request","time":1767348001000,"agentId":"main","id":"approval_1","kind":"approval","toolCallId":"c1","request":{"toolName":"Bash","input":{"command":"make"}}}"# + "\n"
+        try home.write(path, asked)
+        XCTAssertEqual(read(KimiTranscripts(root: home.url))?.asked, [.init(id: "approval_1", kind: .approval, text: "Bash: make", since: utc("2026-01-02T10:00:01Z"))])
+        try home.write(path, asked + #"{"type":"interaction.resolved","time":1767348002000,"id":"approval_1","response":{"decision":"approved"}}"#)
+        XCTAssertEqual(read(KimiTranscripts(root: home.url))?.asked, [])
+    }
+
     func testCodexSubagentsAreNotSessions() throws {
         try home.write("sessions/2026/01/02/rollout-b.jsonl", #"{"type":"session_meta","payload":{"id":"b","cwd":"/x","source":{"subagent":"review"}}}"#)
         XCTAssertNil(read(CodexTranscripts(root: home.url)))
@@ -75,19 +102,6 @@ final class TranscriptTests: XCTestCase {
         XCTAssertEqual(t?.turnOver, true)
         XCTAssertEqual(t?.pending, [])
         XCTAssertEqual(t?.cwd, "/Users/me/tide-tables")
-    }
-
-    func testCopilot() throws {
-        try home.write("session-state/s1/workspace.yaml", "id: s1\ncwd: /Users/me/birdwatch\nname: Add a bird\n")
-        try home.write("session-state/s1/events.jsonl", [
-            #"{"type":"user.message","timestamp":"2026-01-02T10:00:00Z","data":{"content":"Add a bird"}}"#,
-            #"{"type":"assistant.turn_start","timestamp":"2026-01-02T10:00:01Z","data":{}}"#,
-            #"{"type":"tool.execution_start","timestamp":"2026-01-02T10:00:02Z","data":{"toolCallId":"c","toolName":"bash","arguments":{"command":"make"}}}"#,
-        ].joined(separator: "\n"))
-        let t = read(CopilotTranscripts(root: home.url))
-        XCTAssertEqual(t?.title, "Add a bird")
-        XCTAssertEqual(t?.cwd, "/Users/me/birdwatch")
-        XCTAssertEqual(t?.pending.map(\.summary), ["Bash: make"])
     }
 
     func testOpenCode() throws {
@@ -175,6 +189,50 @@ final class TranscriptTests: XCTestCase {
                              [ToolProcess(pid: 7, cwd: "/", started: now.addingTimeInterval(-90000))])
         XCTAssertEqual(found.map(\.id), ["codex:a"])
         XCTAssertNil(found.first?.pid)
+    }
+
+    func testAnAppsSessionsStayForADay() {
+        var idle = transcript("a", "/Users/me/a", 7200, over: true)
+        idle.app = "chatgpt"; idle.group = "Atlas"
+        let found = sessions([idle, transcript("b", "/Users/me/b", 7200, over: true)], [ToolProcess(pid: 7, cwd: "/", started: now.addingTimeInterval(-90000))])
+        XCTAssertEqual(found.map(\.id), ["codex:a"])
+        XCTAssertEqual(found.first?.entrypoint, "chatgpt")
+        XCTAssertEqual(found.first?.project, "Atlas")
+    }
+
+    func testATranscriptThatNamesItsProcessIsOpen() {
+        var a = transcript("a", "/Users/me/a", 90000, over: true)
+        a.process = .init(pid: 9, since: now.addingTimeInterval(-90000))
+        XCTAssertEqual(sessions([a], []).map(\.pid), [9])
+        // The tool's process is that one, and has no other session.
+        let old = transcript("old", "/Users/me/a", 5, over: true), here = ToolProcess(pid: 9, cwd: "/Users/me/a", started: now.addingTimeInterval(-90000))
+        XCTAssertEqual(sessions([old, a], [here]).map(\.id), ["codex:a"])
+        XCTAssertEqual(sessions([old, a], [here, ToolProcess(pid: 10, cwd: "/Users/me/a", started: here.started)]).map(\.id), ["codex:a", "codex:old"])
+    }
+
+    func testASessionOfAnAppContinuedInATerminalIsTheTerminals() {
+        var t = transcript("a", "/Users/me/a", 5, over: false)
+        t.app = "chatgpt"; t.link = URL(string: "codex://threads/a")
+        let found = sessions([t], [ToolProcess(pid: 7, cwd: "/Users/me/a", started: now.addingTimeInterval(-60))])
+        XCTAssertEqual(found.first?.pid, 7)
+        XCTAssertNil(found.first?.entrypoint)
+        XCTAssertNil(found.first?.link)
+    }
+
+    func testAQuestionWaitsUntilItsAnswered() {
+        var t = transcript("a", "/Users/me/a", 7200, over: false)
+        t.ask("q", .approval, "Bash: git push", at: now.addingTimeInterval(-7000))
+        let open = [ToolProcess(pid: 7, cwd: "/", started: now.addingTimeInterval(-90000))]
+        XCTAssertEqual(sessions([t], open).first?.status, .waiting)
+        XCTAssertEqual(sessions([t], open).first?.headline, "Approve — Bash: git push")
+        XCTAssertEqual(sessions([t], open).first?.since, now.addingTimeInterval(-7000))
+        // What asked was restarted since.
+        XCTAssertTrue(sessions([t], [ToolProcess(pid: 7, cwd: "/", started: now.addingTimeInterval(-60))]).isEmpty)
+        t.answered("q", at: now.addingTimeInterval(-5))
+        XCTAssertEqual(sessions([t], open).first?.status, .busy)
+        t.endTurn(at: now, failure: "No connection")
+        XCTAssertEqual(sessions([t], open).first?.failure, "No connection")
+        XCTAssertEqual(sessions([t], open).first?.headline, "No connection")
     }
 
     func testASilentTurnWasStopped() {

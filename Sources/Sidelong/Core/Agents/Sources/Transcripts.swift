@@ -27,50 +27,6 @@ enum AgentSources {
     }
 }
 
-/// Codex: ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl.
-struct CodexTranscripts: TranscriptReader {
-    let tool = AITool.codex
-    let commands: Set<String> = ["codex"]
-    var root = AgentFiles.folder("CODEX_HOME", ".codex")
-
-    func files() -> [URL] { AgentFiles.list(root.appendingPathComponent("sessions")) { $0.pathExtension == "jsonl" } }
-
-    func read(_ file: URL) -> [Transcript]? {
-        guard let ends = JSONFile.ends(file, head: 256 << 10, tail: 256 << 10) else { return [] }
-        var meta: JSONObject?
-        JSONFile.lines(ends.head, containing: ["\"session_meta\""]) { if meta == nil { meta = $0.object("payload") } }
-        // Subagents and Codex's own helpers aren't sessions of the user.
-        guard let meta, meta.object("source").map({ $0["subagent"] == nil && $0["internal"] == nil }) ?? true else { return [] }
-        var t = Transcript(id: meta.string("id") ?? file.lastPathComponent)
-        t.cwd = meta.string("cwd")
-        JSONFile.lines(ends.tail) { o in
-            guard let p = o.object("payload") else { return }
-            let at = o.date("timestamp")
-            switch (o.string("type"), p.string("type")) {
-            case ("turn_context", _): t.cwd = p.string("cwd") ?? t.cwd
-            case ("event_msg", "task_started"): t.prompt(nil, at: at)
-            case ("event_msg", "user_message"): t.prompt(p.string("message"), at: at)
-            case ("event_msg", "agent_message"): t.reply(p.string("message"), at: at)
-            case ("event_msg", "item_completed"):   // what newer versions write instead of the two above
-                let item = p.object("item")
-                switch item?.string("type") {
-                case "UserMessage": t.prompt(text(item?["content"]), at: at)
-                case "AgentMessage": t.reply(text(item?["content"]), at: at)
-                default: break
-                }
-            case ("event_msg", "task_complete"), ("event_msg", "turn_aborted"): t.endTurn(at: at)
-            case ("response_item", "function_call"), ("response_item", "custom_tool_call"), ("response_item", "local_shell_call"):
-                let input: JSONObject? = p.string("arguments").flatMap(JSONFile.object) ?? p.object("action")
-                t.toolStarted(p.string("call_id"), p.string("name"), input ?? [:], at: at)
-            case ("response_item", "function_call_output"), ("response_item", "custom_tool_call_output"):
-                t.toolFinished(p.string("call_id"), at: at)
-            default: break
-            }
-        }
-        return [t]
-    }
-}
-
 /// Gemini CLI: ~/.gemini/tmp/<project>/chats/session-*.jsonl. A message is written again when it changes.
 struct GeminiTranscripts: TranscriptReader {
     let tool = AITool.gemini
@@ -132,42 +88,6 @@ struct QwenTranscripts: TranscriptReader {
                 let calls = parts.compactMap { $0.object("functionCall") }
                 for call in calls { t.toolStarted(call.string("id"), call.string("name"), call.object("args") ?? [:], at: at) }
                 if calls.isEmpty, !words.isEmpty { t.endTurn(at: at) }
-            default: break
-            }
-        }
-        return [t]
-    }
-}
-
-/// GitHub Copilot CLI: ~/.copilot/session-state/<session>/events.jsonl and workspace.yaml.
-struct CopilotTranscripts: TranscriptReader {
-    let tool = AITool.copilot
-    let commands: Set<String> = ["copilot"]
-    var root = AgentFiles.folder("COPILOT_HOME", ".copilot")
-
-    func files() -> [URL] { AgentFiles.list(root.appendingPathComponent("session-state")) { $0.lastPathComponent == "events.jsonl" } }
-    func companions(of file: URL) -> [URL] { [file.deletingLastPathComponent().appendingPathComponent("workspace.yaml")] }
-
-    func read(_ file: URL) -> [Transcript]? {
-        guard let ends = JSONFile.ends(file, head: 64 << 10, tail: 256 << 10) else { return [] }
-        var t = Transcript(id: file.deletingLastPathComponent().lastPathComponent)
-        JSONFile.lines(ends.head, containing: ["\"session.start\""]) { t.cwd = $0.object("data")?.object("context")?.string("cwd") ?? t.cwd }
-        for line in ((try? String(contentsOf: companions(of: file)[0], encoding: .utf8)) ?? "").split(separator: "\n") {
-            let value = line.drop { $0 != ":" }.dropFirst().trimmingCharacters(in: CharacterSet(charactersIn: " \"'"))
-            guard !value.isEmpty else { continue }
-            if line.hasPrefix("cwd:") { t.cwd = value }
-            if line.hasPrefix("name:") { t.title = value }
-        }
-        JSONFile.lines(ends.tail) { o in
-            let at = o.date("timestamp"), data = o.object("data") ?? [:]
-            switch o.string("type") {
-            case "user.message": t.prompt(data.string("content"), at: at)
-            case "assistant.turn_start": t.turnOver = false; t.touch(at)
-            case "assistant.message": t.reply(data.string("content"), at: at)
-            case "tool.execution_start": t.toolStarted(data.string("toolCallId"), data.string("toolName"), data.object("arguments") ?? [:], at: at)
-            case "tool.execution_complete": t.toolFinished(data.string("toolCallId"), at: at)
-            case "assistant.turn_end" where t.pending.isEmpty: t.endTurn(at: at)
-            case "abort", "session.shutdown": t.endTurn(at: at)
             default: break
             }
         }
@@ -373,6 +293,16 @@ struct KimiTranscripts: TranscriptReader {
                 t.prompt(text(o["input"]), at: at)
                 if o["turnId"] != nil { logsEnds = true }
             case "turn.ended": t.endTurn(at: at); logsEnds = true
+            case "interaction.request":
+                let request = o.object("request") ?? [:]
+                switch o.string("kind") {
+                case "approval":
+                    t.ask(o.string("id"), .approval, Transcript.summary(request.string("toolName") ?? "tool", request.object("input") ?? request.object("args") ?? [:]), at: at)
+                case "question":
+                    t.ask(o.string("id"), .answer, request.objects("questions").first?.string("question") ?? request.string("question") ?? "", at: at)
+                default: t.touch(at)
+                }
+            case "interaction.resolved": t.answered(o.string("id"), at: at)
             case "turn.cancel" where o.string("target") != "queued": t.endTurn(at: at)
             default: t.touch(at)
             }
@@ -382,12 +312,4 @@ struct KimiTranscripts: TranscriptReader {
     }
 }
 
-/// The words of a message: plain text, or the text blocks in a list of blocks.
-private func text(_ content: Any?) -> String? {
-    let words = content as? String ?? (content as? [Any])?.compactMap { block -> String? in
-        guard let block = block as? JSONObject, block["type"] == nil || ["text", "Text", "input_text", "output_text"].contains(block.string("type") ?? "")
-        else { return nil }
-        return block.string("text")
-    }.joined(separator: "\n\n")
-    return words.flatMap { $0.isEmpty ? nil : $0 }
-}
+private func text(_ content: Any?) -> String? { Transcript.text(content) }

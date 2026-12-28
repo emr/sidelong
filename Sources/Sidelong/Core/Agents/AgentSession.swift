@@ -61,6 +61,8 @@ struct AgentSession: Identifiable, Equatable, Sendable {
     var entrypoint: String? = nil
     /// The id the app that runs it gave it, e.g. the Claude desktop app.
     var hostSessionId: String? = nil
+    /// Opens it in the app that runs it.
+    var link: URL? = nil
     /// Executables of the processes it descends from, nearest first, up to launchd or the session that started it.
     /// Empty when it outlived them or its pid isn't known. Filled in by `AgentStore`.
     var ancestors: [String] = []
@@ -77,6 +79,8 @@ struct AgentSession: Identifiable, Equatable, Sendable {
     var needs: String? = nil
     /// The tool call that hasn't returned yet, e.g. "Bash: Build the app".
     var pendingTool: String? = nil
+    /// Why it stopped, if with an error.
+    var failure: String? = nil
     /// The most recent command started in the background.
     var background: String? = nil
     var lastEvent: LastEvent? = nil

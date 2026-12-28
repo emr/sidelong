@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -28,63 +29,6 @@ func hasExt(ext string) func(string) bool {
 }
 func hasName(name string) func(string) bool {
 	return func(p string) bool { return filepath.Base(p) == name }
-}
-
-// codex: ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl.
-func codex(root string) reader {
-	return reader{tool: "codex", commands: []string{"codex"},
-		files: func() []string { return walk(filepath.Join(root, "sessions"), hasExt(".jsonl")) },
-		read: func(file string) ([]transcript, bool) {
-			head, tail, ok := ends(file, 256<<10, 256<<10)
-			if !ok {
-				return nil, true
-			}
-			var meta object
-			lines(head, func(o object) {
-				if meta == nil {
-					meta = o.obj("payload")
-				}
-			}, `"session_meta"`)
-			// Subagents and Codex's own helpers aren't sessions of the user.
-			if source := meta.obj("source"); meta == nil || source["subagent"] != nil || source["internal"] != nil {
-				return nil, true
-			}
-			t := transcript{id: first(meta.str("id"), filepath.Base(file)), cwd: meta.str("cwd")}
-			lines(tail, func(o object) {
-				p, at := o.obj("payload"), o.time("timestamp")
-				switch o.str("type") + "/" + p.str("type") {
-				case "event_msg/task_started":
-					t.prompt("", at)
-				case "event_msg/user_message":
-					t.prompt(p.str("message"), at)
-				case "event_msg/agent_message":
-					t.reply(p.str("message"), at)
-				case "event_msg/item_completed": // what newer versions write instead of the two above
-					item := p.obj("item")
-					switch item.str("type") {
-					case "UserMessage":
-						t.prompt(words(item["content"]), at)
-					case "AgentMessage":
-						t.reply(words(item["content"]), at)
-					}
-				case "event_msg/task_complete", "event_msg/turn_aborted":
-					t.endTurn(at)
-				case "response_item/function_call", "response_item/custom_tool_call", "response_item/local_shell_call":
-					input := parseObject([]byte(p.str("arguments")))
-					if input == nil {
-						input = p.obj("action")
-					}
-					t.toolStarted(p.str("call_id"), p.str("name"), input, at)
-				case "response_item/function_call_output", "response_item/custom_tool_call_output":
-					t.toolFinished(p.str("call_id"), at)
-				default:
-					if o.str("type") == "turn_context" {
-						t.cwd = first(p.str("cwd"), t.cwd)
-					}
-				}
-			})
-			return []transcript{t}, true
-		}}
 }
 
 // gemini: ~/.gemini/tmp/<project>/chats/session-*.jsonl. A message is written again when it changes.
@@ -178,11 +122,13 @@ func qwen(root string) reader {
 		}}
 }
 
-// copilot: ~/.copilot/session-state/<session>/events.jsonl and workspace.yaml.
+// copilot, in the terminal, in VS Code and in its own app: ~/.copilot/session-state/<session>/events.jsonl and workspace.yaml.
+// While a session is open, there's a file with the process id next to them.
 func copilot(root string) reader {
+	sessions := filepath.Join(root, "session-state")
 	workspace := func(file string) []string { return []string{filepath.Join(filepath.Dir(file), "workspace.yaml")} }
-	return reader{tool: "copilot-cli", commands: []string{"copilot"}, companions: workspace,
-		files: func() []string { return walk(filepath.Join(root, "session-state"), hasName("events.jsonl")) },
+	return reader{tool: "copilot-cli", commands: []string{"copilot"}, companions: workspace, tellsProcess: true,
+		files: func() []string { hits, _ := filepath.Glob(filepath.Join(sessions, "*", "events.jsonl")); return hits },
 		read: func(file string) ([]transcript, bool) {
 			head, tail, ok := ends(file, 64<<10, 256<<10)
 			if !ok {
@@ -201,29 +147,76 @@ func copilot(root string) reader {
 					t.title = value
 				}
 			}
+			goesOn := false // the answer that just ended has tool calls, so there will be another one
 			lines(tail, func(o object) {
-				at, data := o.time("timestamp"), o.obj("data")
-				switch o.str("type") {
-				case "user.message":
-					t.prompt(data.str("content"), at)
-				case "assistant.turn_start":
-					t.turnOver = &no
+				at, data, kind := o.time("timestamp"), o.obj("data"), o.str("type")
+				switch {
+				case kind == "permission.requested" || kind == "program.permission_requested":
+					// The user's own hook has already decided some.
+					if data.boolean("resolvedByHook") {
+						return
+					}
+					what, text := data.obj("permissionRequest"), ""
+					if command := what.str("fullCommandText"); command != "" {
+						text = "Bash: " + command
+					}
+					for _, p := range t.pending {
+						if text == "" && p.id == what.str("toolCallId") {
+							text = p.summary
+						}
+					}
+					t.ask(data.str("requestId"), approval, first(text, what.str("intention")), at)
+				case kind == "permission.completed":
+					t.answered(data.str("requestId"), at)
+				case o.str("agentId") != "": // of a subagent
 					t.touch(at)
-				case "assistant.message":
+				case kind == "user.message":
+					if data.str("source") == "" { // skills and other agents write in the user's name
+						t.prompt(data.str("content"), at)
+					}
+				case kind == "assistant.turn_start":
+					t.turnOver, goesOn = &no, false
+					t.touch(at)
+				case kind == "assistant.message":
 					t.reply(data.str("content"), at)
-				case "tool.execution_start":
-					t.toolStarted(data.str("toolCallId"), data.str("toolName"), data.obj("arguments"), at)
-				case "tool.execution_complete":
+					goesOn = len(data.objs("toolRequests")) > 0
+				case kind == "tool.execution_start":
+					id, input := data.str("toolCallId"), data.obj("arguments")
+					t.toolStarted(id, data.str("toolName"), input, at)
+					switch data.str("toolName") {
+					case "ask_user":
+						t.ask(id, answer, first(input.str("message"), input.str("question")), at)
+					case "exit_plan_mode":
+						t.ask(id, approval, "Plan", at)
+					}
+				case kind == "tool.execution_complete":
 					t.toolFinished(data.str("toolCallId"), at)
-				case "assistant.turn_end":
-					if len(t.pending) == 0 {
+				case kind == "assistant.turn_end":
+					if len(t.pending) == 0 && !goesOn {
 						t.endTurn(at)
 					}
-				case "abort", "session.shutdown":
-					t.endTurn(at)
+				case kind == "session.error":
+					t.fail(data.str("message"), at)
+				case kind == "abort" || kind == "session.shutdown":
+					if !t.isOver() {
+						t.endTurn(at)
+					}
 				}
 			})
 			return []transcript{t}, true
+		},
+		complete: func(all []transcript) []transcript {
+			for i, t := range all {
+				locks, _ := filepath.Glob(filepath.Join(sessions, t.id, "inuse.*.lock")) // "inuse.4711.lock"
+				for _, lock := range locks {
+					pid, err := strconv.ParseInt(strings.Split(filepath.Base(lock), ".")[1], 10, 32)
+					info, _ := os.Stat(lock)
+					if err == nil && info != nil && info.ModTime().After(all[i].owner.since) {
+						all[i].owner = owner{int32(pid), info.ModTime()}
+					}
+				}
+			}
+			return all
 		}}
 }
 
@@ -395,6 +388,17 @@ func kimi(root string) reader {
 					logsEnds = true
 				case kind == "turn.cancel" && o.str("target") != "queued":
 					t.endTurn(at)
+				case kind == "interaction.request" && o.str("kind") == "approval":
+					request := o.obj("request")
+					input := request.obj("input")
+					if input == nil {
+						input = request.obj("args")
+					}
+					t.ask(o.str("id"), approval, callSummary(first(request.str("toolName"), "tool"), input), at)
+				case kind == "interaction.request" && o.str("kind") == "question":
+					t.ask(o.str("id"), answer, firstQuestion(o.obj("request")), at)
+				case kind == "interaction.resolved":
+					t.answered(o.str("id"), at)
 				default:
 					t.touch(at)
 				}

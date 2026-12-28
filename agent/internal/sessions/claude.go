@@ -203,7 +203,7 @@ func parseClaude(data []byte) claudeTail {
 					input := b.obj("input")
 					summary := toolSummary(first(b.str("name"), "tool"), input)
 					if id := b.str("id"); id != "" {
-						pending = append(pending, pendingTool{id, summary})
+						pending = append(pending, pendingTool{id: id, summary: summary})
 					}
 					if input.boolean("run_in_background") {
 						t.background = summary

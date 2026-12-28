@@ -1,0 +1,159 @@
+import Foundation
+
+/// The server that runs Codex's sessions, for what its logs don't tell: whether one waits for the user. It speaks JSON-RPC in
+/// WebSocket messages on a socket in Codex's folder. This only asks for the state of sessions, and never loads, continues or
+/// answers one.
+struct CodexServer {
+    /// Codex's folder.
+    let root: URL
+
+    /// For each of these sessions that the server runs: what it waits for, or nil inside when it doesn't.
+    func waits(of sessions: [String]) -> [String: Transcript.Question.Kind?] {
+        let mine = sessions.filter(runs)
+        guard !mine.isEmpty, let connection = Connection(root.appendingPathComponent("app-server-control/app-server-control.sock")) else { return [:] }
+        connection.send(["id": 0, "method": "initialize", "params": ["clientInfo": ["name": "sidelong", "title": "Sidelong", "version": "1"]]])
+        connection.send(["method": "initialized"])
+        for (i, id) in mine.enumerated() { connection.send(["id": i + 1, "method": "thread/read", "params": ["threadId": id]]) }
+        var found: [String: Transcript.Question.Kind?] = [:], open = Set(1...mine.count)
+        while !open.isEmpty, let answer = connection.receive() {
+            // Its own requests and events have a method.
+            guard answer["method"] == nil, let id = answer.double("id").map({ Int($0) }), open.remove(id) != nil,
+                  let status = answer.object("result")?.object("thread")?.object("status") else { continue }
+            let flags = status["activeFlags"] as? [String] ?? []
+            switch status.string("type") {
+            case "active": found[mine[id - 1]] = .some(flags.contains("waitingOnApproval") ? .approval : flags.contains("waitingOnUserInput") ? .answer : nil)
+            case "idle", "systemError": found[mine[id - 1]] = .some(nil)
+            default: break
+            }
+        }
+        return found
+    }
+
+    /// Whether a session's latest log lines are the server's. Its first client gives the server's requests to OpenAI their
+    /// name, so nothing connects before Codex itself has.
+    private func runs(_ session: String) -> Bool {
+        guard let pid = JSONFile.object(root.appendingPathComponent("app-server-daemon/daemon.pid"))?.double("pid"),
+              let logs = CodexServer.newest("logs", in: root).flatMap(SQLiteFile.init) else { return false }
+        let row = logs.query("SELECT process_uuid AS process FROM logs WHERE thread_id = ? ORDER BY ts DESC, ts_nanos DESC, id DESC LIMIT 1", [session])?.first
+        return row?.string("process")?.hasPrefix("pid:\(Int(pid)):") ?? false
+    }
+
+    /// Codex's databases have a number: "state_5.sqlite". It goes up when their shape changes.
+    static func newest(_ name: String, in root: URL) -> URL? {
+        let files = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+        return files.compactMap { file -> (URL, Int)? in
+            guard file.pathExtension == "sqlite", file.lastPathComponent.hasPrefix(name + "_") else { return nil }
+            return Int(file.deletingPathExtension().lastPathComponent.dropFirst(name.count + 1)).map { (file, $0) }
+        }.max { $0.1 < $1.1 }?.0
+    }
+
+    /// A WebSocket on a Unix socket, for a few small messages.
+    private final class Connection {
+        private static let limit = 4 << 20
+        private let socket: Int32
+        private let deadline = Date().addingTimeInterval(2)
+        private var received: [UInt8] = []
+
+        init?(_ file: URL) {
+            #if canImport(Darwin)
+            socket = Foundation.socket(AF_UNIX, SOCK_STREAM, 0)
+            #else
+            socket = Foundation.socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
+            #endif
+            guard socket >= 0 else { return nil }
+            var address = sockaddr_un(), wait = timeval(tv_sec: 1, tv_usec: 0)
+            address.sun_family = sa_family_t(AF_UNIX)
+            let path = Array(file.resolvingSymlinksInPath().path.utf8), size = socklen_t(MemoryLayout<timeval>.size)
+            let fits = withUnsafeMutableBytes(of: &address.sun_path) { room in
+                guard path.count < room.count else { return false }
+                room.copyBytes(from: path)
+                return true
+            }
+            setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &wait, size)
+            setsockopt(socket, SOL_SOCKET, SO_SNDTIMEO, &wait, size)
+            #if canImport(Darwin)
+            var on: Int32 = 1
+            setsockopt(socket, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+            #endif
+            let isConnected = fits && withUnsafePointer(to: &address) { pointer in
+                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(socket, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+            } == 0
+            let key = Data((0..<16).map { _ in UInt8.random(in: 0...255) }).base64EncodedString()
+            guard isConnected, write(Array("""
+                GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+                Sec-WebSocket-Key: \(key)\r\nSec-WebSocket-Version: 13\r\n\r\n
+                """.utf8)), let head = readHead(), head.hasPrefix("HTTP/1.1 101") else { return nil }
+        }
+
+        deinit { if socket >= 0 { close(socket) } }
+
+        func send(_ message: JSONObject) {
+            guard let text = try? JSONSerialization.data(withJSONObject: message) else { return }
+            // A whole text message. Those of a client are masked.
+            var frame: [UInt8] = [0x81]
+            switch text.count {
+            case ..<126: frame.append(0x80 | UInt8(text.count))
+            case ..<65536: frame += [0xFE, UInt8(text.count >> 8), UInt8(text.count & 0xFF)]
+            default: return
+            }
+            let mask = (0..<4).map { _ in UInt8.random(in: 0...255) }
+            _ = write(frame + mask + zip(0..., text).map { $1 ^ mask[$0 % 4] })
+        }
+
+        /// The next message; nil when there's none in time.
+        func receive() -> JSONObject? {
+            var text: [UInt8] = []
+            while let head = read(2) {
+                var length = Int(head[1] & 0x7F)
+                if length > 125 {
+                    guard let long = read(length == 126 ? 2 : 8), long.count == 2 || long[0] == 0 else { return nil }
+                    length = long.reduce(0) { $0 << 8 | Int($1) }
+                }
+                guard length + text.count <= Self.limit, let part = read(length) else { return nil }
+                switch head[0] & 0x0F {
+                case 0, 1: text += part     // the first part, or another
+                case 8: return nil
+                default: continue
+                }
+                if head[0] & 0x80 != 0 { return JSONFile.object(Data(text)) ?? [:] }
+            }
+            return nil
+        }
+
+        private func readHead() -> String? {
+            var head: [UInt8] = []
+            while head.count < 8192, let next = read(1) {
+                head += next
+                if head.suffix(4) == [13, 10, 13, 10] { return String(decoding: head, as: UTF8.self) }
+            }
+            return nil
+        }
+
+        private func read(_ count: Int) -> [UInt8]? {
+            var buffer = [UInt8](repeating: 0, count: 16 << 10)
+            while received.count < count {
+                guard Date() < deadline else { return nil }
+                let n = recv(socket, &buffer, buffer.count, 0)
+                guard n > 0 else { return nil }
+                received += buffer[..<n]
+            }
+            defer { received.removeFirst(count) }
+            return Array(received[..<count])
+        }
+
+        private func write(_ bytes: [UInt8]) -> Bool {
+            #if canImport(Darwin)
+            let flags: Int32 = 0
+            #else
+            let flags = Int32(MSG_NOSIGNAL)
+            #endif
+            var sent = 0
+            while sent < bytes.count {
+                let n = bytes[sent...].withUnsafeBytes { Foundation.send(socket, $0.baseAddress, $0.count, flags) }
+                guard n > 0, Date() < deadline else { return false }
+                sent += n
+            }
+            return true
+        }
+    }
+}

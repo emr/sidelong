@@ -1,0 +1,201 @@
+package sessions
+
+import (
+	"bufio"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+// What waits for the user, and what failed.
+
+func asks(t *testing.T, got transcript, kind, text string) {
+	t.Helper()
+	if kind == "" && len(got.asked) == 0 {
+		return
+	}
+	if len(got.asked) != 1 || got.asked[0].kind != kind || got.asked[0].text != text {
+		t.Fatalf("%+v", got.asked)
+	}
+}
+
+func TestCodexAsksAndFails(t *testing.T) {
+	root := t.TempDir()
+	path := "sessions/2026/01/02/rollout-a.jsonl"
+	asking := []string{
+		`{"timestamp":"2026-01-02T10:00:00Z","type":"session_meta","payload":{"id":"a","cwd":"/home/me/atlas-web","originator":"Codex Desktop"}}`,
+		`{"timestamp":"2026-01-02T10:00:01Z","type":"event_msg","payload":{"type":"task_started"}}`,
+		`{"timestamp":"2026-01-02T10:00:05Z","type":"response_item","payload":{"type":"function_call","name":"request_user_input","call_id":"q","arguments":"{\"questions\":[{\"question\":\"Which map?\"}]}"}}`,
+	}
+	write(t, root, path, asking...)
+	got := one(t, codex(root))
+	asks(t, got, answer, "Which map?")
+	if got.app != chatGPT {
+		t.Fatal(got.app)
+	}
+	write(t, root, path, append(asking,
+		`{"timestamp":"2026-01-02T10:00:06Z","type":"event_msg","payload":{"type":"task_complete","error":{"message":"{\"error\":{\"message\":\"Out of credits\"}}"}}}`)...)
+	if got = one(t, codex(root)); got.failure != "Out of credits" || len(got.asked) != 0 {
+		t.Fatalf("%+v", got)
+	}
+	database(t, filepath.Join(root, "state_4.sqlite"), `CREATE TABLE threads (id TEXT, title TEXT); INSERT INTO threads VALUES ('a', 'Old');`)
+	database(t, filepath.Join(root, "state_12.sqlite"), `
+		CREATE TABLE projects (id TEXT, name TEXT); INSERT INTO projects VALUES ('p', 'Maps');
+		CREATE TABLE threads (id TEXT, title TEXT, name TEXT, project_id TEXT); INSERT INTO threads VALUES ('a', 'Fix the map', NULL, 'p');`)
+	all := codex(root).complete([]transcript{got, got})
+	if len(all) != 1 || all[0].title != "Fix the map" || all[0].group != "Maps" {
+		t.Fatalf("%+v", all)
+	}
+}
+
+// A server like Codex's, for one connection.
+func TestCodexServer(t *testing.T) {
+	root := t.TempDir()
+	database(t, filepath.Join(root, "logs_1.sqlite"), `
+		CREATE TABLE logs (id INTEGER PRIMARY KEY, ts INTEGER, ts_nanos INTEGER, thread_id TEXT, process_uuid TEXT);
+		INSERT INTO logs VALUES (1, 1, 0, 'a', 'pid:7:x'), (2, 1, 0, 'b', 'pid:7:x'), (3, 1, 0, 'c', 'pid:8:x');`)
+	write(t, root, "app-server-daemon/daemon.pid", `{"pid":7}`)
+	short, err := os.MkdirTemp("", "s") // a socket's path can't be long
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(short)
+	listener, err := net.Listen("unix", filepath.Join(short, "x"))
+	if err != nil {
+		t.Skip(err)
+	}
+	defer listener.Close()
+	os.MkdirAll(filepath.Join(root, "app-server-control"), 0o755)
+	if err := os.Symlink(filepath.Join(short, "x"), filepath.Join(root, "app-server-control", "app-server-control.sock")); err != nil {
+		t.Skip(err)
+	}
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		in := bufio.NewReader(conn)
+		if request, err := http.ReadRequest(in); err != nil || request.Header.Get("Origin") != "" {
+			return
+		}
+		fmt.Fprint(conn, "HTTP/1.1 101 Switching Protocols\r\n\r\n")
+		for {
+			message, err := unmask(in)
+			if err != nil {
+				return
+			}
+			status := object{"type": "active", "activeFlags": []string{"waitingOnApproval"}}
+			if message.obj("params").str("threadId") == "b" {
+				status["activeFlags"] = []string{}
+			}
+			if message["id"] != nil {
+				text, _ := json.Marshal(object{"id": message["id"], "result": object{"thread": object{"status": status}}})
+				conn.Write(append(binary.BigEndian.AppendUint16([]byte{0x81, 126}, uint16(len(text))), text...))
+			}
+		}
+	}()
+	waits := codexWaits(root, []string{"a", "b", "c"})
+	if len(waits) != 1 || waits["a"] != approval {
+		t.Fatal(waits)
+	}
+}
+
+func unmask(in *bufio.Reader) (object, error) {
+	head, err := in.Peek(4)
+	if err != nil {
+		return nil, err
+	}
+	length, skip := int(head[1]&0x7F), 2
+	if length == 126 {
+		length, skip = int(binary.BigEndian.Uint16(head[2:])), 4
+	}
+	in.Discard(skip)
+	frame := make([]byte, 4+length)
+	for n := 0; n < len(frame); {
+		more, err := in.Read(frame[n:])
+		if err != nil {
+			return nil, err
+		}
+		n += more
+	}
+	for i := range frame[4:] {
+		frame[4+i] ^= frame[i%4]
+	}
+	return parseObject(frame[4:]), nil
+}
+
+func TestCopilotAsks(t *testing.T) {
+	root := t.TempDir()
+	events := []string{
+		`{"type":"user.message","timestamp":"2026-01-02T10:00:00Z","data":{"content":"Add a bird"}}`,
+		`{"type":"assistant.turn_start","timestamp":"2026-01-02T10:00:01Z"}`,
+		`{"type":"assistant.message","timestamp":"2026-01-02T10:00:02Z","data":{"content":"","toolRequests":[{"toolCallId":"c"}]}}`,
+		`{"type":"tool.execution_start","timestamp":"2026-01-02T10:00:02Z","data":{"toolCallId":"c","toolName":"bash","arguments":{"command":"make"}}}`,
+		`{"type":"permission.requested","timestamp":"2026-01-02T10:00:03Z","data":{"requestId":"r","permissionRequest":{"toolCallId":"c"}}}`,
+	}
+	read := func(more ...string) transcript {
+		write(t, root, "session-state/s1/events.jsonl", append(events, more...)...)
+		return one(t, copilot(root))
+	}
+	asks(t, read(), approval, "Bash: make")
+	done := []string{`{"type":"permission.completed","timestamp":"2026-01-02T10:00:04Z","data":{"requestId":"r"}}`,
+		`{"type":"tool.execution_complete","timestamp":"2026-01-02T10:00:05Z","data":{"toolCallId":"c"}}`,
+		`{"type":"assistant.turn_end","timestamp":"2026-01-02T10:00:05Z"}`}
+	got := read(done...)
+	asks(t, got, "", "")
+	if !got.goesOn() {
+		t.Fatal("a step is the end of a turn")
+	}
+	got = read(append(done, `{"type":"session.error","timestamp":"2026-01-02T10:00:06Z","data":{"message":"Out of credits"}}`)...)
+	if !got.isOver() || got.failure != "Out of credits" {
+		t.Fatalf("%+v", got)
+	}
+	write(t, root, "session-state/s1/inuse.4711.lock", "4711")
+	if all := copilot(root).complete([]transcript{got}); all[0].owner.pid != 4711 {
+		t.Fatalf("%+v", all[0].owner)
+	}
+}
+
+func TestKimiAsks(t *testing.T) {
+	root := t.TempDir()
+	wire := "sessions/wd/s1/agents/main/wire.jsonl"
+	asking := []string{`{"type":"turn.prompt","time":1767348000000,"turnId":1,"input":[{"type":"text","text":"Go"}]}`,
+		`{"type":"interaction.request","time":1767348001000,"id":"i","kind":"approval","request":{"toolName":"Shell","input":{"command":"make"}}}`}
+	write(t, root, wire, asking...)
+	asks(t, one(t, kimi(root)), approval, "Bash: make")
+	write(t, root, wire, append(asking, `{"type":"interaction.resolved","time":1767348002000,"id":"i"}`)...)
+	asks(t, one(t, kimi(root)), "", "")
+}
+
+func TestWhatIsSent(t *testing.T) {
+	now := time.Now()
+	x := transcript{id: "a", cwd: "/home/me/a"}
+	x.prompt("Go", now.Add(-time.Minute))
+	x.ask("r", approval, "Bash: make", now.Add(-time.Second))
+	if s := x.session("codex", 0, now); s.Status != "busy" {
+		t.Fatalf("what a rule approves right away is shown as a question: %+v", s)
+	}
+	if s := x.session("codex", 0, now.Add(2*time.Second)); s.Status != "waiting" || s.WaitingFor != approval || s.PendingTool != "Bash: make" {
+		t.Fatalf("%+v", s)
+	}
+	x.fail("", now)
+	if s := x.session("codex", 0, now); s.Status != "idle" || s.Failure == "" {
+		t.Fatalf("%+v", s)
+	}
+	// A server runs the sessions of any folder, and the process that a tool names has priority.
+	other, told := transcript{id: "b", cwd: "/home/me/b"}, transcript{id: "c", cwd: "/home/me/c", owner: owner{pid: 9}}
+	other.touch(now.Add(-time.Hour))
+	other.app = chatGPT
+	told.touch(now)
+	found := open("codex", []transcript{told, x, other}, []process{{pid: 7, cwd: anywhere, started: now.Add(-2 * time.Hour)}}, now, "/home/me")
+	if len(found) != 3 || found[0].PID != 9 || found[1].PID != 0 || found[2].Entrypoint != chatGPT {
+		t.Fatalf("%+v", found)
+	}
+}
