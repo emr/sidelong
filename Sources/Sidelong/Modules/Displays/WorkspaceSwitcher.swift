@@ -59,9 +59,9 @@ final class WorkspaceSwitcher: ObservableObject {
     private var onTrial: Set<String> = []
     /// The computer whose input Sidelong is looking for, by trying several.
     @Published private(set) var searching: ComputerID?
-    /// Monitors that just became part of the workspace again, by id, and the computers whose first answer about it only tells what it
-    /// shows.
-    private var joining: [String: Set<ComputerID>] = [:]
+    /// Monitors that became part of the workspace again, by id, and the input they had then, once it's known. That moves nothing:
+    /// only a change does.
+    private var joining: [String: Int?] = [:]
     /// The computers that could ever tell what a monitor shows, by monitor id.
     private var readers: [String: Set<ComputerID>] = [:]
     private let readQueue = DispatchQueue(label: "workspace.read", qos: .utility)
@@ -250,7 +250,7 @@ final class WorkspaceSwitcher: ObservableObject {
 
     private func perform(_ move: WorkspaceRules.Move?) {
         guard let move else { return }
-        (problem, failed, trying, onTrial, searching) = (nil, nil, [:], [], nil)
+        (problem, failed, trying, onTrial, searching, joining) = (nil, nil, [:], [], nil, [:])
         for m in monitors {
             guard let input = m.inputs[move.to], input.isGuess else { continue }
             // The wrong code would take away one that shows the computer already.
@@ -452,10 +452,11 @@ final class WorkspaceSwitcher: ObservableObject {
         let before = readings[monitor]?[computer]?.code
         readings[monitor, default: [:]][computer] = (code, Date())
         readers[monitor, default: []].insert(computer)
-        let isJoining = joining[monitor]?.remove(computer) != nil
+        let isJoining = joining[monitor].map { $0 == nil || $0 == code } ?? false
+        joining[monitor] = isJoining ? .some(code) : nil
         guard let shown = self.computer(on: m, showing: code) else { return }
         rules.saw(shown, on: monitor)
-        if isJoining { return }
+        if isJoining, rules.current != nil { return }
         if let failed, failed.monitor == monitor, failed.target == shown { (problem, self.failed) = (nil, nil) }
         if trying[monitor] != nil, shown != rules.current { return }
         // One computer's old answer can come after another's new one: only a change counts. Except on a monitor that only
@@ -570,10 +571,10 @@ final class WorkspaceSwitcher: ObservableObject {
     func setStaysPut(_ id: String, _ on: Bool) {
         guard let m = store.config.monitors.first(where: { $0.id == id }) else { return }
         edit(m) { $0.staysPut = on ? true : nil }
-        (shows[id], readings[id], trying[id], candidates[id], joining[id]) = (nil, nil, nil, nil, nil)
+        (shows[id], readings[id], trying[id], candidates[id]) = (nil, nil, nil, nil)
+        joining[id] = on ? nil : .some(nil)
         if failed?.monitor == id { (problem, failed) = (nil, nil) }
         if !on {
-            joining[id] = Set(m.keys.keys).union([.mac])
             // An agent only tells what's new.
             for (computer, key) in m.keys { heard(id, store.agents[computer]?.monitors.first { $0.key == key }?.input, from: computer) }
         }

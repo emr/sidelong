@@ -246,9 +246,10 @@ final class DisplaysModule: MonitorModule, ObservableObject {
         let before = profiles
         for s in screens where !s.isAirPlay { profiles.meet(s) }
         if profiles != before { profiles.save(.standard) }
-        for s in screens where !s.isAirPlay && levelProblems[s.key] != .noLink && keys.map({ $0.contains(s.key) }) ?? true {
-            let backend = LevelBackend(s)
+        for s in screens where !s.isAirPlay && keys.map({ $0.contains(s.key) }) ?? true {
             if silentRounds[s.key] != nil { missedLevels.insert(s.key) }
+            if levelProblems[s.key] == .noLink { continue }
+            let backend = LevelBackend(s)
             for (c, v) in profiles.levels(of: s, night: isNight) where backend.controls.contains(c) { sendLevel(s, c, v) }
         }
     }
@@ -269,8 +270,10 @@ final class DisplaysModule: MonitorModule, ObservableObject {
             let hasLink = (try? backend.write(key.control, v)) != nil
             DispatchQueue.main.async {
                 self.writingLevels.remove(key)
-                if !hasLink { self.levelProblems[key.screen] = .noLink }
-                else if self.pendingLevels[key] == nil { self.checkLevel(key, backend, v) }
+                if !hasLink {
+                    self.levelProblems[key.screen] = .noLink
+                    self.missed(key.screen)
+                } else if self.pendingLevels[key] == nil { self.checkLevel(key, backend, v) }
                 self.flushLevel(key)
             }
         }
@@ -282,9 +285,17 @@ final class DisplaysModule: MonitorModule, ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
             guard self.lastLevelWrite[key] == written, self.switching == nil else { return }
             self.levelQueue.async {
-                if case .percent(let now) = try? backend.read(key.control), now != v { try? backend.write(key.control, v) }
+                let now = try? backend.read(key.control)
+                if now == nil { DispatchQueue.main.async { self.missed(key.screen) } }
+                if case .percent(let now) = now, now != v { try? backend.write(key.control, v) }
             }
         }
+    }
+
+    /// Nobody knows whether the monitor got its last levels. Once it answers, it gets them again.
+    private func missed(_ screen: String) {
+        missedLevels.insert(screen)
+        if silentRounds[screen] == nil { silentRounds[screen] = (1, Date()) }
     }
 
     /// Reads the screens' levels. Not `all`: those where it costs nothing, e.g. after the brightness keys, and now and then a
@@ -334,8 +345,13 @@ final class DisplaysModule: MonitorModule, ObservableObject {
             silentRounds[screen] = nil
             haveAnswered.insert(screen)
             if before != nil { levelProblems[screen] = nil }
-            // Such as those for the night. Otherwise it keeps what the user did with its own buttons.
-            if missedLevels.remove(screen) != nil { applyProfile(only: [screen]) }
+            // Such as those for the night. Otherwise it keeps what the user did with its own buttons. It may have got them after all, or
+            // the nearest that it has.
+            let wanted = profiles.levels(of: s, night: isNight)
+            let hasThem = answers.allSatisfy { c, level in
+                if case .percent(let v) = level, let w = wanted[c] { abs(v - w) <= 3 } else { true }
+            }
+            if missedLevels.remove(screen) != nil, !hasThem { applyProfile(only: [screen]) }
         } else {
             let rounds = (silentRounds[screen]?.count ?? 0) + 1
             silentRounds[screen] = (rounds, Date())
