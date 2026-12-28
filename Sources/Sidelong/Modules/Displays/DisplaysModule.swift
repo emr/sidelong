@@ -50,8 +50,8 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     private var silentRounds: [String: (count: Int, last: Date)] = [:]
     /// Screens that answered since Sidelong runs, so one that goes silent is just asleep or shows another computer.
     private var haveAnswered: Set<String> = []
-    /// Those that didn't answer when they were sent their levels.
-    private var missedLevels: Set<String> = []
+    /// What a screen may not have got, because it didn't answer.
+    private var missedLevels: Set<LevelKey> = []
     /// Status reads run here; a switch runs right away on its own and cancels any read in progress.
     private let readQueue = DispatchQueue(label: "displays.read", qos: .utility)
     private let switchQueue = DispatchQueue(label: "displays.switch", qos: .userInteractive)
@@ -247,7 +247,7 @@ final class DisplaysModule: MonitorModule, ObservableObject {
         for s in screens where !s.isAirPlay { profiles.meet(s) }
         if profiles != before { profiles.save(.standard) }
         for s in screens where !s.isAirPlay && keys.map({ $0.contains(s.key) }) ?? true {
-            if silentRounds[s.key] != nil { missedLevels.insert(s.key) }
+            if silentRounds[s.key] != nil { missedAll(s) }
             if levelProblems[s.key] == .noLink { continue }
             let backend = LevelBackend(s)
             for (c, v) in profiles.levels(of: s, night: isNight) where backend.controls.contains(c) { sendLevel(s, c, v) }
@@ -272,7 +272,7 @@ final class DisplaysModule: MonitorModule, ObservableObject {
                 self.writingLevels.remove(key)
                 if !hasLink {
                     self.levelProblems[key.screen] = .noLink
-                    self.missed(key.screen)
+                    self.missed(key)
                 } else if self.pendingLevels[key] == nil { self.checkLevel(key, backend, v) }
                 self.flushLevel(key)
             }
@@ -286,16 +286,20 @@ final class DisplaysModule: MonitorModule, ObservableObject {
             guard self.lastLevelWrite[key] == written, self.switching == nil else { return }
             self.levelQueue.async {
                 let now = try? backend.read(key.control)
-                if now == nil { DispatchQueue.main.async { self.missed(key.screen) } }
+                if now == nil { DispatchQueue.main.async { self.missed(key) } }
                 if case .percent(let now) = now, now != v { try? backend.write(key.control, v) }
             }
         }
     }
 
-    /// Nobody knows whether the monitor got its last levels. Once it answers, it gets them again.
-    private func missed(_ screen: String) {
-        missedLevels.insert(screen)
-        if silentRounds[screen] == nil { silentRounds[screen] = (1, Date()) }
+    /// Nobody knows whether the monitor got this. Once it answers, it gets it again.
+    private func missed(_ key: LevelKey) {
+        missedLevels.insert(key)
+        if silentRounds[key.screen] == nil { silentRounds[key.screen] = (1, Date()) }
+    }
+
+    private func missedAll(_ s: ScreenInfo) {
+        for c in profiles.levels(of: s, night: isNight).keys { missedLevels.insert(LevelKey(screen: s.key, control: c)) }
     }
 
     /// Reads the screens' levels. Not `all`: those where it costs nothing, e.g. after the brightness keys, and now and then a
@@ -342,21 +346,21 @@ final class DisplaysModule: MonitorModule, ObservableObject {
         }
         let before = levelProblems[screen]
         if case .success(let answers) = result, !answers.isEmpty {
-            silentRounds[screen] = nil
             haveAnswered.insert(screen)
             if before != nil { levelProblems[screen] = nil }
             // Such as those for the night. Otherwise it keeps what the user did with its own buttons. It may have got them after all, or
             // the nearest that it has.
             let wanted = profiles.levels(of: s, night: isNight)
-            let hasThem = answers.allSatisfy { c, level in
-                if case .percent(let v) = level, let w = wanted[c] { abs(v - w) <= 3 } else { true }
+            for (c, level) in answers where missedLevels.remove(LevelKey(screen: screen, control: c)) != nil {
+                if case .percent(let v) = level, let w = wanted[c], abs(v - w) > 3 { sendLevel(s, c, w) }
             }
-            if missedLevels.remove(screen) != nil, !hasThem { applyProfile(only: [screen]) }
+            // It only answered about the others.
+            silentRounds[screen] = missedLevels.contains { $0.screen == screen } ? ((silentRounds[screen]?.count ?? 0) + 1, Date()) : nil
         } else {
             let rounds = (silentRounds[screen]?.count ?? 0) + 1
             silentRounds[screen] = (rounds, Date())
             let isFine = haveAnswered.contains(screen) || workspace.isAway(s.identity) || usesSetupFile && current == SharedMonitor.pc && DDC.isLoosely(SharedMonitor.name, s.name)
-            if !haveAnswered.contains(screen) { missedLevels.insert(screen) }
+            if !haveAnswered.contains(screen) { missedAll(s) }
             let problem: LevelProblem? = if case .failure = result { .noLink } else { rounds < 3 ? before : isFine ? nil : .silent }
             if problem != before { levelProblems[screen] = problem }
             if rounds < 3 { DispatchQueue.main.asyncAfter(deadline: .now() + 6) { if self.timer != nil { self.readLevels(all: false) } } }
