@@ -34,7 +34,7 @@ final class KeyboardWatcher {
         let m = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
         IOHIDManagerSetDeviceMatchingMultiple(m, [
             [kIOHIDDeviceUsagePageKey: kHIDPage_GenericDesktop, kIOHIDDeviceUsageKey: kHIDUsage_GD_Keyboard],
-            [kIOHIDVendorIDKey: LogiHost.vendorID, kIOHIDDeviceUsagePageKey: kHIDPage_GenericDesktop,
+            [kIOHIDVendorIDKey: HIDPP.vendorID, kIOHIDDeviceUsagePageKey: kHIDPage_GenericDesktop,
              kIOHIDDeviceUsageKey: kHIDUsage_GD_Mouse],
         ] as CFArray)
         let context = Unmanaged.passUnretained(self).toOpaque()

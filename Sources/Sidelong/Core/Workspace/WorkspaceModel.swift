@@ -10,43 +10,6 @@ struct ComputerID: Hashable, Codable, Sendable {
     static let mac = ComputerID("mac")
 }
 
-/// A keyboard or mouse as the computer it's connected to describes it. Agents send the same (agent/internal/input).
-struct InputDevice: Codable, Equatable, Sendable {
-    enum Kind: String, Codable, Sendable { case keyboard, mouse }
-
-    /// What that computer calls it.
-    let id: String
-    var kind: Kind
-    var name: String
-    var bus: String
-    var vendor: Int
-    var product: Int
-    /// A Logitech device's own number: the same on every computer.
-    var unit: String? = nil
-    /// How many computers it can be paired with, and which of them this is (from 0). Nil when it can't be sent to another.
-    var hosts: Int? = nil
-    var host: Int? = nil
-
-    var canMove: Bool { (2...7).contains(hosts ?? 0) }
-
-    /// Whether another computer may mean the same device. Names differ a little between systems, and the numbers between a
-    /// cable and Bluetooth. Windows calls some keyboards after their Bluetooth chip.
-    func isSame(as other: InputDevice) -> Bool {
-        if let unit, let theirs = other.unit { return unit == theirs }
-        let a = Self.plain(name), b = Self.plain(other.name)
-        if a.isEmpty || b.isEmpty { return vendor == other.vendor && product == other.product }
-        return a == b || a.contains(b) || b.contains(a)
-    }
-
-    /// Some systems don't tell a name.
-    var title: String { name.isEmpty ? (kind == .mouse ? "Mouse" : "Keyboard") : name }
-
-    private static func plain(_ name: String) -> String {
-        name.lowercased().split { !$0.isLetter && !$0.isNumber }
-            .filter { !["logitech", "wireless", "bluetooth", "broadcom", "hid", "device", "keyboard", "mouse", "mice"].contains($0) }.joined(separator: " ")
-    }
-}
-
 /// A monitor as a computer reads it from the monitor's EDID.
 struct MonitorIdentity: Codable, Hashable, Sendable {
     /// Three letters, e.g. "DEL".
@@ -274,6 +237,9 @@ struct WorkspaceConfig: Codable, Equatable, Sendable {
         var channels: [ComputerID: Int?] = [:]
         /// A key press on it brings the workspace: for a keyboard that stays with one computer.
         var keysCount = false
+
+        /// It's a wireless receiver that a USB switch takes to other computers. Most stay plugged in.
+        var isSwitchedReceiver: Bool { device.isReceiver == true && channels.count > 1 }
     }
 
     var computers: [Computer] = []
@@ -302,7 +268,9 @@ extension WorkspaceConfig {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         func value<T: Decodable>(_ key: CodingKeys, _ none: T) throws -> T { try c.decodeIfPresent(T.self, forKey: key) ?? none }
-        self.init(computers: try value(.computers, []), monitors: try value(.monitors, []), devices: try value(.devices, []),
+        self.init(computers: try value(.computers, []), monitors: try value(.monitors, []),
+                  // Older versions took some receivers for a keyboard or mouse.
+                  devices: try value(.devices, []).filter { $0.device.sorted == $0.device },
                   notShared: try value(.notShared, []), leaving: try value(.leaving, [:]))
     }
 }

@@ -6,7 +6,23 @@ enum AgentMessage {
     struct Hello: Codable { let name: String, os: String, user: String, home: String, version: String, commit: Data? }
     struct Pair: Codable { let name: String, nonce: Data }
     struct Reveal: Codable { let nonce: Data }
-    struct Devices: Codable { let list: [InputDevice]?, settling: Bool, visited: [InputDevice]? }
+    struct Devices: Codable {
+        let list: [InputDevice]?, receivers: [InputDevice]?, settling: Bool, visited: [InputDevice]?
+
+        init(_ all: [InputDevice], settling: Bool, visited: [InputDevice] = []) {
+            // Apart, because a Mac with an older version would take receivers for keyboards.
+            (list, receivers) = (all.filter { $0.isReceiver != true }, all.filter { $0.isReceiver == true })
+            (self.settling, self.visited) = (settling, visited.isEmpty ? nil : visited)
+        }
+
+        var all: [InputDevice] {
+            (list ?? []).compactMap(\.sorted) + (receivers ?? []).map { r in
+                var r = r
+                r.isReceiver = true
+                return r
+            }
+        }
+    }
     struct DeviceName: Codable { let device: String }
     struct Move: Codable { let to: ComputerID }
     struct Switch: Decodable { let monitor: String, code: Int, lg: Int? }
@@ -17,6 +33,8 @@ enum AgentMessage {
         var inputs: [String: WorkspaceConfig.Input] = [:]
         /// The keyboards on which a key press counts.
         var keys: [String] = []
+        /// The receivers that move between the computers, with a USB switch.
+        var receivers: [String]?
     }
 
     /// What another Mac shows of the workspace.

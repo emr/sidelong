@@ -196,7 +196,7 @@ final class WorkspaceSwitcher: ObservableObject {
             (sentRules[id], sentViews[id]) = (nil, nil)
             if isConnected { rules.online.insert(id) } else {
                 awaySince[id] = Date()
-                rules.offline(id)
+                rules.offline(id, now: Date())
                 for m in readings.keys { readings[m]?[id] = nil }
             }
             // The welcome goes out first.
@@ -213,7 +213,7 @@ final class WorkspaceSwitcher: ObservableObject {
         case .stayed(let id, let device): rules.stayed(device, on: id)      // `leftBehind` tells the user
         case .asked(let id): switchTo(id)
         case .removed(let id):
-            rules.offline(id)
+            rules.offline(id, now: Date())
             rules.known = store.config.devices
             if let failed, failed.target == id || !monitors.contains(where: { $0.id == failed.monitor }) { (problem, self.failed) = (nil, nil) }
         }
@@ -346,10 +346,11 @@ final class WorkspaceSwitcher: ObservableObject {
     }
 
     private func sendRules() {
+        let receivers = rules.known.filter(\.isSwitchedReceiver).map(\.device.receiverUnit).sorted()
         for c in store.config.computers where store.isConnected(c.id) {
             var codes: [String: [String: Int]] = [:]
             for m in monitors { if let key = m.keys[c.id], let i = m.inputs[c.id] { codes[key] = ["write": i.write, "read": i.read, "lg": i.lg ?? 0] } }
-            let body: [String: Any] = ["inputs": codes, "keys": keyboards(on: c.id).sorted()]
+            let body: [String: Any] = ["inputs": codes, "keys": keyboards(on: c.id).sorted(), "receivers": receivers]
             guard let data = try? JSONSerialization.data(withJSONObject: body, options: .sortedKeys), sentRules[c.id] != data else { continue }
             sentRules[c.id] = data
             store.send("rules", body, to: c.id)

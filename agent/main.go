@@ -307,7 +307,15 @@ func status(c *config) {
 		if d.Hosts > 0 {
 			easy = fmt.Sprintf(", Easy-Switch %d of %d", d.Host+1, d.Hosts)
 		}
-		fmt.Printf("%s%s: %s (%s%s)\n", strings.ToUpper(d.Kind[:1]), d.Kind[1:], d.Name, d.Bus, easy)
+		if d.IsReceiver {
+			fmt.Printf("Receiver: %s\n", d.Name)
+			continue
+		}
+		name := d.Name
+		if name == "" {
+			name = "without a name"
+		}
+		fmt.Printf("%s%s: %s (%s%s)\n", strings.ToUpper(d.Kind[:1]), d.Kind[1:], name, d.Bus, easy)
 	}
 	fmt.Println("AI tools:", strings.Join(sessions.Installed(), ", "))
 }

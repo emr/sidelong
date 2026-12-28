@@ -41,8 +41,8 @@ main() {
   fi
   sudo install -m 755 "$dir/agent" "$BIN"
 
-  # Devices: monitors (I2C), Logitech devices over Bluetooth, and key presses, which are only read for a keyboard that you
-  # choose in Sidelong.
+  # Devices: monitors (I2C), Logitech devices over Bluetooth, Logitech's receivers, and key presses, which are only read for a
+  # keyboard that you choose in Sidelong.
   sudo groupadd -rf i2c
   sudo groupadd -rf sidelong-agent
   sudo modprobe i2c-dev || true
@@ -51,6 +51,7 @@ main() {
 # Sidelong's agent (https://github.com/emr/sidelong): access for its service only.
 SUBSYSTEM=="i2c-dev", GROUP="i2c", MODE="0660"
 SUBSYSTEM=="hidraw", KERNELS=="0005:046D:*", GROUP="sidelong-agent", MODE="0660"
+SUBSYSTEM=="hidraw", KERNELS=="0003:046D:C5*", GROUP="sidelong-agent", MODE="0660"
 RULE
   sudo udevadm control --reload-rules
   sudo udevadm trigger --subsystem-match=hidraw --subsystem-match=i2c-dev
