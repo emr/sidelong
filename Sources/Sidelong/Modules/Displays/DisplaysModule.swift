@@ -36,9 +36,9 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     /// Brightness/contrast (0–100) by screen (`ScreenInfo.key`) as last set or read; a missing value isn't known yet.
     @Published private(set) var levels: [String: [LevelControl: Int]] = [:]
     /// Night Shift as last checked; nil if it can't be read (then it's always day).
-    @Published private(set) var nightShift: NightShift.Status?
+    @Published private(set) var nightShift: Bool?
     /// Night levels apply while Night Shift is on, day levels otherwise.
-    var isNight: Bool { nightShift?.isOn ?? false }
+    var isNight: Bool { nightShift ?? false }
     enum LevelProblem {
         /// Its connection doesn't let Sidelong talk to it, as on a DisplayLink dock or AirPlay.
         case noLink
@@ -128,7 +128,6 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     private let mouseQueue = DispatchQueue(label: "displays.mouse", qos: .userInteractive)
     /// What the dual-boot PC is running (nil until first checked); decides the mouse's channel there.
     @Published private(set) var pcSystem: PCSystem?
-    private var pcCheckedAt = Date.distantPast
     private var pcTimer: Timer?
     private let pcQueue = DispatchQueue(label: "displays.pc", qos: .utility)
 
@@ -225,7 +224,7 @@ final class DisplaysModule: MonitorModule, ObservableObject {
         workspace.start()
         watchAgents(workspace.isActive)
         message = DisplaysSetup.problem
-        nightShift = NightShift.status()
+        nightShift = NightShift.isOn()
         refresh(.windowActivated)
         macFollower = MacFollower(at: profiles.desk(night: isNight))
         noteMac()
@@ -540,12 +539,12 @@ final class DisplaysModule: MonitorModule, ObservableObject {
         profiles.save(.standard)
     }
 
-    /// Re-reads Night Shift; when it turned on or off (or `apply`), sends the now-current period's levels.
-    private func checkNightShift(apply: Bool = false) {
+    /// Re-reads Night Shift; when it turned on or off, sends the now-current period's levels.
+    private func checkNightShift() {
         let wasNight = isNight
-        let status = NightShift.status()
-        if status != nightShift { nightShift = status }
-        if apply || isNight != wasNight { applyProfile() }
+        let isOn = NightShift.isOn()
+        if isOn != nightShift { nightShift = isOn }
+        if isNight != wasNight { applyProfile() }
     }
 
     /// Sends the current period's saved levels. Settings never set for this period are left as they are.
@@ -846,11 +845,6 @@ final class DisplaysModule: MonitorModule, ObservableObject {
         sendMouseToPC(why: "PC took the monitor")
     }
 
-    /// A read found the monitor on the PC (fallback for when the link didn't say so): the mouse goes there too.
-    private func monitorConfirmed(_ input: MonitorInput?) {
-        if input == SharedMonitor.pc { sendMouseToPC(why: "Monitor is on the PC") }
-    }
-
     /// Sends the mouse, if it's here, to the PC's channel for the system it's running (as the link or the last
     /// check said; checked now only if neither is known).
     private func sendMouseToPC(why: String) {
@@ -893,7 +887,6 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     }
 
     private func pcDetected(_ system: PCSystem) {
-        pcCheckedAt = Date()
         if pcSystem != system { pcSystem = system }
     }
 
@@ -959,8 +952,9 @@ final class DisplaysModule: MonitorModule, ObservableObject {
                         self.followStatus = macIfPC ? "\(KeyboardWatcher.stayingName ?? "Keyboard") used: switching to this Mac"
                             : "\(LogiHost.productName ?? "Mouse") came back: switching to this Mac"
                         self.switchTo(SharedMonitor.mac)
-                    } else {
-                        self.monitorConfirmed(self.current)
+                    } else if self.current == SharedMonitor.pc {
+                        // The fallback for when the link didn't say so: the mouse goes there too.
+                        self.sendMouseToPC(why: "Monitor is on the PC")
                     }
                 case .success(nil):
                     break   // no reply this time: keep the last known input
