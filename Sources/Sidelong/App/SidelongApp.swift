@@ -46,27 +46,18 @@ struct SidelongApp: App {
     }
 }
 
-/// The menu of the menu-bar icon: each module's quick numbers, plus a way back to the window.
-struct MenuBarMenu: View {
-    @EnvironmentObject var modules: ModuleRegistry
-    @EnvironmentObject var panel: SidePanel
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        MainActor.assumeIsolated {
+            Updater.shared.start()
+            NewCopy.shared.start()
+        }
+    }
 
-    var body: some View {
-        ForEach(modules.enabled, id: \.id) { m in
-            if let items = m.makeMenuItems() {
-                Section(m.title) { items }
-            }
-        }
-        Section {
-            if panel.isEnabled {
-                Button("Side Panel") { panel.toggle() }.keyboardShortcut("s", modifiers: [.control, .option])
-            }
-            Button("Open Sidelong") { MainWindowController.show() }.keyboardShortcut("o")
-            Button("Refresh") { modules.refreshAll(.user) }.keyboardShortcut("r")
-        }
-        Section {
-            UpdateMenuItem()
-            Button("Quit") { NSApp.terminate(nil) }.keyboardShortcut("q")
-        }
+    /// SwiftUI would quit an app whose only window closes.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        MainActor.assumeIsolated { URLRouter.open(urls) }
     }
 }

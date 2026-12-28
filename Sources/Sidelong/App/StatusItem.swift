@@ -144,3 +144,28 @@ final class StatusItem: NSObject {
     @objc private func refresh() { modules.refreshAll(.user) }
     @objc private func quit() { NSApp.terminate(nil) }
 }
+
+/// The menu of the menu-bar icon: each module's quick numbers, plus a way back to the window.
+private struct MenuBarMenu: View {
+    @EnvironmentObject var modules: ModuleRegistry
+    @EnvironmentObject var panel: SidePanel
+
+    var body: some View {
+        ForEach(modules.enabled, id: \.id) { m in
+            if let items = m.makeMenuItems() {
+                Section(m.title) { items }
+            }
+        }
+        Section {
+            if panel.isEnabled {
+                Button("Side Panel") { panel.toggle() }.keyboardShortcut("s", modifiers: [.control, .option])
+            }
+            Button("Open Sidelong") { MainWindowController.show() }.keyboardShortcut("o")
+            Button("Refresh") { modules.refreshAll(.user) }.keyboardShortcut("r")
+        }
+        Section {
+            UpdateMenuItem()
+            Button("Quit") { NSApp.terminate(nil) }.keyboardShortcut("q")
+        }
+    }
+}
