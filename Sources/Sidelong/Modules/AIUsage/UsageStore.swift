@@ -18,6 +18,8 @@ final class UsageStore: ObservableObject {
     @Published private(set) var worked: [String: [WorkBlock]] = [:]
     /// Every tool's plan limits, in display order.
     @Published private(set) var limits: [ToolLimits] = []
+    /// The ones that run out before their reset.
+    @Published private(set) var limitAlerts = LimitAlerts()
     /// False until it's known which tools have limits.
     @Published private(set) var hasReadLimits = false
     /// The tools with usage or limits on this Mac, hidden ones included.
@@ -148,6 +150,9 @@ final class UsageStore: ObservableObject {
             all.insert(ToolLimits(tool: .claudeCode, limits: [estimate], error: claude?.error), at: 0)
         }
         if all != limits { limits = all }
+        var alerts = limitAlerts
+        alerts.update(all.flatMap(\.limits), now: Date())
+        if alerts != limitAlerts { limitAlerts = alerts }
         if !hasReadLimits {
             // Claude's window may still come from the logs.
             let needsLogs = claude?.limits.isEmpty ?? true && claude?.signedOut != true && !isHidden(.claudeCode)

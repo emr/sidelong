@@ -111,15 +111,28 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     func makeSettings() -> AnyView? { AnyView(RuntimesSettings(module: self)) }
     func makeMenuItems() -> AnyView? { AnyView(RuntimesMenuItems(module: self)) }
     var alerts: [ModuleAlert] {
-        needYou.map { s in
-            ModuleAlert(ids: s.alertIds, title: s.agent, subtitle: s.title, body: AgentText.clean(s.activity ?? "Waiting for you"),
-                        since: s.needsYouSince(projects: projectAlerts))
+        let windowed = SessionWindow.windowedApps
+        return hosts.flatMap { h in
+            h.sessions.filter { !isSeen($0) && !isPutAway($0) }.compactMap { s in
+                s.alert(since: s.state == .needsYou ? s.needsYouSince(projects: projectAlerts) : s.since,
+                        worked: history.all(of: s, on: h).last?.length, isHere: h.isCurrent, windowed: windowed)
+            }
         }
     }
+
+    var alertSources: [ModuleAlert.Source] { platforms(now: Date()).map { .init($0.platform) } }
+
+    private func session(_ ids: Set<String>) -> RuntimeSession? {
+        hosts.lazy.flatMap(\.sessions).first { !$0.alertIds.isDisjoint(with: ids) }
+    }
+
     func openAlert(_ ids: Set<String>) async -> Bool {
-        guard let s = needYou.first(where: { !$0.alertIds.isDisjoint(with: ids) }),
-              SessionWindow.isKnown(for: s) else { return false }
+        guard let s = session(ids), SessionWindow.isKnown(for: s) else { return false }
         return await openWindow(of: s)
+    }
+
+    func putOffAlert(_ ids: Set<String>) {
+        if let s = session(ids) { putOff(s) }
     }
 
     /// Whether the user has opened or read a session that needs them. Its card is then no longer yellow, nor in front.

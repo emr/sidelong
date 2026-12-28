@@ -3,17 +3,34 @@ import AppKit
 import Combine
 import UserNotifications
 
-/// Shows the modules' alerts as macOS notifications. One goes away by itself once it no longer needs the user, and a click
-/// on it opens what it's about.
+/// Shows the modules' alerts as macOS notifications, unless the user already knows: because another app has told them, or
+/// because they have it in front. One goes away by itself once it's over, and a click on it opens what it's about.
 @MainActor
 final class AlertCenter: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
-    private static let key = "app.notifications"
+    /// What the user wants to hear from a source.
+    enum Choice: String, CaseIterable {
+        /// What no other app tells.
+        case unlessTold
+        case always, never
+    }
+
+    private static let key = "app.notifications", newsKey = "app.notifications.news", sourceKey = "app.notifications.source."
+    private static let later = "later", category = "alert"
 
     /// On with the side panel, which is usually closed when something comes up, unless the user chose otherwise.
     @Published private(set) var isOn = false
+    /// It's on, but the user turned Sidelong's notifications off in System Settings.
+    @Published private(set) var isBlocked = false
+    /// Also what there's nothing to do about.
+    @Published var showsNews = UserDefaults.standard.object(forKey: newsKey) as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showsNews, forKey: Self.newsKey) }
+    }
     private let modules: ModuleRegistry
     private let panel: SidePanel
     private var log = AlertLog(started: Date())
+    private var timer: Timer?
+    /// The other apps' notifications that stand for an alert already.
+    private var counted: Set<Date> = []
     private var subscriptions: [AnyCancellable] = []
 
     init(_ modules: ModuleRegistry, _ panel: SidePanel) {
@@ -26,27 +43,59 @@ final class AlertCenter: NSObject, ObservableObject, UNUserNotificationCenterDel
         .store(in: &subscriptions)
     }
 
+    // MARK: Settings
+
     func setOn(_ on: Bool) {
         UserDefaults.standard.set(on, forKey: Self.key)
         isOn = on
+        isBlocked = false
         guard on else { return }
         Task {
-            // Refused before: macOS doesn't ask again, only System Settings can change it.
-            if await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .denied {
-                let settings = "x-apple.systempreferences:com.apple.Notifications-Settings.extension"
-                if let url = URL(string: settings) { NSWorkspace.shared.open(url) }
-                setOn(false)
-            } else {
-                await askPermission()
-            }
+            await checkPermission()
+            // macOS asks only once. After that only System Settings can change it.
+            if isBlocked { openSystemSettings() } else { await askPermission() }
         }
     }
+
+    /// Everything that alerts can come from now.
+    var sources: [ModuleAlert.Source] { modules.enabled.flatMap(\.alertSources) }
+
+    func choice(for source: ModuleAlert.Source?) -> Choice {
+        source.flatMap { UserDefaults.standard.string(forKey: Self.sourceKey + $0.id) }.flatMap(Choice.init)
+            ?? (source?.isToldElsewhere ?? true ? .unlessTold : .always)
+    }
+
+    func choose(_ choice: Choice, for source: ModuleAlert.Source) {
+        objectWillChange.send()
+        UserDefaults.standard.set(choice.rawValue, forKey: Self.sourceKey + source.id)
+    }
+
+    /// The user can change it in System Settings at any time, and nobody tells.
+    func checkPermission() async {
+        let blocked = isOn && (await UNUserNotificationCenter.current().notificationSettings().authorizationStatus) == .denied
+        if blocked != isBlocked { isBlocked = blocked }
+    }
+
+    func openSystemSettings() {
+        let id = Bundle.main.bundleIdentifier ?? ""
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(id)") { NSWorkspace.shared.open(url) }
+    }
+
+    /// macOS asks the user the first time only. The switch isn't on for someone who refused.
+    private func askPermission() async {
+        let center = UNUserNotificationCenter.current()
+        if (try? await center.requestAuthorization(options: [.alert, .sound])) != true { setOn(false) }
+    }
+
+    // MARK: Alerts
 
     private func start() {
         let center = UNUserNotificationCenter.current()
         // Set before the launch ends, so a click that starts the app arrives too.
         center.delegate = self
         center.removeAllDeliveredNotifications()   // of an earlier run: nothing would remove them any more
+        let later = UNNotificationAction(identifier: Self.later, title: "Later")
+        center.setNotificationCategories([UNNotificationCategory(identifier: Self.category, actions: [later], intentIdentifiers: [])])
         panel.$isEnabled.sink { [weak self] on in
             let chosen = UserDefaults.standard.object(forKey: Self.key) as? Bool
             MainActor.assumeIsolated {
@@ -61,33 +110,86 @@ final class AlertCenter: NSObject, ObservableObject, UNUserNotificationCenterDel
             MainActor.assumeIsolated { self?.update() }
         }
         .store(in: &subscriptions)
+        // What waits because its app was in front needn't wait any longer.
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)
+            .receive(on: DispatchQueue.main).sink { [weak self] _ in
+                MainActor.assumeIsolated { if self?.timer?.isValid == true { self?.update() } }
+            }
+            .store(in: &subscriptions)
         update()
-    }
-
-    /// macOS asks the user the first time only. The toggle never says on for someone who refused.
-    private func askPermission() async {
-        let center = UNUserNotificationCenter.current()
-        if (try? await center.requestAuthorization(options: [.alert, .sound])) != true { setOn(false) }
+        Task { await checkPermission() }
     }
 
     private func update() {
-        let (new, gone) = log.update(modules.enabled.flatMap { m in m.alerts.map { (m.id, $0) } })
+        let alerts = modules.enabled.flatMap { m in m.alerts.map { (module: m.id, alert: $0) } }
+        let update = log.update(alerts, now: Date(), isInView: isInView)
         let center = UNUserNotificationCenter.current()
-        if !gone.isEmpty { center.removeDeliveredNotifications(withIdentifiers: gone) }
-        guard isOn else { return }
-        for entry in new {
-            let content = UNMutableNotificationContent()
-            content.title = entry.alert.title
-            content.subtitle = entry.alert.subtitle ?? ""
-            content.body = entry.alert.body
-            content.sound = .default
-            center.add(UNNotificationRequest(identifier: entry.id, content: content, trigger: nil))
+        if !update.gone.isEmpty { center.removeDeliveredNotifications(withIdentifiers: update.gone) }
+        update.ask.forEach(ask)
+        // One sound is enough for several at once.
+        for (i, entry) in update.new.enumerated() { post(entry, hasSound: entry.alert.kind != .news && i == 0) }
+        timer?.invalidate()
+        timer = update.next.map { next in
+            Timer.scheduledTimer(withTimeInterval: max(next.timeIntervalSinceNow, 0.1), repeats: false) { [weak self] _ in
+                Task { @MainActor in self?.update() }
+            }
         }
     }
 
-    private func open(_ id: String) async {
-        if let entry = log.shown[id], let module = modules.enabled.first(where: { $0.id == entry.module }),
-           await module.openAlert(entry.alert.ids) { return }
+    private func ask(_ entry: AlertLog.Entry) {
+        let choice = choice(for: entry.alert.source)
+        // An open panel has it on a card.
+        guard isOn, choice != .never, showsNews || entry.alert.kind != .news, !(panel.isOpen && !panel.isPinned && isUserHere) else {
+            return log.answer(entry, .yes, now: Date())
+        }
+        Task {
+            log.answer(entry, choice == .always ? .no : await isTold(entry.alert), now: Date())
+            update()
+        }
+    }
+
+    /// Whether another app has shown a notification since the alert came up. One notification stands for one alert.
+    private func isTold(_ alert: ModuleAlert) async -> AlertLog.Told {
+        guard let tellers = alert.tellers else { return .no }
+        let since = (alert.since ?? Date() - AlertLog.pause(alert.kind)) - tellers.headStart
+        guard let shown = await ShownNotifications.times(of: tellers.apps, since: since) else { return tellers.isUsual ? .maybe : .no }
+        guard let time = shown.first(where: { !counted.contains($0) }) else { return .no }
+        counted.insert(time)
+        return .yes
+    }
+
+    private func isInView(_ alert: ModuleAlert) -> Bool {
+        alert.app != nil && alert.app == NSWorkspace.shared.frontmostApplication?.bundleIdentifier && isUserHere
+    }
+
+    /// Not if nobody has touched the Mac for a while.
+    private var isUserHere: Bool {
+        CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!) < 60
+    }
+
+    private func post(_ entry: AlertLog.Entry, hasSound: Bool) {
+        guard isOn, let id = entry.notification else { return }
+        let content = UNMutableNotificationContent(), alert = entry.alert
+        content.title = alert.title
+        content.subtitle = alert.subtitle ?? ""
+        content.body = alert.body
+        content.sound = hasSound ? .default : nil
+        content.threadIdentifier = alert.source?.id ?? entry.module
+        if alert.kind == .question { content.categoryIdentifier = Self.category }
+        Task {
+            do { try await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) }
+            catch { await checkPermission() }
+        }
+    }
+
+    private func respond(_ notification: String, isLater: Bool) async {
+        let entry = log.entries.first { $0.notification == notification }
+        let module = modules.enabled.first { $0.id == entry?.module }
+        if isLater {
+            if let entry { module?.putOffAlert(entry.alert.ids) }
+            return
+        }
+        if let entry, let module, await module.openAlert(entry.alert.ids) { return }
         // It's over, or it has no window: show Sidelong itself.
         if panel.isEnabled { panel.open() } else { MainWindowController.show() }
     }
@@ -96,8 +198,8 @@ final class AlertCenter: NSObject, ObservableObject, UNUserNotificationCenterDel
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                             withCompletionHandler done: @escaping () -> Void) {
-        let id = response.notification.request.identifier
-        Task { @MainActor in await self.open(id) }
+        let id = response.notification.request.identifier, isLater = response.actionIdentifier == Self.later
+        Task { @MainActor in await self.respond(id, isLater: isLater) }
         done()
     }
 
@@ -105,52 +207,5 @@ final class AlertCenter: NSObject, ObservableObject, UNUserNotificationCenterDel
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                             withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
         done([.banner, .list, .sound])
-    }
-}
-
-/// Which alerts were there already, so each is announced once.
-struct AlertLog {
-    struct Entry: Equatable {
-        /// The notification's.
-        let id: String
-        let module: String
-        var alert: ModuleAlert
-        /// Since when it needed the user when it was last announced.
-        var since: Date?
-    }
-
-    /// Two sources can date the same question a little differently.
-    private static let tolerance: TimeInterval = 5
-
-    /// What needed the user before Sidelong started is on the dashboard, but isn't news.
-    let started: Date
-    /// By notification id.
-    private(set) var shown: [String: Entry] = [:]
-    /// Since when each needed the user, by the alerts' own ids. A machine that drops out for a moment takes its alerts along,
-    /// and they aren't news when it's back.
-    private var seen: [String: Date] = [:]
-
-    init(started: Date) { self.started = started }
-
-    /// What to announce, and the ids of the notifications that are over. A second question from the same session is
-    /// announced under the first one's id, so it takes its place.
-    mutating func update(_ alerts: [(module: String, alert: ModuleAlert)]) -> (new: [Entry], gone: [String]) {
-        var current: [String: Entry] = [:], new: [Entry] = []
-        for (module, alert) in alerts {
-            let known = shown.values.first {
-                $0.module == module && current[$0.id] == nil && !$0.alert.ids.isDisjoint(with: alert.ids)
-            }
-            var entry = known ?? Entry(id: "\(module):\(UUID().uuidString)", module: module, alert: alert)
-            entry.alert = alert
-            let before = known.map(\.since) ?? alert.ids.compactMap { seen[$0] }.max()
-            let isLater = if let since = alert.since, let before { since > before + Self.tolerance } else { known == nil }
-            if isLater, alert.since ?? started >= started { new.append(entry) }
-            if isLater || entry.since == nil { entry.since = alert.since }
-            current[entry.id] = entry
-            for id in alert.ids { seen[id] = entry.since }
-        }
-        let gone = shown.keys.filter { current[$0] == nil }
-        shown = current
-        return (new, gone)
     }
 }

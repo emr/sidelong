@@ -7,7 +7,7 @@ enum CommandLineTool {
         var errorDescription: String? { message }
     }
 
-    private static let queue = DispatchQueue(label: "runtimes.cli", qos: .utility, attributes: .concurrent)
+    private static let queue = DispatchQueue(label: "cli", qos: .utility, attributes: .concurrent)
     /// Each running tool blocks a thread and needs others for its pipe and timeout, so only so many run at once.
     private static let runs: OperationQueue = {
         let q = OperationQueue()

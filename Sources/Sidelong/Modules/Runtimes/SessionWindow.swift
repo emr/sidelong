@@ -3,7 +3,7 @@ import AppKit
 /// Brings the window where a session runs to the front. The Claude app and Warp have links to the exact session, and Orca
 /// switches to it (`OrcaClient.show`); of other apps the window used last comes up.
 enum SessionWindow {
-    static let multicaApp = "ai.multica.desktop", orcaApp = "com.stablyai.orca"
+    static let multicaApp = "ai.multica.desktop", orcaApp = "com.stablyai.orca", claudeApp = "com.anthropic.claudefordesktop"
 
     /// Whether there may be something to open. What runs a session is looked up when it's opened.
     static func isKnown(for s: RuntimeSession) -> Bool {
@@ -19,16 +19,20 @@ enum SessionWindow {
         }
         if let link = s.local?.hostSessionId.flatMap(claudeLink) { return NSWorkspace.shared.open(link) }
         let origin: Origin = if let pid = s.local?.pid { await Task.detached { Origin(of: pid) }.value } else { Origin() }
-        let windowed = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.compactMap { app in
-            app.bundleURL.map { App(path: $0.path, id: app.bundleIdentifier ?? "") }
-        }
-        switch target(source: s.source, entrypoint: s.local?.entrypoint, origin: origin, windowed: windowed) {
+        switch target(source: s.source, entrypoint: s.local?.entrypoint, origin: origin, windowed: windowedApps) {
         case .link(let url): return NSWorkspace.shared.open(url)
         case .app(let path): return await activate(URL(fileURLWithPath: path))
         case .appWithId(let id):
             guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return false }
             return await activate(app)
         case nil: return false
+        }
+    }
+
+    /// The running apps that have windows.
+    @MainActor static var windowedApps: [App] {
+        NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.compactMap { app in
+            app.bundleURL.map { App(path: $0.path, id: app.bundleIdentifier ?? "") }
         }
     }
 
@@ -39,13 +43,28 @@ enum SessionWindow {
     struct App: Equatable, Sendable { let path: String, id: String }
     enum Target: Equatable { case link(URL), app(path: String), appWithId(String) }
 
-    /// What to open for a session without a link of its own. `windowed` are the running apps that have windows.
+    /// The nearest app with windows that a session runs in. `windowed` are the running ones.
+    static func app(around apps: [String], windowed: [App]) -> App? {
+        apps.lazy.compactMap { path in windowed.first { $0.path == path } }.first
+    }
+
+    /// The app where the user sees a session, by bundle id. `isHere`: it runs on this Mac.
+    static func app(of s: RuntimeSession, isHere: Bool, windowed: [App]) -> String? {
+        switch s.platform {
+        case .claudeProjects: claudeApp
+        case .multica: multicaApp
+        case .orca: orcaApp
+        case .tool: isHere ? app(around: (s.local?.ancestors ?? []).compactMap(app(in:)), windowed: windowed)?.id : nil
+        }
+    }
+
+    /// What to open for a session without a link of its own.
     static func target(source: RuntimeSession.Source, entrypoint: String?, origin: Origin, windowed: [App]) -> Target? {
         // Orca's sessions run in a helper without windows.
         if source == .orca || entrypoint == "orca" || origin.apps.contains(where: { $0.hasSuffix("/Orca Agents.app") }) {
             return .appWithId(orcaApp)
         }
-        guard let app = origin.apps.lazy.compactMap({ path in windowed.first { $0.path == path } }).first else {
+        guard let app = app(around: origin.apps, windowed: windowed) else {
             return source == .multica ? .appWithId(multicaApp) : nil
         }
         // Whatever is started from a Warp tab inherits its link, also another app: it only counts when Warp is the nearest.

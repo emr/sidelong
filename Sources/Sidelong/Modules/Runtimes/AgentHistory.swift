@@ -16,6 +16,9 @@ struct AgentHistory: Equatable, Codable {
         var projects: Set<String>?
         /// What the agent said at the end. It goes once the agent works on under the same title.
         var said: String?
+
+        /// Nil while it runs.
+        var length: TimeInterval? { end?.timeIntervalSince(start) }
     }
 
     /// Who had the turns, for when the agent isn't there anymore.
@@ -218,7 +221,7 @@ struct AgentHistory: Equatable, Codable {
 
 extension RuntimeSession {
     /// What the agent said when it was done.
-    fileprivate var lastWords: String? {
+    var lastWords: String? {
         guard state == .done || state == .background else { return nil }
         return (local?.lastReply ?? said).map { String($0.prefix(300)) }
     }
