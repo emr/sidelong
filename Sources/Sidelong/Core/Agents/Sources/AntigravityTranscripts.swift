@@ -19,7 +19,7 @@ struct AntigravityTranscripts: TranscriptReader {
         guard let db = SQLiteFile(file) else { return nil }
         var t = Transcript(id: file.deletingPathExtension().lastPathComponent)
         let about = ProtoMessage(hex: db.query("SELECT hex(data) AS data FROM trajectory_metadata_blob WHERE id = 'main'")?.first?.string("data"))
-        t.cwd = about.string(7).flatMap(URL.init(string:)).flatMap { $0.isFileURL ? $0.path : nil }
+        t.cwd = about.string(7).flatMap(URL.init(string:)).flatMap { $0.isFileURL || $0.scheme == nil ? $0.path : nil }
         // The last prompt, what came last and whatever isn't done.
         let steps = db.query("""
             WITH turn AS (SELECT max(idx) AS first, (SELECT max(idx) FROM steps) AS last FROM steps WHERE step_type = \(Kind.prompt))

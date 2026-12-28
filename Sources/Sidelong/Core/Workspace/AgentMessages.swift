@@ -85,7 +85,7 @@ enum AgentMessage {
             return AgentSession(
                 id: "\(computer.raw)/\(id)", tool: AITool.all.first { $0.id == tool } ?? AITool(id: tool, name: tool), sessionId: sessionId,
                 cwd: cwd, project: ProjectName.from(cwd: cwd.replacingOccurrences(of: "\\", with: "/")), group: group, name: name, title: title, kind: kind,
-                entrypoint: entrypoint, ancestors: ancestors ?? [], isNested: isNested ?? false, status: status, since: date(since),
+                entrypoint: entrypoint, ancestors: ancestors ?? [], isNested: isNested ?? false, isElsewhere: true, status: status, since: date(since),
                 waitingFor: waitingFor, needs: needs, pendingTool: pendingTool, failure: failure, background: background,
                 lastEvent: lastEvent.flatMap { Self.events[$0] }, lastPrompt: lastPrompt, lastReply: lastReply, lastActivity: date(lastActivity),
                 commands: (commands ?? []).map {

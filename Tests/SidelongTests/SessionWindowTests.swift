@@ -83,6 +83,11 @@ final class SessionWindowTests: XCTestCase {
         XCTAssertTrue(SessionWindow.isKnown(for: session(.local, pid: 1)))
         XCTAssertFalse(SessionWindow.isKnown(for: session(.local)))
         XCTAssertTrue(SessionWindow.isKnown(for: session(.orca)))
+        var inCursor = session(.local)
+        inCursor.local?.entrypoint = CursorTranscripts.app
+        XCTAssertTrue(SessionWindow.isKnown(for: inCursor))
+        inCursor.local?.isElsewhere = true
+        XCTAssertFalse(SessionWindow.isKnown(for: inCursor), "it's in the Cursor of another computer")
         XCTAssertFalse(SessionWindow.isKnown(for: session(.claudeProjects)))
         XCTAssertTrue(SessionWindow.isKnown(for: session(.claudeProjects, url: URL(string: "https://claude.ai/code"))))
     }

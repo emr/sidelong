@@ -37,24 +37,29 @@ struct CursorTranscripts: TranscriptReader {
         guard let db = SQLiteFile(file) else { return nil }
         guard db.hasTable("composerHeaders") else { return db.failed ? nil : [] }
         let rows = db.query("""
-            SELECT h.composerId AS id, h.lastUpdatedAt AS updated, json_extract(h.value, '$.name') AS name,
-                   ifnull(json_extract(h.value, '$.workspaceIdentifier.uri.fsPath'), json_extract(h.value, '$.workspaceIdentifier.uri.path')) AS folder,
-                   json_extract(h.value, '$.hasBlockingPendingActions') AS blocked, json_extract(h.value, '$.hasPendingPlan') AS plan,
+            WITH chats AS (
+                SELECT composerId, lastUpdatedAt, value, json_extract(value, '$.workspaceIdentifier') AS place,
+                       json_extract(value, '$.hasBlockingPendingActions') AS blocked, json_extract(value, '$.hasPendingPlan') AS plan
+                FROM composerHeaders WHERE isArchived IS NOT 1 AND isSubagent IS NOT 1
+                    AND lastUpdatedAt > (SELECT max(lastUpdatedAt) - 86400000 FROM composerHeaders)
+                    AND CASE WHEN json_valid(value) THEN json_extract(value, '$.isDraft') IS NOT 1 ELSE 0 END
+                ORDER BY blocked IS 1 OR plan IS 1 DESC, lastUpdatedAt DESC LIMIT 10)
+            SELECT composerId AS id, lastUpdatedAt AS updated, blocked, plan, json_extract(chats.value, '$.name') AS name,
+                   coalesce(json_extract(place, '$.uri.fsPath'), json_extract(place, '$.uri.path')) AS folder,
+                   coalesce(json_extract(place, '$.configPath.fsPath'), json_extract(place, '$.configPath.path')) AS workspace,
                    json_extract(CAST(d.value AS TEXT), '$.status') AS status,
                    json_array_length(CAST(d.value AS TEXT), '$.generatingBubbleIds') AS generating
-            FROM (SELECT * FROM composerHeaders WHERE isArchived IS NOT 1 AND isSubagent IS NOT 1 AND json_extract(value, '$.isDraft') IS NOT 1
-                      AND lastUpdatedAt > (SELECT max(lastUpdatedAt) - 86400000 FROM composerHeaders)
-                  ORDER BY lastUpdatedAt DESC LIMIT 10) h
-            JOIN cursorDiskKV d ON d.key = 'composerData:' || h.composerId
+            FROM chats JOIN cursorDiskKV d ON d.key = 'composerData:' || composerId AND json_valid(CAST(d.value AS TEXT))
             """) ?? []
         let found = rows.compactMap { row -> Transcript? in
             guard let id = row.string("id") else { return nil }
             var t = Transcript(id: id)
-            t.cwd = row.string("folder"); t.title = row.string("name")
+            t.cwd = Self.folder(row); t.title = row.string("name")
+            t.asksForGood = true
             for m in messages(of: id, db) { Self.add(m, to: &t) }
-            let updated = row.date("updated"), call = t.pending.last
+            let updated = [row.date("updated"), t.lastActivity].compactMap { $0 }.max(), call = t.pending.last
             if row.count("blocked") == 1 {
-                t.ask(call?.id, .approval, nil, at: call?.started ?? updated)
+                if t.asked.isEmpty { t.ask(call?.id, .approval, nil, at: call?.started ?? updated) }
             } else if row.count("generating") > 0 || row.string("status") == "generating" {
                 t.turnOver = false
             } else if t.asked.isEmpty {
@@ -65,6 +70,13 @@ struct CursorTranscripts: TranscriptReader {
             return t
         }
         return db.failed ? nil : found
+    }
+
+    /// Of a workspace with several folders, where its file is. Windows without a folder, and workspaces that weren't saved, have none.
+    private static func folder(_ row: JSONObject) -> String {
+        if let folder = row.string("folder") { return folder }
+        guard let file = row.string("workspace"), file.hasSuffix(".code-workspace") else { return AgentFiles.home.path }
+        return URL(fileURLWithPath: file).deletingLastPathComponent().path
     }
 
     /// The last prompt and the last few messages after it.
@@ -81,7 +93,7 @@ struct CursorTranscripts: TranscriptReader {
                        json_extract(j, '$.toolFormerData.toolCallId') AS call, json_extract(j, '$.toolFormerData.name') AS tool,
                        json_extract(j, '$.toolFormerData.status') AS status, json_extract(j, '$.toolFormerData.additionalData.status') AS answer,
                        ifnull(json_extract(j, '$.toolFormerData.params'), json_extract(j, '$.toolFormerData.rawArgs')) AS input
-                FROM (SELECT CAST(value AS TEXT) AS j FROM cursorDiskKV WHERE key = ?)
+                FROM (SELECT CAST(value AS TEXT) AS j FROM cursorDiskKV WHERE key = ?) WHERE json_valid(j)
                 """, ["bubbleId:\(chat):\(id)"])?.first
         }
     }

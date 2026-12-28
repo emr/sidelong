@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
 // cursorApp is transcript.app for the chats of the desktop app that was called Cursor until November 2026, now Grok Build.
@@ -67,29 +68,39 @@ func cursorChats(file string) (found []transcript, ok bool) {
 		return nil, ok
 	}
 	rows, ok := query(db, `
-		SELECT h.composerId AS id, h.lastUpdatedAt AS updated, json_extract(h.value, '$.name') AS name,
-			ifnull(json_extract(h.value, '$.workspaceIdentifier.uri.fsPath'), json_extract(h.value, '$.workspaceIdentifier.uri.path')) AS folder,
-			json_extract(h.value, '$.hasBlockingPendingActions') AS blocked, json_extract(h.value, '$.hasPendingPlan') AS plan,
+		WITH chats AS (
+			SELECT composerId, lastUpdatedAt, value, json_extract(value, '$.workspaceIdentifier') AS place,
+				json_extract(value, '$.hasBlockingPendingActions') AS blocked, json_extract(value, '$.hasPendingPlan') AS plan
+			FROM composerHeaders WHERE isArchived IS NOT 1 AND isSubagent IS NOT 1
+				AND lastUpdatedAt > (SELECT max(lastUpdatedAt) - 86400000 FROM composerHeaders)
+				AND CASE WHEN json_valid(value) THEN json_extract(value, '$.isDraft') IS NOT 1 ELSE 0 END
+			ORDER BY blocked IS 1 OR plan IS 1 DESC, lastUpdatedAt DESC LIMIT 10)
+		SELECT composerId AS id, lastUpdatedAt AS updated, blocked, plan, json_extract(chats.value, '$.name') AS name,
+			coalesce(json_extract(place, '$.uri.fsPath'), json_extract(place, '$.uri.path')) AS folder,
+			coalesce(json_extract(place, '$.configPath.fsPath'), json_extract(place, '$.configPath.path')) AS workspace,
 			json_extract(CAST(d.value AS TEXT), '$.status') AS status,
 			json_array_length(CAST(d.value AS TEXT), '$.generatingBubbleIds') AS generating
-		FROM (SELECT * FROM composerHeaders WHERE isArchived IS NOT 1 AND isSubagent IS NOT 1 AND json_extract(value, '$.isDraft') IS NOT 1
-				AND lastUpdatedAt > (SELECT max(lastUpdatedAt) - 86400000 FROM composerHeaders)
-			ORDER BY lastUpdatedAt DESC LIMIT 10) h
-		JOIN cursorDiskKV d ON d.key = 'composerData:' || h.composerId`)
+		FROM chats JOIN cursorDiskKV d ON d.key = 'composerData:' || composerId AND json_valid(CAST(d.value AS TEXT))`)
 	for _, row := range rows {
-		t := transcript{id: row.str("id"), cwd: row.str("folder"), title: row.str("name")}
+		t := transcript{id: row.str("id"), cwd: cursorPlace(row), title: row.str("name"), asksForGood: true}
 		messages, read := cursorMessages(db, t.id)
 		ok = ok && read
 		for _, m := range messages {
 			t.addCursor(m)
 		}
-		updated, call := row.time("updated"), pendingTool{started: row.time("updated")}
+		updated := row.time("updated")
+		if t.lastActivity.After(updated) {
+			updated = t.lastActivity
+		}
+		call := pendingTool{started: updated}
 		if n := len(t.pending); n > 0 {
 			call = t.pending[n-1]
 		}
 		switch status := row.str("status"); {
 		case row.whole("blocked") == 1:
-			t.ask(call.id, approval, "", call.started)
+			if len(t.asked) == 0 {
+				t.ask(call.id, approval, "", call.started)
+			}
 		case row.whole("generating") > 0 || status == "generating":
 			t.turnOver = &no
 		case len(t.asked) > 0:
@@ -105,6 +116,18 @@ func cursorChats(file string) (found []transcript, ok bool) {
 		found = append(found, t)
 	}
 	return found, ok
+}
+
+// cursorPlace is the folder of a chat's window. Of a workspace with several, it's where its file is. Windows without a folder, and
+// workspaces that weren't saved, have none.
+func cursorPlace(row object) string {
+	if folder := row.str("folder"); folder != "" {
+		return folder
+	}
+	if file := row.str("workspace"); strings.HasSuffix(file, ".code-workspace") {
+		return filepath.Dir(file)
+	}
+	return home()
 }
 
 // cursorMessages are the last prompt and the last few messages after it.
@@ -127,7 +150,7 @@ func cursorMessages(db *sql.DB, chat string) (found []object, ok bool) {
 				json_extract(j, '$.toolFormerData.toolCallId') AS call, json_extract(j, '$.toolFormerData.name') AS tool,
 				json_extract(j, '$.toolFormerData.status') AS status, json_extract(j, '$.toolFormerData.additionalData.status') AS answer,
 				ifnull(json_extract(j, '$.toolFormerData.params'), json_extract(j, '$.toolFormerData.rawArgs')) AS input
-			FROM (SELECT CAST(value AS TEXT) AS j FROM cursorDiskKV WHERE key = ?)`, "bubbleId:"+chat+":"+m.str("id"))
+			FROM (SELECT CAST(value AS TEXT) AS j FROM cursorDiskKV WHERE key = ?) WHERE json_valid(j)`, "bubbleId:"+chat+":"+m.str("id"))
 		ok = ok && read
 		found = append(found, rows...)
 	}

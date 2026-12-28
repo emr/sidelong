@@ -271,7 +271,7 @@ func Installed() []string {
 		{"Copilot", []string{at(h, ".copilot/session-state")}},
 		{"Cursor", []string{at(roaming, "Cursor"), at(h, ".config/Cursor")}},
 		{"OpenCode", []string{dataFolder("opencode")}},
-		{"Grok Build", []string{at(h, ".grok/sessions")}},
+		{"Grok Build", []string{at(h, ".grok/sessions"), at(h, ".grok/agent-host")}},
 		{"Qwen Code", []string{at(h, ".qwen/projects")}},
 		{"Amp", []string{dataFolder("amp")}},
 		{"Droid", []string{at(h, ".factory/sessions")}},

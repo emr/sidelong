@@ -64,7 +64,7 @@ enum SessionWindow {
         }
     }
 
-    private static func toolApp(of s: AgentSession?) -> String? { s?.entrypoint.flatMap { toolApps[$0] } }
+    private static func toolApp(of s: AgentSession?) -> String? { s?.isElsewhere == true ? nil : s?.entrypoint.flatMap { toolApps[$0] } }
 
     private static func app(around s: AgentSession?, windowed: [App]) -> String? {
         app(around: (s?.ancestors ?? []).compactMap(app(in:)), windowed: windowed)?.id

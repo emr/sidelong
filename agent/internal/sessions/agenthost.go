@@ -32,8 +32,11 @@ func hostCompanions(file string) []string {
 func readHost(file string) ([]transcript, bool) {
 	folder := filepath.Dir(file)
 	meta := readObject(filepath.Join(folder, "meta.json"))
+	if meta == nil {
+		return nil, false
+	}
 	db, err := openDatabase(file)
-	if meta == nil || err != nil {
+	if err != nil {
 		return nil, false
 	}
 	defer db.Close()
@@ -42,7 +45,7 @@ func readHost(file string) ([]transcript, bool) {
 		return nil, true
 	}
 	blobs := hostBlobs{db: db}
-	t := transcript{id: id, title: meta.str("title")}
+	t := transcript{id: id, title: meta.str("title"), cwd: home()}
 	if paths, _ := meta["workspacePaths"].([]any); len(paths) > 0 {
 		t.cwd, _ = paths[0].(string)
 	}
@@ -60,17 +63,34 @@ func readHost(file string) ([]transcript, bool) {
 		text = ""
 	}
 	t.prompt(text, at)
-	steps := turn.texts[2]
-	for _, step := range steps[max(0, len(steps)-8):] {
-		t.addHost(parseMessage(blobs.read(hash(step))), &blobs)
-	}
-	// The calls that haven't returned aren't steps yet.
+	// The calls that haven't returned aren't steps yet, but their list also has others of the same reply.
+	var calls []object
 	for _, text := range state.texts[4] {
-		for _, call := range parseObject([]byte(text)).objs("content") {
-			if call.str("type") == "tool-call" {
-				t.startHost(call.str("toolCallId"), call.str("toolName"), call.obj("args"), time.Time{})
-			}
+		calls = append(calls, parseObject([]byte(text)).objs("content")...)
+	}
+	returned := map[string]bool{}
+	for _, id := range state.texts[34] {
+		returned[id] = true
+	}
+	for _, call := range calls {
+		if call.str("type") == "tool-result" {
+			returned[call.str("toolCallId")] = true
 		}
+	}
+	steps := turn.texts[2]
+	for _, step := range steps[max(0, len(steps)-8-len(calls)):] {
+		if id, isDone := t.addHost(parseMessage(blobs.read(hash(step))), &blobs); isDone {
+			returned[id] = true
+		}
+	}
+	for _, call := range calls {
+		if id := call.str("toolCallId"); call.str("type") == "tool-call" && !returned[id] {
+			t.startHost(id, call.str("toolName"), call.obj("args"), time.Time{})
+		}
+	}
+	// Until summer 2026 the messages had no times: such a chat is old, whatever its file's date is.
+	if !turn.has(17) && t.lastActivity.IsZero() {
+		return nil, !blobs.failed
 	}
 	end := run.millis(4)
 	switch run.number(2) {
@@ -139,7 +159,8 @@ var hostTools = map[int]string{1: "Bash", 3: "Delete", 8: "Read", 12: "Edit", 19
 
 const hostQuestion = "AskQuestion"
 
-func (t *transcript) addHost(step message, blobs *hostBlobs) {
+// addHost returns the id of a tool call, and whether it has returned.
+func (t *transcript) addHost(step message, blobs *hostBlobs) (id string, isDone bool) {
 	switch {
 	case step.has(1):
 		said := step.in(1)
@@ -152,11 +173,12 @@ func (t *transcript) addHost(step message, blobs *hostBlobs) {
 			call = parseMessage(blobs.read(hash(full[0]))).in(2)
 		}
 		done := call.millis(60)
+		id = call.text(57)
 		for kind, name := range hostTools {
 			if !call.has(kind) {
 				continue
 			}
-			id, input, arguments := call.text(57), call.in(kind).in(1), object{}
+			input, arguments := call.in(kind).in(1), object{}
 			switch name {
 			case hostQuestion:
 				arguments["question"] = first(input.in(2).text(2), input.text(1))
@@ -166,16 +188,18 @@ func (t *transcript) addHost(step message, blobs *hostBlobs) {
 				arguments["path"] = input.text(1)
 			}
 			t.startHost(id, name, arguments, call.millis(59))
-			if !done.IsZero() || call.in(kind).has(2) {
+			if isDone = !done.IsZero() || call.in(kind).has(2); isDone {
 				t.toolFinished(id, done)
 			}
-			return
+			return id, isDone
 		}
 		t.touch(done)
+		return id, !done.IsZero()
 	default:
 		t.touch(step.in(3).millis(3))
 		t.touch(step.in(3).millis(4))
 	}
+	return "", false
 }
 
 func (t *transcript) startHost(id, name string, input object, at time.Time) {

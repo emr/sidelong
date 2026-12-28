@@ -19,12 +19,12 @@ func antigravity(root string) reader {
 			}
 			defer db.Close()
 			t := transcript{id: strings.TrimSuffix(filepath.Base(file), ".db")}
-			about, _ := query(db, "SELECT data FROM trajectory_metadata_blob WHERE id = 'main'")
+			about, ok := query(db, "SELECT data FROM trajectory_metadata_blob WHERE id = 'main'")
 			for _, row := range about {
 				t.cwd = uriPath(parseMessage(row.str("data")).text(7))
 			}
 			// The last prompt, what came last and whatever isn't done.
-			steps, ok := query(db, `
+			steps, read := query(db, `
 				WITH turn AS (SELECT max(idx) AS first, (SELECT max(idx) FROM steps) AS last FROM steps WHERE step_type = 14)
 				SELECT step_type, status, metadata, CASE WHEN step_type IN (14, 15, 17) OR status = 9 THEN step_payload END AS step FROM steps, turn
 				WHERE step_format = 0 AND length(step_payload) < 1000000
@@ -36,7 +36,7 @@ func antigravity(root string) reader {
 				run = first(about.text(12), run)
 				t.addAntigravity(parseMessage(s.str("step")), about, s.whole("step_type"), s.whole("status"))
 			}
-			ends, _ := query(db, "SELECT data FROM executor_metadata ORDER BY idx DESC LIMIT 1")
+			ends, readEnds := query(db, "SELECT data FROM executor_metadata ORDER BY idx DESC LIMIT 1")
 			for _, row := range ends {
 				end := parseMessage(row.str("data"))
 				if run == "" || end.text(9) != run {
@@ -51,7 +51,7 @@ func antigravity(root string) reader {
 					t.endTurn(time.Time{})
 				}
 			}
-			return []transcript{t}, ok
+			return []transcript{t}, ok && read && readEnds
 		},
 		// The titles, and which are of subagents.
 		complete: func(all []transcript) []transcript {

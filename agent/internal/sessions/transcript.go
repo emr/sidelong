@@ -19,6 +19,7 @@ type transcript struct {
 	failure               string // why the last turn stopped, if with an error
 	pending               []pendingTool
 	asked                 []question // what has no answer yet
+	asksForGood           bool       // they're still open when the app starts again
 	owner                 owner      // the process that has it open, for a tool that tells
 	runner                owner      // the process that worked on it last, and when, for a tool that only tells that
 	isOpen                *bool      // whether a process has it open; nil when the tool doesn't tell
@@ -135,7 +136,7 @@ func (t *transcript) fail(message string, at time.Time) {
 
 // endTurnUnlessSince: whatever went on before its process started stopped with an earlier one.
 func (t *transcript) endTurnUnlessSince(start time.Time) {
-	if t.goesOn() && t.lastActivity.Before(start.Add(-5*time.Second)) {
+	if t.goesOn() && !(t.asksForGood && len(t.asked) > 0) && t.lastActivity.Before(start.Add(-5*time.Second)) {
 		t.stop(time.Time{})
 	}
 }

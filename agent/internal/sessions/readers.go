@@ -3,6 +3,7 @@ package sessions
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -10,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
 )
 
 // The tools whose sessions can be read, as in Sidelong's Core/Agents/Sources/Transcripts.swift: when a tool's files
@@ -525,11 +526,16 @@ func kimi(root string) reader {
 
 func writeAheadLog(file string) []string { return []string{file + "-wal"} }
 
-// query returns a database's rows by column name; nil and false when it can't be read, e.g. because it's locked.
+// query returns a database's rows by column name; nil and false when it can't be read, e.g. because it's locked. One of another
+// shape has none.
 func query(db *sql.DB, text string, values ...any) ([]object, bool) {
+	isShape := func(err error) bool {
+		var problem *sqlite.Error
+		return errors.As(err, &problem) && problem.Code()&0xff == 1 // SQLITE_ERROR
+	}
 	rows, err := db.Query(text, values...)
 	if err != nil {
-		return nil, false
+		return nil, isShape(err)
 	}
 	defer rows.Close()
 	names, _ := rows.Columns()
@@ -554,7 +560,10 @@ func query(db *sql.DB, text string, values ...any) ([]object, bool) {
 		}
 		out = append(out, o)
 	}
-	return out, rows.Err() == nil
+	if err := rows.Err(); err != nil {
+		return nil, isShape(err)
+	}
+	return out, true
 }
 
 // openDatabase opens another program's database read-only. Without a write-ahead log nobody has it open, and reading it as

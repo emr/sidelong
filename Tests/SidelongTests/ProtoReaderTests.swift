@@ -118,15 +118,18 @@ final class ProtoReaderTests: XCTestCase {
     private func hash(_ n: Int) -> String { String(format: "%064x", n) }
 
     /// A chat whose last turn has these steps. `list` puts the turns in rows of their own.
-    private func host(_ steps: [Proto], run: Proto?, pending: String? = nil, list: Bool = false, parent: String = "") throws -> Transcript? {
+    private func host(_ steps: [Proto], run: Proto?, pending: String? = nil, answered: String? = nil, list: Bool = false, parent: String = "",
+                      hasTimes: Bool = true) throws -> Transcript? {
         home = try FakeHome()
-        let promptBlob = Proto().with(1, "Paint the lantern").with(25, 1_767_348_000_000)
+        var promptBlob = Proto().with(1, "Paint the lantern")
+        if hasTimes { promptBlob = promptBlob.with(25, 1_767_348_000_000) }
         var turn = Proto().with(1, hash: hash(1))
         for i in steps.indices { turn = turn.with(2, hash: hash(10 + i)) }
         if let run { turn = turn.with(17, run) }
         var state = Proto()
         if !list { state = state.with(8, hash: hash(3)).with(8, hash: hash(2)) }
         if let pending { state = state.with(4, pending) }
+        if let answered { state = state.with(34, answered) }
         let header = #"{"turns":[4,6]}"#
         let root = list ? String(format: "%02x000000", header.utf8.count) + Proto.hex(header) + state.hex : state.hex
         let blobs = [(1, promptBlob.hex), (2, Proto().with(1, turn).hex), (9, root)] + steps.enumerated().map { (10 + $0.offset, $0.element.hex) }
@@ -161,6 +164,8 @@ final class ProtoReaderTests: XCTestCase {
         XCTAssertEqual(try host([said], run: run(4))?.lastEvent, .interrupted)
         XCTAssertNil(try XCTUnwrap(host([said], run: nil)).turnOver)
         XCTAssertNil(try host([said], run: run(2), parent: "s0"))
+        // One from before they had times isn't new because its file is.
+        XCTAssertNil(try host([Proto().with(1, Proto().with(1, "It is red."))], run: nil, hasTimes: false))
     }
 
     func testGrokBuild2Asks() throws {
@@ -169,24 +174,33 @@ final class ProtoReaderTests: XCTestCase {
         XCTAssertEqual(t.asked.map(\.text), ["Which color?"])
         t = try XCTUnwrap(host([Proto().with(2, Proto().with(23, Proto().with(1, question).with(2, Proto().with(1, "Red"))).with(57, "c"))], run: run(1)))
         XCTAssertEqual(t.asked, [])
-        t = try XCTUnwrap(host([], run: run(1), pending: #"{"role":"assistant","content":[{"type":"text","text":"x"},{"type":"tool-call","toolCallId":"c","toolName":"AskQuestion","args":{"questions":[{"prompt":"Which color?"}]}}]}"#))
+        let calls = #"{"role":"assistant","content":[{"type":"text","text":"x"},{"type":"tool-call","toolCallId":"c","toolName":"AskQuestion","args":{"questions":[{"prompt":"Which color?"}]}},{"type":"tool-call","toolCallId":"d","toolName":"Shell","args":{"command":"make"}}]}"#
+        t = try XCTUnwrap(host([], run: run(1), pending: calls))
         XCTAssertEqual(t.asked.map(\.text), ["Which color?"])
+        // The other call of the same reply still runs.
+        let answered = Proto().with(2, Proto().with(23, Proto().with(1, question).with(2, Proto().with(1, "Red"))).with(57, "c"))
+        for t in [try host([answered], run: run(1), pending: calls), try host([], run: run(1), pending: calls, answered: "c")] {
+            XCTAssertEqual(t?.asked, [])
+            XCTAssertEqual(t?.pending.map(\.summary), ["Bash: make"])
+        }
     }
 
     // MARK: Cursor
 
-    private func cursor(_ status: String, _ last: String, header: String = "", generating: String = "") throws -> [Transcript] {
+    private let lantern = #","workspaceIdentifier":{"uri":{"fsPath":"/Users/me/paper-lantern"}}"#
+
+    private func cursor(_ status: String, _ last: String, place: String? = nil, header: String = "", generating: String = "", more sql: String = "") throws -> [Transcript] {
         home = try FakeHome()
         let more = (0..<20).map { "INSERT INTO cursorDiskKV VALUES ('bubbleId:s1:x\($0)', '{\"type\":2}');" }.joined()
         try home.database("state.vscdb", """
             CREATE TABLE composerHeaders (composerId TEXT, value TEXT, lastUpdatedAt INTEGER, isArchived INTEGER, isSubagent INTEGER);
             CREATE TABLE cursorDiskKV (key TEXT UNIQUE, value BLOB);
-            INSERT INTO composerHeaders VALUES ('s1', '{"name":"Lanterns","workspaceIdentifier":{"uri":{"fsPath":"/Users/me/paper-lantern"}}\(header)}', 1767348009000, 0, 0),
+            INSERT INTO composerHeaders VALUES ('s1', '{"name":"Lanterns"\(place ?? lantern)\(header)}', 1767348009000, 0, 0),
                 ('old', '{}', 1767048009000, 0, 0), ('gone', '{}', 1767348009000, 1, 0), ('sub', '{}', 1767348009000, 0, 1), ('draft', '{"isDraft":true}', 1767348009000, 0, 0);
             INSERT INTO cursorDiskKV SELECT 'composerData:' || composerId, '{}' FROM composerHeaders WHERE composerId <> 's1';
             INSERT INTO cursorDiskKV VALUES ('composerData:s1', CAST('{"status":"\(status)","generatingBubbleIds":[\(generating)],"fullConversationHeadersOnly":[{"bubbleId":"b0","type":2},{"bubbleId":"b1","type":1},\((0..<20).map { "{\"bubbleId\":\"x\($0)\",\"type\":2}" }.joined(separator: ",")),{"bubbleId":"b2","type":2}]}' AS BLOB)),
                 ('bubbleId:s1:b1', '{"type":1,"text":"Paint the lantern","createdAt":"2026-01-02T10:00:00.000Z"}'), ('bubbleId:s1:b2', '\(last)');
-            \(more)
+            \(more) \(sql)
             """)
         let reader = CursorTranscripts(database: home.folder("state.vscdb"), hosts: [])
         return reader.complete(reader.files().flatMap { reader.read($0) ?? [] })
@@ -205,6 +219,34 @@ final class ProtoReaderTests: XCTestCase {
         XCTAssertEqual(t.turnOver, false)
         t = try cursor("completed", said, header: #","hasPendingPlan":true"#)[0]
         XCTAssertEqual(t.asked.map(\.text), ["Plan"])
+        t.endTurn(unlessSince: utc("2026-01-02T11:00:00Z"))
+        XCTAssertEqual(t.asked.map(\.text), ["Plan"], "it still waits after a restart")
+        // The date of the chat needn't move while it works.
+        t = try cursor("generating", #"{"type":2,"text":"It is red.","createdAt":"2026-01-02T10:20:00.000Z"}"#)[0]
+        XCTAssertEqual(t.lastActivity, utc("2026-01-02T10:20:00Z"))
+    }
+
+    func testCursorFolders() throws {
+        func cwd(_ place: String) throws -> String? { try cursor("completed", "{}", place: #","workspaceIdentifier":\#(place)"#).first?.cwd }
+        XCTAssertEqual(try cwd(#"{"configPath":{"fsPath":"/Users/me/lanterns/all.code-workspace"}}"#), "/Users/me/lanterns")
+        XCTAssertEqual(try cwd(#"{"configPath":{"fsPath":"/Users/me/Library/Cursor/Workspaces/1767348/workspace.json"}}"#), AgentFiles.home.path)
+        XCTAssertEqual(try cwd(#"{"id":"empty-window"}"#), AgentFiles.home.path)
+    }
+
+    /// Only the last few are read, but those that wait first.
+    func testCursorHasOtherChats() throws {
+        let more = (0..<12).map { """
+            INSERT INTO composerHeaders VALUES ('n\($0)', '{}', 1767348010000, 0, 0);
+            INSERT INTO cursorDiskKV VALUES ('composerData:n\($0)', '{}');
+            """ }.joined()
+        XCTAssertFalse(try cursor("generating", "{}", more: more).contains { $0.id == "s1" })
+        XCTAssertEqual(try cursor("generating", "{}", header: #","hasBlockingPendingActions":true"#, more: more).first?.id, "s1")
+        // One that is broken hides no others.
+        let broken = """
+            INSERT INTO composerHeaders VALUES ('b1', '{"na', 1767348010000, 0, 0), ('b2', '{}', 1767348010000, 0, 0);
+            INSERT INTO cursorDiskKV VALUES ('composerData:b1', '{}'), ('composerData:b2', '');
+            """
+        XCTAssertEqual(try cursor("generating", #"{"type"#, more: broken).map(\.lastPrompt), ["Paint the lantern"])
     }
 
     func testCursorTools() throws {
@@ -222,8 +264,11 @@ final class ProtoReaderTests: XCTestCase {
         // Calls of a chat that was stopped stay as they were.
         t = try cursor("aborted", command)[0]
         XCTAssertEqual(t.pending, [])
-        t = try cursor("generating", call("ask_question", "completed", #"{\"questions\":[{\"prompt\":\"Which color?\"}]}"#, answer: "pending"))[0]
-        XCTAssertEqual(t.asked.map(\.text), ["Which color?"])
+        for header in ["", #","hasBlockingPendingActions":true"#] {
+            t = try cursor("generating", call("ask_question", "completed", #"{\"questions\":[{\"prompt\":\"Which color?\"}]}"#, answer: "pending"), header: header)[0]
+            XCTAssertEqual(t.asked.map(\.text), ["Which color?"])
+            XCTAssertEqual(t.asked.map(\.kind), [.answer])
+        }
     }
 
     /// An app has its sessions wherever they are, and only its own.

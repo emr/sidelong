@@ -76,6 +76,8 @@ struct AgentSession: Identifiable, Equatable, Sendable {
     var isNested = false
     /// When its process started, for one whose id is made from the process id.
     var started: Date? = nil
+    /// It runs on another computer of the workspace.
+    var isElsewhere = false
     let status: Status
     /// When `status` last changed.
     var since: Date? = nil

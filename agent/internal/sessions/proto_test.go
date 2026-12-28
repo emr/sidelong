@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -122,12 +124,17 @@ func TestAntigravity(t *testing.T) {
 // The chats of version 2 and of its desktop app.
 func TestGrokBuild2(t *testing.T) {
 	hashed := func(n int) string { return strings.Repeat("\x00", 31) + string(rune(n)) }
+	hasTimes, answered := true, ""
 	read := func(run proto, pending string, isList bool, parent string, steps ...proto) []transcript {
 		root, rows := t.TempDir(), ""
 		put := func(n int, value proto) {
 			rows += fmt.Sprintf("INSERT INTO cursorDiskKV VALUES ('agentKv:blob:%x', %s);", hashed(n), value.sql())
 		}
-		put(1, proto{}.with(1, "Paint the lantern").with(25, 1767348000000))
+		prompt := proto{}.with(1, "Paint the lantern")
+		if hasTimes {
+			prompt = prompt.with(25, 1767348000000)
+		}
+		put(1, prompt)
 		turn, state := proto{}.with(1, hashed(1)), proto{}
 		for i, s := range steps {
 			turn = turn.with(2, hashed(10+i))
@@ -142,6 +149,9 @@ func TestGrokBuild2(t *testing.T) {
 		}
 		if pending != "" {
 			state = state.with(4, pending)
+		}
+		if answered != "" {
+			state = state.with(34, answered)
 		}
 		if header := `{"turns":[4,6]}`; isList {
 			state = append(append(binary.LittleEndian.AppendUint32(nil, uint32(len(header))), header...), state...)
@@ -184,13 +194,40 @@ func TestGrokBuild2(t *testing.T) {
 
 	question := proto{}.with(1, proto{}.with(2, proto{}.with(1, "q").with(2, "Which color?")))
 	asks(t, read(status(1), "", false, "", proto{}.with(2, proto{}.with(23, question).with(57, "c")))[0], answer, "Which color?")
-	asks(t, read(status(1), "", false, "", proto{}.with(2, proto{}.with(23, question.with(2, proto{}.with(1, "Red"))).with(57, "c")))[0], "", "")
-	asks(t, read(status(1), `{"role":"assistant","content":[{"type":"text","text":"x"},{"type":"tool-call","toolCallId":"c","toolName":"AskQuestion","args":{"questions":[{"prompt":"Which color?"}]}}]}`,
-		false, "")[0], answer, "Which color?")
+	red := proto{}.with(2, proto{}.with(23, question.with(2, proto{}.with(1, "Red"))).with(57, "c"))
+	asks(t, read(status(1), "", false, "", red)[0], "", "")
+	calls := `{"role":"assistant","content":[{"type":"text","text":"x"},{"type":"tool-call","toolCallId":"c","toolName":"AskQuestion","args":{"questions":[{"prompt":"Which color?"}]}},
+		{"type":"tool-call","toolCallId":"d","toolName":"Shell","args":{"command":"make"}}]}`
+	asks(t, read(status(1), calls, false, "")[0], answer, "Which color?")
+	// The other call of the same reply still runs.
+	for _, x := range [][]transcript{read(status(1), calls, false, "", red), func() []transcript { answered = "c"; return read(status(1), calls, false, "") }()} {
+		asks(t, x[0], "", "")
+		expect(t, x[0], "/home/me/paper-lantern", "Lanterns", "Bash: make", &no)
+	}
+	// One from before they had times isn't new because its file is.
+	if hasTimes, answered = false, ""; len(read(nil, "", false, "", proto{}.with(1, proto{}.with(1, "It is red.")))) != 0 {
+		t.Fatal("a chat without times is shown")
+	}
+}
+
+// A folder that can't be read is tried again at every look, which must leave nothing open.
+func TestHostWithoutMeta(t *testing.T) {
+	file := write(t, t.TempDir(), "sessions/s1/session.sqlite")
+	database(t, file, "CREATE TABLE cursorDiskKV (key TEXT, value BLOB);")
+	before := runtime.NumGoroutine()
+	for range 50 {
+		if _, ok := readHost(file); ok {
+			t.Fatal("it was read")
+		}
+	}
+	if after := runtime.NumGoroutine(); after > before+5 {
+		t.Fatal(before, after)
+	}
 }
 
 func TestCursor(t *testing.T) {
-	read := func(status, last, header, generating string) transcript {
+	place, more := `,"workspaceIdentifier":{"uri":{"fsPath":"/home/me/paper-lantern"}}`, ""
+	all := func(status, last, header, generating string) []transcript {
 		t.Helper()
 		root, ids, rows := t.TempDir(), "", ""
 		for i := range 20 {
@@ -201,15 +238,23 @@ func TestCursor(t *testing.T) {
 		database(t, file, `
 			CREATE TABLE composerHeaders (composerId TEXT, value TEXT, lastUpdatedAt INTEGER, isArchived INTEGER, isSubagent INTEGER);
 			CREATE TABLE cursorDiskKV (key TEXT UNIQUE, value BLOB);
-			INSERT INTO composerHeaders VALUES ('s1', '{"name":"Lanterns","workspaceIdentifier":{"uri":{"fsPath":"/home/me/paper-lantern"}}`+header+`}', 1767348009000, 0, 0),
+			INSERT INTO composerHeaders VALUES ('s1', '{"name":"Lanterns"`+place+header+`}', 1767348009000, 0, 0),
 				('old', '{}', 1767048009000, 0, 0), ('gone', '{}', 1767348009000, 1, 0), ('sub', '{}', 1767348009000, 0, 1), ('draft', '{"isDraft":true}', 1767348009000, 0, 0);
 			INSERT INTO cursorDiskKV SELECT 'composerData:' || composerId, '{}' FROM composerHeaders WHERE composerId <> 's1';
 			INSERT INTO cursorDiskKV VALUES ('composerData:s1', CAST('{"status":"`+status+`","generatingBubbleIds":[`+generating+`],"fullConversationHeadersOnly":[{"bubbleId":"b0","type":2},
 					{"bubbleId":"b1","type":1},`+ids+`{"bubbleId":"b2","type":2}]}' AS BLOB)),
-				('bubbleId:s1:b1', '{"type":1,"text":"Paint the lantern","createdAt":"2026-01-02T10:00:00.000Z"}'), ('bubbleId:s1:b2', `+sqlText(last)+`);`+rows)
+				('bubbleId:s1:b1', '{"type":1,"text":"Paint the lantern","createdAt":"2026-01-02T10:00:00.000Z"}'), ('bubbleId:s1:b2', `+sqlText(last)+`);`+rows+more)
 		r := cursor(root)
 		found, ok := r.read(r.files()[0])
-		if found = r.complete(append(found, found...)); !ok || len(found) != 1 || found[0].id != "s1" || found[0].app != cursorApp {
+		if found = r.complete(append(found, found...)); !ok {
+			t.Fatalf("%+v", found)
+		}
+		return found
+	}
+	read := func(status, last, header, generating string) transcript {
+		t.Helper()
+		found := all(status, last, header, generating)
+		if len(found) != 1 || found[0].id != "s1" || found[0].app != cursorApp {
 			t.Fatalf("%+v", found)
 		}
 		return found[0]
@@ -225,7 +270,13 @@ func TestCursor(t *testing.T) {
 		t.Fatalf("%+v", x)
 	}
 	expect(t, read("completed", said, "", `"b2"`), folder, "Lanterns", "", &no)
-	asks(t, read("completed", said, `,"hasPendingPlan":true`, ""), approval, "Plan")
+	x = read("completed", said, `,"hasPendingPlan":true`, "")
+	x.endTurnUnlessSince(time.Date(2026, 1, 2, 11, 0, 0, 0, time.UTC)) // it still waits after a restart
+	asks(t, x, approval, "Plan")
+	// The date of the chat needn't move while it works.
+	if x = read("generating", `{"type":2,"text":"It is red.","createdAt":"2026-01-02T10:20:00.000Z"}`, "", ""); x.lastActivity.UTC().Minute() != 20 {
+		t.Fatal(x.lastActivity)
+	}
 
 	call := func(name, status, input, answer string) string {
 		return fmt.Sprintf(`{"type":2,"createdAt":"2026-01-02T10:00:05.000Z","toolFormerData":{"toolCallId":"c","name":"%s","status":"%s","rawArgs":"","params":%q,"additionalData":{"status":"%s"}}}`, name, status, input, answer)
@@ -238,7 +289,34 @@ func TestCursor(t *testing.T) {
 	expect(t, read("generating", `{"type":2,"toolFormerData":{"toolCallId":"c","name":"edit_file_v2","status":"loading","params":"{\"relativeWorkspacePath\":\"/a/lamp.svg\"}"}}`, "", ""),
 		folder, "Lanterns", "edit_file_v2: lamp.svg", &no)
 	expect(t, read("aborted", command, "", ""), folder, "Lanterns", "", &yes) // a chat's calls stay as they were when it stopped
-	asks(t, read("generating", call("ask_question", "completed", `{"questions":[{"prompt":"Which color?"}]}`, "pending"), "", ""), answer, "Which color?")
+	const blocked = `,"hasBlockingPendingActions":true`
+	for _, header := range []string{"", blocked} {
+		asks(t, read("generating", call("ask_question", "completed", `{"questions":[{"prompt":"Which color?"}]}`, "pending"), header, ""), answer, "Which color?")
+	}
+
+	// Only the last few are read, but those that wait first.
+	for i := range 12 {
+		more += fmt.Sprintf(`INSERT INTO composerHeaders VALUES ('n%d', '{}', 1767348010000, 0, 0); INSERT INTO cursorDiskKV VALUES ('composerData:n%d', '{}');`, i, i)
+	}
+	if found := all("generating", "{}", "", ""); slices.ContainsFunc(found, func(x transcript) bool { return x.id == "s1" }) {
+		t.Fatalf("%+v", found)
+	}
+	if found := all("generating", "{}", blocked, ""); found[0].id != "s1" {
+		t.Fatalf("%+v", found)
+	}
+	// One that is broken hides no others.
+	more = `INSERT INTO composerHeaders VALUES ('b1', '{"na', 1767348010000, 0, 0), ('b2', '{}', 1767348010000, 0, 0);
+		INSERT INTO cursorDiskKV VALUES ('composerData:b1', '{}'), ('composerData:b2', '');`
+	expect(t, read("generating", `{"type`, "", ""), folder, "Lanterns", "", &no)
+	more = ""
+
+	for want, where := range map[string]string{
+		"/home/me/lanterns": `{"configPath":{"fsPath":"/home/me/lanterns/all.code-workspace"}}`,
+		home():              `{"configPath":{"fsPath":"/home/me/.config/Cursor/Workspaces/1767348/workspace.json"}}`,
+	} {
+		place = `,"workspaceIdentifier":` + where
+		expect(t, read("completed", said, "", ""), want, "Lanterns", "", &yes)
+	}
 }
 
 // An app has its sessions wherever they are, and only its own.

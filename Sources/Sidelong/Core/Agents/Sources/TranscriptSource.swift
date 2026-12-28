@@ -18,6 +18,8 @@ struct Transcript: Equatable, Sendable {
     private(set) var pending: [PendingTool] = []
     /// What the agent asked and has no answer to yet.
     private(set) var asked: [Question] = []
+    /// They're still open when the app starts again.
+    var asksForGood = false
     /// The process that has it open, for a tool that tells.
     var process: Process?
     /// The process that worked on it last, and when, for a tool that only tells that.
@@ -94,7 +96,7 @@ struct Transcript: Equatable, Sendable {
 
     /// Whatever went on before its process started stopped with an earlier one.
     mutating func endTurn(unlessSince start: Date) {
-        if turnOver == false, lastActivity ?? .distantPast < start.addingTimeInterval(-5) { endTurn(.interrupted, at: nil) }
+        if turnOver == false, !asksForGood || asked.isEmpty, lastActivity ?? .distantPast < start.addingTimeInterval(-5) { endTurn(.interrupted, at: nil) }
     }
 
     mutating func touch(_ date: Date?) { lastActivity = date ?? lastActivity }

@@ -43,6 +43,7 @@ struct ProtoMessage: Sendable {
     func string(_ field: Int) -> String? {
         texts[field]?.last.flatMap { $0.isEmpty ? nil : String(decoding: $0, as: UTF8.self) }
     }
+    func strings(_ field: Int) -> [String] { (texts[field] ?? []).map { String(decoding: $0, as: UTF8.self) } }
     /// Empty when it's missing.
     subscript(_ field: Int) -> ProtoMessage { ProtoMessage(texts[field]?.last ?? []) }
     func hex(_ field: Int) -> [String] { (texts[field] ?? []).map(Self.hex) }
