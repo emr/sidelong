@@ -164,9 +164,7 @@ final class SidePanel: ObservableObject {
     nonisolated private static let margin: CGFloat = 8
 
     private var frame: NSRect? {
-        let saved = UserDefaults.standard.object(forKey: "app.uiScale") as? Double ?? 1
-        let scale = min(max(saved, UIScale.min), UIScale.max)
-        return screen.map { Self.frame(in: $0.visibleFrame, scale: scale) }
+        screen.map { Self.frame(in: $0.visibleFrame, scale: UIScale.saved) }
     }
 
     nonisolated static func frame(in area: NSRect, scale: Double) -> NSRect {
@@ -345,10 +343,10 @@ private extension NSScreen {
 
 struct SidePanelView: View {
     let panel: SidePanel
-    @AppStorage("app.uiScale") private var uiScale = 1.0
+    @AppStorage(UIScale.key) private var uiScale = 1.0
 
     var body: some View {
-        let radius = Theme.Radius.panel * min(max(uiScale, UIScale.min), UIScale.max)   // the dock's corners grow too
+        let radius = Theme.Radius.panel * UIScale.clamped(uiScale)   // the dock's corners grow too
         DashboardView(isPanel: true)
             .environment(\.isOnGlass, true)
             .background { GlassSheet(radius: radius) }

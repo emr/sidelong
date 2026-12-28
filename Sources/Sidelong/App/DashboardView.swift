@@ -6,10 +6,10 @@ import ServiceManagement
 struct DashboardWindow: View {
     @EnvironmentObject var modules: ModuleRegistry
     @StateObject private var window = MainWindowController()
-    @AppStorage("app.uiScale") private var uiScale = 1.0
+    @AppStorage(UIScale.key) private var uiScale = 1.0
 
     var body: some View {
-        let s = min(max(uiScale, UIScale.min), UIScale.max)
+        let s = UIScale.clamped(uiScale)
         DashboardView()
             // The unscaled layout reflows down to 380 pt wide; the window's minimum grows with the scale.
             .frame(minWidth: 380 * s, idealWidth: 540, minHeight: 500, idealHeight: 1400)
@@ -29,7 +29,7 @@ struct DashboardWindow: View {
 struct DashboardView: View {
     var isPanel = false
     @EnvironmentObject var modules: ModuleRegistry
-    @AppStorage("app.uiScale") private var uiScale = 1.0
+    @AppStorage(UIScale.key) private var uiScale = 1.0
     @ObservedObject private var updater = Updater.shared
     @StateObject private var swipes = Swipes()
     /// As tall as last time, so nothing moves at launch.
@@ -38,7 +38,7 @@ struct DashboardView: View {
 
     /// Scales the whole UI: lay the content out at (window size / scale), then magnify it to fill the window.
     var body: some View {
-        let s = min(max(uiScale, UIScale.min), UIScale.max)
+        let s = UIScale.clamped(uiScale)
         GeometryReader { geo in
             content(height: geo.size.height / s)
                 .frame(width: geo.size.width / s, height: geo.size.height / s)
@@ -151,7 +151,7 @@ private struct UndoButton: View {
 struct SettingsButton: View {
     @EnvironmentObject var modules: ModuleRegistry
     @EnvironmentObject var panel: SidePanel
-    @AppStorage("app.uiScale") private var uiScale = 1.0
+    @AppStorage(UIScale.key) private var uiScale = 1.0
     @State private var isOpen = false
     /// The scale while the slider is dragged. Applied on release: the popover moves with the layout.
     @State private var draft: Double?

@@ -8,7 +8,7 @@ struct SidelongApp: App {
     @StateObject private var panel: SidePanel
     @StateObject private var alerts: AlertCenter
     private let statusItem: StatusItem
-    @AppStorage("app.uiScale") private var uiScale = 1.0
+    @AppStorage(UIScale.key) private var uiScale = 1.0
     @Environment(\.openWindow) private var openWindow
 
     init() {
@@ -69,8 +69,4 @@ struct MenuBarMenu: View {
             Button("Quit") { NSApp.terminate(nil) }.keyboardShortcut("q")
         }
     }
-}
-
-enum UIScale {
-    static let min = 0.7, max = 2.0, step = 0.1
 }
