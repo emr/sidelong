@@ -96,7 +96,6 @@ private struct MemberProblems: View {
     @ObservedObject var devices: MemberDevices
 
     var body: some View {
-        if devices.needsDDC { InstallDDC() }
         if devices.needsPermission { InputMonitoringProblem(text: "Needs Input Monitoring for your keyboards and mice.") }
     }
 }
@@ -303,7 +302,6 @@ struct WorkspaceSetup: View {
                 SetupButton("No") { workspace.answer(m, isSame: false) }
             }
         }
-        if !workspace.monitors.isEmpty, !DDC.isInstalled { InstallDDC() }
         ForEach(workspace.monitors) { monitor($0) }
         if workspace.monitors.isEmpty, workspace.maybes.isEmpty, store.config.computers.contains(where: { store.isConnected($0.id) }) {
             HStack(spacing: 8) {
@@ -324,10 +322,11 @@ struct WorkspaceSetup: View {
                     .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
             }
         }
-        if toChoose.isEmpty, !missing.isEmpty, DDC.isInstalled || workspace.shows[m.id] != nil {
+        if toChoose.isEmpty, !missing.isEmpty {
             if workspace.shows[m.id] == nil {
                 // Most monitors have this setting on; some call it "DDC/CI" in their own menu.
-                ProblemLine(text: "\(m.identity.name) doesn't answer. Turn on DDC/CI in its own menu.")
+                ProblemLine(text: workspace.unreachable.contains(m.id) ? "This Mac can't switch \(m.identity.name) through its dock or adapter."
+                    : "\(m.identity.name) doesn't answer. Turn on DDC/CI in its own menu.")
             } else if workspace.asks(m) {
                 SetupQuestion("What does \(m.identity.name) show now?") {
                     ForEach(missing.filter(store.isConnected), id: \.raw) { id in
@@ -367,24 +366,6 @@ struct WorkspaceSetup: View {
             Spacer(minLength: 0)
         }
         .padding(10).background(RoundedRectangle(cornerRadius: 8).fill(Theme.background))
-    }
-}
-
-/// The tool that talks to the monitor isn't part of macOS.
-private struct InstallDDC: View {
-    @StateObject private var installer = DDCInstaller()
-
-    var body: some View {
-        if installer.canInstall {
-            SetupQuestion("Switching monitors needs m1ddc.") {
-                SetupButton(installer.isRunning ? "Installing…" : "Install", isMain: true) { installer.install() }.disabled(installer.isRunning)
-            }
-            if installer.hasFailed { ProblemLine(text: "Homebrew couldn't install it. Run: brew install m1ddc") }
-        } else {
-            SetupQuestion("Switching monitors needs BetterDisplay and its command-line tool.") {
-                SetupButton("Get it", isMain: true) { NSWorkspace.shared.open(URL(string: "https://github.com/waydabber/betterdisplaycli")!) }
-            }
-        }
     }
 }
 
@@ -428,38 +409,6 @@ enum AgentInstall {
     static func command(_ os: String, mac: String?) -> String {
         os == "windows" ? (mac.map { "$env:SIDELONG_MAC='\($0)'; " } ?? "") + "irm \(folder)install.ps1 | iex"
             : "curl -fL \(folder)install.sh | sh" + (mac.map { " -s -- \($0)" } ?? "")
-    }
-}
-
-/// Installs m1ddc with the user's Homebrew, when they ask for it.
-@MainActor
-final class DDCInstaller: ObservableObject {
-    @Published private(set) var isRunning = false
-    @Published private(set) var hasFailed = false
-
-    /// m1ddc only works on Apple chips, and Homebrew has it only for those.
-    private static let brew = "/opt/homebrew/bin/brew"
-    var canInstall: Bool { FileManager.default.isExecutableFile(atPath: Self.brew) }
-
-    func install() {
-        guard !isRunning else { return }
-        isRunning = true
-        hasFailed = false
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: Self.brew)
-        p.arguments = ["install", "m1ddc"]
-        p.standardOutput = FileHandle.nullDevice
-        p.standardError = FileHandle.nullDevice
-        p.terminationHandler = { p in
-            let ok = p.terminationStatus == 0
-            Task { @MainActor in self.finished(ok) }
-        }
-        do { try p.run() } catch { finished(false) }
-    }
-
-    private func finished(_ ok: Bool) {
-        isRunning = false
-        hasFailed = !ok
     }
 }
 

@@ -275,17 +275,9 @@ remember("d2|Docs writer", [(270, 160, "Write the setup guide")], None, "Docs wr
 remember("d3|Planner", [(440, 395, "Plan the next release")], None, "Planner", "d3")
 remember("lantern", [(350, 290, "Fold the lantern in 3D", "It folds, but the shadow still jumps.")], None, "paper-lantern")
 
-# A monitor shared with a PC, with a stand-in for m1ddc.
+# A monitor shared with a PC. run.sh makes one up that answers.
 write(home / ".config/sidelong/displays.json", json.dumps({
     "monitor": "DELL U2723QE", "macInput": 17, "pcInput": 15, "pcHost": "127.0.0.1", "travellingKeyboard": "Keychron"}))
-write(pathlib.Path(sys.argv[1]), """#!/bin/sh
-case "$*" in
-  "display list") echo "[1] DELL U2723QE (demo)"; echo "[2] XENEON EDGE (demo)";;
-  *"get input") echo 17;;
-  *"get luminance") echo 70;;
-  *"get contrast") echo 60;;
-esac
-""", 0o755)
 
 # Settings, with plan limits as if just fetched and the agents' earlier turns.
 CLAUDE = {"id": "claude-code", "name": "Claude Code", "symbol": "sparkle"}

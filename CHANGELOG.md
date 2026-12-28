@@ -13,7 +13,8 @@ Each release gets a section here, newest first. The release workflow uses it as 
 - Agent Runtimes: the AI sessions on the other computers of your workspace.
 - Updates inside the app: Sidelong looks for a new version once a day, and one click installs it and restarts.
 - Several accounts on one Mac can share the Sidelong in Applications: when one of them updates it, it restarts by itself in the others.
-- Intel Macs: Sidelong now also runs on a Mac with an Intel processor, and controls its monitors without `m1ddc`.
+- Displays: Sidelong now talks to your monitors itself, so you no longer need `m1ddc` or BetterDisplay. That includes monitors on the HDMI port of an M1 or M2 Mac. Two monitors of the same model each have their own levels, monitors that don't count to 100 get the right ones, and a slider only shows for what a monitor has. If one doesn't answer, Sidelong says what to do.
+- Intel Macs: Sidelong now also runs on a Mac with an Intel processor.
 - Side panel: without a XENEON EDGE, Sidelong slides in from the right edge of your screen. Click the menu-bar icon while the window is closed (a right-click shows the menu), rest the pointer at the edge, press ⌃⌥S, or open `sidelong://panel`. The pin keeps it open. It's on for new users without the monitor; everyone else can turn it on in the settings.
 - Notifications when an agent needs you. A click opens the window it runs in. On with the side panel, or turn them on in the settings.
 - Agent Runtimes: Open on a yellow card brings you to the window its session runs in, and the card is no longer yellow until it needs you again. So does reading a question in a Claude Projects thread.

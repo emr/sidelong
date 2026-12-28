@@ -71,6 +71,17 @@ struct MonitorIdentity: Codable, Hashable, Sendable {
 
     static let lg = "GSM"
 
+    /// From the first 128 bytes of an EDID. Nil if they're garbled.
+    init?(edid: [UInt8]) {
+        guard edid.count >= 128, edid.prefix(8) == [0, 255, 255, 255, 255, 255, 255, 0], edid.prefix(128).reduce(0, &+) == 0 else { return nil }
+        maker = Self.maker(UInt32(edid[8]) << 8 | UInt32(edid[9]))
+        product = Int(edid[11]) << 8 | Int(edid[10])
+        serial = edid[12..<16].reversed().reduce(0) { $0 << 8 | UInt32($1) }
+        // Its texts are in between the video modes, each up to a line break.
+        let text = [54, 72, 90, 108].first { edid[$0] == 0 && edid[$0 + 1] == 0 && edid[$0 + 3] == 0xFC }.map { edid[($0 + 5)..<($0 + 18)] }
+        name = String(decoding: text?.prefix { $0 != 0x0A } ?? [], as: UTF8.self).trimmingCharacters(in: .whitespaces)
+    }
+
     /// The maker's letters from the number macOS and EDID pack them in.
     static func maker(_ packed: UInt32) -> String {
         String(String.UnicodeScalarView([10, 5, 0].compactMap { UnicodeScalar(64 + (packed >> $0) & 31) }))

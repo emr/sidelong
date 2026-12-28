@@ -34,7 +34,7 @@ struct DisplaysView: View {
                     ForEach(module.screens) { s in
                         VStack(alignment: .leading, spacing: 2) {
                             screenRow(s)
-                            if !module.noLevels.contains(s.name) { sliders(s) }
+                            if module.controls(s).isEmpty { noLevels(s) } else { sliders(s) }
                         }
                     }
                 }
@@ -166,7 +166,7 @@ struct DisplaysView: View {
     /// Brightness and contrast side by side on one line; a screen with only brightness keeps the same column width. A value
     /// reads "–" until the monitor reports it (the HDMI link often doesn't answer).
     private func sliders(_ s: ScreenInfo) -> some View {
-        let controls = LevelBackend(s).controls
+        let controls = module.controls(s)
         return HStack(spacing: 16) {
             ForEach(controls) { c in levelSlider(s, c) }
             if controls.count < 2 { Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }
@@ -174,8 +174,15 @@ struct DisplaysView: View {
         .padding(.leading, 26)
     }
 
+    @ViewBuilder private func noLevels(_ s: ScreenInfo) -> some View {
+        if module.levelProblems[s.key] == .silent {
+            Text("Doesn't answer. Turn on DDC/CI in its own menu.").font(.boardSmall).foregroundStyle(Theme.secondary)
+                .fixedSize(horizontal: false, vertical: true).padding(.leading, 26)
+        }
+    }
+
     private func levelSlider(_ s: ScreenInfo, _ c: LevelControl) -> some View {
-        let value = module.levels[s.name]?[c]
+        let value = module.levels[s.key]?[c]
         return HStack(spacing: 6) {
             Image(systemName: c.symbol).font(.caption).foregroundStyle(Theme.secondary).frame(width: 14)
                 .help(c.label)

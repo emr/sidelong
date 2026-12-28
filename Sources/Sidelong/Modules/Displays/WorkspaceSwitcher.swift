@@ -14,6 +14,8 @@ final class WorkspaceSwitcher: ObservableObject {
     @Published private(set) var problem: String?
     /// What each shared monitor last said it shows, by monitor id. Nil when it doesn't answer.
     @Published private(set) var shows: [String: Int] = [:]
+    /// Shared monitors that this Mac shows, but can't talk to over their connection, such as a DisplayLink dock.
+    @Published private(set) var unreachable: Set<String> = []
     /// macOS doesn't let Sidelong switch the Logitech devices.
     @Published private(set) var needsPermission = false
     /// Monitors that may be shared, but have no serial number to tell.
@@ -143,7 +145,8 @@ final class WorkspaceSwitcher: ObservableObject {
     }
 
     private func tick() {
-        // The agents read the monitors every second, and another Mac every few seconds. This Mac takes over while they get no answer: each time runs a program.
+        // The agents read the monitors every second, and another Mac every few seconds. This Mac takes over while they get no
+        // answer.
         let answered = monitors.allSatisfy { m in shows[m.id] == 0 || readings[m.id]?.contains { $0.key != .mac } ?? false }
         let someoneIsThere = store.config.computers.contains { store.isConnected($0.id) }
         let pause: TimeInterval = check != nil || store.isSettingUp ? 1 : answered || !someoneIsThere ? 10 : 2
@@ -400,18 +403,22 @@ final class WorkspaceSwitcher: ObservableObject {
     }
 
     private func readInputs() {
-        guard !reading, !monitors.isEmpty, DDC.isInstalled else { return }
+        guard !reading, !monitors.isEmpty else { return }
         reading = true
         lastRead = Date()
         let names = monitors.compactMap { m in screens.ddcName(m.identity).map { (m.id, $0) } }
         readQueue.async {
-            let found = names.map { ($0.0, try? DDC.readInput($0.1, attempts: 2)) }
+            let found = names.map { id, name in (id, Result { try DDC.readInput(name) }) }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self.reading = false
                     guard self.timer != nil else { return }
                     // A read without an answer says nothing: through a MacBook's HDMI port that's half of them.
-                    let answers = found.compactMap { id, code in code.map { (id, $0) } }
+                    let answers = found.compactMap { id, code in (try? code.get()).map { (id, $0) } }
+                    let noLink = Set(found.filter { id, code in
+                        if case .failure = code { self.monitors.contains { $0.id == id && self.screens.connected.contains($0.identity) } } else { false }
+                    }.map(\.0))
+                    if noLink != self.unreachable { self.unreachable = noLink }
                     guard !answers.isEmpty else { return }
                     let away = self.awaySince.removeValue(forKey: .mac)
                     for (id, code) in answers { self.heard(id, code, from: .mac, awaySince: away) }
@@ -563,8 +570,8 @@ struct MacScreens {
     private(set) var all: [MonitorIdentity] = []
     /// Those that macOS sees now.
     private(set) var connected: [MonitorIdentity] = []
-    /// What macOS calls each of them, for when two have the same name.
-    private var uuids: [MonitorIdentity: String] = [:]
+    /// What macOS knows each of them by.
+    private var keys: [MonitorIdentity: String] = [:]
 
     mutating func update() {
         connected = []
@@ -573,7 +580,7 @@ struct MacScreens {
             let m = s.identity
             if !all.contains(m) { all.append(m) }
             if !connected.contains(m) { connected.append(m) }
-            uuids[m] = CGDisplayCreateUUIDFromDisplayID(s.id).map { CFUUIDCreateString(nil, $0.takeRetainedValue()) as String }
+            keys[m] = s.key
         }
     }
 
@@ -583,7 +590,7 @@ struct MacScreens {
         guard let it = alike.first(where: { $0 == m || $0.match(m) == .same }) else {
             return alike.allSatisfy { $0.match(m) == .maybe } ? m.name : nil
         }
-        return alike.count > 1 ? uuids[it] : m.name
+        return keys[it]
     }
 }
 
@@ -591,8 +598,6 @@ extension ScreenInfo {
     /// What the monitor says about itself, for telling whether another computer has the same one.
     var identity: MonitorIdentity {
         .init(maker: MonitorIdentity.maker(CGDisplayVendorNumber(id)), product: Int(CGDisplayModelNumber(id)),
-              serial: CGDisplaySerialNumber(id),
-              // macOS numbers two of the same model.
-              name: name.replacingOccurrences(of: #" \(\d+\)$"#, with: "", options: .regularExpression))
+              serial: CGDisplaySerialNumber(id), name: model)
     }
 }
