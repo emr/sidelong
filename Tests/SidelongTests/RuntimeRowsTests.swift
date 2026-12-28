@@ -159,19 +159,28 @@ final class RuntimeRowsTests: XCTestCase {
             XCTAssertEqual(rows.hosts.map(\.id), ids)
             XCTAssertEqual(rows.hosts.map(\.sessions.count), [1, 0, 0, 0])
         }
-        // What runs there isn't on a computer that's off.
-        func daemon(_ id: String, _ status: String) throws -> MulticaClient.Runtime {
-            try JSONDecoder().decode(MulticaClient.Runtime.self, from: Data(#"{"id":"r-\#(id)","name":"Claude","status":"\#(status)","daemonId":"\#(id)"}"#.utf8))
+    }
+
+    func testWhatRunsIsOnAComputerThatIsOn() throws {
+        func daemon(_ id: String, _ status: String, seen: Double = 60) throws -> MulticaClient.Runtime {
+            readings.homes[id] = "/home/anna"
+            return try JSONDecoder().decode(MulticaClient.Runtime.self, from: Data(
+                #"{"id":"r-\#(id)","name":"Claude","status":"\#(status)","daemonId":"\#(id)","lastSeenAt":"\#(ago(seen).ISO8601Format())"}"#.utf8))
         }
-        readings.snapshot = MulticaClient.Snapshot(runtimes: [try daemon("d1", "offline"), try daemon("d2", "online")], agents: [], active: [], ended: [], earlier: [])
-        XCTAssertEqual(rows.hosts.map(\.isOnline), [false, true])
-        XCTAssertEqual(rows.hosts.map(\.sessions.count), [0, 1])
+        func check(_ runtimes: [MulticaClient.Runtime], _ sessions: [Int], line: UInt = #line) {
+            readings.snapshot = MulticaClient.Snapshot(runtimes: runtimes, agents: [], active: [], ended: [], earlier: [])
+            XCTAssertEqual(rows.hosts.map(\.sessions.count), sessions, line: line)
+            XCTAssertEqual(rows.hosts.map(\.isOnline), sessions.map { $0 > 0 }, line: line)
+            XCTAssertEqual(rows.hosts.map(\.computer), sessions.map { $0 > 0 ? ComputerID("pc") : nil }, line: line)
+        }
+        addComputer([session("s", .busy, 5, in: garden)])
+        check([try daemon("d1", "offline"), try daemon("d2", "online")], [0, 1])
+        check([try daemon("d1", "offline", seen: 9000), try daemon("d2", "offline", seen: 2)], [0, 1])
         // Also if the workspace has the one that's off, and has it first.
         readings.computers.insert((.init(id: ComputerID("old"), name: "Old PC", os: "linux", user: "anna", home: "/home/anna", key: Data()),
                                    .init(isConnected: false, sessions: [], tools: ["claude-code"])), at: 0)
-        XCTAssertEqual(rows.hosts.map(\.isOnline), [false, true])
-        XCTAssertEqual(rows.hosts.map(\.computer), [nil, ComputerID("pc")])
-        XCTAssertEqual(rows.hosts.map(\.sessions.count), [0, 1])
+        check([try daemon("d1", "offline"), try daemon("d2", "online")], [0, 1])
+        check([try daemon("d1", "online"), try daemon("d2", "offline")], [1, 0])
     }
 
     // MARK: The inbox
