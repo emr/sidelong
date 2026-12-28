@@ -27,7 +27,7 @@ extension UsageLog {
 enum UsageLogs {
     static let all: [any UsageLog] = [
         ClaudeCodeLog(), CodexLog(), GeminiLog(), CopilotLog(), OpenCodeLog(), GrokLog(), QwenLog(), AmpLog(), DroidLog(),
-        GooseLog(), KimiLog(),
+        GooseLog(), KimiLog(), OpenCodeLog.kilo,
     ]
 }
 

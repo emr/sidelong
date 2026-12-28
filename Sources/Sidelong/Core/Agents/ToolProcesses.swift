@@ -22,9 +22,6 @@ extension ProcessTable {
         }
     }
 
-    /// When the first process with one of these names was started.
-    func started(named names: Set<String>) -> Date? { all.lazy.filter { names.contains($0.comm) }.map(\.start).min() }
-
     static func workingDirectory(_ pid: Int32) -> String? {
         var info = proc_vnodepathinfo()
         let size = Int32(MemoryLayout<proc_vnodepathinfo>.size)

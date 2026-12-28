@@ -99,6 +99,11 @@ struct Transcript: Equatable, Sendable {
         return words.flatMap { $0.isEmpty ? nil : $0 }
     }
 
+    /// The question in the arguments of the tool that asks the user.
+    static func question(_ input: JSONObject) -> String {
+        input.objects("questions").first?.string("question") ?? input.string("question") ?? input.string("message") ?? ""
+    }
+
     /// "Bash: npm test", "read_file: main.swift". Tools name their commands and arguments differently.
     static func summary(_ name: String, _ input: JSONObject) -> String {
         for key in ["command", "cmd"] {
@@ -108,6 +113,7 @@ struct Transcript: Equatable, Sendable {
                 return AgentText.toolSummary("Bash", ["command": line])
             }
         }
+        if let lines = input["commands"] as? [String], !lines.isEmpty { return AgentText.toolSummary("Bash", ["command": lines.joined(separator: "; ")]) }
         for key in ["file_path", "path", "absolute_path", "filePath", "target_file"] {
             if let path = input.string(key) { return "\(name): \(URL(fileURLWithPath: path).lastPathComponent)" }
         }
@@ -231,7 +237,8 @@ final class TranscriptSource: AgentSessionSource, @unchecked Sendable {
     private static func session(_ tool: AITool, _ t: Transcript, pid: Int32?, now: Date) -> AgentSession {
         let quiet = now.timeIntervalSince(t.lastActivity ?? .distantPast)
         let busy = switch t.turnOver {
-        case true?: false
+        // Some tools try again by themselves after an error.
+        case true?: t.failure != nil && quiet < 15
         // Still going, unless it was stopped without a note: an agent rarely says nothing for ten minutes.
         case false?: !t.pending.isEmpty || quiet < 10 * 60
         case nil: !t.pending.isEmpty || quiet < 60

@@ -4,8 +4,9 @@ enum AgentSources {
     /// Every tool whose sessions can be read, for `AgentStore`.
     static func all() -> [any AgentSessionSource] {
         let readers: [any TranscriptReader] = [
-            CodexTranscripts(), GeminiTranscripts(), CopilotTranscripts(), OpenCodeTranscripts(), GrokTranscripts(),
-            QwenTranscripts(), AmpTranscripts(), DroidTranscripts(), GooseTranscripts(), KimiTranscripts(),
+            CodexTranscripts(), GeminiTranscripts(), CopilotTranscripts(), OpenCodeTranscripts(), OpenCodeTranscripts.kilo, GrokTranscripts(),
+            QwenTranscripts(), AmpTranscripts(), DroidTranscripts(), GooseTranscripts(), KimiTranscripts(), ClineTranscripts(),
+            PiTranscripts.pi, PiTranscripts.ohMyPi, PiTranscripts.auggie, DevinTranscripts(), VibeTranscripts(),
         ]
         return [ClaudeCodeSource()] + readers.map(TranscriptSource.init)
     }
@@ -17,9 +18,11 @@ enum AgentSources {
         let known: [(AITool, URL)] = [
             (.claudeCode, AgentFiles.folder("CLAUDE_CONFIG_DIR", ".claude").appendingPathComponent("projects")),
             (.codex, CodexTranscripts().root), (.gemini, GeminiTranscripts().root), (.copilot, CopilotTranscripts().root),
-            (.cursor, apps.appendingPathComponent("Cursor")), (.openCode, OpenCodeTranscripts().root), (.grok, GrokTranscripts().root),
+            (.cursor, apps.appendingPathComponent("Cursor")), (.openCode, OpenCodeLog().root), (.grok, GrokTranscripts().root),
             (.qwen, QwenTranscripts().root), (.amp, AmpTranscripts().root), (.droid, DroidTranscripts().root), (.goose, GooseTranscripts().root),
-            (.kimi, KimiTranscripts().root),
+            (.kimi, KimiTranscripts().root), (.kilo, OpenCodeLog.kilo.root), (.cline, ClineTranscripts().root),
+            (.pi, PiTranscripts.pi.root), (.ohMyPi, PiTranscripts.ohMyPi.root), (.auggie, PiTranscripts.auggie.root),
+            (.devin, DevinTranscripts().root), (.vibe, VibeTranscripts().root),
         ]
         let others = [("Claude Desktop", apps.appendingPathComponent("Claude")), ("Multica", home.appendingPathComponent(".multica")),
                       ("Orca", apps.appendingPathComponent("orca"))]
@@ -95,56 +98,16 @@ struct QwenTranscripts: TranscriptReader {
     }
 }
 
-/// OpenCode: ~/.local/share/opencode/opencode*.db.
-struct OpenCodeTranscripts: TranscriptReader {
-    let tool = AITool.openCode
-    let commands: Set<String> = ["opencode"]
-    var root = AgentFiles.data("opencode")
-
-    func files() -> [URL] { OpenCodeLog(root: root).files() }
-    func companions(of file: URL) -> [URL] { OpenCodeLog(root: root).companions(of: file) }
-
-    func read(_ file: URL) -> [Transcript]? {
-        guard let db = SQLiteFile(file) else { return nil }
-        let new = db.hasTable("session_v2") && db.hasTable("session_message")
-        let role = new ? "type" : "json_extract(data, '$.role')"
-        let sessions = db.query("""
-            SELECT id, title, directory FROM \(new ? "session_v2" : "session") WHERE parent_id IS NULL
-            ORDER BY time_updated DESC LIMIT 10
-            """) ?? []
-        let found = sessions.compactMap { s -> Transcript? in
-            guard let id = s.string("id") else { return nil }
-            var t = Transcript(id: id)
-            t.cwd = s.string("directory"); t.title = s.string("title")
-            let messages = db.query("""
-                SELECT \(role) AS role, time_created, json_extract(data, '$.time.completed') AS completed,
-                       json_extract(data, '$.finish') AS finish
-                FROM \(new ? "session_message" : "message") WHERE session_id = ? ORDER BY time_created DESC LIMIT 6
-                """, [id]) ?? []
-            for m in messages.reversed() {
-                switch m.string("role") {
-                case "user": t.prompt(nil, at: m.date("time_created"))
-                case "assistant":
-                    t.lastEvent = .text
-                    t.touch(m.date("completed") ?? m.date("time_created"))
-                    // Each step of a turn is a message of its own; "tool-calls" means another one follows.
-                    if m.date("completed") != nil, m.string("finish") != "tool-calls" { t.endTurn(at: nil) } else { t.turnOver = false }
-                default: break
-                }
-            }
-            return t
-        }
-        return db.failed ? nil : found
-    }
-}
-
-/// Grok Build: ~/.grok/sessions/<escaped folder>/<session>/updates.jsonl and summary.json.
+/// Grok Build: ~/.grok/sessions/<escaped folder>/<session>/updates.jsonl, events.jsonl for the approvals, and summary.json.
+/// ~/.grok/active_sessions.json has the open ones with their processes.
 struct GrokTranscripts: TranscriptReader {
     let tool = AITool.grok
     let commands: Set<String> = ["grok"]
+    let tellsProcess = true
     var root = AgentFiles.folder("GROK_HOME", ".grok")
 
     func files() -> [URL] { AgentFiles.list(root.appendingPathComponent("sessions")) { $0.lastPathComponent == "updates.jsonl" } }
+    func companions(of file: URL) -> [URL] { [file.deletingLastPathComponent().appendingPathComponent("events.jsonl")] }
 
     func read(_ file: URL) -> [Transcript]? {
         let folder = file.deletingLastPathComponent()
@@ -163,14 +126,42 @@ struct GrokTranscripts: TranscriptReader {
             case "user_message_chunk": t.prompt(words, at: at)
             case "agent_message_chunk": t.reply(words, at: at); t.turnOver = false
             case "agent_thought_chunk": t.lastEvent = .thinking; t.turnOver = false; t.touch(at)
-            case "tool_call": t.toolStarted(u.string("toolCallId"), u.string("title"), u.object("rawInput") ?? [:], at: at)
+            case "tool_call":
+                let id = u.string("toolCallId"), input = u.object("rawInput") ?? [:]
+                t.toolStarted(id, u.string("title"), input, at: at)
+                switch u.object("_meta")?.object("x.ai/tool")?.string("name") ?? u.string("title") {
+                case "ask_user_question": t.ask(id, .answer, Transcript.question(input), at: at)
+                case "exit_plan_mode": t.ask(id, .approval, "Plan", at: at)
+                default: break
+                }
             case "tool_call_update" where ["completed", "failed"].contains(u.string("status") ?? ""):
                 t.toolFinished(u.string("toolCallId"), at: at)
-            case "turn_completed": t.endTurn(at: at)
+            case "turn_completed": t.endTurn(at: at, failure: u.string("stop_reason") == "error" ? u.string("agent_result") ?? "" : nil)
             default: break
             }
         }
+        if t.turnOver == false, t.asked.isEmpty, let since = approval(in: companions(of: file)[0]) { t.ask(t.pending.last?.id, .approval, nil, at: since) }
         return [t]
+    }
+
+    /// Since when a tool call waits for an approval. The requests have no id, but come one after the other.
+    private func approval(in file: URL) -> Date? {
+        var since: Date?
+        guard let ends = JSONFile.ends(file, head: 0, tail: 32 << 10) else { return nil }
+        JSONFile.lines(ends.tail, containing: ["\"permission_re", "\"turn_"]) { since = $0.string("type") == "permission_requested" ? $0.date("ts") : nil }
+        return since
+    }
+
+    func complete(_ transcripts: [Transcript]) -> [Transcript] {
+        guard let data = try? Data(contentsOf: root.appendingPathComponent("active_sessions.json")) else { return transcripts }
+        let open = ((try? JSONSerialization.jsonObject(with: data)) as? [Any])?.compactMap { $0 as? JSONObject } ?? []
+        return transcripts.map { t in
+            var t = t
+            if let o = open.last(where: { $0.string("session_id") == t.id }), let pid = o.double("pid"), let since = o.date("opened_at") {
+                t.process = .init(pid: Int32(clamping: Int(pid)), since: since)
+            }
+            return t
+        }
     }
 }
 
@@ -299,7 +290,7 @@ struct KimiTranscripts: TranscriptReader {
                 case "approval":
                     t.ask(o.string("id"), .approval, Transcript.summary(request.string("toolName") ?? "tool", request.object("input") ?? request.object("args") ?? [:]), at: at)
                 case "question":
-                    t.ask(o.string("id"), .answer, request.objects("questions").first?.string("question") ?? request.string("question") ?? "", at: at)
+                    t.ask(o.string("id"), .answer, Transcript.question(request), at: at)
                 default: t.touch(at)
                 }
             case "interaction.resolved": t.answered(o.string("id"), at: at)

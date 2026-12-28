@@ -1,13 +1,18 @@
 import Foundation
 
-/// OpenCode: ~/.local/share/opencode/opencode*.db. Version 2 has tables of its own and keeps the older ones beside them.
+/// OpenCode: ~/.local/share/opencode/opencode*.db. Version 2 has tables of its own and keeps the older ones beside them. Kilo
+/// Code is made from it: ~/.local/share/kilo/kilo*.db.
 struct OpenCodeLog: UsageLog {
-    let tool = AITool.openCode
+    var tool = AITool.openCode
+    /// What the files' names start with.
+    var name = "opencode"
     var root = AgentFiles.data("opencode")
+
+    static let kilo = OpenCodeLog(tool: .kilo, name: "kilo", root: AgentFiles.data("kilo"))
 
     func files() -> [URL] {
         let all = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
-        return all.filter { $0.pathExtension == "db" && $0.lastPathComponent.hasPrefix("opencode") }
+        return all.filter { $0.pathExtension == "db" && $0.lastPathComponent.hasPrefix(name) }
     }
     func companions(of file: URL) -> [URL] { [URL(fileURLWithPath: file.path + "-wal")] }
 
