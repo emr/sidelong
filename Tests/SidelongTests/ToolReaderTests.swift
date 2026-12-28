@@ -177,6 +177,12 @@ final class ToolReaderTests: XCTestCase {
         var t = try grok([prompt, call], "turn_started", "permission_requested")
         XCTAssertEqual(t.asked, [.init(id: "c", kind: .approval, text: "Bash: make", since: utc("2026-01-02T10:00:03Z"))])
         XCTAssertEqual(t.process?.pid, 4711)
+        XCTAssertNil(t.isOpen)
+        let reader = GrokTranscripts(root: home.url), read = reader.files().flatMap { reader.read($0) ?? [] }
+        try home.write("active_sessions.json", "[]")
+        XCTAssertEqual(reader.complete(read).map(\.isOpen), [false], "it was closed")
+        try FileManager.default.removeItem(at: home.folder("active_sessions.json"))
+        XCTAssertEqual(reader.complete(read).map(\.isOpen), [nil], "an older version doesn't tell")
         XCTAssertEqual(try grok([prompt, call], "permission_requested", "permission_resolved").asked, [])
         t = try grok([prompt, #""sessionUpdate":"tool_call","toolCallId":"q","title":"Ask","_meta":{"x.ai/tool":{"name":"ask_user_question"}},"rawInput":{"questions":[{"question":"Which map?"}]}"#])
         XCTAssertEqual(t.asked.map(\.text), ["Which map?"])

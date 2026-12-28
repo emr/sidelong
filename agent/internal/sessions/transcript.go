@@ -22,7 +22,7 @@ type transcript struct {
 	asksForGood           bool       // they're still open when the app starts again
 	owner                 owner      // the process that has it open, for a tool that tells
 	runner                owner      // the process that worked on it last, and when, for a tool that only tells that
-	isOpen                *bool      // whether a process has it open; nil when the tool doesn't tell
+	isOpen                *bool      // whether a process has it open; nil when the tool doesn't tell. A killed one can be called open for a while
 	app, group            string     // the app that runs it, for one outside a terminal, and what that calls its project
 }
 
@@ -270,6 +270,8 @@ func (s *logSource) scan(procs *processes, now time.Time) []Session {
 			} else {
 				continue // it was closed with its process
 			}
+		} else if s.tellsProcess && t.isClosed() {
+			continue
 		}
 		known = append(known, t)
 	}
@@ -320,7 +322,8 @@ func (s *logSource) transcripts(now time.Time) (all []transcript) {
 	return all
 }
 
-func (t transcript) isClosed() bool { return t.isOpen != nil && !*t.isOpen }
+func (t transcript) isClosed() bool     { return t.isOpen != nil && !*t.isOpen }
+func (t transcript) isSurelyOpen() bool { return t.isOpen != nil && *t.isOpen }
 
 // isNewer: its last prompt came after its runner last worked on it.
 func (t transcript) isNewer() bool {
@@ -331,11 +334,13 @@ func (t transcript) isNewer() bool {
 	return at.After(t.runner.since.Add(5 * time.Second))
 }
 
-// turn is when it gets a process of its folder: first what's open, then what may be, then an app's. A closed one can be of a
-// terminal with an older version, which doesn't tell.
-func (t transcript) turn() int {
+// turn is when it gets a process of its folder: first what's open, then what may be, then an app's, unless it's known that a
+// terminal went on with it. A closed one can be of a terminal with an older version, which doesn't tell.
+func (t unmatched) turn() int {
 	switch {
-	case t.isOpen != nil && *t.isOpen:
+	case t.app != "" && t.by == nil:
+		return 2
+	case t.isSurelyOpen():
 		return 0
 	case t.app != "":
 		return 2
@@ -372,6 +377,21 @@ func (t unmatched) isFree() bool {
 	return t.by.kind == daemon && !t.isClosed()
 }
 
+// lag is how late a tool may tell which process works on a session.
+const lag = 20 * time.Second
+
+// fits: an open one that no process is known to work on is that of one that began with it, such as `codex exec`. Without one it
+// was killed. It can also be too new to know.
+func (t unmatched) fits(processes []process, now time.Time) bool {
+	if t.by != nil || !t.isSurelyOpen() || t.turnStarted.IsZero() || now.Sub(t.turnStarted) < lag {
+		return true
+	}
+	return slices.ContainsFunc(processes, func(p process) bool {
+		after := t.turnStarted.Sub(p.started)
+		return after >= -5*time.Second && after <= 2*time.Minute
+	})
+}
+
 // open matches transcripts (newest first) with the running processes. Where the tool doesn't tell, each process has one
 // session in its folder, the latest one it has worked on. Editors and desktop apps run the tool outside any project, for many
 // sessions at once: then those used in the last half hour count, and for a day the ones that wait for the user, that their
@@ -402,26 +422,32 @@ func open(tool string, all []transcript, running []process, tellsProcess bool, n
 			p := running[i]
 			t.endTurnUnlessSince(p.started)
 			if p.kind != oneSession {
-				servers[p.pid] = true
-				left = append(left, unmatched{t, &p})
-				continue
-			}
-			if !taken[p.pid] {
+				if tellsProcess || !t.isNewer() || t.turnStarted.IsZero() || now.Sub(t.turnStarted) < lag {
+					servers[p.pid] = true
+					left = append(left, unmatched{t, &p})
+					continue
+				}
+			} else if !taken[p.pid] {
 				taken[p.pid] = true
 				t.app = "" // it was continued in a terminal
 				out = append(out, t.session(tool, p.pid, now))
 				continue
 			}
 		}
-		// That process is gone, or went on to a newer one.
+		// That process is gone, or went on to a newer one, or a server no longer works on it.
 		if t.isNewer() && !t.isClosed() {
 			t.runner = owner{} // another one goes on with it and doesn't say so: `codex exec`
 			left = append(left, unmatched{t, nil})
-		} else if i < 0 && t.app != "" { // the app lists it again when it's back
+		} else if t.app != "" && (i < 0 || running[i].kind != oneSession) { // the app lists it again when it's back
 			if t.goesOn() {
 				t.stop(time.Time{})
 			}
-			left = append(left, unmatched{t, nil})
+			if i < 0 {
+				left = append(left, unmatched{t, nil})
+			} else {
+				servers[running[i].pid] = true
+				left = append(left, unmatched{t, &running[i]})
+			}
 		}
 	}
 	byFolder := map[string][]process{}
@@ -457,7 +483,8 @@ func open(tool string, all []transcript, running []process, tellsProcess bool, n
 				if t.isClosed() {
 					most = len(terminals)
 				}
-				if len(used) >= most || t.turn() != turn || !t.isFree() || !samePath(t.cwd, cwd) || t.lastActivity.Before(since.Add(-5*time.Second)) {
+				if len(used) >= most || t.turn() != turn || !t.isFree() || !samePath(t.cwd, cwd) || t.lastActivity.Before(since.Add(-5*time.Second)) ||
+					!tellsProcess && !t.fits(procs, now) {
 					continue
 				}
 				used[t.id] = true
@@ -489,14 +516,17 @@ func open(tool string, all []transcript, running []process, tellsProcess bool, n
 			}
 		}
 	}
-	// A terminal can have a session of another folder open.
+	// A terminal can have a session of another folder open. A tool that tells which process began it calls it open for longer.
+	if tellsProcess {
+		unused = nil
+	}
 	var since time.Time
 	for _, p := range unused {
 		since = earlier(since, p.started)
 	}
 	free := len(unused)
 	left = slices.DeleteFunc(left, func(t unmatched) bool {
-		if free == 0 || t.isOpen == nil || t.isClosed() || !t.isFree() || t.lastActivity.Before(since.Add(-5*time.Second)) {
+		if free == 0 || !t.isSurelyOpen() || !t.isFree() || t.app != "" && t.by == nil || t.lastActivity.Before(since.Add(-5*time.Second)) || !t.fits(unused, now) {
 			return false
 		}
 		free--

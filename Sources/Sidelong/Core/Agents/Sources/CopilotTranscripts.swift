@@ -38,11 +38,11 @@ struct CopilotTranscripts: TranscriptReader {
             let at = o.date("timestamp"), data = o.object("data") ?? [:], helper = o.string("agentId") ?? ""
             switch o.string("type") {
             case "permission.requested", "program.permission_requested":
-                let what = data.object("permissionRequest") ?? [:], call = what.string("toolCallId")
+                let what = data.object("permissionRequest") ?? [:], call = t.pending.last { $0.id == what.string("toolCallId") }, line = what.string("fullCommandText")
                 // The user's own hook has already decided.
                 guard data.bool("resolvedByHook") != true else { return }
-                t.ask(data.string("requestId"), .approval, what.string("fullCommandText").map { "Bash: \($0)" }
-                      ?? t.pending.last { $0.id == call }?.summary ?? what.string("intention"), at: at)
+                t.ask(data.string("requestId"), .approval, line.map { "Bash: \($0)" } ?? call?.summary ?? what.string("intention"),
+                      line.flatMap { Transcript.whole(["command": $0]) } ?? call?.whole, at: at)
             case "permission.completed": t.answered(data.string("requestId"), at: at)
             case "subagent.started" where data.string("executionMode") == "background":
                 if !helper.isEmpty { atWork[helper] = true }
@@ -69,7 +69,7 @@ struct CopilotTranscripts: TranscriptReader {
             case "tool.execution_start":
                 let id = data.string("toolCallId"), name = data.string("toolName"), input = data.object("arguments") ?? [:]
                 t.toolStarted(id, name, input, at: at)
-                if name == "ask_user" { t.ask(id, .answer, Transcript.question(input), at: at) }
+                if name == "ask_user" { t.ask(id, .answer, Transcript.question(input), Transcript.choices(input), at: at) }
                 if name == "exit_plan_mode" { t.ask(id, .approval, "Plan", at: at) }
             case "tool.execution_complete": t.toolFinished(data.string("toolCallId"), at: at)
             case "assistant.turn_end" where t.pending.isEmpty && !goesOn && t.turnOver != true:
@@ -97,6 +97,7 @@ struct CopilotTranscripts: TranscriptReader {
                 guard parts.count == 3, parts[0] == "inuse", parts[2] == "lock", let pid = Int32(parts[1]) else { return nil }
                 return .init(pid: pid, since: AgentFiles.Stamp([file]).modified)
             }.max { $0.since < $1.since }
+            if t.process == nil { t.isOpen = false }
             return t
         }
     }

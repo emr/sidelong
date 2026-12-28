@@ -67,6 +67,8 @@ func vibe(root string) reader {
 				lock := readObject(filepath.Join(logs, "active", all[i].id+".lock.json"))
 				if pid := lock.whole("process_id"); pid > 0 {
 					all[i].owner = owner{pid, lock.time("acquired_at")}
+				} else {
+					all[i].isOpen = &no
 				}
 			}
 			return all

@@ -272,6 +272,9 @@ func copilot(root string) reader {
 						all[i].owner = owner{int32(pid), info.ModTime()}
 					}
 				}
+				if all[i].owner.pid == 0 {
+					all[i].isOpen = &no
+				}
 			}
 			return all
 		}}
@@ -303,7 +306,8 @@ func grok(root string) reader {
 			}
 			escaped, _ := url.PathUnescape(filepath.Base(filepath.Dir(dir)))
 			t := transcript{id: first(summary.obj("info").str("id"), filepath.Base(dir)),
-				cwd: first(summary.obj("info").str("cwd"), escaped), title: first(summary.str("generated_title"), summary.str("session_summary"))}
+				cwd: first(summary.obj("info").str("cwd"), escaped), title: first(summary.str("generated_title"), summary.str("session_summary")),
+				isOpen: &no} // unless it's in the list
 			text, speaker := "", "" // messages come in chunks
 			lines(tail, func(o object) {
 				u := o.obj("params").obj("update")
@@ -370,10 +374,15 @@ func grok(root string) reader {
 			data, _ := os.ReadFile(filepath.Join(root, "active_sessions.json"))
 			var open any
 			json.Unmarshal(data, &open)
+			if _, tells := open.([]any); !tells {
+				for i := range all {
+					all[i].isOpen = nil
+				}
+			}
 			for _, o := range objects(open) {
 				for i := range all {
 					if pid := o.whole("pid"); pid > 0 && all[i].id == o.str("session_id") {
-						all[i].owner = owner{pid, o.time("opened_at")}
+						all[i].owner, all[i].isOpen = owner{pid, o.time("opened_at")}, nil
 					}
 				}
 			}

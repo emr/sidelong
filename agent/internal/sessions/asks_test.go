@@ -233,8 +233,11 @@ func TestCopilotAsks(t *testing.T) {
 	if a, b := read(append(inFront, `{"type":"assistant.turn_end"}`)...), read(append(inFront, stopped, `{"type":"assistant.turn_end"}`)...); !a.goesOn() || !b.isOver() {
 		t.Fatalf("%+v %+v", a, b)
 	}
+	if all := copilot(root).complete([]transcript{got}); all[0].owner.pid != 0 || !all[0].isClosed() {
+		t.Fatalf("%+v", all[0])
+	}
 	write(t, root, "session-state/s1/inuse.4711.lock", "4711")
-	if all := copilot(root).complete([]transcript{got}); all[0].owner.pid != 4711 {
+	if all := copilot(root).complete([]transcript{got}); all[0].owner.pid != 4711 || all[0].isOpen != nil {
 		t.Fatalf("%+v", all[0].owner)
 	}
 }

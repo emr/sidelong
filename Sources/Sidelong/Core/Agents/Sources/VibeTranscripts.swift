@@ -55,8 +55,9 @@ struct VibeTranscripts: TranscriptReader {
         case "callback_registered":
             let what = p.object("routing") ?? [:], detail = what.object("detail") ?? [:], effect = detail.object("effect") ?? [:]
             if p.string("kind") == "approval" {
-                t.ask(p.string("callback_id"), .approval, Transcript.summary(Self.name(effect), effect.object("input") ?? [:]), at: what.date("createdAt"))
-            } else { t.ask(p.string("callback_id"), .answer, Transcript.question(detail), at: what.date("createdAt")) }
+                t.ask(p.string("callback_id"), .approval, Transcript.summary(Self.name(effect), effect.object("input") ?? [:]),
+                      Transcript.whole(effect.object("input") ?? [:]), at: what.date("createdAt"))
+            } else { t.ask(p.string("callback_id"), .answer, Transcript.question(detail), Transcript.choices(detail), at: what.date("createdAt")) }
         case "callback_resolved": t.answered(p.string("callback_id"), at: nil)
         default:
             for entry in p.objects("delta").compactMap({ $0.object("entry") }) {
@@ -69,7 +70,7 @@ struct VibeTranscripts: TranscriptReader {
                     guard entry.object("state")?.string("status") == "running" else { continue }
                     let name = Self.name(detail), input = detail.object("input") ?? [:]
                     t.toolStarted(id, name, input, at: at)
-                    if name == "ask_user_question" { t.ask(id, .answer, Transcript.question(input), at: at) }
+                    if name == "ask_user_question" { t.ask(id, .answer, Transcript.question(input), Transcript.choices(input), at: at) }
                 default: break
                 }
             }
@@ -83,7 +84,7 @@ struct VibeTranscripts: TranscriptReader {
         transcripts.map { t in
             var t = t
             let lock = JSONFile.object(logs.appendingPathComponent("active/\(t.id).lock.json"))
-            if let pid: Int32 = lock?.whole("process_id"), let since = lock?.date("acquired_at") { t.process = .init(pid: pid, since: since) }
+            if let pid: Int32 = lock?.whole("process_id"), let since = lock?.date("acquired_at") { t.process = .init(pid: pid, since: since) } else { t.isOpen = false }
             return t
         }
     }

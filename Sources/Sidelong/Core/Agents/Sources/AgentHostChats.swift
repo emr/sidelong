@@ -107,7 +107,7 @@ enum AgentHostChats {
     private static func start(_ id: String?, _ name: String?, _ input: JSONObject, at date: Date?, _ t: inout Transcript) {
         guard !t.pending.contains(where: { $0.id == id }) else { return }
         t.toolStarted(id, name, input, at: date)
-        if name == question { t.ask(id, .answer, Transcript.question(input), at: date) }
+        if name == question { t.ask(id, .answer, Transcript.question(input), Transcript.choices(input), at: date) }
     }
 
     /// The chats that another one started, which the host keeps next to the sessions. Nil when that can't be read right now.

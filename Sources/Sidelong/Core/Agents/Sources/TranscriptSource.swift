@@ -24,14 +24,15 @@ struct Transcript: Equatable, Sendable {
     var process: Process?
     /// The process that worked on it last, and when, for a tool that only tells that.
     var runner: Process?
-    /// Whether a process has it open; nil when the tool doesn't tell.
+    /// Whether a process has it open; nil when the tool doesn't tell. A killed one can be called open for a while.
     var isOpen: Bool?
     /// The app that runs it, for one outside a terminal, what that calls its project, and the link that opens it there.
     var app: String?
     var group: String?
     var link: URL?
 
-    struct PendingTool: Equatable, Sendable { let id: String, summary: String; var started: Date? = nil }
+    /// `whole` is what `summary` leaves out of it.
+    struct PendingTool: Equatable, Sendable { let id: String, summary: String; var started: Date? = nil, whole: AgentAsk? = nil }
 
     struct Process: Equatable, Sendable { let pid: Int32, since: Date }
 
@@ -41,6 +42,7 @@ struct Transcript: Equatable, Sendable {
         /// What is to be approved, or the question.
         let text: String?
         let since: Date?
+        var ask: AgentAsk? = nil
     }
 
     init(id: String) { self.id = id }
@@ -51,11 +53,12 @@ struct Transcript: Equatable, Sendable {
         touch(date)
     }
 
-    /// It waits for the user. `id` is that of the request or of the tool call it's about.
-    mutating func ask(_ id: String?, _ kind: Question.Kind, _ text: String?, at date: Date?) {
-        let known = pending.last { $0.id == id }?.summary
+    /// It waits for the user. `id` is that of the request or of the tool call it's about, `ask` what `text` leaves out.
+    mutating func ask(_ id: String?, _ kind: Question.Kind, _ text: String?, _ ask: AgentAsk? = nil, at date: Date?) {
+        let known = pending.last { $0.id == id }
         asked.removeAll { $0.id == id ?? "" }
-        asked.append(Question(id: id ?? "", kind: kind, text: (text ?? known).map { AgentText.clean($0, max: 160) }, since: date))
+        asked.append(Question(id: id ?? "", kind: kind, text: (text ?? known?.summary).map { AgentText.clean($0, max: 160) }, since: date,
+                              ask: ask ?? (kind == .approval ? known?.whole : nil)))
         turnOver = false
         touch(date)
     }
@@ -74,7 +77,7 @@ struct Transcript: Equatable, Sendable {
     }
 
     mutating func toolStarted(_ id: String?, _ name: String?, _ input: JSONObject, at date: Date?) {
-        pending.append(PendingTool(id: id ?? "", summary: Self.summary(name ?? "tool", input), started: date))
+        pending.append(PendingTool(id: id ?? "", summary: Self.summary(name ?? "tool", input), started: date, whole: Self.whole(input)))
         lastEvent = .tool; turnOver = false; failure = nil
         touch(date)
     }
@@ -103,9 +106,6 @@ struct Transcript: Equatable, Sendable {
 
     /// Its last prompt came after `process` last worked on it.
     func isNewer(than process: Process) -> Bool { turnStarted ?? lastActivity ?? .distantPast > process.since.addingTimeInterval(5) }
-
-    /// When it gets a process of its folder.
-    fileprivate var turn: Int { isOpen == true ? 0 : app != nil ? 2 : isOpen == nil ? 0 : 1 }
 
     /// What there is of it when its process runs since `start`, or not any more. Then it was closed with it, unless the tool
     /// calls it open: another process has it now, or it crashed.
@@ -137,20 +137,42 @@ struct Transcript: Equatable, Sendable {
         input.objects("questions").first.flatMap { $0.string("question") ?? $0.string("prompt") } ?? input.string("question") ?? input.string("message")
     }
 
-    /// "Bash: npm test", "read_file: main.swift". Tools name their commands and arguments differently.
+    /// The answers to choose from, of the first question.
+    static func choices(_ input: JSONObject) -> AgentAsk? {
+        let questions = input.objects("questions"), first = questions.first ?? input
+        let choices = (first["options"] as? [Any] ?? first["choices"] as? [Any] ?? []).compactMap { c -> String? in
+            c as? String ?? (c as? JSONObject).flatMap { $0.string("label") ?? $0.string("title") ?? $0.string("text") }
+        }
+        return choices.isEmpty ? nil : AgentAsk(choices: choices.prefix(6).map { AgentText.clean($0, max: 80) }, more: max(questions.count - 1, 0))
+    }
+
+    /// "Bash: npm test", "read_file: main.swift".
     static func summary(_ name: String, _ input: JSONObject) -> String {
+        if let line = command(input) { return AgentText.toolSummary("Bash", ["command": line]) }
+        if let path = path(input) { return "\(name): \(URL(fileURLWithPath: path).lastPathComponent)" }
+        return AgentText.toolSummary(name, input)
+    }
+
+    /// All of the command or the path that `summary` shortens.
+    static func whole(_ input: JSONObject) -> AgentAsk? {
+        if let line = command(input) { return AgentText.ask("Bash", ["command": line]) }
+        return path(input).flatMap { AgentText.ask("Edit", ["file_path": $0]) }
+    }
+
+    // Tools name their commands and arguments differently.
+    private static func command(_ input: JSONObject) -> String? {
         for key in ["command", "cmd", "CommandLine"] {
-            if let line = input.string(key) { return AgentText.toolSummary("Bash", ["command": line]) }
+            if let line = input.string(key) { return line }
             if let words = input[key] as? [String], !words.isEmpty {   // ["bash", "-lc", "npm test"]
-                let line = words.count == 3 && words[1].hasPrefix("-") ? words[2] : words.joined(separator: " ")
-                return AgentText.toolSummary("Bash", ["command": line])
+                return words.count == 3 && words[1].hasPrefix("-") ? words[2] : words.joined(separator: " ")
             }
         }
-        if let lines = input["commands"] as? [String], !lines.isEmpty { return AgentText.toolSummary("Bash", ["command": lines.joined(separator: "; ")]) }
-        for key in ["file_path", "path", "absolute_path", "filePath", "target_file", "AbsolutePath", "TargetFile", "relativeWorkspacePath", "targetFile"] {
-            if let path = input.string(key) { return "\(name): \(URL(fileURLWithPath: path).lastPathComponent)" }
-        }
-        return AgentText.toolSummary(name, input)
+        return (input["commands"] as? [String]).flatMap { $0.isEmpty ? nil : $0.joined(separator: "; ") }
+    }
+
+    private static func path(_ input: JSONObject) -> String? {
+        ["file_path", "path", "absolute_path", "filePath", "target_file", "AbsolutePath", "TargetFile", "relativeWorkspacePath", "targetFile"]
+            .lazy.compactMap { input.string($0) }.first
     }
 }
 
@@ -204,7 +226,8 @@ final class TranscriptSource: AgentSessionSource, @unchecked Sendable {
         }
         guard !running.isEmpty || reader.tellsProcess else { return [] }   // costs nothing for tools that aren't in use
         let transcripts = reader.complete(transcripts()).compactMap { t in
-            t.process == nil ? t : t.ran(since: t.process.flatMap { processes.start(of: $0.pid, sessionFrom: $0.since) })
+            guard let p = t.process else { return reader.tellsProcess && t.isOpen == false ? nil : t }
+            return t.ran(since: processes.start(of: p.pid, sessionFrom: p.since))
         }
         return Self.sessions(tool, transcripts, running, tellsProcess: reader.tellsProcess, now: Date())
     }
@@ -235,6 +258,9 @@ final class TranscriptSource: AgentSessionSource, @unchecked Sendable {
 
     private func stamp(_ file: URL) -> AgentFiles.Stamp { AgentFiles.Stamp([file] + reader.companions(of: file)) }
 
+    /// How late a tool may tell which process works on a session.
+    private static let lag: TimeInterval = 20
+
     /// Matches transcripts (newest first) with the running processes. Where the tool doesn't tell, each process has one session
     /// in its folder, the latest one it has worked on. Editors and desktop apps run the tool outside any project, for many
     /// sessions at once: then those used in the last half hour count, and for a day the ones that wait for the user, that their
@@ -254,16 +280,17 @@ final class TranscriptSource: AgentSessionSource, @unchecked Sendable {
             let by = running.first { $0.has(last.pid) && $0.started <= last.since.addingTimeInterval(5) }
             if let by {
                 t.endTurn(unlessSince: by.started)
-                if by.kind != .one { left.append((t, by)); continue }
-                if taken.insert(by.pid).inserted { out.append(session(tool, t.inTerminal, pid: by.pid, now: now)); continue }
+                if by.kind != .one {
+                    if tellsProcess || !t.isNewer(than: last) || now.timeIntervalSince(t.turnStarted ?? now) < lag { left.append((t, by)); continue }
+                } else if taken.insert(by.pid).inserted { out.append(session(tool, t.inTerminal, pid: by.pid, now: now)); continue }
             }
-            // That process is gone, or went on to a newer one.
+            // That process is gone, or went on to a newer one, or a server no longer works on it.
             if t.isNewer(than: last), t.isOpen != false {
                 t.runner = nil      // another one goes on with it and doesn't say so: `codex exec`
                 left.append((t, nil))
-            } else if by == nil, t.app != nil {
+            } else if t.app != nil, by?.kind != .one {
                 t.endTurn(unlessSince: .distantFuture)      // the app lists it again when it's back
-                left.append((t, nil))
+                left.append((t, by))
             }
         }
         let servers = Set(left.compactMap { $0.by?.pid })
@@ -271,15 +298,22 @@ final class TranscriptSource: AgentSessionSource, @unchecked Sendable {
         let free = running.filter { p in p.kind != .app && !(p.kind == .daemon && tells) && !servers.contains(p.pid) && !taken.contains(where: p.has) }
         // Those that a terminal can have.
         func isFree(_ t: Transcript, _ by: ToolProcess?) -> Bool { by == nil ? t.runner == nil : by?.kind == .daemon && t.isOpen != false }
+        // An open one that no process is known to work on is that of one that began with it, such as `codex exec`. Without one it was
+        // killed. It can also be too new to know.
+        func fits(_ t: Transcript, _ by: ToolProcess?, _ processes: [ToolProcess]) -> Bool {
+            guard !tellsProcess, by == nil, t.isOpen == true, let prompt = t.turnStarted, now.timeIntervalSince(prompt) >= lag else { return true }
+            return processes.contains { (-5...120).contains(prompt.timeIntervalSince($0.started)) }
+        }
+        // First what's open, then what may be, then an app's, unless it's known that a terminal went on with it. A closed one can be of a
+        // terminal with an older version, which doesn't tell.
+        func turn(_ t: Transcript, _ by: ToolProcess?) -> Int { t.app != nil && by == nil ? 2 : t.isOpen == true ? 0 : t.app != nil ? 2 : t.isOpen == nil ? 0 : 1 }
         var anywhere: [ToolProcess] = [], unused: [ToolProcess] = [], isSure = true
         for (cwd, processes) in Dictionary(grouping: free, by: \.cwd).sorted(by: { $0.key < $1.key }) {
             let since = processes.map(\.started).min()!.addingTimeInterval(-5), terminals = processes.filter { $0.kind == .one }
-            let here = left.filter { isFree($0, $1) && same($0.cwd!, cwd) && $0.lastActivity ?? .distantPast >= since }.map(\.t)
+            let here = left.filter { isFree($0, $1) && same($0.cwd!, cwd) && $0.lastActivity ?? .distantPast >= since && fits($0, $1, processes) }
             var mine: [Transcript] = []
-            // First what's open, then what may be, then an app's. A closed one can be of a terminal with an older version,
-            // which doesn't tell.
-            for turn in 0...2 {
-                for t in here where t.turn == turn && mine.count < (t.isOpen == false ? terminals : processes).count { mine.append(t) }
+            for n in 0...2 {
+                for (t, by) in here where turn(t, by) == n && mine.count < (t.isOpen == false ? terminals : processes).count { mine.append(t) }
             }
             // With several in one folder there's no telling which process is whose.
             out += mine.map { session(tool, $0.inTerminal, pid: processes.count == 1 ? processes[0].pid : nil, now: now) }
@@ -290,9 +324,11 @@ final class TranscriptSource: AgentSessionSource, @unchecked Sendable {
             }
             if !tellsProcess, cwd == "/" || cwd == home { anywhere += processes.filter { $0.kind != .one || mine.count < processes.count } }
         }
-        // A terminal can have a session of another folder open.
-        if let since = unused.map(\.started).min()?.addingTimeInterval(-5) {
-            let mine = left.filter { $0.isOpen == true && isFree($0, $1) && $0.lastActivity ?? .distantPast >= since }.prefix(unused.count).map(\.t)
+        // A terminal can have a session of another folder open. A tool that tells which process began it calls it open for longer.
+        if !tellsProcess, let since = unused.map(\.started).min()?.addingTimeInterval(-5) {
+            let mine = left.filter { t, by in
+                t.isOpen == true && isFree(t, by) && (t.app == nil || by != nil) && t.lastActivity ?? .distantPast >= since && fits(t, by, unused)
+            }.prefix(unused.count).map(\.t)
             out += mine.map { session(tool, $0.inTerminal, pid: unused.count == 1 && isSure ? unused[0].pid : nil, now: now) }
             left.removeAll { l in mine.contains { $0.id == l.t.id } }
         }
@@ -334,7 +370,7 @@ final class TranscriptSource: AgentSessionSource, @unchecked Sendable {
                             status: question != nil ? .waiting : busy ? .busy : .idle,
                             since: question.map { $0.since ?? t.lastActivity } ?? (busy ? t.turnStarted ?? t.lastActivity : t.lastActivity),
                             waitingFor: question?.kind.rawValue, pendingTool: question.map(\.text) ?? (busy ? t.pending.last?.summary : nil),
-                            failure: question != nil || busy ? nil : t.failure, lastEvent: t.lastEvent,
+                            failure: question != nil || busy ? nil : t.failure, ask: question?.ask, lastEvent: t.lastEvent,
                             lastPrompt: t.lastPrompt, lastReply: t.lastReply, lastActivity: t.lastActivity)
     }
 }

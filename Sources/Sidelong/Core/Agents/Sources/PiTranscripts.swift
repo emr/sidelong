@@ -65,7 +65,7 @@ struct PiTranscripts: TranscriptReader {
             for call in m.objects("content") where call.string("type") == "toolCall" {
                 let input = call.object("arguments") ?? [:], id = call.string("id"), name = call.string("name") ?? "tool"
                 t.toolStarted(id, name, input, at: at)
-                if Self.questions.contains(name) { t.ask(id, .answer, Transcript.question(input), at: at) }
+                if Self.questions.contains(name) { t.ask(id, .answer, Transcript.question(input), Transcript.choices(input), at: at) }
             }
         default: break
         }

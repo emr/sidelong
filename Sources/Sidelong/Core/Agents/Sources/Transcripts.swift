@@ -124,6 +124,7 @@ struct GrokTranscripts: TranscriptReader {
         var t = Transcript(id: summary.object("info")?.string("id") ?? folder.lastPathComponent)
         t.cwd = summary.object("info")?.string("cwd") ?? folder.deletingLastPathComponent().lastPathComponent.removingPercentEncoding
         t.title = summary.string("generated_title") ?? summary.string("session_summary")
+        t.isOpen = false        // unless it's in the list
         var words = "", speaker = ""   // messages come in chunks
         JSONFile.lines(ends.tail) { o in
             guard let u = o.object("params")?.object("update"), let kind = u.string("sessionUpdate") else { return }
@@ -138,7 +139,7 @@ struct GrokTranscripts: TranscriptReader {
                 let id = u.string("toolCallId"), input = u.object("rawInput") ?? [:]
                 t.toolStarted(id, u.string("title"), input, at: at)
                 switch u.object("_meta")?.object("x.ai/tool")?.string("name") ?? u.string("title") {
-                case "ask_user_question": t.ask(id, .answer, Transcript.question(input), at: at)
+                case "ask_user_question": t.ask(id, .answer, Transcript.question(input), Transcript.choices(input), at: at)
                 case "exit_plan_mode": t.ask(id, .approval, "Plan", at: at)
                 default: break
                 }
@@ -163,12 +164,13 @@ struct GrokTranscripts: TranscriptReader {
     }
 
     func complete(_ transcripts: [Transcript]) -> [Transcript] {
-        guard let data = try? Data(contentsOf: root.appendingPathComponent("active_sessions.json")) else { return transcripts }
-        let open = ((try? JSONSerialization.jsonObject(with: data)) as? [Any])?.compactMap { $0 as? JSONObject } ?? []
+        let data = try? Data(contentsOf: root.appendingPathComponent("active_sessions.json"))
+        let open = data.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [Any] }?.compactMap { $0 as? JSONObject }
         return transcripts.map { t in
             var t = t
+            guard let open else { t.isOpen = nil; return t }
             if let o = open.last(where: { $0.string("session_id") == t.id }), let pid: Int32 = o.whole("pid"), let since = o.date("opened_at") {
-                t.process = .init(pid: pid, since: since)
+                t.process = .init(pid: pid, since: since); t.isOpen = nil
             }
             return t
         }
@@ -304,9 +306,10 @@ struct KimiTranscripts: TranscriptReader {
                 let request = o.object("request") ?? [:]
                 switch o.string("kind") {
                 case "approval":
-                    t.ask(o.string("id"), .approval, Transcript.summary(request.string("toolName") ?? "tool", request.object("input") ?? request.object("args") ?? [:]), at: at)
+                    let input = request.object("input") ?? request.object("args") ?? [:]
+                    t.ask(o.string("id"), .approval, Transcript.summary(request.string("toolName") ?? "tool", input), Transcript.whole(input), at: at)
                 case "question":
-                    t.ask(o.string("id"), .answer, Transcript.question(request), at: at)
+                    t.ask(o.string("id"), .answer, Transcript.question(request), Transcript.choices(request), at: at)
                 default: t.touch(at)
                 }
             case "interaction.resolved": t.answered(o.string("id"), at: at)

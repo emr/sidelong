@@ -44,7 +44,7 @@ struct CodexTranscripts: TranscriptReader {
                 let input: JSONObject = p.string("arguments").flatMap(JSONFile.object) ?? p.object("action") ?? [:]
                 t.toolStarted(p.string("call_id"), p.string("name"), input, at: at)
                 if p.string("name") == "request_user_input" {
-                    t.ask(p.string("call_id"), .answer, Transcript.question(input), at: at)
+                    t.ask(p.string("call_id"), .answer, Transcript.question(input), Transcript.choices(input), at: at)
                 }
             case ("response_item", "function_call_output"), ("response_item", "custom_tool_call_output"):
                 t.toolFinished(p.string("call_id"), at: at)

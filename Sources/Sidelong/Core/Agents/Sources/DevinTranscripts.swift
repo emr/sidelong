@@ -48,7 +48,7 @@ struct DevinTranscripts: TranscriptReader {
                 let function = call.object("function") ?? call
                 let input = function.object("arguments") ?? function.string("arguments").flatMap(JSONFile.object) ?? [:]
                 t.toolStarted(call.string("id"), function.string("name"), input, at: at)
-                if function.string("name") == "ask_user_question" { t.ask(call.string("id"), .answer, Transcript.question(input), at: at) }
+                if function.string("name") == "ask_user_question" { t.ask(call.string("id"), .answer, Transcript.question(input), Transcript.choices(input), at: at) }
             }
             if calls.isEmpty { t.endTurn(at: at) }
         default: break

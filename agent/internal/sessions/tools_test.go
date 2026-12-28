@@ -212,8 +212,17 @@ func TestGrokAsksAndFails(t *testing.T) {
 	call := `"sessionUpdate":"tool_call","toolCallId":"c","title":"run_terminal_command","rawInput":{"command":"make"}`
 	x := read("permission_requested", call)
 	asks(t, x, approval, "Bash: make")
-	if x.owner.pid != 4711 || x.owner.since.IsZero() {
-		t.Fatalf("%+v", x.owner)
+	if x.owner.pid != 4711 || x.owner.since.IsZero() || x.isOpen != nil {
+		t.Fatalf("%+v", x)
+	}
+	// It was closed, or an older version doesn't tell.
+	root, closed := t.TempDir(), transcript{id: "s1", isOpen: &no}
+	if all := grok(root).complete([]transcript{closed}); all[0].isOpen != nil {
+		t.Fatalf("%+v", all[0])
+	}
+	write(t, root, "active_sessions.json", "[]")
+	if all := grok(root).complete([]transcript{closed}); !all[0].isClosed() {
+		t.Fatalf("%+v", all[0])
 	}
 	asks(t, read("permission_resolved", call), "", "")
 	asks(t, read("turn_started", `"sessionUpdate":"tool_call","toolCallId":"q","title":"Ask","_meta":{"x.ai/tool":{"name":"ask_user_question"}},"rawInput":{"questions":[{"question":"Which map?"}]}`), answer, "Which map?")

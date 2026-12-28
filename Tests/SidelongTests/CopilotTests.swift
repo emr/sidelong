@@ -111,8 +111,10 @@ final class CopilotTests: XCTestCase {
     func testTheProcessThatHasItOpen() throws {
         let t = try read(start)
         XCTAssertNil(reader.complete([t]).first?.process)
+        XCTAssertEqual(reader.complete([t]).first?.isOpen, false)
         try home.write("session-state/s1/inuse.4711.lock", "4711\n")
         try home.write("session-state/s1/inuse.4711.hold", "")
         XCTAssertEqual(reader.complete([t]).first?.process?.pid, 4711)
+        XCTAssertNil(reader.complete([t]).first?.isOpen)
     }
 }

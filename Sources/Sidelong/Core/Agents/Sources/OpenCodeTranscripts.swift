@@ -63,7 +63,7 @@ struct OpenCodeTranscripts: TranscriptReader {
             for call in parts where call.string("type") == "tool" {
                 let name = call.string("tool"), input = call.string("input").flatMap(JSONFile.object) as JSONObject? ?? [:]
                 t.toolStarted(call.string("call"), name, input, at: call.date("time_created"))
-                if name == "question" { t.ask(call.string("call"), .answer, Transcript.question(input), at: call.date("time_created")) }
+                if name == "question" { t.ask(call.string("call"), .answer, Transcript.question(input), Transcript.choices(input), at: call.date("time_created")) }
             }
         default: break
         }

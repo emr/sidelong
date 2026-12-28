@@ -163,6 +163,32 @@ final class TranscriptTests: XCTestCase {
         XCTAssertEqual(t?.lastPrompt, "Cook")
     }
 
+    /// What the summary leaves out, for the card that asks.
+    func testWhatExactlyIsAsked() {
+        let long = "for f in maps/*.svg; do " + String(repeating: "optimize --very-carefully $f && ", count: 8) + "true; done"
+        var t = Transcript(id: "a")
+        t.toolStarted("c", "shell", ["command": ["bash", "-lc", long]], at: nil)
+        t.ask("c", .approval, nil, at: nil)
+        XCTAssertEqual(t.asked.first?.ask?.what?.hasPrefix("for f in"), true)
+        XCTAssertEqual(t.asked.first?.ask?.what?.hasSuffix("true; done"), true, "how it ends matters too")
+        t.toolStarted("d", "shell", ["cmd": "make"], at: nil)
+        t.ask("d", .approval, nil, at: nil)
+        XCTAssertEqual(t.asked.map(\.text).last, "Bash: make")
+        XCTAssertNil(t.asked.last?.ask, "that's all of it")
+        t.toolStarted("e", "edit_file", ["path": "/x/maps/river.svg"], at: nil)
+        t.ask("e", .approval, nil, at: nil)
+        XCTAssertEqual(t.asked.last?.ask, AgentAsk(what: "/x/maps/river.svg"))
+        // Tools write the answers in several ways.
+        let question: JSONObject = ["questions": [["question": "Which map?", "options": [["label": "The river"], ["label": "The coast"]]], ["question": "And how?"]]]
+        XCTAssertEqual(Transcript.choices(question), AgentAsk(choices: ["The river", "The coast"], more: 1))
+        XCTAssertEqual(Transcript.choices(["question": "Which map?", "choices": ["The river", "The coast"]]), AgentAsk(choices: ["The river", "The coast"]))
+        XCTAssertNil(Transcript.choices(["question": "Which map?"]))
+        // The tool call of a question has nothing that's to be allowed.
+        t.toolStarted("q", "ask", ["question": "Which map?", "path": "/x"], at: nil)
+        t.ask("q", .answer, "Which map?", at: nil)
+        XCTAssertNil(t.asked.last?.ask)
+    }
+
     // MARK: Which transcripts are open sessions
 
     private let now = utc("2026-01-02T10:00:00Z")
@@ -301,7 +327,7 @@ final class TranscriptTests: XCTestCase {
     }
 
     func testAnOpenSessionComesBeforeAClosedOne() {
-        let started = now.addingTimeInterval(-90000), terminal = ToolProcess(pid: 8, cwd: "/Users/me/a", started: started)
+        let started = now.addingTimeInterval(-90000), terminal = ToolProcess(pid: 8, cwd: "/Users/me/a", started: now.addingTimeInterval(-7210))
         var closed = transcript("closed", "/Users/me/a", 5, over: true), open = transcript("open", "/Users/me/a", 7200, over: true)
         (closed.isOpen, open.isOpen) = (false, true)
         XCTAssertEqual(sessions([closed, open], [terminal]).map(\.id), ["codex:open"])
@@ -345,6 +371,30 @@ final class TranscriptTests: XCTestCase {
         XCTAssertEqual(sessions([closed], [exec]).count, 0)
     }
 
+    /// After that time the logs would say so. The lock of a killed one stays until the next Codex starts.
+    func testASessionWhoseRunWasKilled() {
+        let started = now.addingTimeInterval(-90000), daemon = ToolProcess(pid: 7, cwd: "/", started: started, kind: .daemon)
+        let terminal = ToolProcess(pid: 8, cwd: "/Users/me/a", started: started), exec = ToolProcess(pid: 9, cwd: "/Users/me/a", started: now.addingTimeInterval(-62))
+        var t = ran(transcript("a", "/Users/me/a", 60, over: false), 7, 300)
+        t.toolStarted("c", "shell", ["command": "sleep 100"], at: now.addingTimeInterval(-50))
+        for isOpen in [true, false] {
+            t.isOpen = isOpen
+            XCTAssertEqual(sessions([t], [daemon]).count, 0)
+            XCTAssertEqual(sessions([t], [daemon, terminal]).count, 0, "it waits for its first prompt")
+        }
+        t.isOpen = true
+        XCTAssertEqual(sessions([t], [daemon, exec]).map(\.pid), [9], "it wasn't")
+        // Nor does one without logs belong to any terminal.
+        t.runner = nil
+        XCTAssertEqual(sessions([t], [daemon, terminal]).count, 0)
+        XCTAssertEqual(sessions([t], [daemon, exec]).map(\.pid), [9])
+        // The app still lists a thread that went on in a terminal.
+        t = ran(t, 7, 300); t.app = "chatgpt"; t.isOpen = false
+        let app = ToolProcess(pid: 7, cwd: "/", started: started, kind: .server)
+        XCTAssertEqual(sessions([t], [app]).map(\.entrypoint), ["chatgpt"])
+        XCTAssertEqual(sessions([t], [app]).map(\.status), [.idle])
+    }
+
     func testASessionIsClosedWithItsProcess() {
         var t = transcript("a", "/Users/me/a", 60, over: false)
         t.process = .init(pid: 7, since: now.addingTimeInterval(-7200))
@@ -357,7 +407,7 @@ final class TranscriptTests: XCTestCase {
     }
 
     func testAnOpenSessionOfAnotherFolder() {
-        func terminal(_ pid: Int32, _ cwd: String, _ secondsAgo: TimeInterval = 90000) -> ToolProcess {
+        func terminal(_ pid: Int32, _ cwd: String, _ secondsAgo: TimeInterval = 100) -> ToolProcess {
             ToolProcess(pid: pid, cwd: cwd, started: now.addingTimeInterval(-secondsAgo))
         }
         var open = transcript("open", "/Users/me/a", 60, over: true)
@@ -369,6 +419,8 @@ final class TranscriptTests: XCTestCase {
         XCTAssertEqual(sessions([ran(open, 7, 60)], [daemon, terminal(8, "/Users/me/b")]).map(\.pid), [8])
         XCTAssertEqual(sessions([ran(open, 7, 60)], [daemon]).map(\.pid), [nil])
         XCTAssertEqual(sessions([open], [terminal(8, "/Users/me/b", 20)]).count, 0, "nothing has it: it crashed")
+        XCTAssertEqual(sessions([open], [terminal(8, "/Users/me/b", 90000)]).count, 0, "nor here, it would have begun with its terminal")
+        XCTAssertEqual(sessions([ran(open, 7, 60)], [daemon, terminal(8, "/Users/me/b", 90000)]).map(\.pid), [8], "unless another process runs it")
         let here = transcript("here", "/Users/me/b", 5, over: true)
         XCTAssertEqual(sessions([here, open], [terminal(8, "/Users/me/b")]).map(\.id), ["codex:here"])
         XCTAssertEqual(sessions([here, open], [terminal(8, "/Users/me/b"), terminal(9, "/Users/me/b")]).map(\.pid), [nil, nil])
@@ -384,6 +436,7 @@ final class TranscriptTests: XCTestCase {
         }
         XCTAssertEqual(pids([hub, ToolProcess(pid: 8, cwd: "/Users/me/a", started: started)]), [8])
         XCTAssertEqual(pids([hub]), [nil])
+        XCTAssertEqual(pids([hub, ToolProcess(pid: 8, cwd: "/Users/me/b", started: started)]), [nil], "its window may be closed")
         t.process = nil; t.isOpen = true    // its process is gone, and another one opened it again
         XCTAssertEqual(pids([hub, ToolProcess(pid: 8, cwd: "/Users/me/a", started: started)]), [8])
         XCTAssertEqual(pids([hub]), [])
@@ -409,12 +462,28 @@ final class TranscriptTests: XCTestCase {
         XCTAssertNil(found.first?.link)
     }
 
+    /// Its process is known some seconds later.
+    func testANewSessionOfAnAppIsntATerminals() {
+        let started = now.addingTimeInterval(-90000), daemon = ToolProcess(pid: 7, cwd: "/", started: started, kind: .daemon)
+        let app = ToolProcess(pid: 9, cwd: "/", started: started, kind: .server)
+        var new = transcript("new", "/Users/me/a", 2, over: false), mine = ran(transcript("mine", "/Users/me/a", 60, over: true), 7, 60)
+        new.app = "chatgpt"
+        (new.isOpen, mine.isOpen) = (true, true)
+        func terminal(_ cwd: String) -> ToolProcess { ToolProcess(pid: 8, cwd: cwd, started: started) }
+        let found = sessions([new, mine], [daemon, app, terminal("/Users/me/a")])
+        XCTAssertEqual(found.map(\.id), ["codex:mine", "codex:new"])
+        XCTAssertEqual(found.map(\.pid), [8, nil])
+        XCTAssertEqual(found.map(\.entrypoint), [nil, "chatgpt"])
+        XCTAssertEqual(sessions([new], [app, terminal("/Users/me/b")]).map(\.entrypoint), ["chatgpt"])
+    }
+
     func testAQuestionWaitsUntilItsAnswered() {
         var t = transcript("a", "/Users/me/a", 7200, over: false)
         t.ask("q", .approval, "Bash: git push", at: now.addingTimeInterval(-7000))
         let open = [ToolProcess(pid: 7, cwd: "/", started: now.addingTimeInterval(-90000))]
         XCTAssertEqual(sessions([t], open).first?.status, .waiting)
         XCTAssertEqual(sessions([t], open).first?.headline, "Approve — Bash: git push")
+        XCTAssertNil(sessions([t], open).first?.ask)
         XCTAssertEqual(sessions([t], open).first?.since, now.addingTimeInterval(-7000))
         // What asked was restarted since.
         XCTAssertTrue(sessions([t], [ToolProcess(pid: 7, cwd: "/", started: now.addingTimeInterval(-60))]).isEmpty)
