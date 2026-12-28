@@ -53,6 +53,12 @@ final class DDCTests: XCTestCase {
         XCTAssertEqual(DDC.find("DELL U2723QE", in: screens)?.id, 1)
         XCTAssertEqual(DDC.find("DELL U27", in: screens)?.id, 3)
         XCTAssertNil(DDC.find("LG HDR 4K", in: screens))
+        // As the setup file may have it.
+        XCTAssertNil(DDC.find("U2723QE", in: screens))
+        XCTAssertEqual(DDC.findLoosely("U2723QE", in: screens)?.id, 1)
+        XCTAssertEqual(DDC.findLoosely("DELL U2723QE (AAAA0000-0000-0000-0000-000000000002)", in: screens)?.id, 2)
+        XCTAssertNil(DDC.findLoosely("LG", in: screens))
+        XCTAssertNil(DDC.findLoosely("", in: screens))
     }
 
     private let chip = "IOService:/AppleARMPE/arm-io/AppleT0000IO"
@@ -75,6 +81,12 @@ final class DDCTests: XCTestCase {
         XCTAssertEqual(AppleDDC.port(to: dell(0), at: location(0), in: alike), 3)
         XCTAssertEqual(AppleDDC.port(to: dell(0), at: location(1), in: alike), 2)
         XCTAssertNil(AppleDDC.port(to: dell(0), at: "somewhere else", in: alike))
+        // Only one of the two could be read.
+        let half = [node(screen: 0), node(screen: 1), node(port: 0, nil), node(port: 1, dell(0))]
+        XCTAssertEqual(AppleDDC.port(to: dell(0), at: location(0), in: half, hasTwin: true), 2)
+        XCTAssertEqual(AppleDDC.port(to: dell(0), at: location(1), in: half, except: [2], hasTwin: true), 3)
+        XCTAssertNil(AppleDDC.port(to: dell(0), at: location(0), in: half.filter { $0 != half[2] }, hasTwin: true))
+        XCTAssertNil(AppleDDC.port(to: dell(1), at: location(0), in: [node(screen: 0), node(port: 1, nil)]), "that port has another number")
         // One that can't be read, on a Mac whose HDMI port isn't numbered.
         let hdmi: AppleDDC.Node = .screen(path: "\(chip)/disp0@1000/AppleCLCD2")
         let mini = [node(port: 0, dell(1)), hdmi, .port(path: "\(chip)/dcp@2000/DCPAVServiceProxy", nil), node(screen: 0)]
@@ -163,6 +175,7 @@ final class DDCTests: XCTestCase {
         defaults.set(["DELL U2723QE|luminance": 30], forKey: "displays.levels.night")
         var profiles = LevelProfiles(defaults)
         let left = info("A", "DELL U2723QE (1)"), right = info("B", "DELL U2723QE (2)"), other = info("C", "LG HDR 4K")
+        for s in [left, right, other] { profiles.meet(s) }
         XCTAssertEqual(profiles.levels(of: left, night: false), [.brightness: 70, .contrast: 60])
         XCTAssertFalse(profiles.know(other))
         profiles.set(.brightness, 80, on: left, night: false)
@@ -172,6 +185,14 @@ final class DDCTests: XCTestCase {
         XCTAssertEqual(profiles.levels(of: right, night: true), [.brightness: 20])
         profiles.save(defaults)
         XCTAssertEqual(LevelProfiles(defaults), profiles)
-        XCTAssertEqual(profiles.levels(of: info("D", "DELL U2723QE"), night: true), [.brightness: 20], "a new one starts like the last one set")
+        let new = info("D", "DELL U2723QE")
+        profiles.meet(new)
+        XCTAssertEqual(profiles.levels(of: new, night: true), [.brightness: 20], "a new one starts like the last one set")
+        // Two that are here from the start, and only one was ever changed.
+        let one = info("E", "LG HDR 4K (1)"), two = info("F", "LG HDR 4K (2)")
+        for s in [one, two] { profiles.meet(s) }
+        profiles.set(.brightness, 50, on: one, night: false)
+        profiles.meet(two)
+        XCTAssertFalse(profiles.know(two))
     }
 }

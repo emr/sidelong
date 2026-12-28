@@ -137,9 +137,10 @@ enum MonitorPort: Int, CaseIterable, Identifiable {
         }
     }
 
-    /// Nil for a code that nobody knows.
+    /// Nil for a code that nobody knows, or that can mean two sockets.
     static func title(of code: Int, _ maker: String) -> String? {
-        MonitorPort(rawValue: code)?.title ?? othersCodes[maker]?.first { $0.code == code }?.title
+        let titles = [MonitorPort(rawValue: code)?.title, othersCodes[maker]?.first { $0.code == code }?.title].compactMap { $0 }
+        return titles.count == 1 ? titles[0] : nil
     }
 
     /// Worth a try without asking the user. Some Samsungs tell the usual codes, but only listen to their own.
@@ -169,15 +170,14 @@ struct WorkspaceConfig: Codable, Equatable, Sendable {
         var lg: Int?
         /// Sidelong found out by itself that this selects the input. Then it may look again if it fails.
         var works: Bool?
+        /// Only one byte of a code counts. Some monitors put something in the next one too.
         init(write: Int, read: Int? = nil, lg: Int? = nil, works: Bool? = nil) {
-            (self.write, self.read, self.lg, self.works) = (write, read ?? write, lg, works)
+            (self.write, self.read, self.lg, self.works) = (write & 0xFF, (read ?? write) & 0xFF, lg, works)
         }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
-            // Sidelong once kept more than the byte that counts.
-            func code(_ key: CodingKeys) throws -> Int { try c.decode(Int.self, forKey: key) & 0xFF }
-            self.init(write: try code(.write), read: try code(.read), lg: try c.decodeIfPresent(Int.self, forKey: .lg), works: try c.decodeIfPresent(Bool.self, forKey: .works))
+            self.init(write: try c.decode(Int.self, forKey: .write), read: try c.decode(Int.self, forKey: .read), lg: try c.decodeIfPresent(Int.self, forKey: .lg), works: try c.decodeIfPresent(Bool.self, forKey: .works))
         }
 
         /// The monitor told a code of its own, which may not be the one that selects the input.

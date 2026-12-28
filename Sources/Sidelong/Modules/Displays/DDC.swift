@@ -177,9 +177,12 @@ enum DDC {
     }
 
     private static func link(to monitor: String) throws -> DDCLink {
+        // The user wrote this one.
+        let loosely = SharedMonitor.isConfigured && monitor == SharedMonitor.name, all = screens()
         if IntelDDC.isIntelMac {
-            if let screen = find(monitor, in: screens()), let link = IntelDDC.Link(display: screen.id) { return link }
-        } else if let port = AppleDDC.port(to: monitor, among: screens()) {
+            let screen = find(monitor, in: all) ?? (loosely ? findLoosely(monitor, in: all) : nil)
+            if let screen, let link = IntelDDC.Link(display: screen.id) { return link }
+        } else if let port = AppleDDC.port(to: monitor, among: all, loosely: loosely) {
             return port
         }
         throw NoLink(monitor: monitor)
@@ -189,6 +192,15 @@ enum DDC {
     static func find(_ monitor: String, in screens: [Screen]) -> Screen? {
         screens.first { $0.key.caseInsensitiveCompare(monitor) == .orderedSame || $0.name == monitor }
             ?? screens.first { $0.name.hasPrefix(monitor + " (") }
+    }
+
+    /// For the name in the setup file. A part of it was enough for m1ddc, which calls a monitor "DELL U2723QE (37D8832A-…)".
+    static func findLoosely(_ monitor: String, in screens: [Screen]) -> Screen? {
+        screens.first { !$0.key.isEmpty && monitor.contains($0.key) } ?? screens.first { isLoosely(monitor, $0.name) }
+    }
+
+    static func isLoosely(_ monitor: String, _ name: String) -> Bool {
+        !monitor.isEmpty && !name.isEmpty && (name.contains(monitor) || monitor.contains(name))
     }
 }
 

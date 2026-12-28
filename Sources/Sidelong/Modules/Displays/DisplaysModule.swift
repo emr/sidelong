@@ -48,6 +48,10 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     @Published private var missingControls: Set<LevelKey> = []
     /// Rounds in a row in which a screen gave no answer, and when the last one was.
     private var silentRounds: [String: (count: Int, last: Date)] = [:]
+    /// Screens that answered since Sidelong runs, so one that goes silent is just asleep or shows another computer.
+    private var haveAnswered: Set<String> = []
+    /// Those that didn't answer when they were sent their levels.
+    private var missedLevels: Set<String> = []
     /// Status reads run here; a switch runs right away on its own and cancels any read in progress.
     private let readQueue = DispatchQueue(label: "displays.read", qos: .utility)
     private let switchQueue = DispatchQueue(label: "displays.switch", qos: .userInteractive)
@@ -158,6 +162,7 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     func makeMenuItems() -> AnyView? { AnyView(DisplaysMenuItems(module: self)) }
 
     func start() {
+        DDC.screensChanged()        // nobody noticed while this was off
         devices.start()
         workspace.start()
         message = DisplaysSetup.problem
@@ -238,8 +243,12 @@ final class DisplaysModule: MonitorModule, ObservableObject {
 
     /// Sends the current period's saved levels. Settings never set for this period are left as they are.
     private func applyProfile(only keys: Set<String>? = nil) {
+        let before = profiles
+        for s in screens where !s.isAirPlay { profiles.meet(s) }
+        if profiles != before { profiles.save(.standard) }
         for s in screens where !s.isAirPlay && levelProblems[s.key] != .noLink && keys.map({ $0.contains(s.key) }) ?? true {
             let backend = LevelBackend(s)
+            if silentRounds[s.key] != nil { missedLevels.insert(s.key) }
             for (c, v) in profiles.levels(of: s, night: isNight) where backend.controls.contains(c) { sendLevel(s, c, v) }
         }
     }
@@ -308,7 +317,7 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     }
 
     private func levelsRead(_ screen: String, _ result: Result<[(LevelControl, DDC.Level)], Error>, since started: Date) {
-        guard screens.contains(where: { $0.key == screen }) else { return }
+        guard let s = screens.first(where: { $0.key == screen }) else { return }
         for (c, level) in (try? result.get()) ?? [] {
             let key = LevelKey(screen: screen, control: c)
             switch level {
@@ -323,14 +332,16 @@ final class DisplaysModule: MonitorModule, ObservableObject {
         let before = levelProblems[screen]
         if case .success(let answers) = result, !answers.isEmpty {
             silentRounds[screen] = nil
-            guard before != nil else { return }
-            levelProblems[screen] = nil
-            // It may have missed a change between day and night.
-            applyProfile(only: [screen])
+            haveAnswered.insert(screen)
+            if before != nil { levelProblems[screen] = nil }
+            // Such as those for the night. Otherwise it keeps what the user did with its own buttons.
+            if missedLevels.remove(screen) != nil { applyProfile(only: [screen]) }
         } else {
             let rounds = (silentRounds[screen]?.count ?? 0) + 1
             silentRounds[screen] = (rounds, Date())
-            let problem: LevelProblem? = if case .failure = result { .noLink } else { rounds < 3 ? before : .silent }
+            let isFine = haveAnswered.contains(screen) || workspace.isAway(s.identity) || usesSetupFile && current == SharedMonitor.pc && DDC.isLoosely(SharedMonitor.name, s.name)
+            if !haveAnswered.contains(screen) { missedLevels.insert(screen) }
+            let problem: LevelProblem? = if case .failure = result { .noLink } else { rounds < 3 ? before : isFine ? nil : .silent }
             if problem != before { levelProblems[screen] = problem }
             if rounds < 3 { DispatchQueue.main.asyncAfter(deadline: .now() + 6) { if self.timer != nil { self.readLevels(all: false) } } }
         }
