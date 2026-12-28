@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   screenshots:
-    runs-on: macos-26-intel
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v7
       - run: scripts/screenshots/run.sh
@@ -18,5 +18,9 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --only-binary :all: numpy==2.5.5 pillow==13.0.0
           "$RUNNER_TEMP/venv/bin/python" scripts/mockup/compose.py
-      - uses: actions/upload-artifact@v4
-        with: { name: pictures, path: docs/images }
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/images
+          git diff --cached --quiet || { git commit -m "Update screenshots"; git push; }

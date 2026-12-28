@@ -89,7 +89,7 @@ enum Timestamp {
     }
 
     private static func number(_ n: Double) -> Date? {
-        guard n.isFinite, n > 0 else { return nil }
+        guard n > 0, n < 1e15 else { return nil }   // one that's absurdly far away is no time
         return Date(timeIntervalSince1970: n > 100_000_000_000 ? n / 1000 : n)
     }
 

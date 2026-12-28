@@ -68,11 +68,16 @@ struct RuntimeRows {
             add(readings.orcaAgents, to: &rows[i])
             add(readings.localSessions.filter { !cloud.merged.contains($0.id) }, to: &rows[i])
         }
+        /// The row that something belongs to. If that runs, it isn't an account that's off, such as an old entry in Multica.
+        func row(isOn: Bool, _ fits: (RuntimeHost) -> Bool) -> Int? {
+            (isOn ? rows.firstIndex { $0.isOnline && fits($0) } : nil) ?? rows.firstIndex(where: fits)
+        }
         for s in readings.orcaServers {
             guard let state = readings.orcaServerStates[s.id] else { continue }
             let home = readings.homes[s.id].flatMap(HomeFolder.init(in:))
             let os = home?.os ?? HostOS(mentionedIn: s.name), user = home?.user ?? NSUserName()
-            let i = rows.firstIndex { !$0.isCurrent && $0.os != nil && $0.os == os && $0.user == user } ?? {
+            let isOn = if case .agents = state { true } else { false }
+            let i = row(isOn: isOn) { !$0.isCurrent && $0.os != nil && $0.os == os && $0.user == user } ?? {
                 rows.append(RuntimeHost(id: s.id, name: os.map { "\($0.name) (\(user))" } ?? s.name, os: os, user: user, isOnline: false))
                 return rows.count - 1
             }()
@@ -86,7 +91,7 @@ struct RuntimeRows {
         for (c, agent) in readings.computers {
             guard !agent.tools.isEmpty || !agent.sessions.isEmpty else { continue }
             let os = HostOS(rawValue: c.os), user = HomeFolder(in: c.home)?.user ?? c.user
-            let i = rows.firstIndex { !$0.isCurrent && !taken.contains($0.id) && $0.os != nil && $0.os == os && $0.user == user } ?? {
+            let i = row(isOn: agent.isConnected) { !$0.isCurrent && !taken.contains($0.id) && $0.os != nil && $0.os == os && $0.user == user } ?? {
                 rows.append(RuntimeHost(id: c.id.raw, name: "\(c.name) (\(user))", os: os, user: user, isOnline: false,
                                         lastSeen: agent.lastSeen))
                 return rows.count - 1

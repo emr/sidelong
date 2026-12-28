@@ -41,9 +41,11 @@ final class AgentTextTests: XCTestCase {
             + line("assistant", #"{"type":"text","text":"Looking."},{"type":"tool_use","id":"p","name":"Read","input":{"file_path":"/tmp/garden.png"}}"#)
         for length in [1000, 1_000_000, 2_500_000] {
             let picture = line("user", #"{"type":"tool_result","tool_use_id":"p","content":"\#(String(repeating: "x", count: length))"}"#)
-            let tail = ClaudeCodeSource.parseTail(try home.write("\(length).jsonl", before + picture))
-            XCTAssertEqual(tail.lastEvent, .toolResult, "\(length)")
-            XCTAssertNil(tail.pendingTool)
+            for after in ["", #"{"type":"last-prompt","lastPrompt":"Look at the picture"}"# + "\n"] {
+                let tail = ClaudeCodeSource.parseTail(try home.write("\(length).jsonl", before + picture + after))
+                XCTAssertEqual(tail.lastEvent, .toolResult, "\(length) \(after)")
+                XCTAssertNil(tail.pendingTool)
+            }
         }
     }
 

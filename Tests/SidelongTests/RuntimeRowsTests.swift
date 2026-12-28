@@ -159,6 +159,13 @@ final class RuntimeRowsTests: XCTestCase {
             XCTAssertEqual(rows.hosts.map(\.id), ids)
             XCTAssertEqual(rows.hosts.map(\.sessions.count), [1, 0, 0, 0])
         }
+        // What runs there isn't on a computer that's off.
+        func daemon(_ id: String, _ status: String) throws -> MulticaClient.Runtime {
+            try JSONDecoder().decode(MulticaClient.Runtime.self, from: Data(#"{"id":"r-\#(id)","name":"Claude","status":"\#(status)","daemonId":"\#(id)"}"#.utf8))
+        }
+        readings.snapshot = MulticaClient.Snapshot(runtimes: [try daemon("d1", "offline"), try daemon("d2", "online")], agents: [], active: [], ended: [], earlier: [])
+        XCTAssertEqual(rows.hosts.map(\.isOnline), [false, true])
+        XCTAssertEqual(rows.hosts.map(\.sessions.count), [0, 1])
     }
 
     // MARK: The inbox

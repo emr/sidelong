@@ -10,6 +10,7 @@ final class CoreTests: XCTestCase {
         }
         XCTAssertEqual(Timestamp.parse("2024-02-29T00:00:00Z"), utc("2024-02-29T00:00:00Z"))
         for text in ["", "yesterday", "2026-13-01T00:00:00Z", "2026-02-28"] { XCTAssertNil(Timestamp.parse(text), text) }
+        for far in [1e15, 1e30, "1e30"] as [Any] { XCTAssertNil(Timestamp.parse(far), "\(far)") }
     }
 
     func testModelNames() {

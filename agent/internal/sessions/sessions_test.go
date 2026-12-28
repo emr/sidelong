@@ -596,6 +596,49 @@ func TestAShellThatBecomesAnotherProgram(t *testing.T) {
 	wait("sleep")
 }
 
+func TestAProgramThatIsUpdatedWhileItRuns(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("only Linux says so in the path")
+	}
+	installed, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Skip(err)
+	}
+	program, err := os.ReadFile(installed)
+	if err != nil {
+		t.Skip(err)
+	}
+	file := filepath.Join(t.TempDir(), "sleep")
+	install := func() {
+		if err := os.WriteFile(file+".new", program, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(file+".new", file); err != nil {
+			t.Fatal(err)
+		}
+	}
+	install()
+	run := exec.Command(file, "30")
+	if err := run.Start(); err != nil {
+		t.Skip(err)
+	}
+	defer func() { run.Process.Kill(); run.Wait() }()
+	pid, procs := int32(run.Process.Pid), newProcesses()
+	procs.refresh()
+	before := procs.byPID[pid]
+	if before.exe != file {
+		t.Fatal(before.exe)
+	}
+	install()
+	procs.refresh()
+	if now := procs.byPID[pid]; now.exe != before.exe || now.name != before.name {
+		t.Error(now.exe, now.name)
+	}
+	if late := look(pid); late.exe != before.exe {
+		t.Error(late.exe)
+	}
+}
+
 func TestLiveScan(t *testing.T) {
 	procs := newProcesses()
 	procs.refresh()
