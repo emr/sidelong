@@ -3,7 +3,6 @@ package sessions
 import (
 	"bufio"
 	"crypto/rand"
-	"database/sql"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -145,29 +144,26 @@ func codexTitles(root string, all []transcript) {
 	if len(files) == 0 || len(all) == 0 {
 		return
 	}
-	db, err := openDatabase(files[0])
-	if err != nil {
+	db := openDatabase(files[0])
+	if db == nil {
 		return
 	}
-	defer db.Close()
+	defer db.close()
 	name, project, join := "NULL", "NULL", ""
-	columns, _ := query(db, "SELECT name FROM pragma_table_info('threads')")
+	columns := db.query("SELECT name FROM pragma_table_info('threads')")
 	for _, c := range columns {
 		switch c.str("name") {
 		case "name":
 			name = "t.name"
 		case "project_id":
-			if hit, _ := query(db, "SELECT name FROM sqlite_master WHERE name = 'projects'"); len(hit) > 0 {
+			if hit := db.query("SELECT name FROM sqlite_master WHERE name = 'projects'"); len(hit) > 0 {
 				project, join = "p.name", "LEFT JOIN projects p ON p.id = t.project_id"
 			}
 		}
 	}
-	ids := make([]any, len(all))
-	for i, t := range all {
-		ids[i] = t.id
-	}
-	rows, _ := query(db, "SELECT t.id AS id, t.title AS title, "+name+" AS name, "+project+" AS project FROM threads t "+join+
-		" WHERE t.id IN (?"+strings.Repeat(",?", len(ids)-1)+")", ids...)
+	these, ids := among(all)
+	rows := db.query("SELECT t.id AS id, t.title AS title, "+name+" AS name, "+project+" AS project FROM threads t "+join+
+		" WHERE t.id "+these, ids...)
 	for _, row := range rows {
 		for i := range all {
 			if all[i].id != row.str("id") {
@@ -234,17 +230,17 @@ func codexRunners(root string, all []transcript) {
 		return
 	}
 	for _, file := range codexDatabases(root, "logs") {
-		if db, err := openDatabase(file); err == nil {
+		if db := openDatabase(file); db != nil {
 			addRunners(db, all)
-			db.Close()
+			db.close()
 		}
 	}
 }
 
-func addRunners(db *sql.DB, all []transcript) {
+func addRunners(db *sqliteFile, all []transcript) {
 	for i := range all {
-		rows, ok := query(db, "SELECT process_uuid AS process, ts FROM logs WHERE thread_id = ? ORDER BY ts DESC, ts_nanos DESC, id DESC LIMIT 1", all[i].id)
-		if !ok {
+		rows := db.query("SELECT process_uuid AS process, ts FROM logs WHERE thread_id = ? ORDER BY ts DESC, ts_nanos DESC, id DESC LIMIT 1", all[i].id)
+		if db.failed {
 			return
 		}
 		if len(rows) == 0 {

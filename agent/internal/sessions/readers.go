@@ -285,17 +285,16 @@ func goose(root string) reader {
 	return reader{tool: "goose", commands: []string{"goose", "goosed"}, companions: writeAheadLog,
 		files: func() []string { hits, _ := filepath.Glob(filepath.Join(root, "sessions.db")); return hits },
 		read: func(file string) (found []transcript, ok bool) {
-			db, err := openDatabase(file)
-			if err != nil {
+			db := openDatabase(file)
+			if db == nil {
 				return nil, false
 			}
-			defer db.Close()
-			all, ok := query(db, "SELECT * FROM sessions ORDER BY updated_at DESC LIMIT 10")
+			defer db.close()
+			all := db.query("SELECT * FROM sessions ORDER BY updated_at DESC LIMIT 10")
 			for _, s := range all {
 				t := transcript{id: s.str("id"), cwd: s.str("working_dir"), title: first(s.str("description"), s.str("name"))}
-				messages, read := query(db, `SELECT role, content_json, created_timestamp FROM messages WHERE session_id = ?
+				messages := db.query(`SELECT role, content_json, created_timestamp FROM messages WHERE session_id = ?
 					ORDER BY created_timestamp DESC, id DESC LIMIT 10`, t.id)
-				ok = ok && read
 				for i := len(messages) - 1; i >= 0; i-- {
 					m := messages[i]
 					var content any
@@ -332,6 +331,6 @@ func goose(root string) reader {
 				}
 				found = append(found, t)
 			}
-			return found, ok
+			return found, !db.failed
 		}}
 }

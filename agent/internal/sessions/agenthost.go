@@ -1,7 +1,6 @@
 package sessions
 
 import (
-	"database/sql"
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
@@ -44,16 +43,16 @@ func readHost(file string) ([]transcript, bool) {
 	if meta == nil || !ok {
 		return nil, false
 	}
-	db, err := openDatabase(file)
-	if err != nil {
+	db := openDatabase(file)
+	if db == nil {
 		return nil, false
 	}
-	defer db.Close()
+	defer db.close()
 	id, root := filepath.Base(folder), meta.str("latestRootBlobIdHex")
 	if root == "" || helpers[id] {
 		return nil, true
 	}
-	blobs := hostBlobs{db: db}
+	blobs := hostBlobs{db}
 	t := transcript{id: id, title: meta.str("title"), cwd: home()}
 	if paths, _ := meta["workspacePaths"].([]any); len(paths) > 0 {
 		t.cwd, _ = paths[0].(string)
@@ -88,7 +87,7 @@ func readHost(file string) ([]transcript, bool) {
 	}
 	steps := turn.texts[2]
 	for _, step := range steps[max(0, len(steps)-8-len(calls)):] {
-		if id, isDone := t.addHost(parseMessage(blobs.read(hash(step))), &blobs); isDone {
+		if id, isDone := t.addHost(parseMessage(blobs.read(hash(step))), blobs); isDone {
 			returned[id] = true
 		}
 	}
@@ -99,7 +98,7 @@ func readHost(file string) ([]transcript, bool) {
 	}
 	// Until summer 2026 the messages had no times: such a chat is old, whatever its file's date is.
 	if !turn.has(17) && t.lastActivity.IsZero() {
-		return nil, !blobs.failed
+		return nil, !db.failed
 	}
 	end := run.millis(4)
 	switch run.number(2) {
@@ -116,7 +115,7 @@ func readHost(file string) ([]transcript, bool) {
 			t.turnOver = nil
 		}
 	}
-	return []transcript{t}, !blobs.failed
+	return []transcript{t}, !db.failed
 }
 
 // hostState is the state itself or, before it, its length and a JSON header that says where the lists are that it had inside
@@ -133,25 +132,20 @@ func hostState(data string) (header object, state message) {
 
 func hash(blob string) string { return hex.EncodeToString([]byte(blob)) }
 
-type hostBlobs struct {
-	db     *sql.DB
-	failed bool
-}
+type hostBlobs struct{ db *sqliteFile }
 
-func (b *hostBlobs) value(text string, values ...any) string {
-	rows, ok := query(b.db, text, values...)
-	b.failed = b.failed || !ok
-	for _, row := range rows {
+func (b hostBlobs) value(text string, values ...any) string {
+	for _, row := range b.db.query(text, values...) {
 		return row.str("value")
 	}
 	return ""
 }
 
-func (b *hostBlobs) read(hash string) string {
+func (b hostBlobs) read(hash string) string {
 	return b.value("SELECT value FROM cursorDiskKV WHERE key = ? AND length(value) < 4000000", "agentKv:blob:"+hash)
 }
 
-func (b *hostBlobs) lastTurn(header object, state message) string {
+func (b hostBlobs) lastTurn(header object, state message) string {
 	if last := header.str("lastTurn"); last != "" {
 		return last
 	}
@@ -169,7 +163,7 @@ var hostTools = map[int]string{1: "Bash", 3: "Delete", 8: "Read", 12: "Edit", 19
 const hostQuestion = "AskQuestion"
 
 // addHost returns the id of a tool call, and whether it has returned.
-func (t *transcript) addHost(step message, blobs *hostBlobs) (id string, isDone bool) {
+func (t *transcript) addHost(step message, blobs hostBlobs) (id string, isDone bool) {
 	switch {
 	case step.has(1):
 		said := step.in(1)
@@ -229,18 +223,18 @@ func hostSubagents(host string) (found map[string]bool, ok bool) {
 	if !exists(file) {
 		return nil, true
 	}
-	db, err := openDatabase(file)
-	if err != nil {
+	db := openDatabase(file)
+	if db == nil {
 		return nil, false
 	}
-	defer db.Close()
+	defer db.close()
 	const key = "agentHostDaemon:execConfig:"
-	rows, ok := query(db, `
+	rows := db.query(`
 		SELECT id FROM (SELECT substr(key, length(?) + 1) AS id, CAST(value AS TEXT) AS config FROM ItemTable WHERE substr(key, 1, length(?)) = ?)
 		WHERE CASE WHEN json_valid(config) THEN json_extract(config, '$.parent.parentSessionId') NOT IN ('', id) ELSE 0 END`, key, key, key)
 	found = map[string]bool{}
 	for _, row := range rows {
 		found[row.str("id")] = true
 	}
-	return found, ok
+	return found, !db.failed
 }
