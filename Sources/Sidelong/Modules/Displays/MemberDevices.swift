@@ -21,7 +21,6 @@ final class MemberDevices: ObservableObject {
     private var isReading = false
     private var displaysSleep = false
     private let readQueue = DispatchQueue(label: "workspace.read", qos: .utility)
-    private let writeQueue = DispatchQueue(label: "workspace.write", qos: .userInteractive)
 
     private var devices: [InputDevice] = []
     /// Came here while the main Mac couldn't be reached.
@@ -159,9 +158,8 @@ final class MemberDevices: ObservableObject {
     }
 
     private func select(_ key: String, _ input: WorkspaceConfig.Input) {
-        guard let monitor = screens.all.first(where: { self.key($0) == key }), let name = screens.ddcName(monitor) else { return }
+        guard let monitor = screens.all.first(where: { self.key($0) == key }), screens.select(input, on: monitor) else { return }
         readings.asked(key, now: Date())
-        writeQueue.async { try? DDC.selectInput(name, input.lg ?? input.write, lg: input.lg != nil) }
     }
 
     /// Only the shared monitors are read, and none while the displays sleep.
