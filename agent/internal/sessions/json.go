@@ -117,6 +117,9 @@ func ends(path string, head, tail int64) (start, end []byte, ok bool) {
 	end = end[:n]
 	start = start[:max(bytes.LastIndexByte(start, '\n'), 0)]
 	_, end, _ = bytes.Cut(end, []byte{'\n'})
+	if len(end) == 0 && tail < 16<<20 { // the last line can be longer than that, for example with a picture in it
+		return ends(path, head, tail*4)
+	}
 	return start, end, true
 }
 

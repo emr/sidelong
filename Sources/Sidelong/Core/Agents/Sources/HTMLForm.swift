@@ -6,7 +6,7 @@ struct HTMLForm {
     private(set) var question: String?
     private(set) var ask: AgentAsk?
 
-    private struct Field { let tag: String, name: String?, type: String, id: String?, label: Int?; var before: String?, options: [String] = [] }
+    private struct Field { let tag: String, name: String?, type: String, id: String?, label: Int?, isAsked: Bool; var before: String?, options: [String] = [] }
 
     private static let inline: Set<String> = ["a", "abbr", "b", "bdi", "br", "cite", "code", "del", "dfn", "em", "i", "ins", "kbd", "mark", "option", "q", "s",
                                               "samp", "small", "span", "strong", "sub", "sup", "time", "tt", "u", "var", "wbr"]
@@ -19,11 +19,19 @@ struct HTMLForm {
     private var isInLabel = false, isInSelect = false, isInLegend = false, groups = 0, tables = 0, skipped: String?
     /// The text since the last block began, the latest block in each list that's open, in this group and in the form, and the title of the group.
     private var line = "", items: [String] = [], before: String?, earlier: String?, title: String?
-    /// What a label can be for.
-    private let ids: Set<String>
+    /// `before` was about a list, a table or a picture, which came after it.
+    private var isStale = false
+    /// Those of the fields, once they're known.
+    private let ids: Set<String>?
 
     init(_ html: String) {
-        ids = Set(html.matches(of: #/\sid\s*=\s*["']?([^"'\s>]+)/#.ignoresCase()).map { String($0.1) })
+        self.init(html, ids: nil)
+        let ids = Set(fields.compactMap(\.id))
+        if labels.contains(where: { $0.id.map { !ids.contains($0) } ?? false }) { self = HTMLForm(html, ids: ids) }
+    }
+
+    private init(_ html: String, ids: Set<String>?) {
+        self.ids = ids
         let bytes = Array(html.utf8), open = UInt8(ascii: "<"), close = UInt8(ascii: ">")
         func text(_ range: Range<Int>) -> String { String(decoding: bytes[range], as: UTF8.self) }
         var at = 0
@@ -65,13 +73,13 @@ struct HTMLForm {
         switch (name, isEnd) {
         case ("br", _): add(" ")
         case ("img", _) where isInLabel: add(Self.attributes(tag)["alt"] ?? "")
-        case ("img", _), ("svg", _): endContext()
+        case ("img", _), ("svg", _): if !isInLabel { isStale = true }
         case ("label", false): labels.append((Self.attributes(tag)["for"], "")); isInLabel = true
         case ("label", true):
             guard isInLabel, let label = labels.last else { break }
             isInLabel = false
             // One for no field is text like any other.
-            if fields.last?.label != labels.count - 1, !(label.id.map(ids.contains) ?? false) { add(label.text) }
+            if fields.last?.label != labels.count - 1, !(label.id.map { ids?.contains($0) ?? true } ?? false) { add(label.text) }
         case ("select", true): isInSelect = false
         case ("option", false): if isInSelect { fields[fields.count - 1].options.append("") }
         case ("fieldset", _):
@@ -79,22 +87,18 @@ struct HTMLForm {
             groups = max(0, groups + (isEnd ? -1 : 1))
         case ("legend", _): isInLegend = !isEnd && groups == 1
         case ("ol", false), ("ul", false): items.append("")
-        case ("ol", true), ("ul", true): _ = items.popLast(); endContext()
-        case ("pre", _), ("table", _): tables = max(0, tables + (isEnd ? -1 : 1)); endContext()
+        case ("ol", true), ("ul", true): _ = items.popLast(); isStale = true
+        case ("pre", _), ("table", _): tables = max(0, tables + (isEnd ? -1 : 1)); isStale = isStale || isEnd
         case ("input", false), ("select", false), ("textarea", false), ("card", false):
             let a = Self.attributes(tag), type = name == "input" ? a["type"]?.lowercased() ?? "text" : ""
             guard !Self.unasked.contains(type) else { break }
+            let asked = fields.isEmpty ? items.last { !$0.isEmpty } ?? (isStale ? nil : before) ?? title : nil
             fields.append(Field(tag: name, name: a["name"], type: type, id: a["id"], label: isInLabel ? labels.count - 1 : nil,
-                                before: fields.isEmpty ? items.last { !$0.isEmpty } ?? before ?? title ?? earlier : nil))
+                                isAsked: asked != nil, before: asked ?? before ?? earlier))
             isInSelect = name == "select"
         default: break
         }
         if !isEnd, Self.silent.contains(name), !tag.hasSuffix("/") { skipped = name }
-    }
-
-    /// What's right before a list, a table or a picture is about that, if there's a title to ask with.
-    private mutating func endContext() {
-        if title != nil { before = nil }
     }
 
     private mutating func endBlock() {
@@ -102,7 +106,7 @@ struct HTMLForm {
         line = ""
         if text.isEmpty { return }
         // What's in a list says something about a question only to the fields in it.
-        if let list = items.indices.last { items[list] = text } else if isInLegend { title = text } else { (before, earlier) = (text, text) }
+        if let list = items.indices.last { items[list] = text } else if isInLegend { title = text } else { (before, earlier, isStale) = (text, text, false) }
         isInLegend = false
         // Each card of a deck is a question of its own.
         if fields.count == 1, fields[0].tag == "card", fields[0].before == nil { fields[0].before = text }
@@ -117,9 +121,9 @@ struct HTMLForm {
         }
         let isGroup = ["radio", "checkbox"].contains(first.type)
         let group = isGroup ? fields.filter { $0.type == first.type && $0.name == first.name } : []
-        question = (isGroup ? nil : label(first)) ?? first.before
         // A box to check can be a question by itself.
-        if question == nil, group.count == 1 { question = label(first); return }
+        if first.type == "checkbox", group.count == 1, !first.isAsked, let own = label(first) { question = own; return }
+        question = (isGroup ? nil : label(first)) ?? first.before
         let choices = isGroup ? group.compactMap(label) : first.options.map(Self.words).filter { !$0.isEmpty }
         if !choices.isEmpty { ask = AgentAsk(choices: choices.prefix(6).map { AgentText.clean($0, max: 80) }, more: max(0, Set(fields.compactMap(\.name)).count - 1)) }
     }
@@ -138,7 +142,8 @@ struct HTMLForm {
         ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml
         """.split(separator: " ").enumerated().map { (String($0.element), String(UnicodeScalar(UInt8(160 + $0.offset)))) }).merging([
             "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "amp": "&", "mdash": "—", "ndash": "–", "hellip": "…", "rarr": "→", "larr": "←", "ldquo": "“", "rdquo": "”",
-            "lsquo": "‘", "rsquo": "’", "bull": "•", "euro": "€", "trade": "™", "le": "≤", "ge": "≥", "ne": "≠", "check": "✓",
+            "lsquo": "‘", "rsquo": "’", "bull": "•", "euro": "€", "trade": "™", "le": "≤", "ge": "≥", "ne": "≠", "asymp": "≈", "minus": "−", "uarr": "↑", "darr": "↓", "harr": "↔", "check": "✓",
+            "thinsp": " ", "ensp": " ", "emsp": " ",
         ]) { $1 }
 
     private static func words(_ text: String) -> String {

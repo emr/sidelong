@@ -31,13 +31,18 @@ struct VibeTranscripts: TranscriptReader {
         t.cwd = metadata.string("cwd"); t.title = session.string("title") ?? session.string("preview")
         var lastTurn: String?
         for part in companions(of: file) {
-            guard let ends = JSONFile.ends(part, head: 0, tail: 256 << 10) else { continue }
-            JSONFile.lines(ends.tail, containing: ["\"projection_delta\"", "\"callback_re"]) { o in
-                add(o, to: &t)
-                for d in o.object("payload")?.objects("delta") ?? [] {
-                    lastTurn = d.object("state")?.object("latestTurn")?.string("status") ?? lastTurn
+            guard let ends = JSONFile.ends(part, head: 256 << 10, tail: 256 << 10) else { continue }
+            func read(_ data: Data) {
+                JSONFile.lines(data, containing: ["\"projection_delta\"", "\"callback_re"]) { o in
+                    add(o, to: &t)
+                    for d in o.object("payload")?.objects("delta") ?? [] {
+                        lastTurn = d.object("state")?.object("latestTurn")?.string("status") ?? lastTurn
+                    }
                 }
             }
+            // A part begins with the prompt of its turn. What else began before the end of a long one is over, or comes again.
+            if ends.head != ends.tail { read(ends.head); t.forgetCalls() }
+            read(ends.tail)
         }
         let status = session.object("status"), at = session.date("updatedAt")
         switch status?.string("type") {

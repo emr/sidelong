@@ -531,7 +531,7 @@ func kimi(root string) reader {
 			})
 		},
 		read: func(file string) ([]transcript, bool) {
-			_, tail, ok := ends(file, 0, 256<<10)
+			head, tail, ok := ends(file, 256<<10, 256<<10)
 			if !ok {
 				return nil, true
 			}
@@ -572,9 +572,14 @@ func kimi(root string) reader {
 				case kind == "interaction.resolved":
 					t.answered(o.str("id"), at)
 				default:
-					t.touch(at)
+					if t.touch(at); kind == "context.append_loop_event" && t.turnOver == nil { // of a turn that began before
+						t.turnOver = &no
+					}
 				}
 			})
+			if !logsEnds {
+				lines(head, func(o object) { logsEnds = logsEnds || o["turnId"] != nil }, `"turn.prompt"`, `"turn.ended"`)
+			}
 			if !logsEnds {
 				t.turnOver = nil
 			}

@@ -59,6 +59,8 @@ enum JSONFile {
               (try? file.seek(toOffset: size - UInt64(tail))) != nil, var last = try? file.readToEnd() else { return nil }
         first = first.lastIndex(of: 0x0A).map { first[..<$0] } ?? Data()
         last = last.firstIndex(of: 0x0A).map { last[($0 + 1)...] } ?? Data()
+        // The last line can be longer than that, for example with a picture in it.
+        if last.isEmpty, tail < 16 << 20 { return ends(url, head: head, tail: tail * 4) }
         return (first, last)
     }
 

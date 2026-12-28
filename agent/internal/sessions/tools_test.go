@@ -208,6 +208,11 @@ func TestMistralVibe(t *testing.T) {
 	if x = read(idle, prompt, turn("in_progress"), turn("interrupted"), effect("cancelled", "file_system.bash", "{}")); !x.isOver() || x.lastEvent != "interrupted" {
 		t.Fatalf("%+v", x)
 	}
+	// A turn can be longer than what is read of it.
+	step := entry(`"id":"f","type":"effect","state":{"status":"completed","output":"` + strings.Repeat("a", 200_000) + `"}`)
+	if x = read(running, prompt, effect("running", "file_system.bash", "{}"), step, step, step, step); x.lastPrompt != "Fix the map" || len(x.pending) != 0 || !x.goesOn() {
+		t.Fatalf("%+v", x)
+	}
 }
 
 func TestGrokAsksAndFails(t *testing.T) {
@@ -300,6 +305,11 @@ func TestFormQuestion(t *testing.T) {
 		`<p>Both maps are done.</p><label>Which first?</label>` + radio:                                                          "Which first?",
 		`<p>Both maps are done.</p><label for="a">Which first?</label><br>` + radio:                                              "Which first?",
 		`<p>Which one?</p><label for="r">The river</label><input type="radio" name="a" id="r">`:                                  "Which one?",
+		`<fieldset><legend>Maps</legend><p>Which one?</p><table><tr><td>` + radio + `</td></tr></table></fieldset>`:              "Which one?",
+		`<p>Both maps are done.</p><label for="g">Which first?</label><div id="g">` + radio + `</div>`:                           "Which first?",
+		`<fieldset><legend>Maps</legend><p>Which one?</p><label><svg></svg><input type="radio" name="a"></label></fieldset>`:     "Which one?",
+		`<p>What I changed:</p><ul><li>The river</li></ul><label><input type="checkbox" name="push"> Push it?</label>`:           "Push it?",
+		`<p>Both maps are done.</p><label><input type="checkbox" name="push"> Push it?</label>`:                                  "Both maps are done.",
 		`<label><input type="checkbox" name="push"> Push it?</label>`:                                                            "Push it?",
 		`Which map? ` + radio: "Which map?",
 		`<input type="hidden" name="v" value="1"><p>Which map?</p>` + radio:                                   "Which map?",

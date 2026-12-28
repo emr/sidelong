@@ -5,6 +5,8 @@ import XCTest
 final class HTMLFormTests: XCTestCase {
     private func radio(_ name: String, _ text: String) -> String { "<label><input type=\"radio\" name=\"\(name)\"> \(text)</label>" }
 
+    private let box = #"<label><input type="checkbox" name="push"> Push it?</label>"#
+
     func testTheQuestionIsWhatTheToolTakesForIt() {
         for (html, question) in [
             "<fieldset><legend>Which <b>map</b> &amp; color?</legend>\(radio("a", "The river"))</fieldset><p>And how?</p>\(radio("b", "Fast"))": "Which map & color?",
@@ -22,6 +24,11 @@ final class HTMLFormTests: XCTestCase {
             "<p>Two questions.</p><ol><li><p>Which map?</p><ul><li>\(radio("a", "The river"))</li></ul></li></ol>": "Which map?",
             "<p>Both maps are done.</p><label>Which first?</label>\(radio("a", "The river"))": "Which first?",
             "<p>Both maps are done.</p><label for=\"a\">Which first?</label><br>\(radio("a", "The river"))": "Which first?",
+            "<p>Both maps are done.</p><label for=\"g\">Which first?</label><div id=\"g\">\(radio("a", "The river"))</div>": "Which first?",
+            "<fieldset><legend>Maps</legend><p>Which one?</p><table><tr><td>\(radio("a", "The river"))</td></tr></table></fieldset>": "Which one?",
+            "<fieldset><legend>Maps</legend><p>Which one?</p><label><svg></svg><input type=\"radio\" name=\"a\"></label></fieldset>": "Which one?",
+            "<p>What I changed:</p><ul><li>The river</li></ul>\(box)": "Push it?",
+            "<p>Both maps are done.</p>\(box)": "Both maps are done.",
             "<p>Which one?</p><label for=\"r\">The river</label><input type=\"radio\" name=\"a\" id=\"r\">": "Which one?",
             "Which map? \(radio("a", "The river"))": "Which map?",
             "<input type=\"hidden\" name=\"v\" value=\"1\"><p>Which map?</p>\(radio("a", "The river"))": "Which map?",
@@ -49,7 +56,7 @@ final class HTMLFormTests: XCTestCase {
         XCTAssertEqual(HTMLForm("<input type=\"hidden\" name=\"v\">\(radio("my map", "The river"))\(radio("my map", "The coast"))\(radio("my color", "Red"))").ask,
                        AgentAsk(choices: ["The river", "The coast"], more: 1))
         XCTAssertNil(HTMLForm(#"<label>Notes <input name="notes"></label>"#).ask)
-        let push = HTMLForm(#"<label><input type="checkbox" name="push"> Push it?</label>"#)
+        let push = HTMLForm(box)
         XCTAssertEqual(push.question, "Push it?")
         XCTAssertNil(push.ask)
     }

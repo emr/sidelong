@@ -69,6 +69,9 @@ struct Transcript: Equatable, Sendable {
         touch(date)
     }
 
+    /// What comes next in the log isn't known.
+    mutating func forgetCalls() { pending = []; asked = [] }
+
     /// The call that waits for the user when the tool only tells that one does. With several there's no telling: also one that asks for
     /// more rights can be next in line, or allowed already. Naming another one would have the user approve what they didn't read.
     var held: PendingTool? { pending.count == 1 ? pending[0] : nil }

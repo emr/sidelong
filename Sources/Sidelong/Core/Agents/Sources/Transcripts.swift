@@ -316,7 +316,7 @@ struct KimiTranscripts: TranscriptReader {
     func files() -> [URL] { KimiLog(root: root).files().filter { $0.deletingLastPathComponent().lastPathComponent == "main" } }
 
     func read(_ file: URL) -> [Transcript]? {
-        guard let ends = JSONFile.ends(file, head: 0, tail: 256 << 10) else { return [] }
+        guard let ends = JSONFile.ends(file, head: 256 << 10, tail: 256 << 10) else { return [] }
         let session = file.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let state = JSONFile.object(session.appendingPathComponent("state.json")) ?? [:]
         var t = Transcript(id: session.lastPathComponent)
@@ -348,9 +348,11 @@ struct KimiTranscripts: TranscriptReader {
                 }
             case "interaction.resolved": t.answered(o.string("id"), at: at)
             case "turn.cancel" where o.string("target") != "queued": t.endTurn(.interrupted, at: at)
+            case "context.append_loop_event": t.touch(at); t.turnOver = t.turnOver ?? false     // of a turn that began before
             default: t.touch(at)
             }
         }
+        if !logsEnds { JSONFile.lines(ends.head, containing: ["\"turn.prompt\"", "\"turn.ended\""]) { logsEnds = logsEnds || $0["turnId"] != nil } }
         if !logsEnds { t.turnOver = nil }
         return [t]
     }

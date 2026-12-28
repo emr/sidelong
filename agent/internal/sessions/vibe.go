@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"bytes"
 	"path/filepath"
 	"strings"
 	"time"
@@ -36,14 +37,21 @@ func vibe(root string) reader {
 			}
 			lastTurn := ""
 			for _, part := range journal(file) {
-				if _, tail, ok := ends(part, 0, 256<<10); ok {
-					lines(tail, func(o object) {
+				head, tail, _ := ends(part, 256<<10, 256<<10)
+				read := func(data []byte) {
+					lines(data, func(o object) {
 						t.addVibe(o)
 						for _, d := range o.obj("payload").objs("delta") {
 							lastTurn = first(d.obj("state").obj("latestTurn").str("status"), lastTurn)
 						}
 					}, `"projection_delta"`, `"callback_re`)
 				}
+				// A part begins with the prompt of its turn. What else began before the end of a long one is over, or comes again.
+				if !bytes.Equal(head, tail) {
+					read(head)
+					t.pending, t.asked = nil, nil
+				}
+				read(tail)
 			}
 			status, at := session.obj("status"), session.time("updatedAt")
 			switch kind := status.str("type"); {

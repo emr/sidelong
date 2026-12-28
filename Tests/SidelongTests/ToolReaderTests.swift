@@ -282,6 +282,12 @@ final class ToolReaderTests: XCTestCase {
             XCTAssertEqual(t.lastEvent, end)
         }
         XCTAssertEqual(try vibe(#"{"type":"failed","message":"Out of credits\nMore"}"#, prompt).failure, "Out of credits")
+        // A turn can be longer than what is read of it.
+        let step = entry(#""id":"f","type":"effect","state":{"status":"completed","output":"\#(String(repeating: "a", count: 200_000))"}"#)
+        t = try vibe(running, prompt, effect("running", "file_system.bash", "{}"), step, step, step, step)
+        XCTAssertEqual(t.lastPrompt, "Fix the map")
+        XCTAssertEqual(t.pending, [])
+        XCTAssertEqual(t.turnOver, false)
     }
 
     func testAToolThatIsntInstalledShowsNothing() {

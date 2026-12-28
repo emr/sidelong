@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -100,8 +101,19 @@ func TestOtherLogs(t *testing.T) {
 	wire := "kimi/sessions/wd/s1/agents/main/wire.jsonl"
 	write(t, root, wire, `{"type":"turn.prompt","time":1767348000000,"turnId":1,"input":[{"type":"text","text":"Go"}]}`)
 	expect(t, one(t, kimi(filepath.Join(root, "kimi"))), "", "", "", &no)
-	write(t, root, wire, `{"type":"turn.prompt","time":1767348000000,"input":[{"type":"text","text":"Go"}]}`)
+	old := `{"type":"turn.prompt","time":1767348000000,"input":[{"type":"text","text":"Go"}]}`
+	write(t, root, wire, old)
 	expect(t, one(t, kimi(filepath.Join(root, "kimi"))), "", "", "", nil)
+	// A turn can be longer than what is read of the log.
+	steps := slices.Repeat([]string{`{"type":"context.append_loop_event","time":1767348001000,"event":{"type":"tool.result","turnId":"1","result":{"output":"` +
+		strings.Repeat("a", 100_000) + `"}}}`}, 9)
+	write(t, root, wire, append([]string{old}, steps...)...)
+	expect(t, one(t, kimi(filepath.Join(root, "kimi"))), "", "", "", nil)
+	steps = append([]string{`{"type":"turn.prompt","time":1767348000000,"turnId":1,"input":[{"type":"text","text":"Go"}]}`}, steps...)
+	write(t, root, wire, steps...)
+	expect(t, one(t, kimi(filepath.Join(root, "kimi"))), "", "", "", &no)
+	write(t, root, wire, append(steps, `{"type":"turn.ended","time":1767348002000,"turnId":1,"reason":"completed"}`)...)
+	expect(t, one(t, kimi(filepath.Join(root, "kimi"))), "", "", "", &yes)
 
 	write(t, root, "droid/x/s1.jsonl", `{"type":"session_start","title":"Fix","cwd":"/home/me/a"}`,
 		`{"type":"message","timestamp":"2026-01-02T10:00:00Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"c","name":"Execute","input":{"command":"ls"}}]}}`)
