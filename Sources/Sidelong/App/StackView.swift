@@ -4,7 +4,8 @@ import SwiftUI
 /// it's easiest to reach, and opened. Behind it is what's finished, then who works, then limits and usage. From there on up
 /// is what's over: today's other agents, then a card for each day before. Scrolling draws one card after the other out of
 /// the pile, and each opens on its way down (`PilePlan`). Scrolled back, they're a pile again. A tap on a card scrolls to
-/// where it's open. Once the user has dealt with the front card, the next one is in front.
+/// where it's open. Once the user has dealt with the front card, the next one is in front. A swipe to the right clears a card
+/// (`Swipes`).
 struct StackView: View {
     /// What covers its upper and lower end, behind which the cards scroll.
     let top: CGFloat, bottom: CGFloat
@@ -13,6 +14,7 @@ struct StackView: View {
     /// Setups, which go above the pile. They get as much of its height as they need.
     let banners: [(id: String, view: AnyView)]
     @EnvironmentObject var modules: ModuleRegistry
+    @EnvironmentObject var swipes: Swipes
     @State private var place = PilePlace()
     @State private var bannerHeight: CGFloat = 0
 
@@ -29,12 +31,21 @@ struct StackView: View {
             }
             pile(height: height - banner, top: banners.isEmpty ? top : 0)
         }
+        .onAppear {
+            swipes.touched = { [place] in place.touches += 1 }
+            swipes.didClear = { [modules] in modules.cleared.canUndo($0) }
+            swipes.start()
+        }
+        .onDisappear { swipes.stop() }
+        .onChange(of: [banners.isEmpty ? top : banner, height - bottom, height - banner], initial: true) { _, new in
+            (swipes.area, swipes.pileHeight) = (new[0]...max(new[1], new[0]), new[2])
+        }
     }
 
     private func pile(height: CGFloat, top: CGFloat) -> some View {
         TimelineView(.periodic(from: .now, by: 30)) { ctx in
             // While the first readings come in, there would be more past than there is.
-            let cards = isReady ? modules.enabled.flatMap(\.cards) : [], lanes = isReady ? WorkLog.lanes(of: modules.enabled.map(\.work), now: ctx.date) : []
+            let cards = isReady ? modules.enabled.flatMap(\.cards).filter { modules.cleared.isShown($0, now: ctx.date) } : [], lanes = isReady ? WorkLog.lanes(of: modules.enabled.map(\.work), now: ctx.date) : []
             pile(BoardCard.pile(cards + BoardCard.past(lanes, shown: cards.reduce(into: []) { $0.formUnion($1.lanes) }, now: ctx.date)),
                  height: height, top: top, now: ctx.date)
                 .environment(\.lanes, Dictionary(lanes.map { ($0.id, $0) }) { first, _ in first })
@@ -54,9 +65,13 @@ struct StackView: View {
                                     place.touches += 1
                                     withAnimation(.snappy) { scroll.scrollTo(Self.stop(card.id), anchor: .top) }
                                 }
+                                .swipeable(swipeName(card), clear: swipe(card, now: now))
                                 // By then the dock covers its buttons.
                                 .onGeometryChange(for: Bool?.self) {
-                                    isFront ? $0.frame(in: .scrollView).maxY - (height - bottom) > min($0.size.height / 2, 100) : nil
+                                    guard isFront else { return nil }
+                                    let card = $0.frame(in: .scrollView), end = height - bottom
+                                    // One that's taller than the screen still fills most of it while the user reads its upper part.
+                                    return card.maxY - end > min(card.height / 2, 100) && end - max(card.minY, top) < (end - top) / 2
                                 } action: { if let isHidden = $0 { place.isFrontHidden = isHidden } }
                             }
                             ForEach(cards) { Color.clear.frame(height: 1).id(Self.stop($0.id)).layoutValue(key: Pile.IsStop.self, value: true) }
@@ -71,8 +86,11 @@ struct StackView: View {
                     Color.clear.frame(height: 0).id(Self.end)
                 }
                 .padding(.horizontal, Theme.dockMargin)
+                .contentShape(Rectangle())
+                .swipes(swipes)
+                .background { SwipeAnchor(role: .pile, swipes: swipes) }
                 .onGeometryChange(for: PilePlace.Spot.self) {
-                    .init(below: max($0.frame(in: .scrollView).maxY - height, 0), length: $0.size.height)
+                    .init(below: max($0.frame(in: .scrollView).maxY - height, 0), length: $0.size.height, height: height)
                 } action: { if place.move(to: $0) { stayAtEnd(scroll) } }
             }
             .simultaneousGesture(TapGesture().onEnded { place.touches += 1 })
@@ -82,9 +100,19 @@ struct StackView: View {
             .defaultScrollAnchor(.bottom)
             .overlay { if isReady, cards.isEmpty { NothingCard("Nothing to show").padding(.horizontal, Theme.dockMargin) } }
             .overlay(alignment: .bottomTrailing) {
-                BackToNow(place: place, needsYou: needsYou) { withAnimation(.snappy) { scroll.scrollTo(Self.end, anchor: .bottom) } }
+                BackToNow(place: place, needsYou: needsYou) { goToEnd(scroll) }
                     .padding(.trailing, Theme.margin).padding(.bottom, bottom)
             }
+        }
+    }
+
+    private func swipeName(_ card: BoardCard) -> String { if case .clear(let name, _) = card.swipe { name } else { "Hide" } }
+
+    private func swipe(_ card: BoardCard, now: Date) -> (@MainActor () -> Undo?)? {
+        switch card.swipe {
+        case .clear(_, let action): return action
+        case .hide(let news): return { modules.cleared.hide(card.id, news: news, now: now) }
+        case nil: return nil
         }
     }
 
@@ -93,13 +121,21 @@ struct StackView: View {
     /// Where a card is open.
     private static func stop(_ id: String) -> String { "stop|\(id)" }
 
-    /// A pile that lay at its end stays there when its cards change. SwiftUI sees to that, but can miss by a few points when
-    /// several things change at once.
+    private func goToEnd(_ scroll: ScrollViewProxy) {
+        place.goToEnd()
+        withAnimation(.snappy) { scroll.scrollTo(Self.end, anchor: .bottom) }
+        stayAtEnd(scroll)
+    }
+
+    /// A pile that lay at its end stays there when its cards change, or the dock or the window gets taller. SwiftUI sees to
+    /// that, but not when several of them change at once.
     private func stayAtEnd(_ scroll: ScrollViewProxy) {
         Task {
-            try? await Task.sleep(for: .milliseconds(700))
-            guard place.isNearlyAtEnd else { return }
-            withAnimation(.snappy) { scroll.scrollTo(Self.end, anchor: .bottom) }
+            for _ in 0..<3 {
+                try? await Task.sleep(for: .milliseconds(400))
+                guard place.isMissingEnd else { return }
+                withAnimation(.snappy) { scroll.scrollTo(Self.end, anchor: .bottom) }
+            }
         }
     }
 }
@@ -122,29 +158,38 @@ private final class PilePlace: ObservableObject {
     struct Spot: Equatable {
         /// How far the end is below the screen.
         var below: CGFloat = 0
-        var length: CGFloat = 0
+        /// Of the pile, and of the space it scrolls in.
+        var length: CGFloat = 0, height: CGFloat = 0
     }
 
     /// The front card is off the screen, or most of it.
     @Published var isFrontHidden = false
-    @Published private(set) var isAtEnd = true
+    /// The pile lies at its end, or is on its way there. Only the user scrolls it away from it.
+    @Published private(set) var staysAtEnd = true
     /// A card that just left the front may still have said that it's hidden.
-    var isAway: Bool { isFrontHidden && !isAtEnd }
+    var isAway: Bool { isFrontHidden && !staysAtEnd }
     /// Goes up whenever the user scrolls or taps.
     @Published var touches = 0
     private var spot = Spot()
+    /// When it was sent back to its end. It may still roll the other way for a moment.
+    private var returned = Date.distantPast
 
-    var isNearlyAtEnd: Bool { (1..<40).contains(spot.below) }
+    var isMissingEnd: Bool { staysAtEnd && spot.below >= 1 }
 
-    /// Whether the pile's length changed while it lay at its end.
+    func goToEnd() {
+        returned = Date()
+        if !staysAtEnd { staysAtEnd = true }
+    }
+
+    /// Whether something changed that may have moved a pile away from its end.
     func move(to new: Spot) -> Bool {
-        let old = spot
+        let old = spot, isScroll = new.length == old.length && new.height == old.height
         spot = new
         // The end also moves when the cards change.
-        if Int(new.below / Self.step) != Int(old.below / Self.step), new.length == old.length { touches += 1 }
-        let isAtEnd = new.below < 1
-        if self.isAtEnd != isAtEnd { self.isAtEnd = isAtEnd }
-        return new.length != old.length && old.below < 1
+        if Int(new.below / Self.step) != Int(old.below / Self.step), isScroll { touches += 1 }
+        let stays = new.below < 1 || staysAtEnd && !(isScroll && new.below > old.below && -returned.timeIntervalSinceNow > 0.6)
+        if staysAtEnd != stays { staysAtEnd = stays }
+        return !isScroll && stays && new.below >= 1
     }
 }
 
@@ -166,8 +211,8 @@ private struct BackToNow: View {
             }
         }
         .animation(.snappy, value: place.isAway)
-        .task(id: place.isAtEnd ? -1 : place.touches) {
-            guard !place.isAtEnd else { return }
+        .task(id: place.staysAtEnd ? -1 : place.touches) {
+            guard !place.staysAtEnd else { return }
             try? await Task.sleep(for: .seconds(180))
             if !Task.isCancelled { action() }
         }
@@ -264,6 +309,7 @@ private extension View {
     /// One of a card's two contents. Both are always there, because the pile has to know their heights.
     func shown(_ isShown: Bool) -> some View {
         opacity(isShown ? 1 : 0).allowsHitTesting(isShown).accessibilityHidden(!isShown)
+            .transformEnvironment(\.swipedCard) { if !isShown { $0 = nil } }
     }
 }
 

@@ -14,10 +14,11 @@ final class PlatformStatusTests: XCTestCase {
                        local: tool.map { AgentSession(id: id, tool: $0, cwd: "/tmp/\(agent)", project: agent, status: .busy) }, isFailed: isFailed, steps: steps)
     }
 
-    private func platforms(_ sessions: [RuntimeSession], idle: [IdleAgent] = [], seen: Set<String> = []) -> [PlatformStatus] {
+    private func platforms(_ sessions: [RuntimeSession], idle: [IdleAgent] = [], seen: Set<String> = [], news: Set<String> = []) -> [PlatformStatus] {
         var host = mac
         (host.sessions, host.idle) = (sessions, idle)
-        return PlatformStatus.all(on: [host], now: now) { seen.contains($0.id) }
+        let known = seen.union(idle.map(\.id)).subtracting(news)
+        return PlatformStatus.all(on: [host], now: now) { known.contains($0.id) }
     }
 
     func testEachPlatformHasItsOwn() {
@@ -81,12 +82,11 @@ final class PlatformStatusTests: XCTestCase {
         let asks = session("a", .orca, "helper", .needsYou), done = session("d", .orca, "helper", .done), works = session("w", .orca, "helper", .running)
         let failed = session("f", .multica, "Tester", .done, isFailed: true)
         XCTAssertEqual(kind([asks, done, works]), .working)
-        XCTAssertEqual(kind([asks, done]), .finished)
-        XCTAssertEqual(kind([asks, done], seen: ["d"]), .waiting)
+        XCTAssertEqual(kind([asks, done]), .idle, "both have other cards")
+        XCTAssertEqual(kind([asks, done], seen: ["a"]), .waiting)
         XCTAssertEqual(kind([asks, done], seen: ["a", "d"]), .waiting)
         XCTAssertEqual(kind([done], seen: ["d"]), .idle)
-        XCTAssertEqual(kind([failed]), .finished)
-        XCTAssertEqual(kind([failed], seen: ["f"]), .idle)
+        XCTAssertEqual(kind([failed]), .idle)
         XCTAssertEqual(platforms([failed])[0].items[0].mark, .failed)
         XCTAssertEqual(platforms([asks], seen: ["a"])[0].items[0].mark, .seen)
         XCTAssertEqual(kind([session("q", .multica, "Planner", .queued)]), .idle)
@@ -94,18 +94,23 @@ final class PlatformStatusTests: XCTestCase {
 
     func testAThreadReadLongAgoIsGone() {
         let ready = session("r", .claudeProjects, "Garden", .done, 3 * 24 * 60)
-        XCTAssertEqual(platforms([ready]).first?.kind, .finished)
+        XCTAssertEqual(platforms([ready]).first?.count(.finished), 1)
         XCTAssertTrue(platforms([ready], seen: ["r"]).isEmpty)
     }
 
-    func testNoSecondCardForWhatOnlyAsks() {
-        let asks = session("a", .orca, "helper", .needsYou), works = session("w", .orca, "inbox", .running)
-        XCTAssertTrue(platforms([asks])[0].isOnlyQuestions)
-        XCTAssertFalse(platforms([asks], seen: ["a"])[0].isOnlyQuestions)
-        XCTAssertFalse(platforms([asks, works])[0].isOnlyQuestions)
+    func testNoSecondCardForWhatOthersTell() {
+        let asks = session("a", .orca, "helper", .needsYou), works = session("w", .orca, "inbox", .running), done = session("d", .orca, "inbox", .done)
+        XCTAssertTrue(platforms([asks])[0].isToldElsewhere)
+        XCTAssertTrue(platforms([asks, done])[0].isToldElsewhere)
+        XCTAssertFalse(platforms([asks, done], seen: ["d"])[0].isToldElsewhere)
+        XCTAssertFalse(platforms([asks], seen: ["a"])[0].isToldElsewhere)
+        XCTAssertFalse(platforms([asks, works])[0].isToldElsewhere)
         let failed = session("f", .claudeProjects, "Garden", .needsYou, isFailed: true)
-        XCTAssertTrue(platforms([failed])[0].isOnlyQuestions)
-        XCTAssertFalse(platforms([failed], seen: ["f"])[0].isOnlyQuestions, "its other card is gone by then")
+        XCTAssertTrue(platforms([failed])[0].isToldElsewhere)
+        XCTAssertFalse(platforms([failed], seen: ["f"])[0].isToldElsewhere, "its other card is gone by then")
+        let idle = [IdleAgent(id: "i", name: "inbox", source: .orca, lastActive: ago(50))]
+        XCTAssertTrue(platforms([], idle: idle, news: ["i"])[0].isToldElsewhere, "a result waits longer than an agent counts as done")
+        XCTAssertFalse(platforms([], idle: idle)[0].isToldElsewhere)
     }
 
     func testAProjectAsksOnce() {
@@ -133,5 +138,25 @@ final class PlatformStatusTests: XCTestCase {
         XCTAssertNil(MulticaClient.lastEnded([old, going], now: now))
         XCTAssertNil(MulticaClient.lastEnded([run("x", "completed", ago(31))], now: now))
         XCTAssertNil(MulticaClient.lastEnded([], now: now))
+        XCTAssertEqual([old, new, off, going].filter { MulticaClient.hasEnded($0, now: now) }.map(\.id), ["old", "new"])
+    }
+
+    func testWhatMulticaFinishedBefore() {
+        func run(_ id: String, _ status: String, _ issue: String?, _ started: Double, _ completed: Double?) -> MulticaClient.Run {
+            func text(_ minutes: Double?) -> String { minutes.map { "\"\(ISO8601DateFormatter().string(from: ago($0)))\"" } ?? "null" }
+            return try! JSONDecoder().decode(MulticaClient.Run.self, from: Data(#"{"id":"\#(id)","agentId":"a","status":"\#(status)","issueId":"\#(issue ?? "")","startedAt":\#(text(started)),"completedAt":\#(text(completed))}"#.utf8))
+        }
+        let runs = [run("night", "completed", "1", 400, 360), run("again", "completed", "1", 340, 300), run("goes on", "completed", "2", 200, 190),
+                    run("now", "running", "2", 5, nil), run("chat", "completed", nil, 100, 90), run("chat too", "completed", nil, 80, 70),
+                    run("before", "completed", "3", 900, 800), run("off", "cancelled", "4", 60, 50)]
+        XCTAssertEqual(Set(MulticaClient.earlier(runs, since: ago(600)).map(\.id)), ["again", "chat too"])
+        XCTAssertEqual(MulticaClient.worked(runs[0]), 40 * 60)
+        XCTAssertNil(MulticaClient.worked(runs[3]))
+        var all = MulticaClient.Snapshot(), part = MulticaClient.Snapshot()
+        part.ended = [.init(run: runs[1], subject: nil, activity: nil)]
+        part.earlier = [.init(run: runs[5], subject: nil, activity: nil)]
+        all.add(part)
+        all.add(part)
+        XCTAssertEqual([all.ended.count, all.earlier.count], [2, 2])
     }
 }

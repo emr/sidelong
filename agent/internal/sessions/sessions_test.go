@@ -153,7 +153,9 @@ func TestClaudeCode(t *testing.T) {
 	write(t, root, "sessions/8.json", `{"sessionId":"old","cwd":"/home/me","status":"busy","startedAt":1767348000000}`)
 	write(t, root, "projects/-home-me-atlas-web/s.jsonl", `{"type":"ai-title","aiTitle":"Maps"}`,
 		`{"type":"user","timestamp":"2026-01-02T10:00:00Z","message":{"content":"Fix the map"}}`,
-		`{"type":"assistant","timestamp":"2026-01-02T10:00:01Z","message":{"content":[{"type":"tool_use","id":"c","name":"Bash","input":{"command":"npm test","description":"Run the tests"}}]}}`)
+		`{"type":"assistant","timestamp":"2026-01-02T10:00:01Z","message":{"content":[{"type":"tool_use","id":"a","name":"Task","input":{"description":"Look around"}},`+
+			`{"type":"tool_use","id":"c","name":"Bash","input":{"command":"npm test","description":"Run the tests"}},`+
+			`{"type":"tool_use","id":"d","name":"Bash","input":{"command":"git push","description":"Publish"}}]}}`)
 	procs := newProcesses()
 	procs.byPID[7] = process{pid: 7, started: time.UnixMilli(1767347999000)}
 	found := newClaude(root).scan(procs, time.Now())

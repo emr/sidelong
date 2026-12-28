@@ -6,13 +6,14 @@ extension AIUsageModule {
         var cards: [BoardCard] = []
         if !store.limits.isEmpty {
             // It's behind the agents, unless a limit stops them soon.
-            let isUrgent = store.limits.flatMap(\.limits).contains { LimitPace($0, now: Date()).isUrgent(now: Date()) }
-            cards.append(BoardCard(id: "\(id).limits", rank: isUrgent ? .warning : .facts) { isOpen, now in
+            let urgent = store.limits.flatMap(\.limits).filter { LimitPace($0, now: Date()).isUrgent(now: Date()) }
+            let errors = store.limits.compactMap { t in t.error.map { "\(t.tool.id): \($0)" } }
+            cards.append(BoardCard(id: "\(id).limits", rank: urgent.isEmpty ? .facts : .warning, swipe: .hide(news: Set(urgent.map(\.window) + errors))) { isOpen, now in
                 AnyView(LimitsCard(store: self.store, isOpen: isOpen, now: now))
             })
         }
         if !store.daily.isEmpty {
-            cards.append(BoardCard(id: "\(id).tokens", rank: .facts) { isOpen, _ in AnyView(TokensCard(store: self.store, isOpen: isOpen)) })
+            cards.append(BoardCard(id: "\(id).tokens", rank: .facts, swipe: .hide()) { isOpen, _ in AnyView(TokensCard(store: self.store, isOpen: isOpen)) })
         }
         return cards
     }
@@ -38,18 +39,22 @@ private struct LimitsCard: View {
                 ForEach(store.limits.flatMap(\.limits), id: \.key) { l in
                     let pace = LimitPace(l, now: now)
                     GridRow {
-                        Text(l.name).fontWeight(.semibold).fixedSize()
+                        // The longest names leave no room for the bar.
+                        Text(l.name).fontWeight(.semibold).truncationMode(.middle).frame(width: l.name.count > 17 ? 128 : nil, alignment: .leading).fixedSize()
                         if let used = l.usedPercent {
                             LimitMeter(used: min(max(used / 100, 0), 1), elapsed: pace.elapsed, warns: pace.warning != nil).frame(height: 14)
                         } else {
                             Text(l.amount ?? "").foregroundStyle(Theme.secondary).frame(maxWidth: .infinity, alignment: .leading)
                         }
                         HStack(spacing: 4) {
+                            // The bar says when it's used up. When it's fresh again is what matters then.
                             if let warning = pace.warning {
-                                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning)
-                                Text(warning).fontWeight(.semibold)
-                            } else {
-                                Text(l.timeLeft(now: now)).foregroundStyle(Theme.secondary)
+                                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning).accessibilityLabel(warning)
+                                if let left = pace.timeLeft { Text(left).fontWeight(.semibold).accessibilityHidden(true) }
+                            }
+                            if let reset = l.reset(now: now) {
+                                Image(systemName: "arrow.clockwise").imageScale(.small).foregroundStyle(Theme.secondary).accessibilityLabel("Fresh again in")
+                                Text(reset).foregroundStyle(Theme.secondary)
                             }
                         }
                         .fixedSize().gridColumnAlignment(.trailing)
@@ -72,6 +77,9 @@ private struct LimitsCard: View {
 
 extension UsageLimit {
     var key: String { "\(tool.id):\(id)" }
+    /// The same limit is news again after each reset, which some tools give a little differently every time. Most are at a full
+    /// or half hour, so the hours that are told apart here start at another time.
+    var window: String { key + (resetsAt.map { "|\(Int((($0.timeIntervalSince1970 + 1000) / 3600).rounded(.down)))" } ?? "") }
 }
 
 private struct LimitMeter: View {
@@ -120,10 +128,8 @@ private struct LimitDetails: View {
 }
 
 extension UsageLimit {
-    func timeLeft(now: Date) -> String {
-        guard let end = resetsAt else { return "" }
-        return now < end ? "\(Fmt.duration(end.timeIntervalSince(now))) left" : "ended"
-    }
+    /// How long until it's fresh again; nil when that isn't known.
+    func reset(now: Date) -> String? { resetsAt.map { now < $0 ? Fmt.duration($0.timeIntervalSince(now)) : "now" } }
 
     /// "Claude 5h", "Codex week".
     var name: String { "\(tool.shortName) \(["Day", "Week", "Month"].contains(label) ? label.lowercased() : label)" }

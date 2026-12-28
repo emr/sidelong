@@ -20,6 +20,7 @@ type claude struct {
 
 type claudeTail struct {
 	title, lastPrompt, pendingTool, background string
+	asks                                       string // what it wants to do, if it waits for the user
 	lastEvent, lastReply                       string
 	lastActivity                               time.Time
 	descriptions                               map[string]string // of Bash commands, to label running processes
@@ -83,6 +84,9 @@ func (c *claude) session(pid int32, o object, commands []Command) Session {
 		s.Commands[i].Description = t.descriptions[s.Commands[i].Command]
 	}
 	s.Title, s.PendingTool, s.Background, s.LastEvent = t.title, t.pendingTool, t.background, t.lastEvent
+	if s.Status == "waiting" {
+		s.PendingTool = t.asks
+	}
 	s.LastPrompt, s.LastReply, s.LastActivity = t.lastPrompt, t.lastReply, millis(t.lastActivity)
 	return s
 }
@@ -231,7 +235,14 @@ func parseClaude(data []byte) claudeTail {
 		}
 	}
 	if n := len(pending); n > 0 {
-		t.pendingTool = pending[n-1].summary
+		t.pendingTool, t.asks = pending[n-1].summary, pending[0].summary
+		// It asks about one after the other. Subagents run without asking, for as long as the others wait.
+		for _, p := range pending {
+			if !strings.HasPrefix(p.summary, "Subagent") {
+				t.asks = p.summary
+				break
+			}
+		}
 	}
 	return t
 }

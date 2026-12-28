@@ -1,13 +1,15 @@
 import SwiftUI
 
 /// How a platform's agents are doing. Closed, it's a picture of them that suits the platform: the projects or bots with the
-/// marks of their threads, the team on its machines, or the sessions' last two hours. Opened, there's a row for each, and with
+/// marks of their threads, the team on its computers, or what each session works on. Opened, there's a row for each, and with
 /// another tap what's behind it.
 struct PlatformCard: View {
     let status: PlatformStatus
     @ObservedObject var module: RuntimesModule
     let isOpen: Bool
     let now: Date
+    /// Opens and closes it, as one of several on a card. By itself it opens as the pile scrolls.
+    var toggle: (() -> Void)? = nil
     @Environment(\.lanes) private var lanes
     /// The rows that the user opened. An only one always is.
     @State private var opened: Set<String> = []
@@ -22,13 +24,21 @@ struct PlatformCard: View {
 
     private var isTool: Bool { if case .tool = status.platform { true } else { false } }
     private var isChat: Bool { status.platform == .orca }
-    /// The only session of a tool needs one line and its bar.
+    /// The only session of a tool needs no line of its own for the project.
     private var single: Group? { isTool && !isOpen && status.groups.count == 1 ? status.groups[0] : nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             // Four counts and a long name are too much for the side panel.
-            ViewThatFits(in: .horizontal) { head(18); head(15) }.padding(.horizontal, 18 - Self.inset)
+            let line = ViewThatFits(in: .horizontal) { head(18); head(15) }.padding(.horizontal, 18 - Self.inset)
+            if let toggle {
+                // As high as its row on the card, but not over what's below it when it's open.
+                let below: CGFloat = isOpen ? 10 : 14
+                Button(action: toggle) { line.padding(.top, 13).padding(.bottom, below).contentShape(Rectangle()) }
+                    .buttonStyle(.plain).opensOnFirstClick().accessibilityHint(isOpen ? "Close" : "Open").padding(.top, -13).padding(.bottom, -below)
+            } else {
+                line
+            }
             if isOpen { rows } else if status.kind != .idle { glance }
         }
         .onChange(of: status.groups.map(\.id)) { old, new in
@@ -60,11 +70,16 @@ struct PlatformCard: View {
         case .claudeProjects, .orca: GroupTiles(groups: status.groups, isChat: isChat)
         case .multica: TeamTiles(groups: status.groups, module: module)
         case .tool:
-            VStack {
+            ZStack {
                 if let single {
-                    SessionBars(item: single.items[0], host: single.host, module: module, now: now)
+                    HStack(spacing: 8) {
+                        Text(single.items[0].session.title ?? single.items[0].session.activity ?? "")
+                        Spacer(minLength: 0)
+                        Text(ago(module.history.since(of: single.items[0].session, on: single.host))).monospacedDigit().fixedSize()
+                    }
+                    .font(.system(size: 14)).lineLimit(1).foregroundStyle(Theme.secondary)
                 } else {
-                    Timelines(groups: status.groups.filter { $0.mark != .idle }, module: module, now: now)
+                    SessionLines(groups: status.groups.filter { $0.mark != .idle }, module: module, now: now)
                 }
             }
             .padding(.horizontal, 18 - Self.inset)
@@ -76,13 +91,9 @@ struct PlatformCard: View {
     private var rows: some View {
         let quiet = status.groups.filter { $0.mark == .idle && now.timeIntervalSince($0.lastActive) >= PlatformStatus.lately }
         let shown = cut(status.groups, min(quiet.count, status.groups.count - 4), in: status.id)
-        let news = status.items.filter(\.isNews).map(\.session)
         return VStack(alignment: .leading, spacing: 6) {
             ForEach(shown) { row($0) }
             more(status.groups.count - shown.count, in: status.id)
-            if !news.isEmpty {
-                Button("Put Away") { news.forEach(module.putAway) }.buttonStyle(CardButtonStyle()).opensOnFirstClick().padding(.top, 4)
-            }
         }
     }
 

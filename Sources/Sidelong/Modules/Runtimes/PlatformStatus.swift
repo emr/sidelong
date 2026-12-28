@@ -55,7 +55,7 @@ struct PlatformStatus: Identifiable, Equatable {
             case .done: isSeen ? .idle : session.isFailed ? .failed : .finished
             }
         }
-        /// It's over, also with an error.
+        /// It's over, also with an error, which the card of the results tells.
         var isNews: Bool { session.state == .done && !isSeen }
         /// It has a card of its own.
         var isQuestion: Bool { session.state == .needsYou && !isSeen }
@@ -86,8 +86,8 @@ struct PlatformStatus: Identifiable, Equatable {
         }
     }
 
-    /// What a card of the platform is about.
-    enum Kind { case working, finished, waiting, idle }
+    /// What a card of the platform is about. What needs the user or is done has other cards, so it's idle besides.
+    enum Kind { case working, waiting, idle }
 
     let platform: AgentPlatform
     /// Those at work first, by name, so that each stays where it is while they work. Then the ones that aren't, the latest first.
@@ -99,12 +99,11 @@ struct PlatformStatus: Identifiable, Equatable {
 
     var kind: Kind {
         if items.contains(where: { $0.mark == .running || $0.mark == .background }) { return .working }
-        if items.contains(where: \.isNews) { return .finished }
-        return items.contains { [.needsYou, .seen, .failed].contains($0.mark) } ? .waiting : .idle
+        return items.contains { $0.session.state == .needsYou && !$0.isQuestion } ? .waiting : .idle
     }
 
-    /// Everything here has a card of its own already, because it needs the user.
-    var isOnlyQuestions: Bool { items.allSatisfy(\.isQuestion) }
+    /// Other cards tell of everything here already, because it needs the user or is done.
+    var isToldElsewhere: Bool { items.allSatisfy { $0.isQuestion || $0.isNews } }
 
     /// What did nothing for longer isn't shown anymore, except Multica's agents, which are a team.
     static let lately: TimeInterval = 24 * 3600
@@ -112,12 +111,13 @@ struct PlatformStatus: Identifiable, Equatable {
     static func isShown(_ s: RuntimeSession, now: Date) -> Bool { s.source == .multica || now.timeIntervalSince(s.since ?? .distantPast) < lately }
 
     /// One for each platform that has agents. `isSeen` says whether the user knows what a session asks, or that it's done.
+    /// An idle one can still have a result that they don't know of.
     static func all(on hosts: [RuntimeHost], now: Date, isSeen: (RuntimeSession) -> Bool = { _ in false }) -> [PlatformStatus] {
         var groups: [AgentPlatform: [Group]] = [:]
         for h in hosts {
             var place = h
             (place.sessions, place.idle, place.tools) = ([], [], [])
-            for item in h.sessions.map({ Item(session: $0, isSeen: isSeen($0)) }) + h.idle.map({ Item(session: $0.session, isSeen: true) })
+            for item in h.sessions.map({ Item(session: $0, isSeen: isSeen($0)) }) + h.idle.map({ Item(session: $0.session, isSeen: isSeen($0.session)) })
             where item.mark != .idle || isShown(item.session, now: now) {
                 let s = item.session, platform = s.platform
                 let id = if case .tool = platform { s.id } else { "\(h.id)|\(s.agent)" }

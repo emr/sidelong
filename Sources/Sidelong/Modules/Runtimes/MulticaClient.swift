@@ -27,8 +27,19 @@ actor MulticaClient {
         var runtimes: [Runtime] = [], agents: [Agent] = [], active: [KnownRun] = []
         /// The last run of each agent that has nothing to do since then, when that ended lately.
         var ended: [KnownRun] = []
+        /// What else they finished since Sidelong runs, and up to a night ago: the last run on each issue.
+        var earlier: [KnownRun] = []
         var lastActive: [String: Date] = [:]        // by agent id
         var homes: [String: String] = [:]           // home folder by daemon id, from the runs' folders
+
+        /// Another workspace's.
+        mutating func add(_ other: Snapshot) {
+            runtimes += other.runtimes
+            agents += other.agents
+            active += other.active
+            ended += other.ended
+            earlier += other.earlier
+        }
     }
 
     private struct Workspace: Decodable { let id: String }
@@ -48,6 +59,7 @@ actor MulticaClient {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private let started = Date()
     private var workspaces: [Workspace] = []
     private var runs: [String: [Run]] = [:]                             // by agent id
     private var issues: [String: (subject: Subject, read: Date)] = [:]     // by issue id
@@ -70,12 +82,7 @@ actor MulticaClient {
             return try await group.reduce(into: [(Int, Snapshot)]()) { $0.append($1) }
         }
         var out = Snapshot()
-        for (_, part) in parts.sorted(by: { $0.0 < $1.0 }) {
-            out.runtimes += part.runtimes
-            out.agents += part.agents
-            out.active += part.active
-            out.ended += part.ended
-        }
+        for (_, part) in parts.sorted(by: { $0.0 < $1.0 }) { out.add(part) }
         let known = Set(out.agents.map(\.id)), activeIds = Set(out.active.map(\.run.id))
         runs = runs.filter { known.contains($0.key) }
         progress = progress.filter { activeIds.contains($0.key) }
@@ -111,7 +118,11 @@ actor MulticaClient {
         }
         let all = out.agents.map { runs[$0.id] ?? [] }
         out.active = await tell(about: all.joined().filter(\.isActive), workspace, depth)
-        out.ended = await tell(about: all.compactMap { Self.lastEnded($0, now: Date()) }, workspace, depth)
+        let now = Date(), last = all.compactMap { Self.lastEnded($0, now: now) }, shown = Set(last.map(\.id))
+        out.ended = await tell(about: last, workspace, depth)
+        // The user has most likely seen what ended long before this started.
+        let start = max(now - Inbox.waits, started - AgentSession.recentlyDoneWindow)
+        out.earlier = await tell(about: all.flatMap { Self.earlier($0, since: start) }.filter { !shown.contains($0.id) }, workspace, depth)
         return out
     }
 
@@ -130,11 +141,30 @@ actor MulticaClient {
     }
 
     /// Of an agent that has another run since, or whose run was called off, there's nothing to tell.
-    static func lastEnded(_ runs: [Run], now: Date) -> Run? {
+    static func lastEnded(_ runs: [Run], now: Date) -> Run? { lastEnded(runs, since: now - AgentSession.recentlyDoneWindow) }
+
+    private static func lastEnded(_ runs: [Run], since start: Date) -> Run? {
         guard !runs.contains(where: \.isActive) else { return nil }
         let last = runs.compactMap { r in date(r.completedAt).map { (run: r, end: $0) } }.max { $0.end < $1.end }
-        guard let last, last.run.status != "cancelled", now.timeIntervalSince(last.end) < AgentSession.recentlyDoneWindow else { return nil }
-        return last.run
+        return last.flatMap { hasEnded($0.run, since: start) ? $0.run : nil }
+    }
+
+    /// What an agent finished on each issue. Its chats count as one. Who had it go on with one has seen what it did before.
+    static func earlier(_ runs: [Run], since start: Date) -> [Run] {
+        Dictionary(grouping: runs) { $0.issueId ?? "" }.values.compactMap { lastEnded($0, since: start) }
+    }
+
+    /// Lately, and not because it was called off.
+    static func hasEnded(_ run: Run, now: Date) -> Bool { hasEnded(run, since: now - AgentSession.recentlyDoneWindow) }
+
+    private static func hasEnded(_ run: Run, since start: Date) -> Bool {
+        !run.isActive && run.status != "cancelled" && date(run.completedAt).map { $0 > start } ?? false
+    }
+
+    /// How long it took.
+    static func worked(_ run: Run) -> TimeInterval? {
+        guard let start = date(run.startedAt), let end = date(run.completedAt) else { return nil }
+        return end.timeIntervalSince(start)
     }
 
     /// The issue a run works on; what triggered it for a chat.
@@ -142,7 +172,7 @@ actor MulticaClient {
         guard let id = run.issueId, !id.isEmpty else {
             return run.triggerSummary.map { AgentText.plain($0) }.flatMap { $0.isEmpty ? nil : Subject(title: $0) }
         }
-        if let known = issues[id], Date().timeIntervalSince(known.read) < 600 { return known.subject }
+        if let known = issues[id], !run.isActive || Date().timeIntervalSince(known.read) < 600 { return known.subject }
         guard let issue: Issue = try? await get(["issue", "get", id], workspace: workspace) else { return issues[id]?.subject }
         let subject = Subject(key: issue.identifier, title: issue.title)
         issues[id] = (subject, Date())

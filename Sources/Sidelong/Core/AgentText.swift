@@ -24,6 +24,29 @@ enum AgentText {
         return detail.map { "\(short): \(clean($0))" } ?? short
     }
 
+    /// What `toolSummary` leaves out and the user has to know before they say yes. Nil when that says it all.
+    static func ask(_ name: String, _ input: [String: Any]) -> AgentAsk? {
+        func s(_ k: String) -> String? {
+            guard let text = (input[k] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+            // How it ends matters as much as how it starts.
+            let lines = text.components(separatedBy: "\n")
+            let short = lines.count > 12 ? (lines.prefix(7) + ["…"] + lines.suffix(4)).joined(separator: "\n") : text
+            return short.count > 420 ? "\(short.prefix(280)) … \(short.suffix(140))" : short
+        }
+        switch name {
+        case "AskUserQuestion":
+            let questions = input["questions"] as? [[String: Any]] ?? []
+            let choices = (questions.first?["options"] as? [[String: Any]] ?? []).compactMap { $0["label"] as? String }
+            return choices.isEmpty ? nil : AgentAsk(choices: choices.prefix(6).map { clean($0, max: 80) }, more: questions.count - 1)
+        case "Read", "Edit", "Write", "NotebookEdit":
+            return (s("file_path") ?? s("notebook_path")).map { AgentAsk(what: ($0 as NSString).abbreviatingWithTildeInPath) }
+        default:
+            // Without a description, a short command is in the summary already.
+            guard let command = s("command"), s("description") != nil || clean(command) != command else { return nil }
+            return AgentAsk(what: command)
+        }
+    }
+
     /// A reply's text on one line, without Markdown's marks.
     static func plain(_ s: String, max: Int = 200) -> String {
         clean(s.replacingOccurrences(of: #"\*\*|`|(?m)^#{1,6} "#, with: "", options: .regularExpression), max: max)

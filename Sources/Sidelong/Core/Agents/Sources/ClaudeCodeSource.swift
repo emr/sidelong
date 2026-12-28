@@ -7,6 +7,8 @@ final class ClaudeCodeSource: AgentSessionSource, @unchecked Sendable {
     struct Tail {
         var title: String?, lastPrompt: String?, permissionMode: String?
         var pendingTool: String?, background: String?
+        /// What it wants to do, if it waits for the user.
+        var asks: (summary: String, ask: AgentAsk?)?
         var lastEvent: AgentSession.LastEvent?, lastReply: String?, lastActivity: Date?
         /// Bash descriptions by command, to label running processes.
         var bashDescriptions: [String: String] = [:]
@@ -66,7 +68,8 @@ final class ClaudeCodeSource: AgentSessionSource, @unchecked Sendable {
             hostSessionId: str("hostSessionId"), started: date("startedAt"),
             status: status, since: date("statusUpdatedAt") ?? date("updatedAt") ?? date("startedAt"),
             waitingFor: str("waitingFor"), needs: str("needs"),
-            pendingTool: tail.pendingTool, background: tail.background, lastEvent: tail.lastEvent,
+            pendingTool: status == .waiting ? tail.asks?.summary : tail.pendingTool,
+            ask: status == .waiting && ["permission prompt", "input needed", nil].contains(str("waitingFor")) ? tail.asks?.ask : nil, background: tail.background, lastEvent: tail.lastEvent,
             lastPrompt: tail.lastPrompt, lastReply: tail.lastReply, lastActivity: tail.lastActivity,
             permissionMode: tail.permissionMode, commands: commands)
     }
@@ -124,7 +127,7 @@ final class ClaudeCodeSource: AgentSessionSource, @unchecked Sendable {
 
     static func parse(_ data: Data, partialFirstLine: Bool = false) -> Tail {
         var t = Tail()
-        var pending: [(id: String, summary: String)] = []
+        var pending: [(id: String, name: String, summary: String, ask: AgentAsk?)] = []
         let iso = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
         var lineStart = data.startIndex
         if partialFirstLine, let nl = data.firstIndex(of: 0x0A) { lineStart = nl + 1 }
@@ -184,8 +187,8 @@ final class ClaudeCodeSource: AgentSessionSource, @unchecked Sendable {
                             }
                         case "tool_use":
                             let input = b["input"] as? [String: Any] ?? [:]
-                            let summary = AgentText.toolSummary(b["name"] as? String ?? "tool", input)
-                            if let id = b["id"] as? String { pending.append((id, summary)) }
+                            let name = b["name"] as? String ?? "tool", summary = AgentText.toolSummary(name, input)
+                            if let id = b["id"] as? String { pending.append((id, name, summary, AgentText.ask(name, input))) }
                             if input["run_in_background"] as? Bool == true { t.background = summary }
                             if let cmd = input["command"] as? String, let d = input["description"] as? String, !d.isEmpty {
                                 t.bashDescriptions[AgentText.clean(cmd, max: 160)] = AgentText.clean(d)
@@ -204,6 +207,8 @@ final class ClaudeCodeSource: AgentSessionSource, @unchecked Sendable {
             }
         }
         t.pendingTool = pending.last?.summary
+        // It asks about one after the other. Subagents run without asking, for as long as the others wait.
+        t.asks = (pending.first { !["Agent", "Task"].contains($0.name) } ?? pending.first).map { ($0.summary, $0.ask) }
         return t
     }
 }

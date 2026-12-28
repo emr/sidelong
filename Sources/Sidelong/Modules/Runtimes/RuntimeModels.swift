@@ -35,7 +35,7 @@ struct HomeFolder: Equatable, Sendable {
 
 /// Something an agent is working on (or just finished) in a runtime.
 struct RuntimeSession: Identifiable, Equatable, Sendable {
-    enum Source: String, Sendable {
+    enum Source: String, Codable, Sendable {
         case multica = "Multica", orca = "Orca", local = "This account", claudeProjects = "Claude Projects"
     }
     enum State: Int, Sendable {
@@ -71,8 +71,6 @@ struct RuntimeSession: Identifiable, Equatable, Sendable {
     var isRead = false
     /// It stopped with an error.
     var isFailed = false
-    /// How long it stays once it's done.
-    var listedFor: TimeInterval = AgentSession.recentlyDoneWindow
     /// The checklist of a Claude Projects thread, and its project's icon.
     var steps: Steps? = nil
     var emoji: String? = nil
@@ -89,6 +87,11 @@ extension RuntimeSession {
     /// A session found by its tool first gets Orca's or Multica's id once their line for it is read, and stays the same one.
     var alertIds: Set<String> { Set([id, local?.id].compactMap { $0 }) }
 
+    /// It's done, or it stopped with an error. What it started, such as a server, may still run then.
+    var isOver: Bool { state == .done || state == .background && isFailed }
+    /// Its tool on that computer dates it, not Claude's cloud or Orca.
+    var isDatedByTool: Bool { local.map { $0.since == since } ?? false }
+
     /// The tool itself knows best when it stopped. The time of a Claude Projects thread is that of its last reply.
     func needsYouSince(projects: ClaudeCloud.Alerts) -> Date? {
         if let local, local.status == .waiting, let since = local.since { return since }
@@ -99,8 +102,8 @@ extension RuntimeSession {
 /// The sessions whose window the user opened since they began to need something: they've seen it, so it's no longer news.
 /// Several sources can tell of the same question, each with a date of its own, so each date is only compared with an earlier
 /// one of the same source.
-struct SeenSessions: Equatable {
-    struct Source: Hashable { let kind: RuntimeSession.Source, id: String }
+struct SeenSessions: Equatable, Codable {
+    struct Source: Hashable, Codable { let kind: RuntimeSession.Source, id: String }
     typealias Question = [Source: Date]
 
     private var marks: Question = [:]
@@ -132,6 +135,18 @@ struct SeenSessions: Equatable {
 
     /// For a session that went on: whatever it needs next is new.
     mutating func remove(_ ids: Set<String>) { marks = marks.filter { !ids.contains($0.key.id) } }
+
+    func since(_ start: Date) -> SeenSessions {
+        var latest = self
+        latest.marks = marks.filter { $0.value > start }
+        return latest
+    }
+
+    func without(_ kind: RuntimeSession.Source) -> SeenSessions {
+        var others = self
+        others.marks = marks.filter { $0.key.kind != kind }
+        return others
+    }
 }
 
 extension RuntimeSession {
@@ -176,11 +191,13 @@ struct IdleAgent: Identifiable, Equatable, Sendable {
     var url: URL? = nil
     var emoji: String? = nil
     var isBot = false
+    var isRead = false
+    var said: String? = nil
 
     /// What it did last.
     var session: RuntimeSession {
         RuntimeSession(id: id, source: source, agent: name, launcher: launcher, title: title, state: .done, since: lastActive, activity: local?.headline,
-                       folder: folder, local: local, url: url, emoji: emoji, isBot: isBot)
+                       said: said, folder: folder, local: local, url: url, isRead: isRead, isFailed: local?.hasFailed == true, emoji: emoji, isBot: isBot)
     }
 }
 

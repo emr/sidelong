@@ -35,8 +35,11 @@ struct LimitPace {
     var warning: String? {
         if isUsedUp { return "Used up" }
         if isLow { return "Almost used up" }
-        return runsOut.map { "Out in \(Fmt.duration($0.timeIntervalSince(now)))" }
+        return timeLeft.map { "Out in \($0)" }
     }
+
+    /// Until it runs out, if that's before the reset.
+    var timeLeft: String? { runsOut.map { Fmt.duration($0.timeIntervalSince(now)) } }
 
     /// Clock time, with the weekday when the window spans days.
     func time(_ d: Date) -> String {
