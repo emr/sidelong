@@ -79,8 +79,9 @@ if (-not (Test-Path "`$shared\sidelong-agentw.exe")) {
         try { `$text = [IO.File]::ReadAllText("`$folder\AppData\Roaming\sidelong-agent\agent.json"); `$mac = (ConvertFrom-Json `$text).mac } catch { continue }
         if (`$mac) { [IO.File]::WriteAllText("`$made\agent.json", `$text); break }
     }
-    icacls `$made /grant '*S-1-5-32-545:(OI)(CI)M' | Out-Null
-    if (`$LASTEXITCODE) { exit 1 }
+    # All accounts keep their settings there. They're one computer to your Mac.
+    `$rights.SetSecurityDescriptorSddlForm('D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;BU)')
+    [IO.Directory]::SetAccessControl(`$made, `$rights)
     if (Test-Path `$data) { cmd /c rd /s /q `$data }
     Rename-Item `$made (Split-Path -Leaf `$data)
 }
