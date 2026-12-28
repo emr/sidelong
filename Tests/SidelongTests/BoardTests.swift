@@ -210,6 +210,18 @@ final class WorkLogTests: XCTestCase {
         XCTAssertEqual(lanes[3].blocks, logged["tide-tables"], "a single request counts too")
     }
 
+    func testThreadsOfAProjectAreOneAgent() {
+        // One waits while the other works, so each one's waits are its own.
+        var asks = WorkLane(id: "garden", name: "Garden", place: "cloud", isHere: false, isThere: true, blocks: [block(60, 40, "Water the plants")])
+        asks.waits = [block(40, 10)]
+        let works = WorkLane(id: "garden", name: "Garden", place: "cloud", isHere: false, isThere: true, blocks: [block(50, nil, "Plant the beds")])
+        let gone = WorkLane(id: "gone", name: "Garden", place: "cloud", isHere: false, blocks: [block(90, 80, "Order seeds")])
+        let lanes = WorkLog.lanes(of: [WorkLog(lanes: [asks, works, gone])], now: now)
+        XCTAssertEqual(lanes.map(\.id), ["garden"])
+        XCTAssertEqual(lanes[0].blocks.map(\.title), ["Order seeds", "Water the plants", "Plant the beds"])
+        XCTAssertEqual(lanes[0].blocks.map(\.waited), [0, 30 * 60, 0])
+    }
+
     func testLogsOfAnEarlierProjectAreTheSameWork() {
         var before = block(100, 60, "Import the birds")
         before.projects = ["birdwatch", "tide-tables"]

@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""Fills a CI runner's home folder with made-up agents and usage for the README screenshots. Run by run.sh, which
-refuses to run anywhere else: this writes to ~/.claude, ~/.config/sidelong and ~/Applications."""
+"""Fills a CI runner's home folder with made-up agents and usage for the README screenshots. Run by run.sh. It refuses to
+run anywhere else, because it replaces what AI tools and Sidelong keep in the home folder, and Claude Code's login."""
 import datetime as dt
 import json
+import os
 import pathlib
 import plistlib
 import random
 import subprocess
 import sys
 
+if os.environ.get("GITHUB_ACTIONS") != "true":
+    sys.exit("Only runs on a GitHub Actions runner: it overwrites files in ~.")
 home = pathlib.Path.home()
 now = dt.datetime.now(dt.timezone.utc)
 rnd = random.Random(7)
@@ -103,7 +106,9 @@ for project in ("recipe-box", "birdwatch"):
                           "payload": {"response_id": f"{project}-{day}-{i}", "usage": {
                               "input_tokens": cached + rnd.randint(1000, 9000), "cached_input_tokens": cached,
                               "output_tokens": rnd.randint(300, 5000)}}})
-    write(home / f".codex/sessions/2026/01/01/rollout-{project}.jsonl", "\n".join(map(json.dumps, lines)))
+    log = home / f".codex/sessions/2026/01/01/rollout-{project}.jsonl"
+    write(log, "\n".join(map(json.dumps, lines)))
+    os.utime(log, (now.timestamp() - 12000,) * 2)     # else it's a session of right now
 
 
 # Claude Code: running sessions. Each needs a live process with its pid.
@@ -142,6 +147,19 @@ session("atlas-web", "Add offline maps", "waiting", 2, [(71, 63), (58, 2)], tool
 session("tide-tables", "Fix the time zone bug", "busy", 6, [(95, 70), (52, 31)], tool="Run the unit tests", waits=[(70, 52)])
 session("recipe-box", "Import recipes from a photo", "busy", 14, [(118, 80), (74, 50)], tool="Build the app")
 session("garden-planner", "Write the release notes", "idle", 9, [(88, 9)], reply="The release notes are ready for you to read.")
+
+# Codex: a session that finished. The app tells it by its process and by the end of its log.
+codex = home / "bin/codex"
+codex.parent.mkdir(exist_ok=True)
+subprocess.run(["clang", "-x", "c", "-", "-o", codex], input=b"#include <unistd.h>\nint main(void) { sleep(3600); }", check=True)
+subprocess.Popen([codex], cwd=home, start_new_session=True)
+write(home / ".codex/sessions/2026/01/02/rollout-cups.jsonl", "\n".join(json.dumps({"timestamp": iso(now - dt.timedelta(minutes=m)), "type": kind, "payload": what}) for m, kind, what in [
+    (58, "session_meta", {"id": "cups", "cwd": "/Users/me/recipe-box"}),
+    (58, "event_msg", {"type": "user_message", "message": "Convert cups to grams"}),
+    (20, "event_msg", {"type": "agent_message", "message": "All 140 ingredients are converted, and the tests pass."}),
+    (20, "event_msg", {"type": "task_complete"})]))
+remember("codex:cups", [(104, 88), (58, 20)], "Convert cups to grams", "recipe-box")
+
 for day, work in WEEK.items():
     for i, (project, start, end, title, said) in enumerate(work):
         minutes = [(now - on(day, h)).total_seconds() / 60 for h in (start, end)]
@@ -161,22 +179,34 @@ agents = [
     {"id": "a2", "name": "Docs writer", "status": "working", "runtime_id": "r2"},
     {"id": "a3", "name": "Bug hunter", "status": "working", "runtime_id": "r1"},
     {"id": "a4", "name": "Planner", "status": "idle", "runtime_id": "r3"},
+    {"id": "a5", "name": "Tester", "status": "idle", "runtime_id": "r1"},
+    {"id": "a6", "name": "Designer", "status": "idle", "runtime_id": "r2"},
+    {"id": "a7", "name": "Translator", "status": "idle", "runtime_id": "r2"},
 ]
 
 
-def run(i, agent, runtime, issue, minutes, folder):
-    return {"id": i, "agent_id": agent, "runtime_id": runtime, "status": "running", "issue_id": issue,
-            "work_dir": folder, "started_at": iso(now - dt.timedelta(minutes=minutes))}
+def run(i, agent, runtime, issue, minutes, folder, status="running", ended=None):
+    at = iso(now - dt.timedelta(minutes=minutes))
+    return {"id": i, "agent_id": agent, "runtime_id": runtime, "status": status, "issue_id": issue, "work_dir": folder, "created_at": at,
+            "started_at": None if status == "queued" else at, "completed_at": ended and iso(now - dt.timedelta(minutes=ended))}
 
 
 answers = {
     "workspace list": [{"id": "w1"}], "runtime list": runtimes, "agent list": agents,
-    "agent tasks a1": [run("t1", "a1", "r2", "i1", 11, "/home/me/atlas-web")],
+    "agent tasks a1": [run("t1", "a1", "r2", "i1", 11, "/home/me/atlas-web"), run("t4", "a1", "r2", "i4", 2, "/home/me/atlas-web")],
     "agent tasks a2": [run("t2", "a2", "r2", "i2", 34, "/home/me/birdwatch")],
-    "agent tasks a3": [run("t3", "a3", "r1", "i3", 4, "/Users/me/paper-lantern")], "agent tasks a4": [],
+    "agent tasks a3": [run("t3", "a3", "r1", "i3", 4, "/Users/me/paper-lantern")],
+    "agent tasks a4": [run("t5", "a4", "r3", "i5", 90, None, "queued"), run("t6", "a4", "r3", "i6", 80, None, "queued")],
+    "agent tasks a5": [run("t7", "a5", "r1", "i7", 21, "/Users/me/tide-tables", "completed", 9)],
+    "agent tasks a6": [run("t8", "a6", "r2", "i8", 200, "/home/me/atlas-web", "completed", 180)],
+    "agent tasks a7": [run("t9", "a7", "r2", "i9", 9000, "/home/me/atlas-web", "completed", 8900)],
     "issue get i1": {"identifier": "ATL-41", "title": "Review the map cache"},
     "issue get i2": {"identifier": "BIRD-7", "title": "Document the sighting API"},
     "issue get i3": {"identifier": "PAP-12", "title": "Find the slow startup"},
+    "issue get i4": {"identifier": "ATL-44", "title": "Review the login"},
+    "issue get i5": {"identifier": "ATL-46", "title": "Plan the summer"},
+    "issue get i6": {"identifier": "TIDE-5", "title": "Plan the next harbors"},
+    "issue get i7": {"identifier": "TIDE-3", "title": "Test the tide curve"},
 }
 write(home / "Applications/Multica.app/Contents/Resources/app.asar.unpacked/resources/bin/multica", f"""#!/usr/bin/python3
 import json, sys
@@ -188,8 +218,59 @@ print(json.dumps(answers.get(key, [])))
 """, 0o755)
 write(home / ".multica/daemon.id", "d1")
 
+# Orca: bots and a worktree with chats, from a stand-in for the app, which has to run, and its command-line tool.
+orca = home / "Applications/Orca.app/Contents"
+
+
+def chat(name, title, state, minutes, tool=None, said=None, bot=True):
+    return {"path": f"/Users/me/{name}", ("bot" if bot else "displayName"): name, "workspaceKind": None if bot else "git", "agents": [{
+        "paneKey": title, "orcaSessionId": title.replace(" ", "-"), "state": state, "conversationName": title, "toolName": tool,
+        "lastAssistantMessage": said, "stateStartedAt": (now - dt.timedelta(minutes=minutes)).timestamp() * 1000}]}
+
+
+answers = {"worktree": {"worktrees": [
+    chat("helper", "Weekly summary", "working", 6, "Web search"), chat("helper", "Order parts", "done", 14, said="The parts arrive on Thursday."),
+    chat("inbox", "Sort receipts", "working", 1, "Read"), chat("atlas-tiles", "Try the new tiles", "done", 130, bot=False)]}, "environment": {"environments": []}}
+write(orca / "Resources/bin/orca", f"""#!/usr/bin/python3
+import json, sys
+print(json.dumps({{"result": json.loads({json.dumps(json.dumps(answers))}).get(sys.argv[1])}}))
+""", 0o755)
+write(orca / "Info.plist", plistlib.dumps({"CFBundleExecutable": "Orca", "CFBundleIdentifier": "io.github.emr.sidelong.demo", "CFBundlePackageType": "APPL",
+                                           "LSUIElement": True}).decode())
+(orca / "MacOS").mkdir(exist_ok=True)
+subprocess.run(["clang", "-x", "objective-c", "-", "-framework", "AppKit", "-o", orca / "MacOS/Orca"],
+               input=b"#import <AppKit/AppKit.h>\nint main(void) { [NSApplication sharedApplication]; [NSApp run]; }", check=True)
+subprocess.run(["open", orca.parent], check=True)
+
+# Claude Projects, as its service answers. run.sh makes an app that reads these files instead of asking it, but still wants a login.
+def thread(title, status, minutes, steps=None, isRead=True):
+    """`minutes` ago was its last reply."""
+    session = {"id": f"cse_{title}", "title": title} | ({"steps_completed": str(steps[0]), "steps_total": str(steps[1])} if steps else {})
+    return {"id": f"thread_{title}", "thread_status": status, "has_unread": not isRead, "thread_waits_on_live_prompt": False,
+            "last_reply_at": iso(now - dt.timedelta(minutes=minutes)), "bound_sessions": [session], "thread_url": "https://claude.ai/code/project/chan_demo"}
+
+
+channels = {
+    "atlas": ("Atlas", "🗺️", [
+        thread("Fix the login loop", "needs_input", 4, isRead=False), thread("Choose the colors of the map", "needs_input", 9, isRead=False),
+        thread("Add offline maps", "working", 12, (5, 8)), thread("Speed up search", "working", 3, (2, 6)),
+        thread("Plan the 2.0 release", "review_ready", 26, (8, 8), isRead=False), thread("Draft the changelog", "idle", 300)]),
+    "tides": ("Tide Tables", "🌊", [thread("Move to the new API", "working", 41), thread("Check the harbor times", "idle", 1300)]),
+    "birds": ("Birdwatch", None, [thread("Count birds in photos", "review_ready", 18, isRead=False), thread("Name the photos", "idle", 500)]),
+    "lantern": ("Paper Lantern", "🏮", [thread("Shadow study", "idle", 420), thread("Fold in 3D", "idle", 540)]),
+}
+write(home / "claude-projects/v1/code/channels", json.dumps({"data": [
+    {"id": id, "name": name, "icon": icon, "membership": {"role": "owner"}, "last_activity_at": iso(now)} for id, (name, icon, _) in channels.items()]}))
+for id, (_, _, threads) in channels.items():
+    write(home / f"claude-projects/v1/code/channels-{id}", json.dumps({"sections": [{"status": "all", "data": threads}]}))
+write(home / ".claude.json", json.dumps({"oauthAccount": {"organizationUuid": "demo"}}))
+login = {"claudeAiOauth": {"accessToken": "made-up", "subscriptionType": "max", "expiresAt": (now.timestamp() + 86400) * 1000}}
+subprocess.run(["security", "add-generic-password", "-U", "-A", "-s", "Claude Code-credentials", "-a", "me", "-w", json.dumps(login)], check=True)
+
 remember("d1|Bug hunter", [(310, 262, "Fix the crash at launch"), (100, 84, "Find the slow startup")], None, "Bug hunter")
 remember("d2|Reviewer", [(400, 372, "Review the new login"), (110, 96, "Review the map cache"), (60, 41, "Review the map cache")], None, "Reviewer", "d2")
+remember("d1|Tester", [(21, 9, "Test the tide curve")], None, "Tester")
+remember("helper", [(240, 225, "Weekly summary")], None, "helper")
 remember("d2|Docs writer", [(270, 160, "Write the setup guide")], None, "Docs writer", "d2")
 remember("d3|Planner", [(440, 395, "Plan the next release")], None, "Planner", "d3")
 remember("lantern", [(350, 290, "Fold the lantern in 3D", "It folds, but the shadow still jumps.")], None, "paper-lantern")
@@ -223,5 +304,5 @@ def limits(tool, plan, *rows):
 plans = {"claude-code": limits(CLAUDE, "Max", ("5h", 42, 2.2, 5), ("Week", 71, 72, 168), ("Opus", 38, 72, 168)),
          "codex": limits(CODEX, "Plus", ("5h", 18, 3.5, 5), ("Week", 55, 60, 168))}
 settings = {"app.uiScale": 1.2, "usage.limits": json.dumps(plans).encode(),
-            "displays.askedForComputers": True, "runtimes.history": json.dumps({"turns": history, "waits": waited, "agents": agents_of}).encode()}
+            "displays.askedForComputers": True, "runtimes.claudeProjects": True, "runtimes.history": json.dumps({"turns": history, "waits": waited, "agents": agents_of}).encode()}
 subprocess.run(["defaults", "import", "io.github.emr.sidelong", "-"], input=plistlib.dumps(settings), check=True)

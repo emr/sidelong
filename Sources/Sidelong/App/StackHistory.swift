@@ -40,7 +40,6 @@ private struct PastAgent: View {
             .lineLimit(1)
             if isOpen {
                 PieceList(pieces: pieces, now: now, showsAgo: pieces.count > 1)
-                lane.details
             } else {
                 Group {
                     Text(pieces[0].title ?? "\(Fmt.duration(pieces[0].worked)) of work").lineLimit(1)
@@ -102,75 +101,5 @@ private struct PastDay: View {
             }
         }
         .accessibilityHidden(true)
-    }
-}
-
-/// What an agent did, the latest first. A tap on what's left shows it all.
-struct PieceList: View {
-    let pieces: [WorkPiece]
-    let now: Date
-    var showsAgo = true
-    @State private var showsAll = false
-
-    var body: some View {
-        // One more takes no more room than the button.
-        let shown = showsAll || pieces.count < 6 ? pieces : Array(pieces.prefix(4))
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(shown) { PieceRow(piece: $0, ago: showsAgo ? PieceRow.ago($0, now: now) : nil) }
-            if shown.count < pieces.count {
-                Button { withAnimation(.snappy) { showsAll = true } } label: {
-                    Label("\(pieces.count - shown.count)", systemImage: "chevron.down").font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Theme.secondary).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).opensOnFirstClick().accessibilityLabel("\(pieces.count - shown.count) more")
-            }
-        }
-    }
-}
-
-/// A piece of work, on a bar that's longer the longer it took: what it was, what the agent said at the end, and how long it
-/// worked and waited.
-private struct PieceRow: View {
-    let piece: WorkPiece
-    let ago: String?
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            RoundedRectangle(cornerRadius: 5, style: .continuous).fill(piece.end == nil ? Theme.running : Theme.ran).frame(width: 14)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(piece.title ?? "Other work").font(.system(size: 15, weight: .semibold)).lineLimit(2)
-                if let said = piece.said { Text(said).foregroundStyle(Theme.secondary).lineLimit(3) }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            VStack(alignment: .trailing, spacing: 2) {
-                Text(Fmt.duration(piece.worked)).font(.system(size: 15, weight: .semibold))
-                if let ago { Text(ago).foregroundStyle(Theme.secondary) }
-                WaitedLabel(time: piece.waited)
-            }
-            .monospacedDigit().lineLimit(1).fixedSize()
-        }
-        .font(.system(size: 14))
-        .frame(minHeight: min(36 + piece.worked / 180, 96), alignment: .top).fixedSize(horizontal: false, vertical: true)
-        .accessibilityElement(children: .combine)
-    }
-
-    /// When it ended; nil while it goes on.
-    static func ago(_ piece: WorkPiece, now: Date) -> String? {
-        guard let end = piece.end else { return nil }
-        let days = WorkDay.ago(end, WorkDay.starts(now: now))
-        return days == 0 ? now.timeIntervalSince(end) < 60 ? "now" : "\(Fmt.ago(end, now: now)) ago" : WorkDay.name(days)
-    }
-}
-
-/// How long the user was waited for. Not in yellow, because that's over.
-private struct WaitedLabel: View {
-    let time: TimeInterval
-
-    var body: some View {
-        if time >= 60 {
-            HStack(spacing: 3) { Image(systemName: "hand.raised.fill").imageScale(.small); Text(Fmt.duration(time)).monospacedDigit() }
-                .foregroundStyle(Theme.secondary).fixedSize()
-                .accessibilityElement(children: .ignore).accessibilityLabel("Waited \(Fmt.duration(time)) for you")
-        }
     }
 }

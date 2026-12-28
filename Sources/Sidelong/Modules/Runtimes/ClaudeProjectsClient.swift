@@ -2,15 +2,19 @@ import Foundation
 
 /// Reads the threads of the user's Claude Projects, which run in Claude's cloud, with Claude Code's login. Off by default:
 /// the service isn't documented, so it can change or stop at any time. Read-only. Its answers also hold what was written
-/// in the threads: only titles, states and times are kept.
+/// in the threads: only titles, icons, states, times and how far a checklist is are kept.
 actor ClaudeProjectsClient {
     struct Project: Equatable, Sendable {
         let id: String, name: String
+        /// Its icon, when that's an emoji.
+        var emoji: String? = nil
         let lastActivity: Date?
     }
     struct Thread: Equatable, Sendable {
-        enum State: Sendable { case needsYou, failed, working, quiet }
+        /// `ready` is done and waits for the user to look at it.
+        enum State: Sendable { case needsYou, failed, working, ready, quiet }
         let id: String, project: String
+        var emoji: String? = nil
         let title: String?
         let state: State
         let since: Date?
@@ -19,9 +23,10 @@ actor ClaudeProjectsClient {
         var sessions: Set<String> = []
         /// It waits for a permission, which isn't a message in the thread.
         var isPrompt = false
-        /// It asks something in a message, and the user has read them all. Not for a question with choices: whether that counts
-        /// as unread isn't known, and a card too many is better than a question nobody saw.
+        /// The user has read all its messages. Not while it asks a question with choices: whether that counts as unread isn't known,
+        /// and a card too many is better than a question nobody saw.
         var isRead = false
+        var steps: RuntimeSession.Steps? = nil
     }
     struct Reading: Sendable {
         let threads: [Thread]
@@ -116,7 +121,10 @@ actor ClaudeProjectsClient {
     private func isDue(_ p: Project, _ now: Date, _ isUrgent: Bool) -> Bool {
         if let f = failed[p.id] { return now.timeIntervalSince(f.at) >= Self.failedAge }
         guard let c = cache[p.id], c.activity == p.lastActivity else { return true }
-        let states = Set(c.threads.map(\.state)), age = now.timeIntervalSince(c.read)
+        // One that's done waits for nobody once it was read, or not that much after a while.
+        let states = Set(c.threads.map {
+            $0.state == .ready && ($0.isRead || now.timeIntervalSince($0.since ?? .distantPast) > AgentSession.recentlyDoneWindow) ? .quiet : $0.state
+        }), age = now.timeIntervalSince(c.read)
         if states.contains(.working) { return true }
         if isUrgent, states.contains(.needsYou) { return age >= Self.urgentAge }
         return age >= (states.isSubset(of: [.quiet]) ? Self.quietAge : Self.waitingAge)
@@ -154,7 +162,8 @@ actor ClaudeProjectsClient {
             // The id becomes part of an address.
             guard let id = p.string("id"), id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }),
                   p.object("membership") != nil, p.string("archived_at") == nil else { return nil }
-            return Project(id: id, name: p.string("name") ?? "Claude project", lastActivity: p.date("last_activity_at"))
+            return Project(id: id, name: p.string("name") ?? "Claude project", emoji: p.string("icon").flatMap(emoji),
+                           lastActivity: p.date("last_activity_at"))
         }
         .sorted { ($0.lastActivity ?? .distantPast) > ($1.lastActivity ?? .distantPast) }
     }
@@ -168,16 +177,28 @@ actor ClaudeProjectsClient {
                 guard let id = t.string("id"), let state = threadState(t, section: section.string("status")),
                       seen.insert(id).inserted else { return nil }
                 let sessions = t.objects("bound_sessions")
-                return Thread(id: id, project: project.name,
+                return Thread(id: id, project: project.name, emoji: project.emoji,
                               title: sessions.lazy.compactMap { $0.string("title") }.first,
                               state: state, since: t.date("last_reply_at") ?? t.date("created_at"),
                               url: t.string("thread_url").flatMap(link),
                               sessions: Set(sessions.compactMap { $0.string("id").map(bareId) }),
                               isPrompt: t.bool("thread_waits_on_live_prompt") == true,
-                              isRead: state == .needsYou && t.bool("has_unread") == false
-                                  && t.bool("thread_waits_on_live_prompt") == false && t.objects("open_decisions").isEmpty)
+                              isRead: [.needsYou, .ready, .quiet].contains(state) && t.bool("has_unread") == false
+                                  && t.bool("thread_waits_on_live_prompt") == false && t.objects("open_decisions").isEmpty,
+                              steps: sessions.lazy.compactMap(steps).first)
             }
         }
+    }
+
+    private static func steps(_ session: JSONObject) -> RuntimeSession.Steps? {
+        let total = session.count("steps_total")
+        return total > 0 ? .init(done: min(session.count("steps_completed"), total), total: total) : nil
+    }
+
+    /// An icon can also be the name of a drawing that only the Claude app has.
+    static func emoji(_ icon: String) -> String? {
+        guard icon.count == 1, let first = icon.unicodeScalars.first?.properties else { return nil }
+        return first.isEmojiPresentation || first.isEmoji && icon.unicodeScalars.count > 1 ? icon : nil
     }
 
     /// Nil for a thread that's over.
@@ -188,6 +209,8 @@ actor ClaudeProjectsClient {
         switch status {
         case "failed": return .failed
         case "resolved", "archived": return nil
+        case "review_ready": return .ready
+        case _ where t.objects("bound_sessions").contains { $0.string("status_bucket") == "review_ready" }: return .ready
         default: return .quiet
         }
     }

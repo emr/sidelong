@@ -1,14 +1,20 @@
 import SwiftUI
 
-/// The agents as cards, and the computers they run on.
+/// A card for each platform's agents, in front of them what needs the user, and behind them the computers they run on.
 extension RuntimesModule {
     var cards: [BoardCard] {
         guard !isLoading else { return [] }
-        var cards = hosts.flatMap { h in
-            h.sessions.filter { $0.state != .queued && !isPutAway($0) }.map { s in
-                BoardCard(id: "\(id).\(s.id)", rank: rank(s), since: history.since(of: s, on: h), lane: laneId(s, on: h)) { isOpen, now in
-                    AnyView(SessionCard(session: s, host: h, module: self, isOpen: isOpen, now: now))
-                }
+        var cards = questions.map { q in
+            BoardCard(id: "\(id).\(q.id)", rank: .needsYou, since: q.sessions.compactMap { history.since(of: $0, on: q.host) }.min(),
+                      count: q.sessions.count, lanes: Set(q.sessions.map { laneId($0, on: q.host) })) { isOpen, now in
+                AnyView(QuestionCard(question: q, module: self, isOpen: isOpen, now: now))
+            }
+        }
+        // They always lie in the same order.
+        cards += platforms(now: Date()).filter { !$0.isOnlyQuestions }.map { p in
+            BoardCard(id: "\(id).platform.\(p.id)", rank: rank(p.kind),
+                      lanes: Set(p.groups.flatMap { g in g.items.map { laneId($0.session, on: g.host) } })) { isOpen, now in
+                AnyView(PlatformCard(status: p, module: self, isOpen: isOpen, now: now))
             }
         }
         if !problems.isEmpty {
@@ -16,36 +22,35 @@ extension RuntimesModule {
                 AnyView(VStack(alignment: .leading, spacing: 6) { ForEach(self.problems, id: \.self) { ProblemLine(text: $0) } }.padding(18))
             })
         }
-        if machines.count > 1 || hosts.contains(where: { !$0.idle.isEmpty || $0.count(.queued) > 0 }) {
+        if offersClaudeProjects {
+            // Right behind the agents, where it isn't overlooked. It's there only until the user answers.
+            cards.append(BoardCard(id: "\(id).offer", rank: .facts) { isOpen, _ in AnyView(OfferCard(module: self, isOpen: isOpen)) })
+        }
+        if machines.count > 1 {
             cards.append(BoardCard(id: "\(id).machines", rank: .rare) { isOpen, now in AnyView(MachinesCard(module: self, isOpen: isOpen, now: now)) })
         }
         return cards
     }
 
-    private func rank(_ s: RuntimeSession) -> BoardCard.Rank {
-        switch s.state {
-        case .needsYou: isSeen(s) ? .later : .needsYou
-        case .running, .background, .queued: .working
-        case .done: .finished
-        }
+    private func rank(_ kind: PlatformStatus.Kind) -> BoardCard.Rank {
+        switch kind { case .working: .working; case .finished: .finished; case .waiting: .later; case .idle: .rare }
     }
 
     var work: WorkLog {
         guard !isLoading else { return WorkLog() }
         var known: Set<String> = [], lanes: [WorkLane] = []
+        let now = Date()
         for h in hosts {
-            let sessions = h.sessions.filter { $0.state != .queued }
-                .sorted { ($0.state.rawValue, $0.since ?? .distantPast) < ($1.state.rawValue, $1.since ?? .distantPast) }
-            // An agent with several runs at once has one history, so it has one lane, with what's most urgent of them. It stays
-            // the same one from run to run.
+            let sessions = h.sessions.sorted { ($0.state.rawValue, $0.since ?? .distantPast) < ($1.state.rawValue, $1.since ?? .distantPast) }
+                + h.idle.map(\.session).filter { PlatformStatus.isShown($0, now: now) }
+            // An agent with several runs at once has one history, so it has one lane. It stays the same one from run to run.
             for s in sessions where known.isDisjoint(with: s.historyIds(on: h)) {
                 let agent = history.agent(of: s, on: h)
                 known.formUnion(agent.ids.union(s.knownIds))
                 lanes.append(WorkLane(id: laneId(s, on: h), name: s.agent, place: h.id,
                                      isHere: agent.isHere, project: s.project, isThere: true,
                                      blocks: history.all(of: s, on: h).map(WorkBlock.init),
-                                     waits: history.waits(of: s, on: h).map(WorkBlock.init), icon: icon(of: h),
-                                     details: AnyView(LaneDetails(session: s, host: h, module: self))))
+                                     waits: history.waits(of: s, on: h).map(WorkBlock.init), icon: icon(of: h)))
             }
         }
         lanes += history.gone(besides: known).map { agent, turns, waits in
@@ -55,123 +60,139 @@ extension RuntimesModule {
         return WorkLog(lanes: lanes)
     }
 
-    /// All runs of a Multica agent have the same one.
-    private func laneId(_ s: RuntimeSession, on h: RuntimeHost) -> String {
-        s.source == .multica ? s.historyIds(on: h).first ?? s.id : s.id
+    /// All runs of a Multica agent have the same one, and all threads of a Claude project.
+    func laneId(_ s: RuntimeSession, on h: RuntimeHost) -> String {
+        switch s.source {
+        case .multica: s.historyIds(on: h).first ?? s.id
+        case .claudeProjects: "\(h.id)|\(s.agent)"
+        case .orca, .local: s.id
+        }
     }
 
     /// This Mac's agents need no logo.
-    private func icon(of h: RuntimeHost) -> AnyView? { h.isCurrent ? nil : AnyView(HostIcon(host: h)) }
+    private func icon(of h: RuntimeHost) -> AnyView? {
+        h.isCurrent ? nil : h.isCloud ? AnyView(PlatformLogo(platform: .claudeProjects, size: 14)) : AnyView(HostIcon(host: h))
+    }
 }
 
 private extension WorkBlock {
     init(_ t: AgentHistory.Turn) { self.init(start: t.start, end: t.end, title: t.title, projects: t.projects ?? [], said: t.said) }
 }
 
-/// An agent's card: who, what it works on, how long, and when it worked in the last two hours. Opened, it has what the agent
-/// asks or said last, and buttons.
-private struct SessionCard: View {
-    let session: RuntimeSession
-    let host: RuntimeHost
+/// What needs the user: who asks, what about, and since when. Opened, it has the question and buttons, or a row for each
+/// thread of a Claude project that asks something.
+private struct QuestionCard: View {
+    let question: AgentQuestion
     @ObservedObject var module: RuntimesModule
     let isOpen: Bool
     let now: Date
 
-    private var needsYou: Bool { session.state == .needsYou && !module.isSeen(session) }
+    private var first: RuntimeSession { question.sessions[0] }
+    private var isOne: Bool { question.sessions.count == 1 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             head
-            if !needsYou { history }
-            if isOpen { opened }
+            if isOpen {
+                if isOne { asked } else { VStack(spacing: 8) { ForEach(question.sessions) { row($0) } } }
+                buttons
+            }
         }
         .padding(.horizontal, 18).padding(.top, 13).padding(.bottom, isOpen ? 18 : 12)
     }
 
     private var head: some View {
-        let s = session, isLarge = needsYou && isOpen
-        return HStack(alignment: .firstTextBaseline, spacing: 10) {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline, spacing: 7) {
-                    if !needsYou { mark }
-                    Text(s.agent).font(.system(size: isLarge ? 32 : 18, weight: isLarge ? .heavy : .semibold)).minimumScaleFactor(0.6)
-                    if !host.isCurrent { HostIcon(host: host).opacity(0.7) }
-                    // Its system's logo tells which machine, unless there are more like it.
-                    if needsYou, !host.isCurrent, module.machines.filter({ $0.os == host.os }).count > 1 {
-                        Text(host.shortName).font(.system(size: 14))
-                    }
+                HStack(spacing: 8) {
+                    PlatformLogo(platform: first.platform, size: isOpen ? 24 : 18)
+                    if let emoji = first.emoji { Text(emoji).font(.system(size: isOpen ? 26 : 17)) }
+                    Text(first.agent).font(.system(size: isOpen ? 32 : 18, weight: isOpen ? .heavy : .semibold)).minimumScaleFactor(0.6)
+                    MachineName(host: question.host, module: module)
                 }
                 // Closed, a question says more than the title.
-                if let t = needsYou && !isOpen ? s.activity : s.title ?? s.activity {
-                    Text(t).font(.system(size: 14, weight: needsYou && !isOpen ? .medium : .regular))
-                        .foregroundStyle(needsYou ? Theme.attentionInk : Theme.secondary)
+                if let text = isOne ? isOpen ? first.title ?? first.activity : first.activity ?? first.title
+                    : isOpen ? nil : question.sessions.compactMap(\.title).joined(separator: " · ") {
+                    Text(text).font(.system(size: 14, weight: isOpen ? .regular : .medium))
                 }
             }
             Spacer(minLength: 4)
-            if let d = module.history.since(of: s, on: host) {
-                Text(Fmt.ago(d, now: now)).font(.system(size: isLarge ? 20 : 15, weight: needsYou ? .semibold : .regular)).monospacedDigit()
-                    .foregroundStyle(needsYou ? Theme.attentionInk : Theme.secondary).fixedSize()
-            }
+            if !isOne { HStack(spacing: 4) { Image(systemName: "hand.raised.fill"); Text("\(question.sessions.count)") }.font(.system(size: isOpen ? 20 : 15, weight: .bold)) }
+            else { ago(first, size: isOpen ? 20 : 15) }
         }
         .lineLimit(1)
     }
 
-    @ViewBuilder private var mark: some View {
-        if session.state == .running {
-            Circle().fill(Theme.running).frame(width: 9, height: 9).accessibilityLabel("Running")
-        } else {
-            session.icon.font(.system(size: 13))
+    @ViewBuilder private func ago(_ s: RuntimeSession, size: CGFloat) -> some View {
+        if let d = module.history.since(of: s, on: question.host) {
+            Text(Fmt.ago(d, now: now)).font(.system(size: size, weight: .semibold)).monospacedDigit().fixedSize()
         }
     }
 
-    /// Its right end is now.
-    private var history: some View {
-        TurnBars(past: module.history.past(of: session, on: host), state: session.state, since: module.history.start(of: session, on: host) ?? session.since, now: now)
-            .frame(height: 12).background(Capsule().fill(Theme.control)).clipShape(Capsule())
+    @ViewBuilder private var asked: some View {
+        Text(first.activity ?? "Waiting for you").font(.system(size: 23, weight: .bold)).fixedSize(horizontal: false, vertical: true)
+        // What it said before it asked.
+        if let reply = first.local?.lastReply { Text(reply).font(.system(size: 14)).lineLimit(5).fixedSize(horizontal: false, vertical: true) }
     }
 
-    @ViewBuilder private var opened: some View {
-        let s = session
-        if needsYou {
-            Text(s.activity ?? "Waiting for you").font(.system(size: 23, weight: .bold)).fixedSize(horizontal: false, vertical: true)
-            // What it said before it asked.
-            if let reply = s.local?.lastReply { Text(reply).font(.system(size: 14)).lineLimit(5).fixedSize(horizontal: false, vertical: true) }
-        } else if s.state == .done {
-            if let a = s.activity { Text(a).font(.system(size: 16)).lineLimit(10).fixedSize(horizontal: false, vertical: true) }
-        } else {
-            SessionDetails(session: s, host: host, now: now)
+    private func row(_ s: RuntimeSession) -> some View {
+        Button { Task { _ = await module.openWindow(of: s) } } label: {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(s.title ?? "Waiting for you").font(.system(size: 17, weight: .bold)).lineLimit(2)
+                    if let a = s.activity { Text(a).font(.system(size: 14)).lineLimit(2) }
+                }
+                .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                ago(s, size: 15)
+                Image(systemName: "arrow.up.right").font(.system(size: 13, weight: .bold))
+            }
+            .padding(.horizontal, 14).padding(.vertical, 10).frame(minHeight: 54)
+            .background(RoundedRectangle(cornerRadius: PlatformCard.tileRadius, style: .continuous).fill(Theme.attentionInk.opacity(0.1)))
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain).opensOnFirstClick().disabled(!module.canOpenWindow(of: s))
+    }
+
+    private var buttons: some View {
         HStack(spacing: 10) {
-            if module.canOpenWindow(of: s) {
-                Button("Open") { Task { _ = await module.openWindow(of: s) } }.buttonStyle(CardButtonStyle(isMain: true, isOnAttention: needsYou))
+            if isOne, module.canOpenWindow(of: first) {
+                Button("Open") { Task { _ = await module.openWindow(of: first) } }.buttonStyle(CardButtonStyle(isMain: true, isOnAttention: true))
             }
-            if needsYou {
-                Button("Later") { module.putOff(s) }.buttonStyle(CardButtonStyle(isOnAttention: true))
-            } else if s.state == .done {
-                Button("Put Away") { module.putAway(s) }.buttonStyle(CardButtonStyle())
-            }
+            Button("Later") { question.sessions.forEach(module.putOff) }.buttonStyle(CardButtonStyle(isOnAttention: true))
         }
         .opensOnFirstClick()
     }
 }
 
-/// What a session did last, for one that was put away.
-private struct LaneDetails: View {
-    let session: RuntimeSession
-    let host: RuntimeHost
+/// Claude Projects is off until the user turns it on, so it says that it's there. It says what it sends before that.
+private struct OfferCard: View {
     @ObservedObject var module: RuntimesModule
+    let isOpen: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SessionDetails(session: session, host: host, now: Date())
-            if module.canOpenWindow(of: session) {
-                Button("Open") { Task { _ = await module.openWindow(of: session) } }.buttonStyle(CardButtonStyle(isMain: true)).opensOnFirstClick()
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 9) {
+                PlatformLogo(platform: .claudeProjects, size: 20)
+                Text(AgentPlatform.claudeProjects.name).font(.system(size: 18, weight: .semibold))
+                Spacer(minLength: 4)
+                if !isOpen { Image(systemName: "plus.circle.fill").font(.system(size: 18)).foregroundStyle(Theme.data) }
+            }
+            if isOpen {
+                Text("See what the threads of your projects are doing. Sidelong then sends your Claude login to a service of Anthropic that isn't documented. Anthropic's terms reserve that login for its own apps.")
+                    .font(.system(size: 15)).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 10) {
+                    Button("Turn On") { module.setShowsClaudeProjects(true) }.buttonStyle(CardButtonStyle(isMain: true))
+                    Button("Not Now") { module.dismissOffer() }.buttonStyle(CardButtonStyle())
+                }
+                .opensOnFirstClick()
             }
         }
+        .padding(.horizontal, 18).padding(.top, 13).padding(.bottom, isOpen ? 18 : 12)
     }
 }
 
-/// The computers agents run on, and how many work there. Opened, what else is there: runs in the queue, and idle agents.
+/// The computers agents run on, and how many work there.
 private struct MachinesCard: View {
     @ObservedObject var module: RuntimesModule
     let isOpen: Bool
@@ -179,47 +200,34 @@ private struct MachinesCard: View {
 
     var body: some View {
         let machines = module.machines, offline = machines.filter { !$0.isOnline }.count
-        VStack(alignment: .leading, spacing: isOpen ? 16 : 8) {
+        VStack(alignment: .leading, spacing: isOpen ? 14 : 8) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(machines.isEmpty ? "Cloud" : machines.count == 1 ? "1 machine" : "\(machines.count) machines").font(.system(size: 18, weight: .semibold))
+                Text("\(machines.count) machines").font(.system(size: 18, weight: .semibold))
                 Spacer(minLength: 4)
-                CountBadge(symbol: "clock", count: module.hosts.reduce(0) { $0 + $1.count(.queued) }, color: Theme.secondary, label: "queued")
                 if offline > 0 { Text("\(offline) offline").font(.system(size: 15)).foregroundStyle(Theme.secondary) }
             }
-            if isOpen { ForEach(module.hosts) { opened($0) } } else {
-                HStack(spacing: 16) { ForEach(module.hosts) { h in HStack(spacing: 6) { head(h) }.opacity(h.isOnline ? 1 : 0.5) } }.font(.system(size: 14))
+            if isOpen {
+                ForEach(machines) { h in
+                    HStack(spacing: 8) {
+                        name(h)
+                        Spacer(minLength: 4)
+                        if !h.isOnline { Text(["Offline", h.lastSeen.map { Fmt.ago($0, now: now) }].compactMap { $0 }.joined(separator: " ")).foregroundStyle(Theme.secondary) }
+                    }
+                    .font(.system(size: 16))
+                }
+            } else {
+                HStack(spacing: 16) { ForEach(machines) { h in HStack(spacing: 6) { name(h) } } }.font(.system(size: 14))
             }
         }
         .lineLimit(1).padding(.horizontal, 18).padding(.top, 13).padding(.bottom, isOpen ? 18 : 12)
     }
 
-    @ViewBuilder private func head(_ h: RuntimeHost) -> some View {
-        HostIcon(host: h).frame(width: 18)
-        Text(h.shortName).foregroundStyle(isOpen ? Theme.ink : Theme.secondary)
-        CountBadge(symbol: "circle.fill", count: h.count(.running) + h.count(.background), color: Theme.running, label: "working")
-    }
-
-    private func opened(_ h: RuntimeHost) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 7) {
-                head(h).fontWeight(.semibold)
-                Spacer(minLength: 4)
-                Text(!h.isOnline ? "Offline" + (h.lastSeen.map { " \(Fmt.ago($0, now: now))" } ?? "") : h.sessions.isEmpty ? "Idle" : "").foregroundStyle(Theme.secondary)
-            }
-            ForEach(h.sessions.filter { $0.state == .queued }) { agent($0.agent, $0.title, $0.since, isQueued: true) }
-            ForEach(h.idle) { agent($0.name, $0.title, $0.lastActive) }
+    private func name(_ h: RuntimeHost) -> some View {
+        Group {
+            HostIcon(host: h).frame(width: 18)
+            Text(h.shortName).foregroundStyle(isOpen ? Theme.ink : Theme.secondary)
+            CountBadge(symbol: "circle.fill", count: h.count(.running) + h.count(.background), color: Theme.running, label: "working")
         }
-        .font(.system(size: 14))
-    }
-
-    private func agent(_ name: String, _ title: String?, _ since: Date?, isQueued: Bool = false) -> some View {
-        HStack(spacing: 6) {
-            Text(name).layoutPriority(1)
-            if isQueued { Image(systemName: "clock").accessibilityLabel("Queued") }
-            if let title { Text(title).opacity(0.7) }
-            Spacer(minLength: 4)
-            if let since { Text(Fmt.ago(since, now: now)).monospacedDigit().fixedSize() }
-        }
-        .font(.boardSmall).foregroundStyle(Theme.secondary).padding(.leading, 25)
+        .opacity(h.isOnline ? 1 : 0.5)
     }
 }

@@ -35,13 +35,14 @@ struct StackView: View {
         TimelineView(.periodic(from: .now, by: 30)) { ctx in
             // While the first readings come in, there would be more past than there is.
             let cards = isReady ? modules.enabled.flatMap(\.cards) : [], lanes = isReady ? WorkLog.lanes(of: modules.enabled.map(\.work), now: ctx.date) : []
-            pile(BoardCard.pile(cards + BoardCard.past(lanes, shown: Set(cards.compactMap(\.lane)), now: ctx.date)),
-                 lanes: Dictionary(lanes.map { ($0.id, $0) }) { first, _ in first }, height: height, top: top, now: ctx.date)
+            pile(BoardCard.pile(cards + BoardCard.past(lanes, shown: cards.reduce(into: []) { $0.formUnion($1.lanes) }, now: ctx.date)),
+                 height: height, top: top, now: ctx.date)
+                .environment(\.lanes, Dictionary(lanes.map { ($0.id, $0) }) { first, _ in first })
         }
     }
 
-    private func pile(_ cards: [BoardCard], lanes: [String: WorkLane], height: CGFloat, top: CGFloat, now: Date) -> some View {
-        let front = cards.last, needsYou = cards.filter { $0.rank == .needsYou }.count
+    private func pile(_ cards: [BoardCard], height: CGFloat, top: CGFloat, now: Date) -> some View {
+        let front = cards.last, needsYou = cards.reduce(0) { $0 + ($1.rank == .needsYou ? $1.count : 0) }
         return ScrollViewReader { scroll in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -49,7 +50,7 @@ struct StackView: View {
                         if isReady {
                             ForEach(cards) { card in
                                 let isFront = card.id == front?.id
-                                PileCard(card: card, lane: card.lane.flatMap { lanes[$0] }, isFront: isFront, now: now) {
+                                PileCard(card: card, isFront: isFront, now: now) {
                                     place.touches += 1
                                     withAnimation(.snappy) { scroll.scrollTo(Self.stop(card.id), anchor: .top) }
                                 }
@@ -202,7 +203,6 @@ private struct ScrolledPile<Cards: View>: View {
 /// A card of the pile, as tall as the pile lets it be. What it shows when it's open comes out from under the next card.
 private struct PileCard: View {
     let card: BoardCard
-    let lane: WorkLane?
     let isFront: Bool
     let now: Date
     let tap: () -> Void
@@ -220,12 +220,9 @@ private struct PileCard: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { closedHeight = $0 }
                 .shown(!isOpen)
             // Buttons in a button don't work, so an opened card isn't one.
-            VStack(alignment: .leading, spacing: 0) {
-                card.content(true, now)
-                if card.rank != .needsYou, let lane { earlier(lane) }
-            }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { openHeight = $0 }
-            .shown(isOpen)
+            card.content(true, now)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { openHeight = $0 }
+                .shown(isOpen)
         }
         .onGeometryChange(for: Opening.self) { [closedHeight, openHeight] in
             $0.size.height > openHeight - 4 ? .open : $0.size.height > closedHeight + 4 ? .partly : .closed
@@ -236,22 +233,6 @@ private struct PileCard: View {
         .boardCard(card.rank, tail: tail)
         .inPile(closedHeight: isFront ? 0 : closedHeight, isDimmed: card.rank != .needsYou && card.rank != .past)
         .transition(.opacity)
-    }
-
-    /// What the agent did before. The card itself already tells of a single piece, and what the agent said last.
-    @ViewBuilder private func earlier(_ lane: WorkLane) -> some View {
-        let pieces = lane.pieces(now: now).enumerated().map { i, piece in
-            var piece = piece
-            if i == 0 { piece.said = nil }
-            return piece
-        }
-        if pieces.count > 1 || pieces.contains(where: { $0.waited >= 60 }) {
-            VStack(alignment: .leading, spacing: 16) {
-                Rectangle().fill(Theme.control).frame(height: 1)
-                PieceList(pieces: pieces, now: now)
-            }
-            .padding([.horizontal, .bottom], 18)
-        }
     }
 }
 

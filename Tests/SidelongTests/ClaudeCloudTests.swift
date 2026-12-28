@@ -148,6 +148,19 @@ final class ClaudeCloudTests: XCTestCase {
         XCTAssertEqual(paths, ["/quiet/threads"])
     }
 
+    func testAFinishedThreadIsFollowedForAWhile() async throws {
+        let service = Service(), client = makeClient(service)
+        service.setProjects(["a"])
+        service.set("/a/threads", #"{"sections":[{"data":[{"id":"t","thread_status":"review_ready","last_reply_at":"2026-01-02T09:45:00Z"}]}]}"#)
+        func isAsked(after minutes: Double) async throws -> Bool {
+            _ = try await client.read(now: now.addingTimeInterval(minutes * 60))
+            return service.asked().count > 1
+        }
+        var asked: [Bool] = []
+        for minutes in [0, 1, 2, 14, 16, 17, 18, 19] as [Double] { asked.append(try await isAsked(after: minutes)) }
+        XCTAssertEqual(asked, [true, true, true, true, false, false, false, true], "every minute, then every five")
+    }
+
     func testCancellingStopsTheRequests() async {
         let service = Service(), client = makeClient(service), now = self.now
         service.setProjects(["a", "b", "c"])
@@ -229,6 +242,25 @@ final class ClaudeCloudTests: XCTestCase {
                                        project: "garden", status: status, since: now)
             XCTAssertEqual(ClaudeCloud.row([read], sessions: [session], now: now).host?.sessions.map(\.isRead), [isRead])
         }
+    }
+
+    func testAThreadThatWentOnInTheTerminalIsNews() {
+        func row(_ state: Client.Thread.State, reply: TimeInterval, end: TimeInterval) -> RuntimeSession? {
+            var read = thread(state, since: now.addingTimeInterval(-reply), sessions: ["01abc"])
+            read.isRead = true
+            let session = AgentSession(id: "same", tool: .claudeCode, bridgeSessionId: "session_01abc", cwd: "/tmp/garden", project: "garden", status: .idle,
+                                       since: now.addingTimeInterval(-end), lastActivity: now.addingTimeInterval(-end))
+            return ClaudeCloud.row([read], sessions: [session], now: now).host?.sessions.first
+        }
+        for state in [Client.Thread.State.quiet, .ready] {
+            let later = row(state, reply: 86400, end: 60)
+            XCTAssertEqual(later?.state, .done)
+            XCTAssertEqual(later?.since, now.addingTimeInterval(-60))
+            XCTAssertEqual(later?.isRead, false)
+            XCTAssertEqual(row(state, reply: 70, end: 60)?.isRead, true, "the end of the turn that wrote the reply")
+        }
+        XCTAssertEqual(row(.needsYou, reply: 86400, end: 60)?.isRead, true, "a question that was read stays read")
+        XCTAssertNil(row(.ready, reply: 86400, end: 3600), "finished more than a day ago")
     }
 
     // MARK: Notifications

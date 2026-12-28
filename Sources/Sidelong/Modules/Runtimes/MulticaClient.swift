@@ -20,11 +20,13 @@ actor MulticaClient {
         let createdAt: String?, startedAt: String?, completedAt: String?
         var isActive: Bool { completedAt == nil && !["completed", "failed", "cancelled"].contains(status) }
     }
-    struct ActiveRun: Sendable { let run: Run; let subject: Subject?; let activity: String? }
+    struct KnownRun: Sendable { let run: Run; let subject: Subject?; let activity: String? }
     /// What a run is about: an issue, or what triggered it.
     struct Subject: Sendable { var key: String?; let title: String }
     struct Snapshot: Sendable {
-        var runtimes: [Runtime] = [], agents: [Agent] = [], active: [ActiveRun] = []
+        var runtimes: [Runtime] = [], agents: [Agent] = [], active: [KnownRun] = []
+        /// The last run of each agent that has nothing to do since then, when that ended lately.
+        var ended: [KnownRun] = []
         var lastActive: [String: Date] = [:]        // by agent id
         var homes: [String: String] = [:]           // home folder by daemon id, from the runs' folders
     }
@@ -72,6 +74,7 @@ actor MulticaClient {
             out.runtimes += part.runtimes
             out.agents += part.agents
             out.active += part.active
+            out.ended += part.ended
         }
         let known = Set(out.agents.map(\.id)), activeIds = Set(out.active.map(\.run.id))
         runs = runs.filter { known.contains($0.key) }
@@ -106,19 +109,32 @@ actor MulticaClient {
             // An agent whose runs can't be read right now keeps the ones read before.
             for await (id, list) in group { if let list { runs[id] = list } }
         }
-        let active = out.agents.flatMap { runs[$0.id] ?? [] }.filter(\.isActive)
-        out.active = await withTaskGroup(of: ActiveRun.self) { group in
-            for r in active {
+        let all = out.agents.map { runs[$0.id] ?? [] }
+        out.active = await tell(about: all.joined().filter(\.isActive), workspace, depth)
+        out.ended = await tell(about: all.compactMap { Self.lastEnded($0, now: Date()) }, workspace, depth)
+        return out
+    }
+
+    private func tell(about runs: [Run], _ workspace: String, _ depth: Depth) async -> [KnownRun] {
+        await withTaskGroup(of: KnownRun.self) { group in
+            for r in runs {
                 group.addTask {
                     async let subject = self.subject(of: r, workspace: workspace)
                     // A long run's messages take seconds.
                     async let activity = depth == .quick ? nil : self.activity(of: r, workspace: workspace)
-                    return await ActiveRun(run: r, subject: subject, activity: activity)
+                    return await KnownRun(run: r, subject: subject, activity: activity)
                 }
             }
             return await group.reduce(into: []) { $0.append($1) }
         }
-        return out
+    }
+
+    /// Of an agent that has another run since, or whose run was called off, there's nothing to tell.
+    static func lastEnded(_ runs: [Run], now: Date) -> Run? {
+        guard !runs.contains(where: \.isActive) else { return nil }
+        let last = runs.compactMap { r in date(r.completedAt).map { (run: r, end: $0) } }.max { $0.end < $1.end }
+        guard let last, last.run.status != "cancelled", now.timeIntervalSince(last.end) < AgentSession.recentlyDoneWindow else { return nil }
+        return last.run
     }
 
     /// The issue a run works on; what triggered it for a chat.

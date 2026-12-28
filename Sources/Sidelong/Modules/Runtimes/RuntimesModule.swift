@@ -28,16 +28,18 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     @Published private var cleared: [String: Date] = [:]
     /// Off unless the user turns it on: it sends Claude Code's login to a service that isn't documented.
     @Published private(set) var showsClaudeProjects = UserDefaults.standard.bool(forKey: projectsKey)
+    /// Whether a card offers to turn it on: once, to who is signed in to Claude Code, until they answer.
+    @Published private(set) var offersClaudeProjects = false
 
     private enum OrcaServerState { case unreachable, agents([OrcaClient.Agent]) }
     private struct Poll { var due = Date.distantPast; var isRunning = false; var hasRun = false; var last = Date.distantPast }
 
     /// Finished chats and sessions stay in the list this long (your turn), then count as idle.
-    private static let recentlyDone: TimeInterval = 30 * 60
+    private static let recentlyDone = AgentSession.recentlyDoneWindow
     private static let fullReadInterval: TimeInterval = 5 * 60
     /// How long the start waits for a slow source, and for the workspace's computers, which may be off.
     private static let startLimit: TimeInterval = 8, computersLimit: TimeInterval = 3
-    private static let homesKey = "runtimes.homes", projectsKey = "runtimes.claudeProjects", historyKey = "runtimes.history"
+    private static let homesKey = "runtimes.homes", projectsKey = "runtimes.claudeProjects", offerKey = "runtimes.claudeProjectsOffered", historyKey = "runtimes.history"
     private static let projectsName = RuntimeSession.Source.claudeProjects.rawValue
 
     private let multica = MulticaClient(), orca = OrcaClient(), claudeProjects = ClaudeProjectsClient()
@@ -134,10 +136,15 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     /// The user will see to it later: like one that was opened, it's no longer a yellow card until it needs them again.
     func putOff(_ s: RuntimeSession) { seen.insert(s.question(projects: projectAlerts)) }
 
-    /// It has no card of its own until it finishes something again.
+    /// The user knows that it's done: it's idle until it finishes something again.
     func putAway(_ s: RuntimeSession) { cleared[s.id] = s.since ?? .distantPast }
 
-    func isPutAway(_ s: RuntimeSession) -> Bool { s.state == .done && cleared[s.id] == s.since ?? .distantPast }
+    /// The time of a thread that went on in the terminal goes back once that's closed, which is no news.
+    private func isPutAway(_ s: RuntimeSession) -> Bool { s.state == .done && (s.isRead || cleared[s.id].map { s.since ?? .distantPast <= $0 } ?? false) }
+
+    func platforms(now: Date) -> [PlatformStatus] { PlatformStatus.all(on: hosts, now: now) { isSeen($0) || isPutAway($0) } }
+
+    var questions: [AgentQuestion] { AgentQuestion.all(on: hosts, isSeen: isSeen) }
 
     /// Whether a session has a window to open, as far as is known before trying.
     func canOpenWindow(of s: RuntimeSession) -> Bool { SessionWindow.isKnown(for: s) && !windowless.contains(s.id) }
@@ -149,6 +156,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
             return false
         }
         if s.state == .needsYou { putOff(s) }
+        if s.state == .done { putAway(s) }
         // Orca is in front by now; its CLI takes a moment to switch to the agent.
         if s.source == .orca, s.url == nil, let agent = orcaAgents.first(where: { $0.id == s.id }) { await orca.show(agent) }
         return true
@@ -157,6 +165,8 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     func start() {
         guard timer == nil else { return }
         startedAt = Date()
+        offersClaudeProjects = !showsClaudeProjects && !UserDefaults.standard.bool(forKey: Self.offerKey)
+            && ClaudeProjectsClient.signedInOrganization() != nil
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.pollIfDue() }
         }
@@ -201,12 +211,14 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     }
 
     func setShowsClaudeProjects(_ on: Bool) {
+        dismissOffer()
         guard on != showsClaudeProjects else { return }
         showsClaudeProjects = on
         UserDefaults.standard.set(on, forKey: Self.projectsKey)
         if !on {
             projectsTask?.cancel()
             seen.remove(Set(projectThreads.map(\.id)))
+            for t in projectThreads { cleared[t.id] = nil }
             projectThreads = []
             projectAlerts = ClaudeCloud.Alerts()
             failures[Self.projectsName] = nil
@@ -216,6 +228,12 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         projectsPoll.due = .distantPast
         if timer != nil { pollIfDue() }
         rebuild()
+    }
+
+    /// The switch in the settings stays.
+    func dismissOffer() {
+        offersClaudeProjects = false
+        UserDefaults.standard.set(true, forKey: Self.offerKey)
     }
 
     // MARK: Polling
@@ -417,9 +435,10 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         rows.sort { rank($0) != rank($1) ? rank($0) < rank($1) : $0.name < $1.name }
         if rows != hosts { hosts = rows }
         updateHistory()
-        let stillWindowless = windowless.intersection(rows.flatMap(\.sessions).map(\.id))
+        let stillWindowless = windowless.intersection(rows.flatMap { $0.sessions.map(\.id) + $0.idle.map(\.id) })
         if stillWindowless != windowless { windowless = stillWindowless }
-        let done = Set(rows.flatMap(\.sessions).filter { $0.state == .done }.map(\.id)), stillCleared = cleared.filter { done.contains($0.key) }
+        // One that isn't there may come back: Claude Projects are gone while the login is expired.
+        let goesOn = Set(rows.flatMap(\.sessions).filter { $0.state != .done }.map(\.id)), stillCleared = cleared.filter { !goesOn.contains($0.key) }
         if stillCleared != cleared { cleared = stillCleared }
         var stillSeen = seen
         for s in rows.flatMap(\.sessions) { stillSeen.update(s, projects: projectAlerts) }
@@ -467,10 +486,16 @@ final class RuntimesModule: ObservableObject, MonitorModule {
                                since: MulticaClient.date(a.run.startedAt ?? a.run.createdAt),
                                activity: a.activity, folder: a.run.workDir)
             }
-            let busy = Set(snapshot.active.map(\.run.agentId))
+            let ended = snapshot.ended.compactMap { r in MulticaClient.date(r.run.completedAt).map { (run: r.run, subject: r.subject, end: $0) } }
+                .filter { Date().timeIntervalSince($0.end) < Self.recentlyDone }
+            row.sessions += ended.filter { $0.run.runtimeId.flatMap { daemonOf[$0] } == daemon }.map { r in
+                RuntimeSession(id: r.run.id, source: .multica, agent: names[r.run.agentId] ?? "Agent", key: r.subject?.key,
+                               title: r.subject?.title, state: .done, since: r.end, folder: r.run.workDir, isFailed: r.run.status == "failed")
+            }
+            let busy = Set((snapshot.active.map(\.run) + ended.map(\.run)).map(\.agentId))
             row.idle = snapshot.agents
                 .filter { $0.runtimeId.flatMap { daemonOf[$0] } == daemon && !busy.contains($0.id) }
-                .map { IdleAgent(id: $0.id, name: $0.name, origin: "Multica",
+                .map { IdleAgent(id: $0.id, name: $0.name, source: .multica,
                                  lastActive: snapshot.lastActive[$0.id]) }
             return row
         }
@@ -486,10 +511,9 @@ final class RuntimesModule: ObservableObject, MonitorModule {
             }
             if let state {
                 row.sessions.append(RuntimeSession(id: a.id, source: .orca, agent: a.name, title: a.title, state: state,
-                                                   since: a.since, activity: a.activity, said: a.said, folder: a.folder))
+                                                   since: a.since, activity: a.activity, said: a.said, folder: a.folder, isBot: a.isBot))
             } else if (idle[a.name]?.lastActive ?? .distantPast) <= a.since ?? .distantPast {
-                idle[a.name] = IdleAgent(id: a.id, name: a.name, origin: "Orca", folder: a.folder,
-                                         lastActive: a.since)
+                idle[a.name] = IdleAgent(id: a.id, name: a.name, title: a.title, source: .orca, folder: a.folder, lastActive: a.since, isBot: a.isBot)
             }
         }
         // One bot can have several chats open: it's idle only when none of them is active.
@@ -519,15 +543,17 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         func isIn(_ folder: String?, _ s: AgentSession) -> Bool {
             folder.map { s.cwd == $0 || s.cwd.hasPrefix($0 + "/") || s.cwd.hasPrefix($0 + "\\") } ?? false
         }
-        let idleFolders = row.idle.compactMap(\.folder)
-        // Sessions whose launcher is known choose their line first.
-        let launched = sessions.map { (session: $0, launcher: Self.launcher(of: $0)) }
+        let idleFolders = row.idle.compactMap(\.folder), chatFolders = row.sessions.filter { $0.source == .orca }.compactMap(\.folder)
+        // Sessions whose launcher is known choose their line first, and of those the ones at work.
+        let launched = sessions.sorted { $0.status.rank < $1.status.rank }.map { (session: $0, launcher: Self.launcher(of: $0)) }
         for (s, launcher) in launched.filter({ $0.launcher != nil }) + launched.filter({ $0.launcher == nil }) {
             let state = RuntimeSession.State(s, now: Date())
             let lines = launcher == .local ? [] : row.sessions.indices.filter {
                 let line = row.sessions[$0]
                 return line.source != .local && launcher.map { $0 == line.source } ?? true
                     && line.local == nil && line.state != .queued && isIn(line.folder, s)
+                    // A run that ended has no more work: what goes on in its folder is the next one.
+                    && (line.source != .multica || line.state != .done || s.status == .idle)
             }
             // Several chats can share a folder: take the one in the same state, then the one that changed closest to it.
             func distance(_ i: Int) -> (Int, TimeInterval) {
@@ -545,27 +571,30 @@ final class RuntimesModule: ObservableObject, MonitorModule {
                 } else if state == .needsYou {
                     // Both say it needs you, but only the tool says what for.
                     row.sessions[i].activity = s.headline
+                } else if state == .done || state == nil, row.sessions[i].state == .done, row.sessions[i].activity == nil {
+                    row.sessions[i].activity = s.lastReply
                 }
                 continue
             }
             // An Orca agent whose last turn ended long ago counts as idle, but what it started can still be running.
             if let state, launcher == .orca || launcher == nil,
-               let i = row.idle.firstIndex(where: { $0.origin == RuntimeSession.Source.orca.rawValue && isIn($0.folder, s) }) {
+               let i = row.idle.firstIndex(where: { $0.source == .orca && isIn($0.folder, s) }) {
                 let agent = row.idle.remove(at: i)
                 row.sessions.append(RuntimeSession(id: agent.id, source: .orca, agent: agent.name, title: s.title ?? s.name,
                                                    state: state, since: s.since, activity: s.headline,
-                                                   folder: agent.folder, local: s))
+                                                   folder: agent.folder, local: s, isBot: agent.isBot))
                 continue
             }
-            // Multica keeps a finished run's process for a while, and lists its agent as idle itself.
+            // Multica keeps a finished run's process for a while, and lists its agent as idle itself. So does Orca with a bot's chats.
             if launcher == .multica, s.status == .idle, snapshot != nil { continue }
-            let title = s.title ?? s.name
+            if launcher == .orca, state == nil, chatFolders.contains(where: { isIn($0, s) }) { continue }
+            let title = s.title ?? s.name, starter = launcher == .local ? nil : launcher
             if let state {
-                row.sessions.append(RuntimeSession(id: s.id, source: .local, agent: s.project, title: title, state: state,
+                row.sessions.append(RuntimeSession(id: s.id, source: .local, agent: s.project, launcher: starter, title: title, state: state,
                                                    since: s.since, activity: s.headline, folder: s.cwd, local: s))
             } else if launcher == .local || !idleFolders.contains(where: { isIn($0, s) }) {
-                row.idle.append(IdleAgent(id: s.id, name: s.project, title: title, origin: s.tool.name, folder: s.cwd,
-                                          lastActive: s.since))
+                row.idle.append(IdleAgent(id: s.id, name: s.project, title: title, source: .local, launcher: starter, folder: s.cwd, lastActive: s.since,
+                                          local: s))
             }
         }
     }

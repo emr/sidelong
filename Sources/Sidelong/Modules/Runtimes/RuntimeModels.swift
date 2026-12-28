@@ -45,9 +45,14 @@ struct RuntimeSession: Identifiable, Equatable, Sendable {
         case queued, done
     }
 
+    /// How far a checklist is.
+    struct Steps: Equatable, Sendable { let done: Int, total: Int }
+
     let id: String
     let source: Source
     let agent: String
+    /// Multica or Orca, for a session of this account's tools that they started, but whose line there isn't known.
+    var launcher: Source? = nil
     /// The issue's key, e.g. "ABC-12".
     var key: String? = nil
     let title: String?
@@ -62,13 +67,17 @@ struct RuntimeSession: Identifiable, Equatable, Sendable {
     var local: AgentSession? = nil
     /// Where it can be opened, for one that runs in the cloud.
     var url: URL? = nil
-    /// It needs the user, who has already read what it asks.
+    /// The user has already read what it asks, or what it said when it was done.
     var isRead = false
+    /// It stopped with an error.
+    var isFailed = false
+    /// The checklist of a Claude Projects thread, and its project's icon.
+    var steps: Steps? = nil
+    var emoji: String? = nil
+    /// A chat with one of Orca's bots, not an agent in a git worktree.
+    var isBot = false
 
-    /// Where it comes from: "Claude Code", or "Multica · Claude Code" when Multica started it.
-    var origin: String {
-        [source == .local ? nil : source.rawValue, local?.tool.name].compactMap { $0 }.joined(separator: " · ")
-    }
+    var platform: AgentPlatform { AgentPlatform(launcher ?? source, tool: local?.tool) }
 
     /// The project it works in, as the tools' logs name it.
     var project: String? { local?.project ?? folder.map(ProjectName.from(cwd:)) }
@@ -157,10 +166,20 @@ struct IdleAgent: Identifiable, Equatable, Sendable {
     let id: String
     let name: String
     var title: String? = nil
-    /// "Multica", "Orca" or the coding tool.
-    let origin: String
+    let source: RuntimeSession.Source
+    var launcher: RuntimeSession.Source? = nil
     var folder: String? = nil
     let lastActive: Date?
+    var local: AgentSession? = nil
+    var url: URL? = nil
+    var emoji: String? = nil
+    var isBot = false
+
+    /// What it did last.
+    var session: RuntimeSession {
+        RuntimeSession(id: id, source: source, agent: name, launcher: launcher, title: title, state: .done, since: lastActive, activity: local?.headline,
+                       folder: folder, local: local, url: url, emoji: emoji, isBot: isBot)
+    }
 }
 
 /// One user account on one machine that agents run in.

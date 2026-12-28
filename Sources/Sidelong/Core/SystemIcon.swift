@@ -19,11 +19,7 @@ struct SystemIcon: View {
         .accessibilityLabel(system == .mac ? "Mac" : system == .windows ? "Windows" : "Linux")
     }
 
-    static let logos = [System.windows: windows, .linux: linux].compactMapValues { path -> NSImage? in
-        let image = NSImage(data: Data("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><path d=\"\(path)\"/></svg>".utf8))
-        image?.isTemplate = true
-        return image
-    }
+    static let logos = [System.windows: windows, .linux: linux].compactMapValues { NSImage.logo(paths: [$0], fill: "nonzero") }
 
     private static let windows = "M1 1h10.5v10.5H1zM12.5 1H23v10.5H12.5zM1 12.5h10.5V23H1zM12.5 12.5H23V23H12.5z"
     /// Tux, by Larry Ewing, as drawn by Simple Icons (CC0).

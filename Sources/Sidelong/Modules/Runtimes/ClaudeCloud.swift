@@ -81,12 +81,19 @@ enum ClaudeCloud {
             var state: RuntimeSession.State? = switch t.state {
             case .needsYou, .failed: .needsYou
             case .working: .running
+            case .ready: now.timeIntervalSince(t.since ?? .distantPast) < PlatformStatus.lately ? .done : nil
             case .quiet: now.timeIntervalSince(t.since ?? .distantPast) < AgentSession.recentlyDoneWindow ? .done : nil
             }
             var since = t.since, activity = t.state == .failed ? "Stopped with an error" : nil
+            // A prompt on this Mac isn't in the thread.
+            var isRead = t.isRead && local?.status != .waiting
             // The more urgent of the two counts.
             if let local, let own = RuntimeSession.State(local, now: now) {
-                if own.rawValue < state?.rawValue ?? Int.max {
+                // It went on in the terminal after the thread's last reply. Usually a turn ends seconds after that.
+                let isLater = own == .done && state ?? .done == .done
+                    && (local.lastActivity ?? local.since ?? .distantPast).timeIntervalSince(t.since ?? .distantPast) > 120
+                if isLater { isRead = false }
+                if own.rawValue < state?.rawValue ?? Int.max || isLater {
                     state = own
                     since = local.since
                     activity = local.headline
@@ -98,12 +105,12 @@ enum ClaudeCloud {
                 host.sessions.append(RuntimeSession(id: t.id, source: .claudeProjects, agent: t.project, title: t.title,
                                                     state: state, since: since, activity: activity, folder: nil,
                                                     local: local, url: t.url,
-                                                    // A prompt on this Mac isn't in the thread.
-                                                    isRead: t.isRead && local?.status != .waiting))
+                                                    isRead: isRead, isFailed: t.state == .failed,
+                                                    steps: t.steps, emoji: t.emoji))
             } else if idle[t.project, default: 0] < maxIdle {
                 idle[t.project, default: 0] += 1
                 host.idle.append(IdleAgent(id: t.id, name: t.project, title: t.title,
-                                           origin: RuntimeSession.Source.claudeProjects.rawValue, lastActive: t.since))
+                                           source: .claudeProjects, lastActive: t.since, url: t.url, emoji: t.emoji))
             }
         }
         return (host, merged)

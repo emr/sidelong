@@ -43,7 +43,7 @@ struct WorkBlock: Equatable, Sendable {
     }
 }
 
-/// An agent and its work.
+/// An agent and its work. Several that are one to the user, such as the threads of a project, have the same id.
 struct WorkLane: Identifiable {
     let id: String
     var name: String
@@ -60,8 +60,6 @@ struct WorkLane: Identifiable {
     var waits: [WorkBlock] = []
     /// The logo of its computer.
     var icon: AnyView? = nil
-    /// More about it, for the opened card of one that's over.
-    var details: AnyView? = nil
 }
 
 extension WorkLog {
@@ -92,7 +90,11 @@ extension WorkLog {
             }
             if !other.isEmpty { lanes.append(WorkLane(id: "logged|\(project)", name: project, project: project, blocks: other)) }
         }
-        for i in lanes.indices { lanes[i].blocks.sort { $0.start < $1.start } }
-        return lanes
+        var merged: [WorkLane] = []
+        for l in lanes {
+            if let i = merged.firstIndex(where: { $0.id == l.id }) { merged[i].blocks += l.blocks } else { merged.append(l) }
+        }
+        for i in merged.indices { merged[i].blocks.sort { $0.start < $1.start } }
+        return merged
     }
 }

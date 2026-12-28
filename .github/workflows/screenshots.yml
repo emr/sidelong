@@ -12,7 +12,6 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v7
-      - run: ./build.sh
       - run: scripts/screenshots/run.sh
       - name: Put the screenshot on the desk picture
         run: |

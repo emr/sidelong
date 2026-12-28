@@ -49,7 +49,7 @@ struct TurnBars: View {
     }
 }
 
-/// What an opened session shows: what it's doing, its tool's details, and where it comes from.
+/// What an opened session shows: what it's doing, its tool's details, and where it runs with which tool.
 struct SessionDetails: View {
     let session: RuntimeSession
     let host: RuntimeHost
@@ -57,28 +57,11 @@ struct SessionDetails: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            if let a = session.activity { Text(a).fixedSize(horizontal: false, vertical: true) }
+            if let a = session.activity { Text(a).lineLimit(10).fixedSize(horizontal: false, vertical: true) }
             if let l = session.local { AgentSessionDetails(session: l, now: now) }
-            Text([host.isCurrent ? nil : host.name, session.origin, session.key].compactMap { $0 }.joined(separator: " · ")).font(.boardSmall).opacity(0.7)
+            let place = [host.isCurrent ? nil : host.name, session.source == .local && session.launcher == nil ? nil : session.local?.tool.name].compactMap { $0 }
+            if !place.isEmpty { Text(place.joined(separator: " · ")).font(.boardSmall).opacity(0.7) }
         }
-    }
-}
-
-extension RuntimeSession {
-    /// A turn that runs has a green dot instead.
-    @ViewBuilder var icon: some View {
-        switch state {
-        case .needsYou: Image(systemName: "hand.raised.fill").foregroundStyle(Theme.attentionMark)
-        case .running: EmptyView()
-        case .background: Image(systemName: "terminal.fill").foregroundStyle(Theme.running)
-        case .queued: Image(systemName: "clock").foregroundStyle(Theme.secondary)
-        case .done: Image(systemName: "checkmark").fontWeight(.bold).foregroundStyle(Theme.secondary)
-        }
-    }
-
-    /// Plain-text marker for the menu-bar dropdown, which shows only text.
-    var symbolText: String {
-        switch state { case .needsYou: "✋"; case .running: "●"; case .background: "⌨"; case .queued: "○"; case .done: "✓" }
     }
 }
 
@@ -93,19 +76,27 @@ struct RuntimesSettings: View {
     }
 }
 
-/// Menu-bar dropdown items: the active sessions, by runtime.
+/// Menu-bar dropdown items: the agents at work or waiting, by platform. It shows only text.
 struct RuntimesMenuItems: View {
     @ObservedObject var module: RuntimesModule
 
     var body: some View {
-        ForEach(module.hosts) { h in
-            ForEach(h.sessions.filter { $0.state != .done }) { s in
-                // A session's title says little about why it needs you; its headline does.
-                let what = s.local != nil ? s.activity : s.title
-                Text(AgentText.clean("\(s.symbolText) \(h.name): \(s.agent)" + (what.map { " · \($0)" } ?? ""), max: 90))
+        ForEach(module.platforms(now: Date())) { p in
+            ForEach(p.groups.filter { $0.mark != .idle && $0.mark != .finished }) { g in
+                Text(AgentText.clean(line(g, p.platform), max: 90))
             }
         }
         let machines = module.machines
-        if !machines.isEmpty { Text("Runtimes: \(machines.filter(\.isOnline).count) of \(machines.count) online") }
+        if !machines.isEmpty { Text("Machines: \(machines.filter(\.isOnline).count) of \(machines.count) online") }
+    }
+
+    private func line(_ g: PlatformStatus.Group, _ platform: AgentPlatform) -> String {
+        guard g.items.count == 1 else {
+            let marks = PlatformStatus.Mark.allCases.filter { $0 != .idle && g.count($0) > 0 }.map { "\($0.text)\(g.count($0))" }
+            return "\(marks.joined(separator: " ")) \(platform.name): \(g.name)"
+        }
+        let s = g.items[0].session
+        // A session's title says little about why it needs you; its headline does.
+        return "\(g.mark.text) \(platform.name): \(g.name)" + ((s.local != nil ? s.activity : s.title).map { " · \($0)" } ?? "")
     }
 }

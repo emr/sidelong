@@ -48,6 +48,35 @@ final class ClaudeProjectsTests: XCTestCase {
         XCTAssertEqual(threads?.map(\.isPrompt), [false, false, false, true, false, false])
     }
 
+    func testThreadsThatAreReady() {
+        let threads = ClaudeProjectsClient.threads(json(#"""
+            {"sections":[{"status":"idle","data":[
+              {"id":"a","thread_status":"review_ready","has_unread":false,"thread_waits_on_live_prompt":false},
+              {"id":"b","thread_status":"idle","bound_sessions":[{"id":"cse_1","status_bucket":"review_ready"}]},
+              {"id":"c","thread_status":"idle","bound_sessions":[{"id":"cse_2","status_bucket":"completed"}]},
+              {"id":"d","thread_status":"working","bound_sessions":[{"id":"cse_3","status_bucket":"review_ready"}]}]}]}
+            """#), of: project)
+        XCTAssertEqual(threads?.map(\.state), [.ready, .ready, .quiet, .working])
+        XCTAssertEqual(threads?.map(\.isRead), [true, false, false, false])
+    }
+
+    func testSteps() {
+        let threads = ClaudeProjectsClient.threads(json(#"""
+            {"sections":[{"status":"working","data":[
+              {"id":"a","bound_sessions":[{"id":"cse_1"},{"id":"cse_2","steps_completed":"5","steps_total":"8"}]},
+              {"id":"b","bound_sessions":[{"id":"cse_3","steps_completed":9,"steps_total":8}]},
+              {"id":"c","bound_sessions":[{"id":"cse_4","steps_completed":"0","steps_total":"0"}]}]}]}
+            """#), of: project)
+        XCTAssertEqual(threads?.map(\.steps), [.init(done: 5, total: 8), .init(done: 8, total: 8), nil])
+    }
+
+    func testIcons() {
+        XCTAssertEqual(["🌊", "🗺️", "👩‍🌾", "1", "leaf", "", "é"].map(ClaudeProjectsClient.emoji), ["🌊", "🗺️", "👩‍🌾", nil, nil, nil, nil])
+        let projects = ClaudeProjectsClient.projects(json(#"{"data":[{"id":"a","name":"Garden","icon":"🌱","membership":{}},{"id":"b","name":"Kitchen","icon":"pot","membership":{}}]}"#))
+        XCTAssertEqual(projects?.map(\.emoji), ["🌱", nil])
+        XCTAssertEqual(ClaudeProjectsClient.threads(json(#"{"sections":[{"status":"idle","data":[{"id":"t"}]}]}"#), of: projects![0])?.first?.emoji, "🌱")
+    }
+
     func testThreadDetails() {
         let threads = ClaudeProjectsClient.threads(json(#"""
             {"sections":[{"status":"idle","data":[

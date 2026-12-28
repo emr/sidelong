@@ -75,7 +75,11 @@ Sources/Sidelong/
                     `orca environment list`). Names: the runtime's custom name in Multica, else system + user learned
                     from the folders its runs used. A session that Multica or Orca started is merged into their line.
                     Plain terminal sessions of other accounts aren't visible. ClaudeProjectsClient adds the threads of
-                    the user's Claude Projects (cloud) from an undocumented service; off until the user turns it on.
+                    the user's Claude Projects (cloud) from an undocumented service; off until the user turns it on, which
+                    a card offers once. PlatformStatus sorts all of it by platform (AgentPlatform), for one PlatformCard
+                    each: closed, a picture of its agents that suits the platform, open, a row for each group (a project, a
+                    Multica agent, an Orca bot, a tool's session). PlatformMarks has the marks and the closed pictures. What
+                    needs the user has a yellow card of its own (AgentQuestion), one for all threads of a project.
                     SessionWindow opens the window a session runs in, with Open on its card. If it needed the
                     user, it then is no longer yellow (SeenSessions). AgentHistory remembers when each agent worked in the last
                     week, on what, what it said at the end and when it waited for the user, because no tool tells: it only
@@ -106,15 +110,16 @@ closed (its first lines) and open, and opens as the pile scrolls. What must alwa
 the user can set into `makeSettings()`, which shows under the module's toggle.
 
 A module that knows who worked when returns that as `work` (`Core/WorkLog.swift`). The shell makes the cards of earlier agents
-and days from it, and a card with the `lane` of an agent there shows its earlier work when it's opened
-(`Core/WorkHistory.swift`).
+and days from it, except for the `lanes` that a card says it's about: that card shows their earlier work itself, with
+`EarlierWork` (`Core/PieceList.swift`) and the lanes it finds in the environment. `Core/WorkHistory.swift` cuts a lane into
+pieces and days.
 
 A module whose data takes a moment sets `isLoading` until its first reading is in (or has failed): at launch the pile waits for
 all of them behind blank cards, so nothing on screen moves.
 
 ## Adding an AI tool or an API provider
 
-Add the tool to `AITool`, then whichever of these it has: a `UsageLog` (`UsageLogs.all`), a `LimitsClient`
+Add the tool to `AITool` and its logo to `Core/ToolLogo.swift`, then whichever of these it has: a `UsageLog` (`UsageLogs.all`), a `LimitsClient`
 (`LimitsClients.all`), a session source (`AgentSources.all()`). An API provider is a `CostService` (`CostServices.all`).
 Views and stores need no change. A tool that isn't installed must cost nothing and show nothing. Test each reader with a
 made-up file in `Tests/`: `swift test`.
@@ -142,6 +147,8 @@ made-up file in `Tests/`: `swift test`.
   Content stays solid. The side panel is one sheet of clear glass, and everything on it is solid, the dock and the buttons too
   (`isOnGlass`): nothing on glass is glass itself, and a see-through card is hard to read. Before macOS 26 the buttons are solid
   and the panel is frosted, so a change needs a look there too. Corners in corners run parallel (`Theme.Radius`).
+- The state of agents is told by marks (`MarkCounts`), the same on every platform's card, each with a shape of its own besides
+  its color. Orca's chats have speech bubbles for some of them. A mark has a number only where there are several, or in a card's first line, which has the totals.
 - Little text: one line per item, with icons and colors (`CountBadge`) instead of words that repeat them. No captions,
   explanations, section titles or "updated at" lines on screen: details open with a tap (tooltips don't work on the
   touchscreen), rare facts and actions go in a "…" menu (`MoreMenu`), settings behind the top bar's button. Only problems and things that

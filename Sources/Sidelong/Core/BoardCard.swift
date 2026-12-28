@@ -10,8 +10,10 @@ struct BoardCard: Identifiable {
     let rank: Rank
     /// Within a rank the latest lies in front. Of the cards that need the user, it's the one that has waited longest.
     var since: Date? = nil
-    /// The agent's lane in the module's `work`, whose history the card shows when it's opened.
-    var lane: String? = nil
+    /// How many agents need the user, on a card that says so.
+    var count = 1
+    /// The lanes in the module's `work` of the agents it's about. They need no card of their own for what they did before.
+    var lanes: Set<String> = []
     /// What it shows with others on top of it, which is its first lines, or opened. It brings its own padding.
     let content: @MainActor (_ isOpen: Bool, _ now: Date) -> AnyView
 

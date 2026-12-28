@@ -3,6 +3,8 @@ import AppKit
 /// Brings the window where a session runs to the front. The Claude app and Warp have links to the exact session, and Orca
 /// switches to it (`OrcaClient.show`); of other apps the window used last comes up.
 enum SessionWindow {
+    static let multicaApp = "ai.multica.desktop", orcaApp = "com.stablyai.orca"
+
     /// Whether there may be something to open. What runs a session is looked up when it's opened.
     static func isKnown(for s: RuntimeSession) -> Bool {
         s.url != nil || s.local?.pid != nil || s.source == .orca || s.source == .multica
@@ -41,10 +43,10 @@ enum SessionWindow {
     static func target(source: RuntimeSession.Source, entrypoint: String?, origin: Origin, windowed: [App]) -> Target? {
         // Orca's sessions run in a helper without windows.
         if source == .orca || entrypoint == "orca" || origin.apps.contains(where: { $0.hasSuffix("/Orca Agents.app") }) {
-            return .appWithId("com.stablyai.orca")
+            return .appWithId(orcaApp)
         }
         guard let app = origin.apps.lazy.compactMap({ path in windowed.first { $0.path == path } }).first else {
-            return source == .multica ? .appWithId("ai.multica.desktop") : nil
+            return source == .multica ? .appWithId(multicaApp) : nil
         }
         // Whatever is started from a Warp tab inherits its link, also another app: it only counts when Warp is the nearest.
         if let link = origin.warpLink, app.id.hasPrefix("dev.warp.") { return .link(link) }

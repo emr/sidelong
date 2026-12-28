@@ -12,6 +12,7 @@ actor OrcaClient {
         /// Orca's own: working, blocked, waiting or done.
         let state: String
         let since: Date?
+        var isBot = false
         /// The command that shows it in Orca's window; nil when there's none, or when it runs on a server.
         var show: [String]? = nil
     }
@@ -65,7 +66,7 @@ actor OrcaClient {
                 return Agent(id: a.orcaSessionId ?? a.paneKey, name: name,
                              title: a.conversationName.flatMap { $0 == name || $0.isEmpty ? nil : $0 },
                              activity: activity, said: said, folder: w.path, state: a.state,
-                             since: (a.stateStartedAt ?? a.updatedAt).map { Date(timeIntervalSince1970: $0 / 1000) },
+                             since: (a.stateStartedAt ?? a.updatedAt).map { Date(timeIntervalSince1970: $0 / 1000) }, isBot: w.bot != nil,
                              show: server == nil ? Self.showCommand(bot: w.bot, session: a.orcaSessionId, path: w.path,
                                                                     kind: w.workspaceKind) : nil)
             }

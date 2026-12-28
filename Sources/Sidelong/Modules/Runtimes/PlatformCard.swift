@@ -1,0 +1,222 @@
+import SwiftUI
+
+/// How a platform's agents are doing. Closed, it's a picture of them that suits the platform: the projects or bots with the
+/// marks of their threads, the team on its machines, or the sessions' last two hours. Opened, there's a row for each, and with
+/// another tap what's behind it.
+struct PlatformCard: View {
+    let status: PlatformStatus
+    @ObservedObject var module: RuntimesModule
+    let isOpen: Bool
+    let now: Date
+    @Environment(\.lanes) private var lanes
+    /// The rows that the user opened. An only one always is.
+    @State private var opened: Set<String> = []
+    /// The lists that show everything: the card's by the platform's id, a row's by its own.
+    @State private var whole: Set<String> = []
+
+    /// Tiles lie this far inside the card.
+    static let inset: CGFloat = 10, tileRadius = Theme.Radius.dock - inset
+
+    private typealias Group = PlatformStatus.Group
+    private typealias Item = PlatformStatus.Item
+
+    private var isTool: Bool { if case .tool = status.platform { true } else { false } }
+    private var isChat: Bool { status.platform == .orca }
+    /// The only session of a tool needs one line and its bar.
+    private var single: Group? { isTool && !isOpen && status.groups.count == 1 ? status.groups[0] : nil }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // Four counts and a long name are too much for the side panel.
+            ViewThatFits(in: .horizontal) { head(18); head(15) }.padding(.horizontal, 18 - Self.inset)
+            if isOpen { rows } else if status.kind != .idle { glance }
+        }
+        .onChange(of: status.groups.map(\.id)) { old, new in
+            // The only one was open, and stays so when there are more.
+            if old.count == 1, new.count > 1 { opened.insert(old[0]) }
+        }
+        .padding(.horizontal, Self.inset).padding(.top, 13).padding(.bottom, isOpen || status.kind != .idle && !isTool ? Self.inset : 14)
+    }
+
+    private func head(_ size: CGFloat) -> some View {
+        HStack(spacing: 8) {
+            PlatformLogo(platform: status.platform, size: 22)
+            Text(status.platform.name).font(.system(size: 18, weight: .semibold))
+            if let single {
+                Text(single.name).font(.system(size: 15)).foregroundStyle(Theme.secondary)
+                MachineName(host: single.host, module: module).foregroundStyle(Theme.secondary)
+            }
+            Spacer(minLength: 4)
+            if status.kind == .idle, status.count(.queued) == 0 {
+                Text(ago(status.groups.map(\.lastActive).max())).font(.system(size: 15)).monospacedDigit().foregroundStyle(Theme.secondary)
+            }
+            if let single { if single.mark != .idle { MarkIcon(mark: single.mark, size: size) } } else { MarkCounts(of: status, size: size) }
+        }
+        .lineLimit(1).frame(minHeight: 24)
+    }
+
+    @ViewBuilder private var glance: some View {
+        switch status.platform {
+        case .claudeProjects, .orca: GroupTiles(groups: status.groups, isChat: isChat)
+        case .multica: TeamTiles(groups: status.groups, module: module)
+        case .tool:
+            VStack {
+                if let single {
+                    SessionBars(item: single.items[0], host: single.host, module: module, now: now)
+                } else {
+                    Timelines(groups: status.groups.filter { $0.mark != .idle }, module: module, now: now)
+                }
+            }
+            .padding(.horizontal, 18 - Self.inset)
+        }
+    }
+
+    // MARK: Opened
+
+    private var rows: some View {
+        let quiet = status.groups.filter { $0.mark == .idle && now.timeIntervalSince($0.lastActive) >= PlatformStatus.lately }
+        let shown = cut(status.groups, min(quiet.count, status.groups.count - 4), in: status.id)
+        let news = status.items.filter(\.isNews).map(\.session)
+        return VStack(alignment: .leading, spacing: 6) {
+            ForEach(shown) { row($0) }
+            more(status.groups.count - shown.count, in: status.id)
+            if !news.isEmpty {
+                Button("Put Away") { news.forEach(module.putAway) }.buttonStyle(CardButtonStyle()).opensOnFirstClick().padding(.top, 4)
+            }
+        }
+    }
+
+    /// The list without its last ones, until the user wants to see it whole. One more takes no more room than the button.
+    private func cut<T>(_ list: [T], _ last: Int, in id: String) -> [T] { last < 2 || whole.contains(id) ? list : list.dropLast(last) }
+
+    @ViewBuilder private func more(_ count: Int, in id: String) -> some View {
+        if count > 0 { MoreButton(count: count) { whole.insert(id) } }
+    }
+
+    private var isOnly: Bool { status.groups.count == 1 }
+    private func isOpened(_ g: Group) -> Bool { isOnly || opened.contains(g.id) }
+    private func toggle(_ id: String) { withAnimation(.snappy) { opened.formSymmetricDifference([id]) } }
+
+    private func row(_ g: Group) -> some View {
+        let isOpened = isOpened(g), isIdle = g.mark == .idle, hasList = status.platform == .claudeProjects || g.items.count > 1
+        return VStack(alignment: .leading, spacing: 0) {
+            Button { toggle(g.id) } label: {
+                HStack(spacing: 10) {
+                    icon(g)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 7) {
+                            Text(g.name).font(.system(size: 16, weight: .semibold)).layoutPriority(1)
+                            MachineName(host: g.host, module: module, isAlways: status.platform == .multica).foregroundStyle(Theme.secondary)
+                            if status.platform != .multica, !isOpened, let title = g.only?.session.title { Text(title).font(.system(size: 14)).foregroundStyle(Theme.secondary) }
+                        }
+                        if status.platform == .multica, !isOpened, let line = work(of: g) { line.font(.system(size: 14)).foregroundStyle(Theme.secondary) }
+                        if isTool, !isIdle { SessionBars(item: g.items[0], host: g.host, module: module, now: now).padding(.top, 3) }
+                    }
+                    Spacer(minLength: 0)
+                    if isOpened, hasList {
+                        if !isOnly { Image(systemName: "chevron.up").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.secondary) }
+                    } else {
+                        if status.platform != .multica, !isTool { MarkCounts(of: g, isChat: isChat, size: 20) }
+                        if g.mark == .queued { MarkCounts(of: g, size: 16).foregroundStyle(Theme.secondary) }
+                        else { Text(ago(module.history.since(of: g.items[0].session, on: g.host) ?? g.lastActive)).font(.system(size: 14)).monospacedDigit().foregroundStyle(Theme.secondary).fixedSize() }
+                    }
+                }
+                .lineLimit(1).foregroundStyle(isIdle ? Theme.secondary : Theme.ink)
+                .padding(.vertical, 7).frame(minHeight: isIdle ? 46 : 52).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).opensOnFirstClick().allowsHitTesting(!isOnly).accessibilityHint(isOnly ? "" : isOpened ? "Close" : "Open")
+            if isOpened { opened(g).padding(.bottom, hasList ? 4 : 12) }
+        }
+        .padding(.horizontal, 18 - Self.inset)
+        // Sessions are lines, and only the one that's opened is a tile.
+        .background { if !isTool || isOpened { Tile(isFaint: isIdle || status.kind == .idle, isOpen: isOpened && !hasList) } }
+    }
+
+    /// The issues an agent works on. A single one also has its title.
+    private func work(of g: Group) -> Text? {
+        let live = g.items.filter { $0.mark != .idle }.map(\.session), keys = live.compactMap(\.key).joined(separator: "  ")
+        let title = live.count == 1 ? live[0].title : nil
+        guard !keys.isEmpty || title != nil else { return nil }
+        return Text(keys).fontWeight(.semibold) + Text(keys.isEmpty ? "" : "  ") + Text(title ?? "")
+    }
+
+    @ViewBuilder private func icon(_ g: Group) -> some View {
+        if isTool { MarkIcon(mark: g.mark, size: 20).frame(width: 24) }
+        else if status.platform == .multica { Avatar(group: g).padding(.trailing, 2) }
+        else { GroupIcon(group: g, size: 28).frame(width: 34) }
+    }
+
+    @ViewBuilder private func opened(_ g: Group) -> some View {
+        // All that goes on, and of the rest as many as make it six.
+        let shown = cut(g.items, g.items.count - max(g.items.filter { $0.mark != .idle }.count, 6), in: g.id), rest = g.items.count - shown.count
+        if status.platform == .claudeProjects {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(shown) { thread($0, g) }
+                more(rest, in: g.id)
+                // What threads did that are over by now.
+                if rest == 0 {
+                    EarlierWork(lane: lane(of: g.items[0], g), now: now, isLastTold: false, besides: Set(g.items.compactMap(\.session.title))).padding(.vertical, 10)
+                }
+            }
+        } else if g.items.count == 1 {
+            details(g.items[0], g)
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(shown) { i in
+                    let isOpened = opened.contains(i.id)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Button { toggle(i.id) } label: { line(i, g) }.buttonStyle(.plain).opensOnFirstClick()
+                        if isOpened { details(i, g).padding(.bottom, 12) }
+                    }
+                    .background { if isOpened { Tile(isFaint: status.kind == .idle, isOpen: true).padding(.horizontal, -6) } }
+                }
+                more(rest, in: g.id)
+            }
+        }
+    }
+
+    /// A thread opens in Claude right away, where all of it is.
+    private func thread(_ i: Item, _ g: Group) -> some View {
+        Button { Task { _ = await module.openWindow(of: i.session) } } label: { line(i, g, isLink: true) }
+            .buttonStyle(.plain).opensOnFirstClick().disabled(!module.canOpenWindow(of: i.session))
+    }
+
+    private func line(_ i: Item, _ g: Group, isLink: Bool = false) -> some View {
+        let s = i.session
+        return HStack(spacing: 10) {
+            MarkIcon(mark: i.mark, steps: s.steps, isChat: isChat, size: 20).frame(width: 34)
+            title(s).font(.system(size: 15))
+            Spacer(minLength: 0)
+            if i.mark == .running, let steps = s.steps { Text("\(steps.done)/\(steps.total)").foregroundStyle(Theme.secondary) }
+            Text(ago(module.history.since(of: s, on: g.host))).foregroundStyle(Theme.secondary).fixedSize()
+            if isLink { Image(systemName: "arrow.up.right").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.secondary) }
+        }
+        .font(.system(size: 14)).monospacedDigit().lineLimit(1).foregroundStyle(i.mark == .idle ? Theme.secondary : Theme.ink)
+        .frame(minHeight: 44).contentShape(Rectangle())
+    }
+
+    private func details(_ i: Item, _ g: Group) -> some View {
+        let s = i.session
+        return VStack(alignment: .leading, spacing: 12) {
+            // One of several has it in its line.
+            if g.items.count == 1, s.title != nil {
+                title(s).font(.system(size: 16, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+            }
+            SessionDetails(session: s, host: g.host, now: now)
+            // An agent's history is that of all its runs. Of one that's over, it may be all there is to tell.
+            if i.id == g.items[0].id || status.platform != .multica {
+                EarlierWork(lane: lane(of: i, g), now: now, isLastTold: s.state != .done || s.activity != nil)
+            }
+            if module.canOpenWindow(of: s) {
+                Button("Open") { Task { _ = await module.openWindow(of: s) } }.buttonStyle(CardButtonStyle()).opensOnFirstClick()
+            }
+        }
+        .font(.system(size: 14))
+    }
+
+    private func title(_ s: RuntimeSession) -> Text { Text(s.key.map { "\($0)  " } ?? "").fontWeight(.semibold) + Text(s.title ?? s.agent) }
+
+    private func lane(of i: Item, _ g: Group) -> WorkLane? { lanes[module.laneId(i.session, on: g.host)] }
+
+    private func ago(_ date: Date?) -> String { date.map { $0 == .distantPast ? "" : Fmt.ago($0, now: now) } ?? "" }
+}

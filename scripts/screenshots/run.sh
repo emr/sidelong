@@ -1,5 +1,5 @@
 #!/bin/bash
-# Photographs build/Sidelong.app with made-up data into docs/images: dashboard.png in dark and dashboard-light.png in light.
+# Builds Sidelong and photographs it with made-up data into docs/images: dashboard.png in dark and dashboard-light.png in light.
 # Only runs on a GitHub Actions runner, because it fills the home folder with that data (see demo_data.py).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -9,6 +9,17 @@ app=io.github.emr.sidelong
 tmp=$(mktemp -d)
 trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
 
+# It's the afternoon in the pictures, whenever they're made: early in a day there's little to see of it.
+hour=$((10#$(date -u +%H))); ahead=$((hour < 1 ? 14 : 15 - hour))
+sudo ln -sf "/var/db/timezone/zoneinfo/Etc/GMT$(printf %+d $((-ahead)))" /etc/localtime
+date
+
+# Claude Projects come from the network, so this app reads made-up ones from files instead.
+source=Sources/Sidelong/Modules/Runtimes/ClaudeProjectsClient.swift
+sed -i '' 's|{ try await PrivateRequest.get(\$0, headers: \$1) }|{ url, _ in .init(status: 200, json: JSONFile.object(URL(fileURLWithPath: NSHomeDirectory() + "/claude-projects" + url.path.replacingOccurrences(of: "/threads", with: "").replacingOccurrences(of: "channels/", with: "channels-"))), retryAfter: nil) }|' "$source"
+grep -q claude-projects "$source"
+./build.sh
+git checkout -q -- "$source"
 python3 scripts/screenshots/demo_data.py /opt/homebrew/bin/m1ddc
 defaults export "$app" "$tmp/settings.plist"
 

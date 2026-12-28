@@ -21,6 +21,10 @@ enum Theme {
     static let attentionMark = color(light: 0xB87E00, dark: 0xFFCB1F)
     static let warning = color(light: 0xD8431C, dark: 0xFF8361)
     static let running = color(light: 0x1B9A4B, dark: 0x3ECF6E)
+    /// Text on `running`.
+    static let runningInk = Color(hex: 0x0F1114)
+    /// A mark of what's done and not seen yet.
+    static let finished = color(light: 0x6B4FD0, dark: 0xB7A3FF)
     /// Work that's over. Gray on a card of any color, so that only what runs is green.
     static let ran = color(light: 0x15171C, dark: 0xF3F4F6, opacity: (0.3, 0.3), strongOpacity: 0.55)
 
@@ -36,6 +40,9 @@ enum Theme {
     static let selectedInk = Color.white
     /// The other buttons. See-through, because they also lie on glass.
     static let control = ink.opacity(0.08)
+    /// What a part of a card lies on, and one that's opened.
+    static let tile = color(light: 0xFFFFFF, dark: 0xF3F4F6, opacity: (0.5, 0.06))
+    static let openTile = color(light: 0xFFFFFF, dark: 0xF3F4F6, opacity: (1, 0.13))
 
     /// The cards of the pile. What a card is about has its color, so that what's going on now is seen before anything else.
     /// Only a card that needs the user is as bright as `attention`; the others have a tint, on which every color above can be
