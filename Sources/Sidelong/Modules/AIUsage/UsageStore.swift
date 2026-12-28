@@ -72,21 +72,26 @@ final class UsageStore: ObservableObject {
         busyBefore = busy
         if Date().timeIntervalSince(lastFullScan) > 15 * 60 {
             scan(nil)
-            limitsStore.refresh(minAge: 300) { Self.unseen.contains($0) && !isHidden($0) }
+            refreshLimits(minAge: 300) { Self.unseen.contains($0) }
         } else if !busy.isEmpty || !finished.isEmpty {
             scan(busy.union(finished))
         }
-        limitsStore.refresh(minAge: 300, .inUse) { busy.contains($0) && !isHidden($0) }
-        limitsStore.refresh(minAge: 60) { finished.contains($0) && !isHidden($0) }
+        refreshLimits(minAge: 300, .inUse) { busy.contains($0) }
+        refreshLimits(minAge: 60) { finished.contains($0) }
         // A limit that has reset: get the new numbers once, even though the tool isn't running.
-        limitsStore.refresh(minAge: 300) { limitsStore.hasReset($0) && !isHidden($0) }
+        refreshLimits(minAge: 300) { limitsStore.hasReset($0) }
     }
 
     /// Reads every tool's logs, and its limits unless they were asked for less than `limitsMinAge` seconds ago: 5 min
     /// in the background, 1 min when the window opens, 0 for the refresh button.
     func refresh(limitsMinAge: TimeInterval) {
-        limitsStore.refresh(minAge: limitsMinAge, limitsMinAge > 0 ? .background : .asked) { !isHidden($0) }
+        refreshLimits(minAge: limitsMinAge, limitsMinAge > 0 ? .background : .asked)
         scan(nil)
+    }
+
+    /// Never those of a tool the user turned off.
+    private func refreshLimits(minAge: TimeInterval, _ reason: LimitsStore.Reason = .background, _ include: (AITool) -> Bool = { _ in true }) {
+        limitsStore.refresh(minAge: minAge, reason) { include($0) && !isHidden($0) }
     }
 
     // MARK: Tools
@@ -135,8 +140,8 @@ final class UsageStore: ObservableObject {
         var all = limitsStore.tools.filter { !isHidden($0.tool) }
         // Claude's 5-hour window can be worked out from the logs while its own numbers are missing.
         let claude = limitsStore.states[AITool.claudeCode.id]
-        if claude?.limits.isEmpty ?? true, claude?.signedOut != true, !isHidden(.claudeCode),
-           let estimate = ClaudeLimits.estimate(from: entries, now: Date()) {
+        let claudeIsMissing = (claude?.limits.isEmpty ?? true) && claude?.signedOut != true && !isHidden(.claudeCode)
+        if claudeIsMissing, let estimate = ClaudeLimits.estimate(from: entries, now: Date()) {
             all.removeAll { $0.tool == .claudeCode }
             all.insert(ToolLimits(tool: .claudeCode, limits: [estimate], error: claude?.error), at: 0)
         }
@@ -146,15 +151,15 @@ final class UsageStore: ObservableObject {
         if alerts != limitAlerts { limitAlerts = alerts }
         if !hasReadLimits {
             // Claude's window may still come from the logs.
-            let needsLogs = claude?.limits.isEmpty ?? true && claude?.signedOut != true && !isHidden(.claudeCode)
-            hasReadLimits = limitsStore.hasAsked { !isHidden($0) } && (!needsLogs || hasReadLogs)
+            hasReadLimits = limitsStore.hasAsked { !isHidden($0) } && (!claudeIsMissing || hasReadLogs)
         }
         updateTools()
     }
 
     private func updateTools() {
         let used = Set(entries.map(\.tool)).union(limitsStore.tools.map(\.tool))
-        let known = [AITool](UsageLogs.all.map(\.tool)) + [.cursor]
+        let logged: [AITool] = UsageLogs.all.map(\.tool), limited: [AITool] = LimitsClients.all.map(\.tool)
+        let known = logged + limited.filter { !logged.contains($0) }
         let now = known.filter { used.contains($0) || isHidden($0) }
         if now != tools { tools = now }
     }
