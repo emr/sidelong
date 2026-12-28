@@ -68,6 +68,10 @@ func TestPackets(t *testing.T) {
 	if v, err := parseReply(reply, 0x60); err != nil || v != 0x11 {
 		t.Fatal(v, err)
 	}
+	reply[1] = 0x51 // as some LG monitors do, with the checksum of the usual one
+	if v, err := parseReply(reply, 0x60); err != nil || v != 0x11 {
+		t.Fatal(v, err)
+	}
 	reply[9]++
 	if _, err := parseReply(reply, 0x60); err == nil {
 		t.Fatal("accepted a damaged reply")

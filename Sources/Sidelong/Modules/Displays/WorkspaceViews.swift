@@ -303,7 +303,7 @@ struct WorkspaceSetup: View {
             }
         }
         ForEach(workspace.monitors) { monitor($0) }
-        if workspace.monitors.isEmpty, workspace.maybes.isEmpty, store.config.computers.contains(where: { store.isConnected($0.id) }) {
+        if store.config.monitors.isEmpty, workspace.maybes.isEmpty, store.config.computers.contains(where: { store.isConnected($0.id) }) {
             HStack(spacing: 8) {
                 Image(systemName: "display").foregroundStyle(Theme.secondary).frame(width: 20)
                 Text("No monitor in common")

@@ -25,7 +25,7 @@ enum SharedMonitor {
 
     private static func input(id: String, name: String, symbol: String, write: Int?, read: Int?) -> MonitorInput {
         let write = write ?? -1
-        return MonitorInput(id: id, name: name, symbol: symbol, readCode: read ?? write, writeCode: write)
+        return MonitorInput(id: id, name: name, symbol: symbol, readCode: (read ?? write) & 0xFF, writeCode: write)
     }
 }
 
@@ -60,10 +60,11 @@ enum DDC {
 
     // MARK: Inputs
 
-    /// Current input code, or nil if the monitor didn't answer (or the read was cancelled).
+    /// Current input code, or nil if the monitor didn't answer (or the read was cancelled). The code is one byte: what some
+    /// monitors send in the other one means nothing.
     static func readInput(_ monitor: String, cancellation: ReadCancellation? = nil) throws -> Int? {
         guard case .value(let code, _) = try link(to: monitor).ask(.input, isCancelled: { cancellation?.isCancelled ?? false }) else { return nil }
-        return code
+        return code & 0xFF
     }
 
     /// Switches until a read confirms it (up to about 15 s). Returns whether it took.
@@ -176,10 +177,12 @@ enum DDC {
     }
 
     private static func link(to monitor: String) throws -> DDCLink {
-        let link: DDCLink? = IntelDDC.isIntelMac ? find(monitor, in: screens()).map { IntelDDC.Link(display: $0.id) }
-            : AppleDDC.port(to: monitor, among: screens())
-        guard let link else { throw NoLink(monitor: monitor) }
-        return link
+        if IntelDDC.isIntelMac {
+            if let screen = find(monitor, in: screens()), let link = IntelDDC.Link(display: screen.id) { return link }
+        } else if let port = AppleDDC.port(to: monitor, among: screens()) {
+            return port
+        }
+        throw NoLink(monitor: monitor)
     }
 
     /// macOS numbers two of the same model: "DELL U2723QE (1)".

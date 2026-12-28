@@ -68,7 +68,13 @@ final class WorkspaceSwitcher: ObservableObject {
 
     /// There's another computer, so this replaces the setup file's shared monitor.
     var isActive: Bool { store.isActive }
-    var monitors: [WorkspaceConfig.Monitor] { store.config.monitors }
+    /// Those that move with the workspace.
+    var monitors: [WorkspaceConfig.Monitor] { store.config.monitors.filter { $0.staysPut != true } }
+
+    private func edit(_ monitor: WorkspaceConfig.Monitor, _ change: (inout WorkspaceConfig.Monitor) -> Void) {
+        guard let i = store.config.monitors.firstIndex(where: { $0.id == monitor.id }) else { return }
+        change(&store.config.monitors[i])
+    }
 
     /// The computers to show a button for. Of two systems on one PC, only the one that runs.
     var computers: [ComputerID] {
@@ -294,7 +300,7 @@ final class WorkspaceSwitcher: ObservableObject {
         guard rules.current == target else { return (trying, onTrial, searching) = ([:], [], nil) }
         var waits = false
         var again: [String: WorkspaceConfig.Input] = [:], stuck: [(monitor: WorkspaceConfig.Monitor, shows: ComputerID?)] = []
-        for (n, m) in monitors.enumerated() {
+        for m in monitors {
             let sent = trying[m.id] ?? m.inputs[target].map { [$0] } ?? []
             // The Mac's answer may be from before the switch. An agent's holds until it says otherwise.
             let codes = (readings[m.id] ?? [:]).filter { $0.key != .mac || $0.value.at > since }.map(\.value.code)
@@ -308,14 +314,14 @@ final class WorkspaceSwitcher: ObservableObject {
                 trying[m.id] = nil
                 guard !sent.isEmpty else { continue }
                 if way.isGuess { way.works = true }
-                if way != m.inputs[target] { store.config.monitors[n].use(way, for: target) }
+                if way != m.inputs[target] { edit(m) { $0.use(way, for: target) } }
             case .tryNext(let way):
                 (again[m.id], trying[m.id]) = (way, sent + [way])
                 onTrial.remove(m.id)
                 if m.inputs[target]?.isGuess ?? false, store.isConnected(target) { searching = target }
             case .stuck:
                 // The user may have switched the monitor while Sidelong was finding out. It looks again next time.
-                if let i = m.inputs[target], i.works == true, store.isConnected(target) { store.config.monitors[n].use(.init(write: i.read), for: target) }
+                if let i = m.inputs[target], i.works == true, store.isConnected(target) { edit(m) { $0.use(.init(write: i.read), for: target) } }
                 stuck.append((m, codes.lazy.compactMap { self.computer(on: m, showing: $0) }.first))
             case .unknown: trying[m.id] = nil
             }
@@ -478,8 +484,8 @@ final class WorkspaceSwitcher: ObservableObject {
 
     /// The user's answer.
     func shows(_ computer: ComputerID, on m: WorkspaceConfig.Monitor) {
-        guard let code = shows[m.id], let i = monitors.firstIndex(where: { $0.id == m.id }) else { return }
-        store.config.monitors[i].inputs[computer] = input(m, code)
+        guard let code = shows[m.id] else { return }
+        edit(m) { $0.inputs[computer] = input(m, code) }
         if rules.current == nil { _ = rules.monitorShows(computer, now: Date()) }
         update()
     }
@@ -487,7 +493,7 @@ final class WorkspaceSwitcher: ObservableObject {
     /// Once the others are known, a new input can only be the last one's. It has to stay for a moment: the monitor's own
     /// buttons can pass others on the way.
     private func learn() {
-        for (i, m) in monitors.enumerated() {
+        for m in monitors {
             let missing = missing(m)
             // Not during a switch: Sidelong's own attempts can pass others too.
             guard check == nil, !m.inputs.isEmpty, missing.count == 1, store.isConnected(missing[0]), let code = shows[m.id], code != 0,
@@ -498,7 +504,7 @@ final class WorkspaceSwitcher: ObservableObject {
             if candidates[m.id]?.code != code { candidates[m.id] = (code, Date()) }
             guard let since = candidates[m.id]?.since, Date().timeIntervalSince(since) >= 4 else { continue }
             candidates[m.id] = nil
-            store.config.monitors[i].inputs[missing[0]] = input(m, code)
+            edit(m) { $0.inputs[missing[0]] = input(m, code) }
             perform(rules.monitorShows(missing[0], now: Date()))
         }
     }
@@ -521,9 +527,9 @@ final class WorkspaceSwitcher: ObservableObject {
         let read = m.inputs[computer]?.read
         // An LG that doesn't tell what it shows needs LG's command. On others, switching finds out.
         let isLG = m.identity.maker == MonitorIdentity.lg && (shows[m.id] == 0 || m.inputs.values.contains { $0.lg != nil })
+        guard isLG else { return MonitorPort.choices(m.identity.maker).map { Choice(title: $0.title, input: .init(write: $0.code, read: read)) } }
         return MonitorPort.allCases.flatMap { port in
-            guard isLG else { return [Choice(title: port.title, input: .init(write: port.rawValue, read: read))] }
-            return port.lgCodes.enumerated().map { n, code in
+            port.lgCodes.enumerated().map { n, code in
                 Choice(title: port.title + (n > 0 ? ", other code" : ""), input: .init(write: port.rawValue, read: read, lg: code))
             }
         }
@@ -531,17 +537,25 @@ final class WorkspaceSwitcher: ObservableObject {
 
     /// The user's answer.
     func choose(_ choice: Choice, for computer: ComputerID, on m: WorkspaceConfig.Monitor) {
-        guard let i = monitors.firstIndex(where: { $0.id == m.id }) else { return }
-        store.config.monitors[i].use(choice.input, for: computer)
+        edit(m) { $0.use(choice.input, for: computer) }
         if failed?.monitor == m.id { (problem, failed) = (nil, nil) }
         update()
     }
 
     /// Learns a monitor's inputs again.
-    func forgetInputs(_ m: WorkspaceConfig.Monitor) {
-        guard let i = monitors.firstIndex(where: { $0.id == m.id }) else { return }
-        store.config.monitors[i].inputs = [:]
-        if failed?.monitor == m.id { (problem, failed) = (nil, nil) }
+    func forgetInputs(_ id: String) {
+        guard let m = monitors.first(where: { $0.id == id }) else { return }
+        edit(m) { $0.inputs = [:] }
+        if failed?.monitor == id { (problem, failed) = (nil, nil) }
+    }
+
+    /// Whether a monitor stays as it is when the workspace moves.
+    func setStaysPut(_ id: String, _ on: Bool) {
+        guard let m = store.config.monitors.first(where: { $0.id == id }) else { return }
+        edit(m) { $0.staysPut = on ? true : nil }
+        (shows[id], readings[id], trying[id], candidates[id]) = (nil, nil, nil, nil)
+        if failed?.monitor == id { (problem, failed) = (nil, nil) }
+        update()
     }
 
     // MARK: Devices

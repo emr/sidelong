@@ -103,7 +103,7 @@ enum AppleDDC {
 
     /// Nil when macOS has no port to it: a screen on a DisplayLink dock, on AirPlay, or one that isn't connected.
     static func port(to monitor: String, among screens: [DDC.Screen]) -> Port? {
-        found.withLock { found in
+        found.withLock { found -> Port? in
             func look() -> Port? {
                 if let screen = DDC.find(monitor, in: screens) { return found.ports[screen.key] }
                 let edid = found.edids[monitor]
