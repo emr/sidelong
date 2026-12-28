@@ -59,7 +59,7 @@ struct CopilotTranscripts: TranscriptReader {
                 default: break
                 }
                 helped(at)
-            case "session.resume": atWork = [:]     // none outlived the process
+            case "session.resume" where data.bool("sessionWasActive") != true: atWork = [:]    // none outlived the process
             // Skills and other agents write in the user's name.
             case "user.message" where data.string("source") == nil: isAnswered = false; t.prompt(data.string("content"), at: at)
             case "assistant.turn_start": t.turnOver = false; goesOn = false; isAnswered = false; t.touch(at)

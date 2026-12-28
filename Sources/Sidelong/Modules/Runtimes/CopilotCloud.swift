@@ -57,7 +57,7 @@ actor CopilotCloud {
 
     /// The user isn't signed in, or may not read it. Everything else can work the next time.
     static func isRefused(_ error: Error) -> Bool {
-        let text = error.localizedDescription
+        let text = (error as? CommandLineTool.Failure)?.output ?? error.localizedDescription
         return !text.contains("rate limit") && ["gh auth login", "(HTTP 401)", "(HTTP 403)", "(HTTP 404)"].contains { text.contains($0) }
     }
 

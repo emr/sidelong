@@ -29,6 +29,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     @Published private var cleared: [String: Date] = [:]
     /// Off unless the user turns it on: it sends Claude Code's login to a service that isn't documented.
     @Published private(set) var showsClaudeProjects = UserDefaults.standard.bool(forKey: projectsKey)
+    @Published private(set) var showsCopilotCloud = UserDefaults.standard.object(forKey: copilotKey) as? Bool ?? true
     /// Whether a card offers to turn it on: once, to who is signed in to Claude Code, until they answer.
     @Published private(set) var offersClaudeProjects = false
 
@@ -41,7 +42,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     /// How long the start waits for a slow source, and for the workspace's computers, which may be off.
     private static let startLimit: TimeInterval = 8, computersLimit: TimeInterval = 3
     private static let homesKey = "runtimes.homes", projectsKey = "runtimes.claudeProjects", offerKey = "runtimes.claudeProjectsOffered", historyKey = "runtimes.history"
-    private static let copilotKey = "runtimes.copilotCloud"
+    private static let copilotKey = "runtimes.copilotCloud", hadCopilotKey = "runtimes.copilotCloudHadTasks"
     private static let projectsName = RuntimeSession.Source.claudeProjects.rawValue
 
     private let multica = MulticaClient(), orca = OrcaClient(), claudeProjects = ClaudeProjectsClient(), copilotCloud = CopilotCloud()
@@ -249,6 +250,19 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         rebuild()
     }
 
+    func setShowsCopilotCloud(_ on: Bool) {
+        guard on != showsCopilotCloud else { return }
+        showsCopilotCloud = on
+        UserDefaults.standard.set(on, forKey: Self.copilotKey)
+        if !on {
+            copilotTasks = nil; copilotFailsSince = nil
+            failures[RuntimeSession.Source.copilotCloud.rawValue] = nil
+        }
+        copilotPoll.due = .distantPast
+        if timer != nil { pollIfDue() }
+        rebuild()
+    }
+
     /// The switch in the settings stays.
     func dismissOffer() {
         offersClaudeProjects = false
@@ -291,7 +305,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
             workspace.agents[c.id].map { !$0.tools.isEmpty || !$0.sessions.isEmpty } ?? false
         }
         let isRead = agents.hasScanned && [multicaPoll, orcaPoll, serverPoll, projectsPoll].allSatisfy(\.hasRun)
-            && (copilotPoll.hasRun || !UserDefaults.standard.bool(forKey: Self.copilotKey))
+            && (copilotPoll.hasRun || !UserDefaults.standard.bool(forKey: Self.hadCopilotKey))
             && (haveComputersTold || age >= Self.computersLimit)
         if isRead || age >= Self.startLimit { isLoading = false }
     }
@@ -378,19 +392,22 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     }
 
     private func readCopilotTasks() async -> TimeInterval {
-        guard CopilotCloud.toolPath != nil else { return 300 }
+        guard showsCopilotCloud, CopilotCloud.toolPath != nil else { return 300 }
         do {
             let tasks = try await copilotCloud.tasks()
+            guard showsCopilotCloud else { return 300 }     // turned off meanwhile
             copilotTasks = tasks; copilotFailsSince = nil
-            UserDefaults.standard.set(!tasks.isEmpty, forKey: Self.copilotKey)
+            UserDefaults.standard.set(!tasks.isEmpty, forKey: Self.hadCopilotKey)
             failures[RuntimeSession.Source.copilotCloud.rawValue] = nil
             return CopilotCloud.wait(after: tasks)
         } catch {
+            guard showsCopilotCloud else { return 300 }
             let since = copilotFailsSince ?? Date(), problem = error.localizedDescription
             copilotFailsSince = since
             // What it read is too old by now.
             if Date().timeIntervalSince(since) > 3600 { copilotTasks = nil }
-            failures[RuntimeSession.Source.copilotCloud.rawValue] = copilotTasks == nil || problem.contains("error connecting") ? nil : problem
+            let isShown = copilotTasks?.isEmpty == false && !problem.contains("error connecting")
+            failures[RuntimeSession.Source.copilotCloud.rawValue] = isShown ? problem : nil
             return copilotTasks == nil && CopilotCloud.isRefused(error) ? 30 * 60 : 5 * 60
         }
     }

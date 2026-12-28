@@ -4,6 +4,8 @@ import Foundation
 enum CommandLineTool {
     struct Failure: LocalizedError {
         let message: String
+        /// What it printed, of which the message is only the beginning.
+        var output: String?
         var errorDescription: String? { message }
     }
 
@@ -46,8 +48,8 @@ enum CommandLineTool {
         stop.cancel()
         if p.terminationReason == .uncaughtSignal { throw Failure(message: "no answer") }
         guard p.terminationStatus == 0 else {
-            let text = AgentText.clean(String(decoding: errors, as: UTF8.self), max: 160)
-            throw Failure(message: text.isEmpty ? "failed (exit code \(p.terminationStatus))" : text)
+            let output = String(decoding: errors, as: UTF8.self), text = AgentText.clean(output, max: 160)
+            throw Failure(message: text.isEmpty ? "failed (exit code \(p.terminationStatus))" : text, output: output)
         }
         return data
     }

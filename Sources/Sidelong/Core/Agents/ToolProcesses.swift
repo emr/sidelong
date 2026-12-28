@@ -70,12 +70,12 @@ private final class ProcessNames: @unchecked Sendable {
         return name
     }
 
-    /// "/opt/homebrew/bin/gemini" -> "gemini", "…/node_modules/@acme/tool/dist/index.js" -> "tool".
+    /// "/opt/homebrew/bin/gemini" -> "gemini", "…/node_modules/@acme/tool/dist/index.js" -> "tool". Oh My Pi's package is called as Pi's is.
     private static func commandName(_ script: String) -> String {
         var url = URL(fileURLWithPath: script)
         if ["js", "mjs", "cjs", "py", "ts"].contains(url.pathExtension) { url.deletePathExtension() }
         let generic: Set<String> = ["index", "main", "cli", "dist", "bin", "bundle", "build", "lib", "npm-loader", "__main__"]
         while generic.contains(url.lastPathComponent), url.pathComponents.count > 2 { url.deleteLastPathComponent() }
-        return url.lastPathComponent
+        return url.lastPathComponent == "pi-coding-agent" && url.pathComponents.contains("@oh-my-pi") ? "omp" : url.lastPathComponent
     }
 }

@@ -60,7 +60,8 @@ Sources/Sidelong/
     Agents/         this account's AI coding sessions, shared by the modules through one AgentStore (made in
                     ModuleCatalog). AITool lists the tools; one AgentSessionSource per tool in Sources/. ClaudeCodeSource
                     reads ~/.claude/sessions/<pid>.json, the transcript's tail and the session's child shell commands;
-                    the others have no such file, so TranscriptSource takes their newest logs while their process runs.
+                    most others have no such file, so TranscriptSource takes their newest logs while their process runs. A reader
+                    whose tool does tell which process has a session (Copilot, Grok, Cline, Vibe) sets `tellsProcess`.
                     A TranscriptReader says what waits for the user (`ask`) and what failed, as far as the tool writes that
                     down. For Codex's approvals CodexServer asks its background server for the state, and never for anything else
   Modules/   one folder per module; modules never import each other's types

@@ -216,7 +216,9 @@ func copilot(root string) reader {
 					}
 					helped(at, false)
 				case kind == "session.resume":
-					clear(atWork) // none outlived the process
+					if !data.boolean("sessionWasActive") {
+						clear(atWork) // none outlived the process
+					}
 				case kind == "user.message":
 					if data.str("source") == "" { // skills and other agents write in the user's name
 						isAnswered = false

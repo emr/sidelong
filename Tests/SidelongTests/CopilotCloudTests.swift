@@ -64,6 +64,7 @@ final class CopilotCloudTests: XCTestCase {
     func testWhenItsRefused() {
         func isRefused(_ message: String) -> Bool { CopilotCloud.isRefused(CommandLineTool.Failure(message: message)) }
         for m in ["To get started with GitHub CLI, please run: gh auth login", "gh: Bad credentials (HTTP 401)", "gh: Not Found (HTTP 404)"] { XCTAssertTrue(isRefused(m), m) }
+        XCTAssertTrue(CopilotCloud.isRefused(CommandLineTool.Failure(message: "gh: It…", output: "gh: It's a long story (HTTP 403)")))
         for m in ["no answer", "unexpected EOF", "gh: Bad Gateway (HTTP 502)", "gh: API rate limit exceeded for user ID 1. (HTTP 403)",
                   "error connecting to api.github.com"] { XCTAssertFalse(isRefused(m), m) }
     }

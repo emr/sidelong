@@ -89,7 +89,8 @@ func interpreter(name string) bool {
 	return name == "node" || name == "bun" || name == "deno" || strings.HasPrefix(name, "python")
 }
 
-// scriptName: "/usr/bin/gemini" is "gemini", ".../node_modules/@acme/tool/dist/index.js" is "tool".
+// scriptName: "/usr/bin/gemini" is "gemini", ".../node_modules/@acme/tool/dist/index.js" is "tool". Oh My Pi's package is called
+// as Pi's is.
 func scriptName(program string, arguments []string) string {
 	if len(arguments) == 0 {
 		return program
@@ -109,6 +110,9 @@ func scriptName(program string, arguments []string) string {
 			switch ext := filepath.Ext(last); ext {
 			case ".js", ".mjs", ".cjs", ".py", ".ts":
 				last = strings.TrimSuffix(last, ext)
+			}
+			if last == "pi-coding-agent" && slices.Contains(parts, "@oh-my-pi") {
+				return "omp"
 			}
 			if !slices.Contains(generic, last) || len(parts) == 1 {
 				return strings.ToLower(last)

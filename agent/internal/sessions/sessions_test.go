@@ -355,6 +355,7 @@ func TestNames(t *testing.T) {
 		"tool":            {"node", "--flag", "/x/node_modules/@acme/tool/dist/index.js"},
 		"kimi-code":       {"kimi-code"},
 		"pi-coding-agent": {"node", `C:\npm\node_modules\@earendil-works\pi-coding-agent\dist\bundle\cli.js`},
+		"omp":             {"bun", `C:\bun\node_modules\@oh-my-pi\pi-coding-agent\dist\cli.js`},
 		"qwen":            {`C:\node.exe`, `C:\npm\node_modules\qwen\cli.js`},
 	} {
 		if got := scriptName("node", arguments); got != want {

@@ -73,6 +73,11 @@ struct RuntimesSettings: View {
         Toggle("Claude Projects (sends your Claude login to Anthropic)",
                isOn: Binding { module.showsClaudeProjects } set: { module.setShowsClaudeProjects($0) })
             .fixedSize(horizontal: false, vertical: true)
+        if CopilotCloud.toolPath != nil {
+            Toggle("Copilot's cloud agent (the GitHub CLI asks GitHub)",
+                   isOn: Binding { module.showsCopilotCloud } set: { module.setShowsCopilotCloud($0) })
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 
