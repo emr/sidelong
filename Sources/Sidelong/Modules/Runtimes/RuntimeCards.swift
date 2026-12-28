@@ -194,6 +194,13 @@ private struct QuestionCard: View {
         HStack(spacing: 10) {
             if isOne, module.canOpenWindow(of: first) {
                 Button("Open") { Task { _ = await module.openWindow(of: first) } }.buttonStyle(CardButtonStyle(isMain: true, isOnAttention: true))
+            } else if let place = module.place(of: first, on: question.host) {
+                Button("Go to \(place)") {
+                    module.go(to: question.host)
+                    // Like Later, with Undo: the monitor may not have switched.
+                    swipes.clear(card)
+                }
+                .buttonStyle(CardButtonStyle(isMain: true, isOnAttention: true))
             }
             Button("Later") { swipes.clear(card) }.buttonStyle(CardButtonStyle(isOnAttention: true))
         }

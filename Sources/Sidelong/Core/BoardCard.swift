@@ -4,7 +4,11 @@ import SwiftUI
 /// the screen.
 struct BoardCard: Identifiable {
     /// From the back of the pile to the front.
-    enum Rank: Int { case past, rare, facts, working, later, warning, finished, needsYou }
+    enum Rank: Int {
+        case past, rare, facts, working, later, warning, finished, needsYou
+        /// The user is in the middle of it.
+        case setup
+    }
 
     let id: String
     let rank: Rank
@@ -47,7 +51,7 @@ private extension BoardCard.Rank {
     var color: Color {
         switch self {
         case .past: Theme.Card.past
-        case .rare: Theme.Card.plain
+        case .rare, .setup: Theme.Card.plain
         case .facts: Theme.Card.usage
         case .working: Theme.Card.working
         case .later: Theme.Card.seen

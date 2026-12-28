@@ -47,60 +47,6 @@ enum LevelBackend {
     }
 }
 
-/// What the user set with the sliders, kept separately for day (false) and night (true). Only slider moves change these;
-/// values read from the monitors (auto-brightness, brightness keys) don't.
-struct LevelProfiles: Equatable {
-    typealias Levels = [LevelControl: Int]
-    /// By screen, and by model for one that's new here. Sidelong 1.0 knew screens only by their name.
-    private var saved: [Bool: [String: Levels]] = [:]
-    /// Screens that were here before.
-    private var seen: Set<String>
-
-    private static let seenKey = "displays.levels.screens"
-    private static func key(night: Bool) -> String { night ? "displays.levels.night" : "displays.levels.day" }
-
-    init(_ defaults: UserDefaults) {
-        seen = Set(defaults.stringArray(forKey: Self.seenKey) ?? [])
-        // Levels saved before day/night profiles existed become the day profile.
-        if defaults.object(forKey: Self.key(night: false)) == nil, let old = defaults.dictionary(forKey: "displays.levels") {
-            defaults.set(old, forKey: Self.key(night: false))
-            defaults.removeObject(forKey: "displays.levels")
-        }
-        for night in [false, true] {
-            for (k, v) in defaults.dictionary(forKey: Self.key(night: night)) as? [String: Int] ?? [:] {
-                let parts = k.split(separator: "|", maxSplits: 1).map(String.init)
-                if parts.count == 2, let c = LevelControl(rawValue: parts[1]) { saved[night, default: [:]][parts[0], default: [:]][c] = v }
-            }
-        }
-    }
-
-    func save(_ defaults: UserDefaults) {
-        for night in [false, true] {
-            var d: [String: Int] = [:]
-            for (screen, levels) in saved[night] ?? [:] { for (c, v) in levels { d["\(screen)|\(c.rawValue)"] = v } }
-            defaults.set(d, forKey: Self.key(night: night))
-        }
-        defaults.set(seen.sorted(), forKey: Self.seenKey)
-    }
-
-    /// One that's new here starts with what the user last set on another one of the model. Only once: from then on each has its own.
-    mutating func meet(_ s: ScreenInfo) {
-        guard seen.insert(s.key).inserted else { return }
-        for night in [false, true] where saved[night]?[s.key] == nil {
-            if let levels = saved[night]?[s.name] ?? saved[night]?[s.model] { saved[night]?[s.key] = levels }
-        }
-    }
-
-    /// The user has set something on it, or it started with something.
-    func know(_ s: ScreenInfo) -> Bool { [false, true].contains { !levels(of: s, night: $0).isEmpty } }
-
-    func levels(of s: ScreenInfo, night: Bool) -> Levels { saved[night]?[s.key] ?? [:] }
-
-    mutating func set(_ c: LevelControl, _ v: Int, on s: ScreenInfo, night: Bool) {
-        for key in [s.key, s.model] { saved[night, default: [:]][key, default: [:]][c] = v }
-    }
-}
-
 /// DisplayServices is private, so it's loaded at run time; if it's ever missing, these sliders just never appear.
 enum AppleBrightness {
     private typealias Get = @convention(c) (CGDirectDisplayID, UnsafeMutablePointer<Float>) -> Int32

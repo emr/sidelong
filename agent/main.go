@@ -167,7 +167,7 @@ func join(c *config, address string) error {
 		return false
 	})
 	if len(found) == 0 {
-		return errors.New(`no Sidelong found. On your Mac, open "Set up workspace" in Sidelong, then run this again. If the two ` +
+		return errors.New(`no Sidelong found. On your Mac, open the workspace setup in Sidelong, then run this again. If the two ` +
 			"are on different networks, add the Mac's address: sidelong-agent join 192.168.1.20")
 	}
 	for _, m := range found {
@@ -217,7 +217,7 @@ func waitToJoin(c *config) error {
 		}
 	}
 	return errors.New("Sidelong didn't connect. " +
-		`On your Mac, open "Set up workspace" in Sidelong, and check that this computer's firewall lets TCP port 24812 in. Then run this again`)
+		`On your Mac, open the workspace setup in Sidelong, and check that this computer's firewall lets TCP port 24812 in. Then run this again`)
 }
 
 // pair agrees on a code that both screens show. Each side's nonce is fixed before it learns the other's, so someone in
@@ -272,7 +272,7 @@ func pair(c *config, mac link.Mac, conn *link.Conn, confirm func(name, code stri
 			fmt.Printf("This computer is now part of the workspace of %s.\n", mac.Name)
 			return nil
 		case "closed":
-			return errors.New(`Sidelong isn't adding computers right now. Open "Set up workspace" in Sidelong, then run this again`)
+			return errors.New(`Sidelong isn't adding computers right now. Open the workspace setup in Sidelong, then run this again`)
 		case "refuse":
 			return errors.New("Sidelong said no")
 		}

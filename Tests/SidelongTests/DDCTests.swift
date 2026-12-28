@@ -212,4 +212,34 @@ final class DDCTests: XCTestCase {
         profiles.meet(two)
         XCTAssertFalse(profiles.know(two))
     }
+
+    func testEachScreenGoesAlongFromWhatTheUserSet() throws {
+        let name = "test.\(UUID())", defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(["DELL U2723QE|luminance": 70], forKey: "displays.levels.day")
+        var profiles = LevelProfiles(defaults)
+        let dell = info("A", "DELL U2723QE"), lg = info("B", "LG HDR 4K")
+        for s in [dell, lg] { profiles.meet(s) }
+        XCTAssertEqual(profiles.brightness(of: dell, night: false), 70, "set before there was a desk")
+        XCTAssertNil(profiles.point(of: dell, night: false))
+        profiles.setDesk(50, night: false)
+        profiles.set(.init(desk: 50, value: 70), on: dell, night: false)
+        XCTAssertEqual(profiles.brightness(of: dell, night: false), 70)
+        profiles.setDesk(25, night: false)
+        XCTAssertEqual(profiles.brightness(of: dell, night: false), 35)
+        XCTAssertNil(profiles.brightness(of: dell, night: true), "nothing was set at night, so it stays as it is")
+        XCTAssertEqual(profiles.point(of: dell, night: true), .init(desk: 50, value: 70), "but it goes along")
+        XCTAssertEqual(profiles.desk(night: true), 25)
+        profiles.save(defaults)
+        XCTAssertEqual(LevelProfiles(defaults), profiles)
+        // The levels of an earlier version for the night.
+        defaults.set(["A|luminance": 30], forKey: "displays.levels.night")
+        let old = LevelProfiles(defaults)
+        XCTAssertEqual(old.brightness(of: dell, night: true), 30)
+        XCTAssertNil(old.point(of: dell, night: true), "not the day's")
+        XCTAssertNil(old.desk(night: true))
+        let twin = info("C", "DELL U2723QE")
+        profiles.meet(twin)
+        XCTAssertEqual(profiles.point(of: twin, night: false), .init(desk: 50, value: 70))
+    }
 }

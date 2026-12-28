@@ -11,35 +11,21 @@ struct StackView: View {
     let top: CGFloat, bottom: CGFloat
     let height: CGFloat
     let isReady: Bool
-    /// Setups, which go above the pile. They get as much of its height as they need.
-    let banners: [(id: String, view: AnyView)]
     @EnvironmentObject var modules: ModuleRegistry
     @EnvironmentObject var swipes: Swipes
     @State private var place = PilePlace()
-    @State private var bannerHeight: CGFloat = 0
 
     var body: some View {
-        let banner = banners.isEmpty ? 0 : min(bannerHeight, max(height - bottom, 0))
-        VStack(spacing: 0) {
-            if !banners.isEmpty {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 8) { ForEach(banners, id: \.id) { $0.view } }
-                        .padding(.horizontal, Theme.dockMargin).padding(.top, top).padding(.bottom, 8)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bannerHeight = $0 }
-                }
-                .scrollIndicators(.never).frame(height: banner)
+        pile(height: height, top: top)
+            .onAppear {
+                swipes.touched = { [place] in place.touches += 1 }
+                swipes.didClear = { [modules] in modules.cleared.canUndo($0) }
+                swipes.start()
             }
-            pile(height: height - banner, top: banners.isEmpty ? top : 0)
-        }
-        .onAppear {
-            swipes.touched = { [place] in place.touches += 1 }
-            swipes.didClear = { [modules] in modules.cleared.canUndo($0) }
-            swipes.start()
-        }
-        .onDisappear { swipes.stop() }
-        .onChange(of: [banners.isEmpty ? top : banner, height - bottom, height - banner], initial: true) { _, new in
-            (swipes.area, swipes.pileHeight) = (new[0]...max(new[1], new[0]), new[2])
-        }
+            .onDisappear { swipes.stop() }
+            .onChange(of: [top, height - bottom, height], initial: true) { _, new in
+                (swipes.area, swipes.pileHeight) = (new[0]...max(new[1], new[0]), new[2])
+            }
     }
 
     private func pile(height: CGFloat, top: CGFloat) -> some View {
@@ -94,6 +80,10 @@ struct StackView: View {
                 } action: { if place.move(to: $0) { stayAtEnd(scroll) } }
             }
             .simultaneousGesture(TapGesture().onEnded { place.touches += 1 })
+            // It was opened from the dock, the settings or a card further back.
+            .onChange(of: front?.rank == .setup) { _, isSetup in
+                if isSetup { goToEnd(scroll) }
+            }
             // Touchscreen: scrolling is by swipe, so the scroll bar only takes width.
             .scrollIndicators(.never)
             // The pile's front is at the bottom.
@@ -273,7 +263,8 @@ private struct PileCard: View {
             $0.size.height > openHeight - 4 ? .open : $0.size.height > closedHeight + 4 ? .partly : .closed
         } action: { state = $0 }
         // The next card still covers a part of it. The front one may be half off the screen.
-        .contentShape(Rectangle()).onTapGesture { if isFront || state == .partly { tap() } }.opensOnFirstClick()
+        // In a setup, taller than the screen, the user may have scrolled to what's next to do.
+        .contentShape(Rectangle()).onTapGesture { if isFront ? card.rank != .setup : state == .partly { tap() } }.opensOnFirstClick()
         .mask { RoundedRectangle(cornerRadius: Theme.Radius.dock, style: .continuous).padding(.bottom, -tail) }
         .boardCard(card.rank, tail: tail)
         .inPile(closedHeight: isFront ? 0 : closedHeight, isDimmed: card.rank != .needsYou && card.rank != .past)

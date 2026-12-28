@@ -222,8 +222,8 @@ final class SidePanel: ObservableObject {
                 let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
                 MainActor.assumeIsolated {
                     // Just after it opened, that's the app that had the focus before.
-                    guard let self, !self.isPinned, app?.processIdentifier != getpid(),
-                          Date().timeIntervalSince(self.opened) > 1 else { return }
+                    guard let self, self.isOpen, app?.processIdentifier != getpid(),
+                          Date().timeIntervalSince(self.opened) > 1, !self.staysOpen else { return }
                     self.close()
                 }
             }
@@ -251,10 +251,14 @@ final class SidePanel: ObservableObject {
 
     private func handle(_ event: NSEvent) {
         if event.type == .mouseMoved { return pointerMoved() }
+        guard isOpen else { return }
         // macOS may report a click on the menu-bar icon here too, but that one is up to the icon.
         let isOnIcon = event.window == nil && Self.contains(event.locationInWindow, Self.iconFrames)
-        if !isPinned, !isOnIcon { close() }
+        if !isOnIcon, !staysOpen { close() }
     }
+
+    /// In the middle of a setup, which sends the user to other windows, it stays too, unless the pointer only came by.
+    private var staysOpen: Bool { isPinned || !followsPointer && modules.enabled.contains { $0.cards.contains { $0.rank == .setup } } }
 
     /// Every screen's menu bar has a copy of the icon, in a window of its own. One that isn't shown, for example without
     /// room next to the notch, can have a place that isn't in any menu bar.
@@ -304,7 +308,7 @@ final class SidePanel: ObservableObject {
         guard leaveTimer?.isValid != true, !isPointerNear else { return }
         leaveTimer = .scheduledTimer(withTimeInterval: 0.4, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.followsPointer, !self.isPinned, !self.isPointerNear else { return }
+                guard let self, self.followsPointer, !self.isPointerNear, !self.staysOpen else { return }
                 self.close()
             }
         }

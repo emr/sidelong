@@ -4,6 +4,7 @@ import SwiftUI
 struct WorkspaceButtons: View {
     @ObservedObject var workspace: WorkspaceSwitcher
     @ObservedObject var store: WorkspaceStore
+    @ObservedObject var agents: AgentStore
 
     var body: some View {
         let computers = workspace.computers
@@ -38,7 +39,7 @@ struct WorkspaceButtons: View {
 
     private func button(_ id: ComputerID) -> some View {
         ComputerButton(name: store.name(of: id), os: store.computer(id)?.os, isCurrent: workspace.current == id, isOn: store.isConnected(id),
-                       isStacked: workspace.computers.count == 3) { workspace.switchTo(id) }
+                       isStacked: workspace.computers.count == 3, agents: id == .mac ? agents.sessions : store.agents[id]?.sessions ?? []) { workspace.switchTo(id) }
     }
 }
 
@@ -50,6 +51,8 @@ private struct ComputerButton: View {
     let isCurrent: Bool, isOn: Bool
     /// Three in a row leave no room for a name next to its icon.
     let isStacked: Bool
+    /// Its AI sessions. The user sees on which one an agent waits before switching.
+    var agents: [AgentSession] = []
     let action: () -> Void
 
     var body: some View {
@@ -64,6 +67,14 @@ private struct ComputerButton: View {
                 if !isOn {
                     Image(systemName: "power").font(.boardSmall).foregroundStyle(isCurrent ? Theme.selectedInk : Theme.secondary).padding(10)
                         .accessibilityLabel("Not connected")
+                } else {
+                    let asking = agents.filter { $0.status == .waiting }.count, isWorking = agents.contains { $0.status == .busy }
+                    if asking > 0 || isWorking {
+                        // On the selected button the colors of agents can't be read.
+                        Image(systemName: asking > 0 ? "hand.raised.fill" : "circle.fill").font(.system(size: asking > 0 ? 13 : 8))
+                            .foregroundStyle(isCurrent ? Theme.selectedInk : asking > 0 ? Theme.attentionMark : Theme.running).padding(10)
+                            .accessibilityLabel(asking > 0 ? "\(asking) need you" : "Agents at work")
+                    }
                 }
             }
         }
@@ -108,11 +119,7 @@ struct MemberSetup: View {
 
     var body: some View {
         SetupCard {
-            HStack(spacing: 8) {
-                Text("Workspace").font(.boardTitle)
-                Spacer(minLength: 4)
-                SetupButton("Done", isMain: true) { store.endSetup() }
-            }
+            SetupTitle()
             HStack(spacing: 8) {
                 ComputerIcon(os: "mac", size: 14).foregroundStyle(Theme.secondary).frame(width: 20)
                 Text(member.main?.name ?? "").lineLimit(1)
@@ -124,25 +131,32 @@ struct MemberSetup: View {
             if let p = member.problem { ProblemLine(text: p) }
             MemberProblems(devices: devices)
             Text("This Mac switches along. Set up the rest there.").foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
+            DoneButton(store: store)
         }
     }
 }
 
 /// The first launch asks once. Nothing touches the network before the answer.
-struct WorkspaceIntro: View {
+struct WorkspaceOffer: View {
     let module: DisplaysModule
+    let isOpen: Bool
+    @EnvironmentObject private var swipes: Swipes
+    @Environment(\.swipedCard) private var card
 
     var body: some View {
         SetupCard {
-            HStack(spacing: 8) {
-                Image(systemName: "rectangle.connected.to.line.below").foregroundStyle(Theme.data)
-                Text("Other computers at this desk?").font(.boardTitle)
+            HStack(spacing: 9) {
+                SetupTitle(text: "Other computers at this desk?")
+                if !isOpen { Image(systemName: "plus.circle.fill").font(.system(size: 18)).foregroundStyle(Theme.data) }
             }
-            Text("Switch the monitor, keyboard and mouse between them together.").foregroundStyle(Theme.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) {
-                SetupButton("Find them", isMain: true) { module.setUpWorkspace(true) }
-                SetupButton("Not now") { module.setUpWorkspace(false) }
+            if isOpen {
+                Text("Switch the monitor, keyboard and mouse between them together.").font(.system(size: 15)).foregroundStyle(Theme.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 10) {
+                    Button("Find Them") { module.setUpWorkspace(true) }.buttonStyle(CardButtonStyle(isMain: true))
+                    Button("Not Now") { swipes.clear(card) }.buttonStyle(CardButtonStyle())
+                }
+                .opensOnFirstClick()
             }
         }
     }
@@ -162,19 +176,20 @@ struct WorkspaceSetup: View {
     var body: some View {
         let desk = Desk(store.config, current: workspace.current, shows: workspace.shows, away: workspace.away, isOn: store.isConnected)
         SetupCard {
-            HStack(spacing: 8) {
-                Text("Workspace").font(.boardTitle)
-                if store.isScanning { ProgressView().controlSize(.small).accessibilityLabel("Looking for computers") }
-                Spacer(minLength: 4)
-                SetupButton("Done", isMain: workspace.isActive) { store.endSetup() }
-            }
-            if let p = store.problem ?? member.problem { ProblemLine(text: p) }
-            if let j = member.joining { joining(j) }
-            ForEach(store.requests) { request($0) }
+            SetupTitle(isBusy: store.isScanning)
             DeskMap(desk: desk, workspace: workspace, store: store) { toggle("") }
             if workspace.isActive {
                 monitors
                 devices
+                ForEach(store.outdated) { c in
+                    row(c.os, c.name) {
+                        SetupButton("Update") {
+                            os = c.os
+                            toggle(c.id.raw)
+                        }
+                    }
+                    if adding == c.id.raw { command(for: c.name, asksSystem: false, isUpdate: true) }
+                }
             }
             ForEach(store.newMacs.filter { $0.id != member.joining?.mac.id }) { mac in
                 row("mac", mac.name) {
@@ -198,6 +213,11 @@ struct WorkspaceSetup: View {
             }
             if adding == "" { command(for: "the other computer", asksSystem: true) }
             if workspace.isActive, !desk.comeAlong.isEmpty || !desk.byHand.isEmpty { SwitchFlow(desk: desk).padding(.top, 6) }
+            // At the end, which is always in sight, however tall the rest is.
+            if let p = store.problem ?? member.problem { ProblemLine(text: p) }
+            if let j = member.joining { joining(j) }
+            ForEach(store.requests) { request($0) }
+            DoneButton(store: store, isMain: workspace.isActive)
         }
         .onChange(of: store.requests) { _, new in if !new.isEmpty { adding = nil } }
     }
@@ -220,7 +240,7 @@ struct WorkspaceSetup: View {
     // MARK: Computers
 
     /// Sidelong's agent has to run on the other computer: it's the one that sees its monitor, keyboards and AI tools.
-    @ViewBuilder private func command(for name: String, near address: String? = nil, asksSystem: Bool) -> some View {
+    @ViewBuilder private func command(for name: String, near address: String? = nil, asksSystem: Bool, isUpdate: Bool = false) -> some View {
         let command = os == "mac" ? nil : AgentInstall.command(os, mac: NetworkScan.ownAddress(near: address))
         VStack(alignment: .leading, spacing: 8) {
             if asksSystem { TabPicker(options: [("linux", "Linux"), ("windows", "Windows"), ("mac", "Mac")], selection: $os) }
@@ -228,7 +248,7 @@ struct WorkspaceSetup: View {
                  : "Run this in \(os == "windows" ? "PowerShell" : "a terminal") on \(name):").fixedSize(horizontal: false, vertical: true)
             if let command {
                 HStack(spacing: 8) {
-                    Text(command).font(.system(size: 12, design: .monospaced)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    Text(command).font(.system(size: 12, design: .monospaced)).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)
                     Button {
                         NSPasteboard.general.clearContents()
@@ -240,9 +260,11 @@ struct WorkspaceSetup: View {
                     .buttonStyle(.plain).foregroundStyle(Theme.data).accessibilityLabel("Copy")
                 }
             }
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text("Then a code shows up here.").foregroundStyle(Theme.secondary)
+            if !isUpdate {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Then a code shows up here.").foregroundStyle(Theme.secondary)
+                }
             }
         }
         .padding(10).frame(maxWidth: .infinity, alignment: .leading).background(RoundedRectangle(cornerRadius: 8).fill(Theme.background))
@@ -387,7 +409,7 @@ private struct SetupQuestion<Answers: View>: View {
 }
 
 /// macOS only lets Sidelong do this once the user allows it in System Settings.
-private struct InputMonitoringProblem: View {
+struct InputMonitoringProblem: View {
     let text: String
 
     var body: some View {
@@ -433,13 +455,36 @@ struct ComputerIcon: View {
     }
 }
 
-private struct SetupCard<Content: View>: View {
+struct SetupCard<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) { content }
-            .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).fill(Theme.surface))
+            .padding(.horizontal, 18).padding(.top, 13).padding(.bottom, 14).frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct SetupTitle: View {
+    var text = "Workspace"
+    var isBusy = false
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Image(systemName: "rectangle.connected.to.line.below").font(.system(size: 17)).foregroundStyle(Theme.data)
+            Text(text).font(.system(size: 18, weight: .semibold)).lineLimit(1)
+            Spacer(minLength: 4)
+            if isBusy { ProgressView().controlSize(.small).accessibilityLabel("Looking for computers") }
+        }
+    }
+}
+
+/// At the bottom, like the buttons of every card.
+private struct DoneButton: View {
+    let store: WorkspaceStore
+    var isMain = true
+
+    var body: some View {
+        Button("Done") { withAnimation(.snappy) { store.endSetup() } }.buttonStyle(CardButtonStyle(isMain: isMain)).opensOnFirstClick().padding(.top, 6)
     }
 }
 

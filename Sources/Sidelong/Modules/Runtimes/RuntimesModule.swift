@@ -228,6 +228,15 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         return true
     }
 
+    /// What to call the computer of the workspace that a session runs on, when its window can only be on that one's screen.
+    func place(of s: RuntimeSession, on h: RuntimeHost) -> String? {
+        guard !canOpenWindow(of: s), let id = h.computer, workspace.canAsk(for: id) else { return nil }
+        return workspace.name(of: id)
+    }
+
+    /// Moves the monitor, keyboard and mouse there, where the user sees what it asks.
+    func go(to h: RuntimeHost) { h.computer.map(workspace.ask) }
+
     func start() {
         guard timer == nil else { return }
         startedAt = Date()
@@ -542,6 +551,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
             guard agent.isConnected else { continue }
             rows[i].isOnline = true
             rows[i].lastSeen = nil
+            rows[i].computer = c.id
             add(agent.sessions, to: &rows[i])
         }
         rows += [cloud.host, copilotTasks.flatMap { CopilotCloud.row($0, now: Date()) }].compactMap { $0 }
