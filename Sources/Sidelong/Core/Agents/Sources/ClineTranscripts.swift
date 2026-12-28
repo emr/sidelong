@@ -42,6 +42,7 @@ struct ClineTranscripts: TranscriptReader {
             let file = root.appendingPathComponent("data/sessions/\(state.id)/\(state.id).messages.json")
             guard AgentFiles.Stamp([file]).size < 8 << 20, let messages = JSONFile.object(file)?.objects("messages"), !messages.isEmpty else { return state }
             var t = state
+            t.answered("", at: nil)
             for m in messages.suffix(12) { Self.add(m, to: &t) }
             if state.turnOver == true { if t.turnOver != true { t.endTurn(at: state.lastActivity) } }
             else if let approval = state.asked.first { t.ask(t.pending.last?.id, .approval, nil, at: approval.since) }

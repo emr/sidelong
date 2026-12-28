@@ -186,7 +186,10 @@ func TestWhatIsSent(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 	x.fail("", now)
-	if s := x.session("codex", 0, now); s.Status != "idle" || s.Failure == "" {
+	if s := x.session("codex", 0, now); s.Status != "busy" {
+		t.Fatalf("it may try again: %+v", s)
+	}
+	if s := x.session("codex", 0, now.Add(20*time.Second)); s.Status != "idle" || s.Failure == "" {
 		t.Fatalf("%+v", s)
 	}
 	// A server runs the sessions of any folder, and the process that a tool names has priority.

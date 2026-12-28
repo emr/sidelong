@@ -74,7 +74,7 @@ func codex(root string) reader {
 					}
 					t.toolStarted(p.str("call_id"), p.str("name"), input, at)
 					if p.str("name") == "request_user_input" {
-						t.ask(p.str("call_id"), answer, firstQuestion(input), at)
+						t.ask(p.str("call_id"), answer, askedIn(input), at)
 					}
 				case "response_item/function_call_output", "response_item/custom_tool_call_output":
 					t.toolFinished(p.str("call_id"), at)
@@ -113,13 +113,6 @@ func codex(root string) reader {
 
 // chatGPT is transcript.app for the sessions of the ChatGPT app: its Codex and Work threads.
 const chatGPT = "chatgpt"
-
-func firstQuestion(input object) string {
-	if all := input.objs("questions"); len(all) > 0 {
-		return all[0].str("question")
-	}
-	return input.str("question")
-}
 
 // codexTitles adds the names of sessions and the projects that the ChatGPT app files them under. They're in a database; older
 // versions have less in it.

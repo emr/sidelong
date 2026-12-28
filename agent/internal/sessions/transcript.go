@@ -76,6 +76,14 @@ func (t *transcript) answered(id string, at time.Time) {
 	t.touch(at)
 }
 
+// askedIn is the question in the arguments of the tool that asks the user.
+func askedIn(input object) string {
+	for _, q := range input.objs("questions") {
+		return q.str("question")
+	}
+	return first(input.str("question"), input.str("message"))
+}
+
 func without(all []question, id string) (left []question) {
 	for _, q := range all {
 		if q.id != id {
@@ -144,6 +152,17 @@ func callSummary(name string, input object) string {
 				line = parts[2]
 			}
 			return toolSummary("Bash", object{"command": line})
+		}
+	}
+	if list, ok := input["commands"].([]any); ok && len(list) > 0 {
+		var all []string
+		for _, x := range list {
+			if s, _ := x.(string); s != "" {
+				all = append(all, s)
+			}
+		}
+		if len(all) > 0 {
+			return toolSummary("Bash", object{"command": strings.Join(all, "; ")})
 		}
 	}
 	for _, key := range []string{"file_path", "path", "absolute_path", "filePath", "target_file"} {
@@ -363,7 +382,8 @@ func (t transcript) session(tool string, pid int32, now time.Time) Session {
 	case t.turnOver == nil:
 		busy = busy || quiet < time.Minute
 	case *t.turnOver:
-		busy = false
+		// Some tools try again by themselves after an error.
+		busy = t.failure != "" && quiet < 15*time.Second
 	default:
 		// Still going, unless it was stopped without a note: an agent rarely says nothing for ten minutes.
 		busy = busy || quiet < 10*time.Minute

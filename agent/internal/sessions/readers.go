@@ -20,7 +20,11 @@ func readers() []reader {
 		codex(folder("CODEX_HOME", ".codex")), gemini(folder("", ".gemini/tmp")), qwen(folder("", ".qwen/projects")),
 		copilot(folder("COPILOT_HOME", ".copilot")), grok(folder("GROK_HOME", ".grok")), droid(folder("", ".factory/sessions")),
 		amp(dataFolder("amp/threads")), kimi(folder("KIMI_CODE_HOME", ".kimi-code")),
-		openCode(dataFolder("opencode")), goose(gooseFolder()),
+		openCode(dataFolder("opencode")), kilo(dataFolder("kilo")), goose(gooseFolder()), cline(folder("CLINE_DIR", ".cline")),
+		piFamily("pi", filepath.Join(folder("PI_CODING_AGENT_DIR", ".pi/agent"), "sessions"), "pi"),
+		piFamily("oh-my-pi", folder("", ".omp/agent/sessions"), "omp"),
+		piFamily("auggie", folder("", ".augment/sessions-v2"), "auggie", "auggie-v2"),
+		devin(devinFolder()), vibe(folder("VIBE_HOME", ".vibe")),
 	}
 }
 
@@ -185,7 +189,7 @@ func copilot(root string) reader {
 					t.toolStarted(id, data.str("toolName"), input, at)
 					switch data.str("toolName") {
 					case "ask_user":
-						t.ask(id, answer, first(input.str("message"), input.str("question")), at)
+						t.ask(id, answer, askedIn(input), at)
 					case "exit_plan_mode":
 						t.ask(id, approval, "Plan", at)
 					}
@@ -220,9 +224,11 @@ func copilot(root string) reader {
 		}}
 }
 
-// grok: ~/.grok/sessions/<escaped folder>/<session>/updates.jsonl and summary.json.
+// grok: ~/.grok/sessions/<escaped folder>/<session>/updates.jsonl, events.jsonl for the approvals, and summary.json.
+// ~/.grok/active_sessions.json has the open ones with their processes.
 func grok(root string) reader {
-	return reader{tool: "grok", commands: []string{"grok"},
+	events := func(file string) []string { return []string{filepath.Join(filepath.Dir(file), "events.jsonl")} }
+	return reader{tool: "grok", commands: []string{"grok"}, companions: events, tellsProcess: true,
 		files: func() []string { return walk(filepath.Join(root, "sessions"), hasName("updates.jsonl")) },
 		read: func(file string) ([]transcript, bool) {
 			dir := filepath.Dir(file)
@@ -256,16 +262,55 @@ func grok(root string) reader {
 					t.lastEvent, t.turnOver = "thinking", &no
 					t.touch(at)
 				case "tool_call":
-					t.toolStarted(u.str("toolCallId"), u.str("title"), u.obj("rawInput"), at)
+					id, input := u.str("toolCallId"), u.obj("rawInput")
+					t.toolStarted(id, u.str("title"), input, at)
+					switch first(u.obj("_meta").obj("x.ai/tool").str("name"), u.str("title")) {
+					case "ask_user_question":
+						t.ask(id, answer, askedIn(input), at)
+					case "exit_plan_mode":
+						t.ask(id, approval, "Plan", at)
+					}
 				case "tool_call_update":
 					if s := u.str("status"); s == "completed" || s == "failed" {
 						t.toolFinished(u.str("toolCallId"), at)
 					}
 				case "turn_completed":
-					t.endTurn(at)
+					if u.str("stop_reason") == "error" {
+						t.fail(u.str("agent_result"), at)
+					} else {
+						t.endTurn(at)
+					}
 				}
 			})
+			// The requests have no id, but come one after the other.
+			var since time.Time
+			_, latest, _ := ends(events(file)[0], 0, 32<<10)
+			lines(latest, func(o object) {
+				if since = (time.Time{}); o.str("type") == "permission_requested" {
+					since = o.time("ts")
+				}
+			}, `"permission_re`, `"turn_`)
+			if t.goesOn() && len(t.asked) == 0 && !since.IsZero() {
+				id := ""
+				if n := len(t.pending); n > 0 {
+					id = t.pending[n-1].id
+				}
+				t.ask(id, approval, "", since)
+			}
 			return []transcript{t}, true
+		},
+		complete: func(all []transcript) []transcript {
+			data, _ := os.ReadFile(filepath.Join(root, "active_sessions.json"))
+			var open any
+			json.Unmarshal(data, &open)
+			for _, o := range objects(open) {
+				for i := range all {
+					if pid, _ := o["pid"].(float64); pid > 0 && all[i].id == o.str("session_id") {
+						all[i].owner = owner{int32(pid), o.time("opened_at")}
+					}
+				}
+			}
+			return all
 		}}
 }
 
@@ -396,7 +441,7 @@ func kimi(root string) reader {
 					}
 					t.ask(o.str("id"), approval, callSummary(first(request.str("toolName"), "tool"), input), at)
 				case kind == "interaction.request" && o.str("kind") == "question":
-					t.ask(o.str("id"), answer, firstQuestion(o.obj("request")), at)
+					t.ask(o.str("id"), answer, askedIn(o.obj("request")), at)
 				case kind == "interaction.resolved":
 					t.answered(o.str("id"), at)
 				default:
@@ -456,54 +501,6 @@ func openDatabase(file string) (*sql.DB, error) {
 		mode += "&immutable=1"
 	}
 	return sql.Open("sqlite", "file://"+path+mode)
-}
-
-// openCode: ~/.local/share/opencode/opencode*.db.
-func openCode(root string) reader {
-	return reader{tool: "opencode", commands: []string{"opencode"}, companions: writeAheadLog,
-		files: func() []string { hits, _ := filepath.Glob(filepath.Join(root, "opencode*.db")); return hits },
-		read: func(file string) (found []transcript, ok bool) {
-			db, err := openDatabase(file)
-			if err != nil {
-				return nil, false
-			}
-			defer db.Close()
-			tables, ok := query(db, "SELECT name FROM sqlite_master WHERE name IN ('session_v2', 'session_message')")
-			if !ok {
-				return nil, false
-			}
-			sessionTable, messageTable, role := "session", "message", "json_extract(data, '$.role')"
-			if len(tables) == 2 {
-				sessionTable, messageTable, role = "session_v2", "session_message", "type"
-			}
-			all, ok := query(db, "SELECT id, title, directory FROM "+sessionTable+" WHERE parent_id IS NULL ORDER BY time_updated DESC LIMIT 10")
-			for _, s := range all {
-				t := transcript{id: s.str("id"), cwd: s.str("directory"), title: s.str("title")}
-				messages, read := query(db, "SELECT "+role+` AS role, time_created, json_extract(data, '$.time.completed') AS completed,
-					json_extract(data, '$.finish') AS finish FROM `+messageTable+" WHERE session_id = ? ORDER BY time_created DESC LIMIT 6", t.id)
-				ok = ok && read
-				for i := len(messages) - 1; i >= 0; i-- {
-					m := messages[i]
-					switch m.str("role") {
-					case "user":
-						t.prompt("", m.time("time_created"))
-					case "assistant":
-						done := m.time("completed")
-						t.lastEvent = "text"
-						t.touch(m.time("time_created"))
-						t.touch(done)
-						// Each step of a turn is a message of its own; "tool-calls" means another one follows.
-						if !done.IsZero() && m.str("finish") != "tool-calls" {
-							t.endTurn(time.Time{})
-						} else {
-							t.turnOver = &no
-						}
-					}
-				}
-				found = append(found, t)
-			}
-			return found, ok
-		}}
 }
 
 func gooseFolder() string {
