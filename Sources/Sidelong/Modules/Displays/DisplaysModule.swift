@@ -13,6 +13,7 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     /// The computers of this desk, when the user has set them up. It then takes the place of a shared monitor from the
     /// older setup file.
     let workspace: WorkspaceSwitcher
+    let shared: SharedMonitorSwitcher
     var store: WorkspaceStore { workspace.store }
     /// This Mac's part in another Mac's workspace, when it joined one.
     let devices: MemberDevices
@@ -26,13 +27,6 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     private var workspaceChanges: [AnyCancellable] = []
 
     @Published private(set) var screens: [ScreenInfo] = []
-    /// What the shared monitor last reported; nil when unknown.
-    @Published private(set) var current: MonitorInput?
-    /// A switch whose result hasn't been confirmed yet. `current` already shows its target.
-    @Published private(set) var switching: MonitorInput?
-    @Published private(set) var message: String?
-    /// The message goes as soon as the monitor answers.
-    private var messageIsAboutReading = false
     /// Brightness/contrast (0–100) by screen (`ScreenInfo.key`) as last set or read; a missing value isn't known yet.
     @Published private(set) var levels: [String: [LevelControl: Int]] = [:]
     /// Night Shift as last checked; nil if it can't be read (then it's always day).
@@ -55,11 +49,6 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     private var haveAnswered: Set<String> = []
     /// What a screen may not have got, because it didn't answer.
     private var missedLevels: Set<LevelKey> = []
-    /// Status reads run here; a switch runs right away on its own and cancels any read in progress.
-    private let readQueue = DispatchQueue(label: "displays.read", qos: .utility)
-    private let switchQueue = DispatchQueue(label: "displays.switch", qos: .userInteractive)
-    private var readCancellation: DDC.ReadCancellation?
-    private var lastRead = Date.distantPast
     private var timer: Timer?
     private var screenChanges: AnyCancellable?
     /// Level reads and writes, one at a time. While a slider is dragged only the latest value waits to be written.
@@ -93,50 +82,13 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     }
     let keys = LevelKeys()
 
-    /// The monitor follows the keyboards, and the mouse follows the monitor (see "Following the keyboards").
-    @Published var followKeyboard = UserDefaults.standard.object(forKey: "displays.followKeyboard") as? Bool ?? true {
-        didSet {
-            UserDefaults.standard.set(followKeyboard, forKey: "displays.followKeyboard")
-            if followKeyboard { startFollowing() } else { stopFollowing() }
-        }
-    }
-    /// What following last did, for the dashboard.
-    @Published private(set) var followStatus: String?
-    @Published private(set) var keyboardPermission = KeyboardWatcher.hasPermission
-    private let keyboards = KeyboardWatcher()
-    /// Instant notices to and from the PC's watcher; monitor reads are the fallback when it's down.
-    private let pcLink = PCLink()
-    @Published private(set) var pcLinked = false
-    private var following = false
-    /// Reads the monitor's input often while the mouse is here, so the mouse can follow it to the PC.
-    private var mouseWatchTimer: Timer?
-    private var sendingMouse = false
-    private var mouseSentAt = Date.distantPast
-    /// The mouse left because this Mac sent it to the PC, so its next connect here means it came back, not that it
-    /// woke up. Saved, so it survives the app restarting while the mouse is away.
-    private var mouseOnPC = UserDefaults.standard.bool(forKey: "displays.mouseOnPC") {
-        didSet { if mouseOnPC != oldValue { UserDefaults.standard.set(mouseOnPC, forKey: "displays.mouseOnPC") } }
-    }
-    /// The last time the monitor or the mouse was on its way to the PC.
-    private var lastHandOff = Date.distantPast
-    /// The mouse came back while the monitor was thought to be on the Mac: if the next answered read finds it on the
-    /// PC, bring it here rather than send the mouse away again.
-    private var mouseCameBack = false
-    /// A key press on the Mac's keyboard while the monitor was thought to be on the Mac: read it, and switch if it's the PC.
-    private var macIfPCAfterRead = false
-    private var lastStayingCheck = Date.distantPast
-    private let mouseQueue = DispatchQueue(label: "displays.mouse", qos: .userInteractive)
-    /// What the dual-boot PC is running (nil until first checked); decides the mouse's channel there.
-    @Published private(set) var pcSystem: PCSystem?
-    private var pcTimer: Timer?
-    private let pcQueue = DispatchQueue(label: "displays.pc", qos: .utility)
-
     init(workspace store: WorkspaceStore, agents: AgentStore) {
         self.agents = agents
         workspace = WorkspaceSwitcher(store: store)
+        shared = SharedMonitorSwitcher(workspace: workspace)
         devices = MemberDevices(member: store.member, agents: agents)
         for change in [workspace.objectWillChange.eraseToAnyPublisher(), store.member.objectWillChange.eraseToAnyPublisher(),
-                       devices.objectWillChange.eraseToAnyPublisher(), store.$config.removeDuplicates().map { _ in }.eraseToAnyPublisher(),
+                       devices.objectWillChange.eraseToAnyPublisher(), shared.objectWillChange.eraseToAnyPublisher(), store.$config.removeDuplicates().map { _ in }.eraseToAnyPublisher(),
                        store.$isUnreadable.removeDuplicates().map { _ in }.eraseToAnyPublisher(),
                        store.$isSettingUp.removeDuplicates().map { _ in }.eraseToAnyPublisher(),
                        store.$requests.map(\.isEmpty).removeDuplicates().map { _ in }.eraseToAnyPublisher()] {
@@ -147,12 +99,6 @@ final class DisplaysModule: MonitorModule, ObservableObject {
             .removeDuplicates().dropFirst().receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.workspaceTurned() }.store(in: &workspaceChanges)
     }
-
-    /// The shared monitor of the older setup file is in use.
-    var usesSetupFile: Bool { SharedMonitor.isConfigured && !workspace.isActive && !isMember }
-
-    /// Devices to follow are set up.
-    var canFollow: Bool { usesSetupFile && DisplaysSetup.current?.follows ?? false }
 
     /// What to call a computer of the workspace that this Mac joined.
     func name(_ c: AgentMessage.Workspace.Computer) -> String { member.isThisMac(c.id) ? "This Mac" : c.name }
@@ -198,13 +144,7 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     private func workspaceTurned() {
         guard timer != nil else { return }
         watchAgents(workspace.isActive)
-        if workspace.isActive || isMember {
-            stopFollowing()
-            readCancellation?.cancel()
-            readCancellation = nil
-        } else if followKeyboard {
-            startFollowing()
-        }
+        shared.workspaceTurned()
     }
 
     /// For the mark on this Mac's button, also while the modules that show the agents are off.
@@ -214,16 +154,15 @@ final class DisplaysModule: MonitorModule, ObservableObject {
         if isOn { agents.start() } else { agents.stop() }
     }
 
-    func makeDock() -> AnyView? { AnyView(DisplaysView(module: self)) }
-    func makeSettings() -> AnyView? { AnyView(DisplaysSettings(module: self, keys: keys)) }
-    func makeMenuItems() -> AnyView? { AnyView(DisplaysMenuItems(module: self)) }
+    func makeDock() -> AnyView? { AnyView(DisplaysView(module: self, shared: shared)) }
+    func makeSettings() -> AnyView? { AnyView(DisplaysSettings(module: self, shared: shared, keys: keys)) }
+    func makeMenuItems() -> AnyView? { AnyView(DisplaysMenuItems(module: self, shared: shared)) }
 
     func start() {
         DDC.screensChanged()        // nobody noticed while this was off
         devices.start()
         workspace.start()
         watchAgents(workspace.isActive)
-        message = DisplaysSetup.problem
         nightShift = NightShift.isOn()
         refresh(.windowActivated)
         macFollower = MacFollower(at: profiles.desk(night: isNight))
@@ -237,15 +176,11 @@ final class DisplaysModule: MonitorModule, ObservableObject {
         keys.start { [weak self] in self?.changeBrightness(up: $0, ofAll: $1) }
         // Notice switches made with the monitor's buttons or from the PC.
         timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.checkNightShift(); self?.readInput(); self?.readLevels(all: false) }
+            Task { @MainActor in self?.checkNightShift(); self?.shared.readInput(); self?.readLevels(all: false) }
         }
         screenChanges = NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .sink { [weak self] _ in self?.screensChanged() }
-        if followKeyboard { startFollowing() }
-        checkPC()
-        pcTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.checkPC() }
-        }
+        shared.start()
     }
 
     func stop() {
@@ -258,15 +193,12 @@ final class DisplaysModule: MonitorModule, ObservableObject {
         devices.stop()
         watchAgents(false)
         screenChanges = nil
-        pcTimer?.invalidate(); pcTimer = nil
-        stopFollowing()
+        shared.stop()
     }
 
     func refresh(_ reason: RefreshReason) {
-        keyboardPermission = KeyboardWatcher.hasPermission
+        shared.refresh(reason)
         screens = ScreenInfo.all()
-        // Tapping the window to bring it forward shouldn't start a read that the tap's switch then interrupts.
-        if reason == .user || Date().timeIntervalSince(lastRead) > 10 { readInput() }
         readLevels(all: reason == .user || Date().timeIntervalSince(lastLevelRead) >= 60)
         checkNightShift()
         keys.listen()
@@ -505,7 +437,7 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     /// The user may have set a monitor with its own buttons, when the desk was as bright as `desk`. So it's asked before it's
     /// changed, unless Sidelong has just set it, or it wouldn't answer.
     private func readFirst(_ screens: [ScreenInfo], at desk: Int?, _ then: @escaping @MainActor () -> Void) {
-        let now = Date(), asked = readingLevels || switching != nil ? [] : screens.map { ($0, LevelBackend($0)) }.filter { s, backend in
+        let now = Date(), asked = readingLevels || shared.switching != nil ? [] : screens.map { ($0, LevelBackend($0)) }.filter { s, backend in
             !backend.isApple && haveAnswered.contains(s.key) && silentRounds[s.key] == nil && now.timeIntervalSince(lastWrite(s)) > 5
         }
         guard waiting == nil else { waiting?.append(then); return }
@@ -598,7 +530,7 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     private func checkLevel(_ key: LevelKey, _ backend: LevelBackend, _ v: Int) {
         guard !backend.isApple, levelProblems[key.screen] == nil, let written = lastLevelWrite[key] else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-            guard self.lastLevelWrite[key] == written, self.switching == nil else { return }
+            guard self.lastLevelWrite[key] == written, self.shared.switching == nil else { return }
             self.levelQueue.async {
                 func read() -> DDC.Level? { try? backend.read(key.control) }
                 func again() -> DDC.Level? {
@@ -619,7 +551,7 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     /// It told something else. Three seconds later, what it tells is how bright it is.
     private func checkAgain(_ key: LevelKey, _ backend: LevelBackend, _ written: Date) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-            guard self.lastLevelWrite[key] == written, self.switching == nil else { return }
+            guard self.lastLevelWrite[key] == written, self.shared.switching == nil else { return }
             self.levelQueue.async {
                 let answer = try? backend.read(key.control)
                 DispatchQueue.main.async {
@@ -649,7 +581,7 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     /// Reads the screens' levels. Not `all`: those where it costs nothing, e.g. after the brightness keys, and now and then a
     /// monitor that didn't answer.
     private func readLevels(all: Bool) {
-        guard !readingLevels, switching == nil else {
+        guard !readingLevels, shared.switching == nil else {
             if all { readsAgain = true }
             return
         }
@@ -707,7 +639,7 @@ final class DisplaysModule: MonitorModule, ObservableObject {
         } else {
             let rounds = (silentRounds[screen]?.count ?? 0) + 1
             silentRounds[screen] = (rounds, Date())
-            let isFine = haveAnswered.contains(screen) || workspace.isAway(s.identity) || usesSetupFile && current == SharedMonitor.pc && DDC.isLoosely(SharedMonitor.name, s.name)
+            let isFine = haveAnswered.contains(screen) || workspace.isAway(s.identity) || shared.isAway(s)
             if !haveAnswered.contains(screen) { missedAll(s) }
             let problem: LevelProblem? = if case .failure = result { .noLink } else { rounds < 3 ? before : isFine ? nil : .silent }
             if problem != before { levelProblems[screen] = problem }
@@ -728,9 +660,7 @@ final class DisplaysModule: MonitorModule, ObservableObject {
         guard path.count == 2, path[0] == "switch" else { return false }
         if isMember { return switchMember(to: path[1].lowercased()) }
         if workspace.isActive { return workspace.handle(path[1]) }
-        guard usesSetupFile, let input = SharedMonitor.inputs.first(where: { $0.id == path[1] }) else { return false }
-        requestSwitch(input)
-        return true
+        return shared.handle(path[1])
     }
 
     /// A computer's button while this Mac is in another one's workspace.
@@ -745,224 +675,5 @@ final class DisplaysModule: MonitorModule, ObservableObject {
             ?? (name == "pc" ? all.first { $0.os != "mac" && $0.isOn } ?? all.first { $0.os != "mac" } : nil) else { return false }
         switchMember(to: c.id)
         return true
-    }
-
-    /// Like `switchTo`, but one asked for during another switch runs after it instead of being dropped.
-    private func requestSwitch(_ input: MonitorInput) {
-        if switching != nil { queuedSwitch = input } else { switchTo(input) }
-    }
-
-    // MARK: Following the keyboards
-
-    /// The rules: the dashboard buttons, a key on the keyboard that stays with this Mac, and the travelling keyboard
-    /// connecting over Bluetooth to this Mac switch the monitor here; the dashboard's PC button, and on the PC a key on
-    /// the travelling keyboard while it's wired there or that keyboard connecting there, switch it to the PC.
-    /// Each computer only moves the monitor. The mouse (a channel per computer) follows the monitor: only the
-    /// computer it's connected to can send it away, so whichever has it watches the monitor's input and sends it on.
-    /// It also leads once: coming back from the PC (the button under it) brings the monitor here, which needs nothing
-    /// running on the PC. Just waking up here doesn't; then it follows the monitor as usual.
-    /// The PC's half is companions/linux/kvm-follow.py. The keyboard itself can't be switched by software.
-    private func startFollowing() {
-        guard !following, canFollow else { return }
-        following = true
-        keyboards.onTravellingConnected = { [weak self] in self?.travellingKeyboardConnected() }
-        keyboards.onStayingKey = { [weak self] in self?.stayingKeyPressed() }
-        keyboards.onMouseChange = { [weak self] in self?.mouseChanged(connected: $0, initial: $1) }
-        keyboards.start()
-        pcLink.onSystem = { [weak self] in self?.pcDetected($0) }
-        pcLink.onPCTakesMonitor = { [weak self] in self?.pcTookMonitor() }
-        pcLink.onConnectedChange = { [weak self] in self?.pcLinked = $0 }
-        pcLink.start()
-        if !KeyboardWatcher.hasPermission { InputMonitoring.request() }
-        keyboardPermission = KeyboardWatcher.hasPermission
-    }
-
-    private func stopFollowing() {
-        guard following else { return }
-        following = false
-        keyboards.stop()
-        pcLink.stop()
-        mouseChanged(connected: false, initial: false)
-    }
-
-    private func travellingKeyboardConnected() {
-        guard switching != SharedMonitor.mac, switching != nil || current != SharedMonitor.mac else { return }
-        followStatus = "\(KeyboardWatcher.travellingName ?? "Keyboard") connected here: switching to this Mac"
-        requestSwitch(SharedMonitor.mac)
-    }
-
-    private func stayingKeyPressed() {
-        guard switching != SharedMonitor.mac else { return }
-        if switching != nil || current != SharedMonitor.mac {
-            followStatus = "\(KeyboardWatcher.stayingName ?? "Keyboard") used: switching to this Mac"
-            requestSwitch(SharedMonitor.mac)
-        } else if !keyboards.mouseConnected, Date().timeIntervalSince(lastStayingCheck) > 5 {
-            // The mouse is on the PC, so the PC may have taken the monitor since the last read: check first.
-            lastStayingCheck = Date()
-            macIfPCAfterRead = true
-            readInput()
-        }
-    }
-
-    /// While the mouse is here, keep reading the monitor's input, back to back, in case the PC took it without the link
-    /// telling us.
-    private func mouseChanged(connected: Bool, initial: Bool) {
-        mouseWatchTimer?.invalidate()
-        mouseWatchTimer = nil
-        mouseCameBack = false
-        guard following else { return }
-        guard connected else {
-            mouseOnPC = sendingMouse || Date().timeIntervalSince(mouseSentAt) < 5
-            return
-        }
-        let cameBack = mouseOnPC && !initial
-        mouseOnPC = false
-        mouseWatchTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.readInput() }
-        }
-        if cameBack { mouseReturned() }
-    }
-
-    /// The mouse is back from the PC: the monitor comes too. Not while the monitor is only just going to the PC:
-    /// then it's the PC's watcher returning the mouse because it still saw the Mac's picture, or the mouse not
-    /// getting through to the PC, and it's sent there again once the monitor reads as the PC.
-    private func mouseReturned() {
-        guard switching == nil, Date().timeIntervalSince(lastHandOff) > 5 else { return }
-        if current != SharedMonitor.mac {
-            followStatus = "\(KeyboardWatcher.mouseName ?? "Mouse") came back: switching to this Mac"
-            requestSwitch(SharedMonitor.mac)
-        } else {
-            mouseCameBack = true
-        }
-    }
-
-    /// The PC said it's taking the monitor: the mouse goes now, while the monitor is still switching.
-    private func pcTookMonitor() {
-        guard switching == nil else { return }
-        current = SharedMonitor.pc
-        lastHandOff = Date()
-        mouseCameBack = false
-        sendMouseToPC(why: "PC took the monitor")
-    }
-
-    /// Sends the mouse, if it's here, to the PC's channel for the system it's running (as the link or the last
-    /// check said; checked now only if neither is known).
-    private func sendMouseToPC(why: String) {
-        guard following, keyboards.mouseConnected, !sendingMouse else { return }
-        sendingMouse = true
-        lastHandOff = Date()
-        let known = pcSystem, mouse = KeyboardWatcher.mouseName
-        mouseQueue.async {
-            let system = known ?? PCSystem.detect()
-            let result = Result { () -> Void in
-                guard let host = system.mouseHost else { throw LogiHost.Failure.unsupported }
-                guard let mouse else { throw LogiHost.Failure.notConnected }
-                try LogiHost.send(mouse, to: host)
-            }
-            DispatchQueue.main.async {
-                self.sendingMouse = false
-                if PCSystem.host != nil { self.pcDetected(system) }
-                switch result {
-                case .success:
-                    self.mouseSentAt = Date()
-                    self.followStatus = "\(why) (\(system.name)): sent the mouse there"
-                case .failure where system == .off:
-                    self.mouseOnPC = false
-                    self.followStatus = "\(why), but the PC doesn't answer: mouse left here"
-                case .failure(let e):
-                    self.mouseOnPC = false
-                    self.followStatus = "\(why) (\(system.name)). Mouse: \(e.localizedDescription)"
-                }
-            }
-        }
-    }
-
-    // MARK: The PC's system
-
-    private func checkPC() {
-        guard usesSetupFile, PCSystem.host != nil else { return }
-        pcQueue.async {
-            let system = PCSystem.detect()
-            DispatchQueue.main.async { self.pcDetected(system) }
-        }
-    }
-
-    private func pcDetected(_ system: PCSystem) {
-        if pcSystem != system { pcSystem = system }
-    }
-
-    /// A link's switch that arrived while another was running: the latest one runs when that ends.
-    private var queuedSwitch: MonitorInput?
-
-    /// Shows the target at once and writes right away; confirmation happens in the background.
-    func switchTo(_ input: MonitorInput) {
-        guard usesSetupFile, switching == nil else { return }
-        let previous = current
-        readCancellation?.cancel()
-        readCancellation = nil
-        switching = input
-        current = input
-        (message, messageIsAboutReading) = (nil, false)
-        mouseCameBack = false
-        if input == SharedMonitor.pc { lastHandOff = Date() }
-        // Hand the mouse over now rather than after the ~1.5 s confirmation; if the switch fails, the side that
-        // ends up with the mouse sees the monitor elsewhere and sends it back.
-        if input == SharedMonitor.mac { pcLink.macTakesMonitor() } else { sendMouseToPC(why: "Switched to the PC") }
-        switchQueue.async {
-            let result = Result { try DDC.switchInput(SharedMonitor.name, to: input) }
-            DispatchQueue.main.async {
-                self.switching = nil
-                if input == SharedMonitor.pc { self.lastHandOff = Date() }
-                switch result {
-                case .success(true):
-                    break
-                case .success(false):
-                    self.current = previous
-                    self.message = "The monitor didn't switch to \(input.name). Try again."
-                case .failure(let e):
-                    self.current = previous
-                    self.message = e.localizedDescription
-                }
-                if let next = self.queuedSwitch {
-                    self.queuedSwitch = nil
-                    if next != input || self.current != input { self.switchTo(next) }
-                }
-            }
-        }
-    }
-
-    private func readInput() {
-        guard usesSetupFile, switching == nil, readCancellation == nil else { return }
-        let cancellation = DDC.ReadCancellation()
-        readCancellation = cancellation
-        lastRead = Date()
-        readQueue.async {
-            let result = Result { try DDC.readInput(SharedMonitor.name, cancellation: cancellation) }
-            DispatchQueue.main.async {
-                guard self.readCancellation === cancellation else { return }   // cancelled by a switch: its result wins
-                self.readCancellation = nil
-                let macIfPC = self.macIfPCAfterRead
-                self.macIfPCAfterRead = false
-                switch result {
-                case .success(let code?):
-                    if self.messageIsAboutReading { (self.message, self.messageIsAboutReading) = (nil, false) }
-                    self.current = SharedMonitor.inputs.first { $0.readCode == code }
-                    let mouseCameBack = self.mouseCameBack
-                    self.mouseCameBack = false
-                    if macIfPC || mouseCameBack, self.current == SharedMonitor.pc {
-                        self.followStatus = macIfPC ? "\(KeyboardWatcher.stayingName ?? "Keyboard") used: switching to this Mac"
-                            : "\(KeyboardWatcher.mouseName ?? "Mouse") came back: switching to this Mac"
-                        self.switchTo(SharedMonitor.mac)
-                    } else if self.current == SharedMonitor.pc {
-                        // The fallback for when the link didn't say so: the mouse goes there too.
-                        self.sendMouseToPC(why: "Monitor is on the PC")
-                    }
-                case .success(nil):
-                    break   // no reply this time: keep the last known input
-                case .failure(let e):
-                    if self.message == nil { (self.message, self.messageIsAboutReading) = (e.localizedDescription, true) }
-                }
-            }
-        }
     }
 }
