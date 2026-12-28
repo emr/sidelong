@@ -57,7 +57,7 @@ struct PlatformCard: View {
 
     @ViewBuilder private var glance: some View {
         switch status.platform {
-        case .claudeProjects, .orca: GroupTiles(groups: status.groups, isChat: isChat)
+        case .claudeProjects, .orca, .chatGPT: GroupTiles(groups: status.groups, isChat: isChat)
         case .multica: TeamTiles(groups: status.groups, module: module)
         case .tool:
             VStack {

@@ -51,6 +51,8 @@ struct AgentSession: Identifiable, Equatable, Sendable {
     var bridgeSessionId: String? = nil
     let cwd: String
     let project: String
+    /// What the app that runs it calls its project.
+    var group: String? = nil
     /// The session's name, given by the user or the tool.
     var name: String? = nil
     /// The title generated for the conversation.

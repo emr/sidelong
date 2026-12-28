@@ -26,7 +26,7 @@ func TestKiloCode(t *testing.T) {
 			CREATE TABLE session (id TEXT, parent_id TEXT, title TEXT, directory TEXT, time_updated INTEGER);
 			CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT);
 			CREATE TABLE part (id TEXT, message_id TEXT, time_created INTEGER, data TEXT);
-			INSERT INTO session VALUES ('s1', NULL, 'Paint it', '/home/me/paper-lantern', 2);
+			INSERT INTO session VALUES ('s1', NULL, 'Paint it', '/home/me/paper-lantern', 2), ('empty', NULL, 'New session - 1', '/home/me/paper-lantern', 3);
 			INSERT INTO message VALUES ('m1', 's1', 1767348000000, '{"role":"user"}'), ('m2', 's1', 1767348001000, '`+message+`');
 			INSERT INTO part VALUES ('p1', 'm1', 1, '{"type":"text","text":"Paint the lantern"}'), ('p2', 'm2', 3, '`+part+`');`)
 		return only(t, kilo(root))

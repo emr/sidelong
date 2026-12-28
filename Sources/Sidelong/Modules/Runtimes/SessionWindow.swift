@@ -1,13 +1,13 @@
 import AppKit
 
-/// Brings the window where a session runs to the front. The Claude app and Warp have links to the exact session, and Orca
+/// Brings the window where a session runs to the front. The Claude app, the ChatGPT app and Warp have links to the exact session, and Orca
 /// switches to it (`OrcaClient.show`); of other apps the window used last comes up.
 enum SessionWindow {
     static let multicaApp = "ai.multica.desktop", orcaApp = "com.stablyai.orca"
 
     /// Whether there may be something to open. What runs a session is looked up when it's opened.
     static func isKnown(for s: RuntimeSession) -> Bool {
-        s.url != nil || s.local?.pid != nil || s.source == .orca || s.source == .multica
+        s.url != nil || s.local?.link != nil || s.local?.pid != nil || s.source == .orca || s.source == .multica
     }
 
     /// False when no window was found, e.g. for a session inside tmux. For an agent on a paired server, Orca itself comes up.
@@ -17,6 +17,7 @@ enum SessionWindow {
                NSWorkspace.shared.open(link) { return true }
             return NSWorkspace.shared.open(url)
         }
+        if let link = s.local?.link, NSWorkspace.shared.urlForApplication(toOpen: link) != nil { return NSWorkspace.shared.open(link) }
         if let link = s.local?.hostSessionId.flatMap(claudeLink) { return NSWorkspace.shared.open(link) }
         let origin: Origin = if let pid = s.local?.pid { await Task.detached { Origin(of: pid) }.value } else { Origin() }
         let windowed = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.compactMap { app in

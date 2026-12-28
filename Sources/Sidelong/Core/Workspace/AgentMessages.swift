@@ -54,8 +54,8 @@ enum AgentMessage {
     struct Session: Codable, Equatable {
         struct Command: Codable, Equatable { let pid: Int32, command: String, description: String?, started: Double }
         let id: String, tool: String, cwd: String, status: String
-        let pid: Int32?, sessionId: String?, name: String?, title: String?, kind: String?, entrypoint: String?
-        let ancestors: [String]?, isNested: Bool?, since: Double?, waitingFor: String?, needs: String?, pendingTool: String?
+        let pid: Int32?, sessionId: String?, name: String?, title: String?, kind: String?, entrypoint: String?, group: String?
+        let ancestors: [String]?, isNested: Bool?, since: Double?, waitingFor: String?, needs: String?, pendingTool: String?, failure: String?
         let background: String?, lastEvent: String?, lastPrompt: String?, lastReply: String?, lastActivity: Double?
         let commands: [Command]?
 
@@ -66,9 +66,9 @@ enum AgentMessage {
             func date(_ ms: Double?) -> Date? { ms.map { Date(timeIntervalSince1970: $0 / 1000) } }
             return AgentSession(
                 id: "\(computer.raw)/\(id)", tool: AITool.all.first { $0.id == tool } ?? AITool(id: tool, name: tool), sessionId: sessionId,
-                cwd: cwd, project: ProjectName.from(cwd: cwd.replacingOccurrences(of: "\\", with: "/")), name: name, title: title, kind: kind,
+                cwd: cwd, project: ProjectName.from(cwd: cwd.replacingOccurrences(of: "\\", with: "/")), group: group, name: name, title: title, kind: kind,
                 entrypoint: entrypoint, ancestors: ancestors ?? [], isNested: isNested ?? false, status: status, since: date(since),
-                waitingFor: waitingFor, needs: needs, pendingTool: pendingTool, background: background,
+                waitingFor: waitingFor, needs: needs, pendingTool: pendingTool, failure: failure, background: background,
                 lastEvent: lastEvent.flatMap { Self.events[$0] }, lastPrompt: lastPrompt, lastReply: lastReply, lastActivity: date(lastActivity),
                 commands: (commands ?? []).map {
                     .init(pid: $0.pid, command: $0.command, description: $0.description, started: Date(timeIntervalSince1970: $0.started / 1000))
@@ -79,7 +79,7 @@ enum AgentMessage {
         init(_ s: AgentSession) {
             func ms(_ date: Date?) -> Double? { date.map { ($0.timeIntervalSince1970 * 1000).rounded() } }
             (id, tool, cwd, status) = (s.id, s.tool.id, s.cwd, s.status.rawValue)
-            (pid, sessionId, name, title, kind, entrypoint) = (s.pid, s.sessionId, s.name, s.title, s.kind, s.entrypoint)
+            (pid, sessionId, name, title, kind, entrypoint, group, failure) = (s.pid, s.sessionId, s.name, s.title, s.kind, s.entrypoint, s.group, s.failure)
             (ancestors, isNested, since, waitingFor, needs, pendingTool) = (s.ancestors, s.isNested, ms(s.since), s.waitingFor, s.needs, s.pendingTool)
             (background, lastPrompt, lastReply, lastActivity) = (s.background, s.lastPrompt, s.lastReply, ms(s.lastActivity))
             lastEvent = s.lastEvent.flatMap { e in Self.events.first { $0.value == e }?.key }

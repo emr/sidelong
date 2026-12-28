@@ -9,16 +9,17 @@ final class SystemIconTests: XCTestCase {
             XCTAssertEqual(try filled(try XCTUnwrap(SystemIcon.logos[system])), share, accuracy: 0.03)
         }
         let tools = ["claude": 0.398, "claude-code": 0.422, "codex": 0.701, "gemini-cli": 0.308, "copilot-cli": 0.296, "opencode": 0.389, "grok": 0.226,
-                     "qwen-code": 0.498, "amp": 0.401, "goose": 0.418, "kimi-code": 0.253]
+                     "qwen-code": 0.498, "amp": 0.401, "goose": 0.418, "kimi-code": 0.253, "chatgpt": 0.362, "kilo-code": 0.432, "cline": 0.586, "pi": 0.525,
+                     "devin": 0.44, "mistral-vibe": 0.408]
         XCTAssertEqual(Set(ToolLogo.logos.keys), Set(tools.keys))
         for (tool, share) in tools { XCTAssertEqual(try filled(try XCTUnwrap(ToolLogo.logos[tool])), share, accuracy: 0.03, tool) }
-        XCTAssertTrue(Set(tools.keys).subtracting(["claude"]).isSubset(of: AITool.all.map(\.id)))
+        XCTAssertTrue(Set(tools.keys).subtracting(["claude", "chatgpt"]).isSubset(of: AITool.all.map(\.id)))
     }
 
     /// macOS has no symbol for a name it doesn't know, and shows nothing.
     @MainActor
     func testTheMarksAreSymbols() {
-        for name in PlatformStatus.Mark.allCases.flatMap({ [$0.symbol] + ($0.bubble.map { [$0] } ?? []) }) + AITool.all.map(\.symbol) + ["arrow.triangle.branch", "chevron.up"] {
+        for name in PlatformStatus.Mark.allCases.flatMap({ [$0.symbol] + ($0.bubble.map { [$0] } ?? []) }) + AITool.all.map(\.symbol) + ["cloud", "bubble.left.fill", "arrow.triangle.branch", "chevron.up"] {
             XCTAssertNotNil(NSImage(systemSymbolName: name, accessibilityDescription: nil), name)
         }
     }

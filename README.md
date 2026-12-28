@@ -35,8 +35,8 @@ A pile of cards, with what matters most in front, at the bottom of the screen wh
   <img src="docs/images/dashboard-light.png" alt="The dashboard in light" width="45%">
 </p>
 
-- **What needs you** is in front, in yellow. Open brings you to the window the agent runs in, and Later puts the next card in front. In the Claude app, Warp and Orca's bots that's the exact session, in other apps the window you used last. Threads of the same Claude project share one card.
-- **Agents** have a card for each platform they run on, and it looks like that platform: your Claude projects with how their threads are doing, your Multica team on its machines, Orca's bots with their chats, and the sessions of Claude Code, Codex and the other tools with when they worked in the last two hours. The marks have the same colors on all of them: a yellow hand needs you, a coral triangle failed, a green dot works, and a violet check is finished. Orca's chats are speech bubbles. A green ring fills up as a thread gets through its checklist. Tap a row for what's behind it: a project shows its threads, and a thread opens in Claude. A platform where all is quiet is a single line further back. Put Away tells Sidelong that you've read what finished.
+- **What needs you** is in front, in yellow. Open brings you to the window the agent runs in, and Later puts the next card in front. In the Claude app, the ChatGPT app, Warp and Orca's bots that's the exact session, in other apps the window you used last. Threads of the same Claude project share one card.
+- **Agents** have a card for each platform they run on, and it looks like that platform: your Claude projects with how their threads are doing, your Multica team on its machines, Orca's bots with their chats, the ChatGPT app's projects with their Codex and Work threads, and the sessions of Claude Code, Codex and the other tools with when they worked in the last two hours. The marks have the same colors on all of them: a yellow hand needs you, a coral triangle failed, a green dot works, and a violet check is finished. Orca's chats are speech bubbles. A green ring fills up as a thread gets through its checklist. Tap a row for what's behind it: a project shows its threads, and a thread opens in Claude. A platform where all is quiet is a single line further back. Put Away tells Sidelong that you've read what finished.
 - **Limits:** each bar fills up as you use your plan, and the mark on it is how much of the time has gone. Past the mark, you're using it up faster than time passes: the bar turns coral there if it would run out before the reset.
 - **Usage:** tokens by day, with your projects, models and tools, and what your API accounts cost.
 - **Machines**, if your agents run on several: who's offline, and how many work where.
@@ -60,15 +60,18 @@ Sidelong finds the AI tools you use by itself:
 | Tool | Sessions | Tokens | Plan limits |
 |---|:-:|:-:|:-:|
 | Claude Code | ✓ | ✓ | ✓ |
-| Codex | ✓ | ✓ | ✓ |
+| Codex, also in the ChatGPT app | ✓ | ✓ | ✓ |
 | Gemini CLI | ✓ | ✓ | ✓ |
-| GitHub Copilot CLI | ✓ | ✓ | ✓ |
+| GitHub Copilot: CLI, VS Code, app and cloud agent | ✓ | ✓ | ✓ |
 | Grok Build | ✓ | ✓ | ✓ |
 | Kimi Code | ✓ | ✓ | ✓ |
 | Cursor | | | ✓ |
-| OpenCode, Qwen Code, Amp, Droid, Goose | ✓ | ✓ | |
+| OpenCode, Kilo Code, Qwen Code, Amp, Droid, Goose | ✓ | ✓ | |
+| Cline, Pi, Oh My Pi, Auggie, Devin, Mistral Vibe | ✓ | | |
 
-Only Claude Code tells when a session is waiting for your permission. The other tools show as working or done.
+Not every tool tells when a session is waiting for you. Claude Code, Codex, Copilot, Grok Build, Kimi Code, Cline, Oh My Pi and Mistral Vibe do. OpenCode, Kilo Code, Auggie and Devin do when they ask a question, but not when they wait for your permission. The others show as working or done.
+
+The chats of ChatGPT and the projects they're in are only on OpenAI's servers, which let no other app read them. What the ChatGPT app does on your computer is what Sidelong shows: its Codex and Work threads, by project. The tasks of Copilot's cloud agent come from the [GitHub CLI](https://cli.github.com), if it's installed and signed in.
 
 The threads of your [Claude Projects](https://code.claude.com/docs/en/claude-projects) run in Claude's cloud. If you're signed in to Claude Code, Sidelong offers once to show them, on a card. Later, use the button at the top right, under Agent Runtimes. It's off by default, because it sends Claude Code's login to a service that Anthropic hasn't documented and that can stop working at any time, and [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) reserve that login for its own apps. The login runs out after a while and only Claude Code renews it, so use Claude Code now and then.
 
@@ -93,7 +96,7 @@ The panel doesn't replace macOS's Notification Center, which no app can. To open
 
 ## Privacy
 
-There is no tracking and no Sidelong server. Once a day and at launch, Sidelong asks GitHub whether there's a new version; you can turn that off in the settings. Sessions and tokens are read from the tools' own files on your Mac. Plan limits use the login each tool already keeps, which is sent only to that tool's own service, mostly through undocumented endpoints that may change. So does the Claude Projects list, if you turn it on; its answers include what you wrote in the threads, but Sidelong keeps only titles, icons, states, times and how far a checklist is, in memory. For the history, Sidelong saves on your Mac which agents worked in the last 7 days, when, in which projects, the titles of what they worked on, how long they waited for you, and what they said last (at most 300 characters), but nothing that the Claude Projects service answered. With notifications on, macOS gets the title and what the agent asks, and shows them in Notification Center. In a [workspace](#several-computers-at-one-desk), your Mac and your other computers connect directly over your own network, encrypted. They send the names of monitors, keyboards and mice, and titles, folders and one-line summaries of AI sessions, but never whole conversations or which keys you press. To turn a tool off, use the button at the top right. API keys you add stay in your Keychain and are sent only to their provider.
+There is no tracking and no Sidelong server. Once a day and at launch, Sidelong asks GitHub whether there's a new version; you can turn that off in the settings. Sessions and tokens are read from the tools' own files on your Mac. Plan limits use the login each tool already keeps, which is sent only to that tool's own service, mostly through undocumented endpoints that may change. The tasks of Copilot's cloud agent are read by the GitHub CLI with its own login, which Sidelong doesn't see. The Claude Projects list, if you turn it on, uses Claude Code's login; its answers include what you wrote in the threads, but Sidelong keeps only titles, icons, states, times and how far a checklist is, in memory. For the history, Sidelong saves on your Mac which agents worked in the last 7 days, when, in which projects, the titles of what they worked on, how long they waited for you, and what they said last (at most 300 characters), but nothing that the Claude Projects service answered. With notifications on, macOS gets the title and what the agent asks, and shows them in Notification Center. In a [workspace](#several-computers-at-one-desk), your Mac and your other computers connect directly over your own network, encrypted. They send the names of monitors, keyboards and mice, and titles, folders and one-line summaries of AI sessions, but never whole conversations or which keys you press. To turn a tool off, use the button at the top right. API keys you add stay in your Keychain and are sent only to their provider.
 
 ## License
 

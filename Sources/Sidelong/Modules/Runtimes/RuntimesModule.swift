@@ -6,7 +6,8 @@ import Combine
 /// paired servers; this account's other AI coding sessions (terminal, IDE, desktop app) come from the tools
 /// themselves (`AgentStore`), and those on the other computers of the workspace from Sidelong's agent there
 /// (`WorkspaceStore`). An account on a machine is one row, whichever of them runs agents there. The threads of the
-/// user's Claude Projects, which run in the cloud, are a row of their own, once turned on.
+/// user's Claude Projects, which run in the cloud, are a row of their own, once turned on, and so are the tasks of GitHub's
+/// Copilot agent (`CopilotCloud`).
 @MainActor
 final class RuntimesModule: ObservableObject, MonitorModule {
     let id = "runtimes"
@@ -40,15 +41,16 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     /// How long the start waits for a slow source, and for the workspace's computers, which may be off.
     private static let startLimit: TimeInterval = 8, computersLimit: TimeInterval = 3
     private static let homesKey = "runtimes.homes", projectsKey = "runtimes.claudeProjects", offerKey = "runtimes.claudeProjectsOffered", historyKey = "runtimes.history"
+    private static let copilotKey = "runtimes.copilotCloud"
     private static let projectsName = RuntimeSession.Source.claudeProjects.rawValue
 
-    private let multica = MulticaClient(), orca = OrcaClient(), claudeProjects = ClaudeProjectsClient()
+    private let multica = MulticaClient(), orca = OrcaClient(), claudeProjects = ClaudeProjectsClient(), copilotCloud = CopilotCloud()
     private let agents: AgentStore
     private var localSessions: [AgentSession] = []
     private var agentUpdates: [AnyCancellable] = []
     private var timer: Timer?
     private var startedAt = Date.distantPast
-    private var multicaPoll = Poll(), orcaPoll = Poll(), serverPoll = Poll(), projectsPoll = Poll()
+    private var multicaPoll = Poll(), orcaPoll = Poll(), serverPoll = Poll(), projectsPoll = Poll(), copilotPoll = Poll()
     private var lastFullRead = Date.distantPast, lastServerList = Date.distantPast
     private var snapshot: MulticaClient.Snapshot?
     private var orcaAgents: [OrcaClient.Agent] = []
@@ -56,6 +58,8 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     private var orcaServerStates: [String: OrcaServerState] = [:]
     private var projectThreads: [ClaudeProjectsClient.Thread] = []
     private var projectAlerts = ClaudeCloud.Alerts()
+    /// Nil until they were read once: without a plan or a login they can't be, which is no problem.
+    private var copilotTasks: [CopilotCloud.Task]?
     /// Set after Claude's service asked to wait: no calls until then, not even for the refresh button.
     private var projectsBreak = Date.distantPast
     private var historySaving: Task<Void, Never>?
@@ -203,10 +207,11 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         let minAge: TimeInterval = reason == .user ? 0 : 5
         func hurry(_ p: inout Poll) { if Date().timeIntervalSince(p.last) >= minAge { p.due = .distantPast } }
         hurry(&multicaPoll); hurry(&orcaPoll); hurry(&serverPoll)
-        // Claude's service is asked less often: a window that comes to the front doesn't shorten the wait after an error.
+        // Services in the cloud are asked less often: a window that comes to the front doesn't shorten the wait after an error.
         if reason == .user || failures[Self.projectsName] == nil && Date().timeIntervalSince(projectsPoll.last) >= 60 {
             projectsPoll.due = .distantPast
         }
+        if reason == .user || copilotTasks != nil && Date().timeIntervalSince(copilotPoll.last) >= 60 { copilotPoll.due = .distantPast }
         if timer != nil { pollIfDue(); agents.scan() }
     }
 
@@ -244,6 +249,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         run(\.orcaPoll) { await $0.readOrca() }
         run(\.serverPoll) { await $0.readOrcaServers() }
         run(\.projectsPoll) { await $0.readProjects() }
+        run(\.copilotPoll) { await $0.readCopilotTasks() }
         updateLoading()
     }
 
@@ -271,6 +277,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
             workspace.agents[c.id].map { !$0.tools.isEmpty || !$0.sessions.isEmpty } ?? false
         }
         let isRead = agents.hasScanned && [multicaPoll, orcaPoll, serverPoll, projectsPoll].allSatisfy(\.hasRun)
+            && (copilotPoll.hasRun || !UserDefaults.standard.bool(forKey: Self.copilotKey))
             && (haveComputersTold || age >= Self.computersLimit)
         if isRead || age >= Self.startLimit { isLoading = false }
     }
@@ -356,6 +363,21 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         return step.problem == nil && hasNewCloudQuestion ? min(step.wait, ClaudeCloud.activeWait) : step.wait
     }
 
+    private func readCopilotTasks() async -> TimeInterval {
+        guard CopilotCloud.toolPath != nil else { return 300 }
+        do {
+            let tasks = try await copilotCloud.tasks()
+            copilotTasks = tasks
+            UserDefaults.standard.set(!tasks.isEmpty, forKey: Self.copilotKey)
+            failures[RuntimeSession.Source.copilotCloud.rawValue] = nil
+            return CopilotCloud.wait(after: tasks)
+        } catch {
+            let problem = error.localizedDescription, isOffline = problem.contains("error connecting")
+            failures[RuntimeSession.Source.copilotCloud.rawValue] = copilotTasks == nil || isOffline ? nil : problem
+            return copilotTasks == nil && !isOffline ? 6 * 3600 : 5 * 60
+        }
+    }
+
     /// A thread asked something in the last minutes that the user hasn't seen. Not for an hour after the service asked for a
     /// break.
     private var hasNewCloudQuestion: Bool {
@@ -422,7 +444,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
             rows[i].lastSeen = nil
             add(agent.sessions, to: &rows[i])
         }
-        if let host = cloud.host { rows.append(host) }
+        rows += [cloud.host, copilotTasks.flatMap { CopilotCloud.row($0, now: Date()) }].compactMap { $0 }
         for i in rows.indices {
             rows[i].sessions.sort {
                 $0.state != $1.state ? $0.state.rawValue < $1.state.rawValue
@@ -526,6 +548,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     private static func launcher(of s: AgentSession) -> RuntimeSession.Source? {
         if s.isNested { return .local }
         if s.entrypoint == "orca" { return .orca }
+        if s.entrypoint == CodexTranscripts.chatGPT { return .local }
         for path in s.ancestors {
             // Also on the other computers: "…\\Orca.exe", or "orca" in an AppImage.
             let name = path.split { $0 == "/" || $0 == "\\" }.last?.lowercased() ?? ""
@@ -535,6 +558,8 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         }
         return s.ancestors.isEmpty ? nil : .local
     }
+
+    private static func isFailed(_ s: AgentSession, _ state: RuntimeSession.State) -> Bool { state == .done && s.failure != nil }
 
     /// The AI coding sessions of an account: this one's, or one on another computer of the workspace. Multica and Orca run the same tools: a session they started adds its details
     /// to their line instead of a line of its own. Neither gives the tool's session id or pid while it runs, so the
@@ -571,6 +596,10 @@ final class RuntimesModule: ObservableObject, MonitorModule {
                 } else if state == .needsYou {
                     // Both say it needs you, but only the tool says what for.
                     row.sessions[i].activity = s.headline
+                } else if state == .done, row.sessions[i].state == .done, let failure = s.failure {
+                    // Neither tells that it stopped with an error.
+                    row.sessions[i].isFailed = true
+                    row.sessions[i].activity = failure
                 } else if state == .done || state == nil, row.sessions[i].state == .done, row.sessions[i].activity == nil {
                     row.sessions[i].activity = s.lastReply
                 }
@@ -582,18 +611,18 @@ final class RuntimesModule: ObservableObject, MonitorModule {
                 let agent = row.idle.remove(at: i)
                 row.sessions.append(RuntimeSession(id: agent.id, source: .orca, agent: agent.name, title: s.title ?? s.name,
                                                    state: state, since: s.since, activity: s.headline,
-                                                   folder: agent.folder, local: s, isBot: agent.isBot))
+                                                   folder: agent.folder, local: s, isFailed: Self.isFailed(s, state), isBot: agent.isBot))
                 continue
             }
             // Multica keeps a finished run's process for a while, and lists its agent as idle itself. So does Orca with a bot's chats.
             if launcher == .multica, s.status == .idle, snapshot != nil { continue }
             if launcher == .orca, state == nil, chatFolders.contains(where: { isIn($0, s) }) { continue }
-            let title = s.title ?? s.name, starter = launcher == .local ? nil : launcher
+            let name = s.group ?? s.project, title = s.title ?? s.name, starter = launcher == .local ? nil : launcher
             if let state {
-                row.sessions.append(RuntimeSession(id: s.id, source: .local, agent: s.project, launcher: starter, title: title, state: state,
-                                                   since: s.since, activity: s.headline, folder: s.cwd, local: s))
+                row.sessions.append(RuntimeSession(id: s.id, source: .local, agent: name, launcher: starter, title: title, state: state,
+                                                   since: s.since, activity: s.headline, folder: s.cwd, local: s, isFailed: Self.isFailed(s, state)))
             } else if launcher == .local || !idleFolders.contains(where: { isIn($0, s) }) {
-                row.idle.append(IdleAgent(id: s.id, name: s.project, title: title, source: .local, launcher: starter, folder: s.cwd, lastActive: s.since,
+                row.idle.append(IdleAgent(id: s.id, name: name, title: title, source: .local, launcher: starter, folder: s.cwd, lastActive: s.since,
                                           local: s))
             }
         }

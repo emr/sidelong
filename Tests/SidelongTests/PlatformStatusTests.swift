@@ -28,6 +28,18 @@ final class PlatformStatusTests: XCTestCase {
         XCTAssertEqual(Set(AgentPlatform.all.map(\.id)).count, AgentPlatform.all.count)
     }
 
+    /// The ChatGPT app runs Codex, and has its threads in projects.
+    func testChatGPT() {
+        func thread(_ id: String, _ agent: String, _ state: RuntimeSession.State) -> RuntimeSession {
+            let codex = AgentSession(id: id, tool: .codex, cwd: "/tmp/x", project: "x", group: agent, entrypoint: CodexTranscripts.chatGPT, status: .busy)
+            return RuntimeSession(id: id, source: .local, agent: agent, title: id, state: state, since: ago(1), folder: nil, local: codex)
+        }
+        let all = platforms([thread("1", "Garden", .running), session("2", .local, "x", .running, tool: .codex), thread("3", "Garden", .needsYou), thread("4", "Atlas", .done)])
+        XCTAssertEqual(all.map(\.platform.name), ["ChatGPT", "Codex"])
+        XCTAssertEqual(all[0].groups.map(\.name), ["Atlas", "Garden"])
+        XCTAssertEqual(all[0].groups.map { $0.items.map(\.id) }, [["4"], ["3", "1"]])
+    }
+
     func testAToolThatOnlyAnotherComputerKnows() {
         let all = platforms([session("1", .local, "atlas", .running, tool: AITool(id: "new", name: "New Tool")), session("2", .local, "atlas", .running, tool: .codex)])
         XCTAssertEqual(all.map(\.platform.name), ["Codex", "New Tool"])

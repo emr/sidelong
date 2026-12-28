@@ -246,7 +246,7 @@ final class TranscriptSource: AgentSessionSource, @unchecked Sendable {
         // Some tools log a request also when it's approved right away, by a rule.
         let question = t.asked.first { now.timeIntervalSince($0.since ?? .distantPast) >= 2 }
         return AgentSession(id: "\(tool.id):\(t.id)", tool: tool, pid: pid, sessionId: t.id, cwd: t.cwd ?? "?",
-                            project: t.group ?? ProjectName.from(cwd: t.cwd ?? "?"), title: t.title, entrypoint: t.app, link: t.link,
+                            project: ProjectName.from(cwd: t.cwd ?? "?"), group: t.group, title: t.title, entrypoint: t.app, link: t.link,
                             status: question != nil ? .waiting : busy ? .busy : .idle,
                             since: question.map { $0.since ?? t.lastActivity } ?? (busy ? t.turnStarted ?? t.lastActivity : t.lastActivity),
                             waitingFor: question?.kind.rawValue, pendingTool: question.map(\.text) ?? (busy ? t.pending.last?.summary : nil),

@@ -45,6 +45,10 @@ func openCodeLike(tool, root, name string, commands ...string) reader {
 					json_extract(data, '$.error.data.message') AS reason
 					FROM `+messageTable+" WHERE session_id = ? ORDER BY time_created DESC LIMIT 6", t.id)
 				ok = ok && read
+				// One whose first prompt was never sent would hide the session that goes on in its folder.
+				if len(messages) == 0 {
+					continue
+				}
 				for i := len(messages) - 1; i >= 0; i-- {
 					var parts []object
 					if has["part"] && !isNew {

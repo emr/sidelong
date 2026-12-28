@@ -65,13 +65,13 @@ extension RuntimesModule {
         switch s.source {
         case .multica: s.historyIds(on: h).first ?? s.id
         case .claudeProjects: "\(h.id)|\(s.agent)"
-        case .orca, .local: s.id
+        case .orca, .local, .copilotCloud: s.id
         }
     }
 
     /// This Mac's agents need no logo.
     private func icon(of h: RuntimeHost) -> AnyView? {
-        h.isCurrent ? nil : h.isCloud ? AnyView(PlatformLogo(platform: .claudeProjects, size: 14)) : AnyView(HostIcon(host: h))
+        h.isCurrent ? nil : h.id == ClaudeCloud.hostId ? AnyView(PlatformLogo(platform: .claudeProjects, size: 14)) : AnyView(HostIcon(host: h))
     }
 }
 

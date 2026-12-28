@@ -59,7 +59,9 @@ Sources/Sidelong/
     Agents/         this account's AI coding sessions, shared by the modules through one AgentStore (made in
                     ModuleCatalog). AITool lists the tools; one AgentSessionSource per tool in Sources/. ClaudeCodeSource
                     reads ~/.claude/sessions/<pid>.json, the transcript's tail and the session's child shell commands;
-                    the others have no such file, so TranscriptSource takes their newest logs while their process runs
+                    the others have no such file, so TranscriptSource takes their newest logs while their process runs.
+                    A TranscriptReader says what waits for the user (`ask`) and what failed, as far as the tool writes that
+                    down. For Codex's approvals CodexServer asks its background server for the state, and never for anything else
   Modules/   one folder per module; modules never import each other's types
     Displays/       brightness and contrast of the screens, plus the workspace: WorkspaceSwitcher feeds the rules with what
                     this Mac (MacInputs, DDC) and the agents see, and does what they say; WorkspaceViews has the setup, with
@@ -76,10 +78,12 @@ Sources/Sidelong/
                     from the folders its runs used. A session that Multica or Orca started is merged into their line.
                     Plain terminal sessions of other accounts aren't visible. ClaudeProjectsClient adds the threads of
                     the user's Claude Projects (cloud) from an undocumented service; off until the user turns it on, which
-                    a card offers once. PlatformStatus sorts all of it by platform (AgentPlatform), for one PlatformCard
-                    each: closed, a picture of its agents that suits the platform, open, a row for each group (a project, a
-                    Multica agent, an Orca bot, a tool's session). PlatformMarks has the marks and the closed pictures. What
-                    needs the user has a yellow card of its own (AgentQuestion), one for all threads of a project.
+                    a card offers once. CopilotCloud adds the tasks of GitHub's agent, through the GitHub CLI. PlatformStatus
+                    sorts all of it by platform (AgentPlatform), for one PlatformCard each: closed, a picture of its agents that
+                    suits the platform, open, a row for each group (a project, a Multica agent, an Orca bot, a tool's session).
+                    Codex's sessions in the ChatGPT app are a platform of their own, by project. PlatformMarks has the marks and
+                    the closed pictures. What needs the user has a yellow card of its own (AgentQuestion), one for all threads of
+                    a project.
                     SessionWindow opens the window a session runs in, with Open on its card. If it needed the
                     user, it then is no longer yellow (SeenSessions). AgentHistory remembers when each agent worked in the last
                     week, on what, what it said at the end and when it waited for the user, because no tool tells: it only
@@ -120,7 +124,7 @@ all of them behind blank cards, so nothing on screen moves.
 ## Adding an AI tool or an API provider
 
 Add the tool to `AITool` and its logo to `Core/ToolLogo.swift`, then whichever of these it has: a `UsageLog` (`UsageLogs.all`), a `LimitsClient`
-(`LimitsClients.all`), a session source (`AgentSources.all()`). An API provider is a `CostService` (`CostServices.all`).
+(`LimitsClients.all`), a session source (`AgentSources.all()`, and its Go twin in `agent/internal/sessions`). An API provider is a `CostService` (`CostServices.all`).
 Views and stores need no change. A tool that isn't installed must cost nothing and show nothing. Test each reader with a
 made-up file in `Tests/`: `swift test`.
 

@@ -197,7 +197,7 @@ final class TranscriptTests: XCTestCase {
         let found = sessions([idle, transcript("b", "/Users/me/b", 7200, over: true)], [ToolProcess(pid: 7, cwd: "/", started: now.addingTimeInterval(-90000))])
         XCTAssertEqual(found.map(\.id), ["codex:a"])
         XCTAssertEqual(found.first?.entrypoint, "chatgpt")
-        XCTAssertEqual(found.first?.project, "Atlas")
+        XCTAssertEqual(found.first?.group, "Atlas")
     }
 
     func testATranscriptThatNamesItsProcessIsOpen() {

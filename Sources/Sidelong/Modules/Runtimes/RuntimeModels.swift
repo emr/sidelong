@@ -36,7 +36,7 @@ struct HomeFolder: Equatable, Sendable {
 /// Something an agent is working on (or just finished) in a runtime.
 struct RuntimeSession: Identifiable, Equatable, Sendable {
     enum Source: String, Sendable {
-        case multica = "Multica", orca = "Orca", local = "This account", claudeProjects = "Claude Projects"
+        case multica = "Multica", orca = "Orca", local = "This account", claudeProjects = "Claude Projects", copilotCloud = "GitHub Copilot"
     }
     enum State: Int, Sendable {
         case needsYou, running
@@ -77,7 +77,7 @@ struct RuntimeSession: Identifiable, Equatable, Sendable {
     /// A chat with one of Orca's bots, not an agent in a git worktree.
     var isBot = false
 
-    var platform: AgentPlatform { AgentPlatform(launcher ?? source, tool: local?.tool) }
+    var platform: AgentPlatform { AgentPlatform(launcher ?? source, session: local) }
 
     /// The project it works in, as the tools' logs name it.
     var project: String? { local?.project ?? folder.map(ProjectName.from(cwd:)) }
@@ -191,7 +191,7 @@ struct RuntimeHost: Identifiable, Equatable, Sendable {
     var device: String?
     /// The account this app runs in.
     var isCurrent = false
-    /// Not a machine of the user's: Claude's cloud.
+    /// Not a machine of the user's: Claude's or GitHub's cloud.
     var isCloud = false
     var isOnline: Bool
     /// When it was last online; nil while it is.

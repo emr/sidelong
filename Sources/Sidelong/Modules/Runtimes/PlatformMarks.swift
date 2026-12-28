@@ -11,6 +11,7 @@ struct PlatformLogo: View {
             case .claudeProjects: logo(ToolLogo.claude, "cloud.fill")
             case .multica: icon(Self.multica, "person.2.fill")
             case .orca: icon(Self.orca, "bubble.left.and.bubble.right.fill")
+            case .chatGPT: logo(ToolLogo.chatGPT, "bubble.left.fill")
             case .tool(let tool): ToolLogo(tool: tool, size: size)
             }
         }
@@ -185,7 +186,8 @@ struct Tile: View {
     }
 }
 
-/// The name of a machine other than this Mac. Its system's logo tells which one, unless there are more like it.
+/// The name of a machine other than this Mac. Its system's logo tells which one, unless there are more like it. Claude
+/// Projects are always in the cloud, so they don't say it.
 struct MachineName: View {
     let host: RuntimeHost
     @ObservedObject var module: RuntimesModule
@@ -193,14 +195,14 @@ struct MachineName: View {
     var isAlways = false
 
     var body: some View {
-        if isAlways || !host.isCurrent, !host.isCloud {
+        if isAlways || !host.isCurrent, host.id != ClaudeCloud.hostId {
             HostIcon(host: host)
-            if module.machines.filter({ $0.os == host.os }).count > 1 { Text(host.shortName).font(.system(size: 13)).lineLimit(1) }
+            if !host.isCloud, module.machines.filter({ $0.os == host.os }).count > 1 { Text(host.shortName).font(.system(size: 13)).lineLimit(1) }
         }
     }
 }
 
-/// A Claude project's icon or its first letter, or one of Orca's bots or worktrees.
+/// A project's icon or its first letter, or one of Orca's bots or worktrees.
 struct GroupIcon: View {
     let group: PlatformStatus.Group
     let size: CGFloat

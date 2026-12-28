@@ -29,6 +29,8 @@ struct OpenCodeTranscripts: TranscriptReader {
                        json_extract(data, '$.error.name') AS error, json_extract(data, '$.error.data.message') AS reason
                 FROM \(new ? "session_message" : "message") WHERE session_id = ? ORDER BY time_created DESC LIMIT 6
                 """, [id]) ?? []
+            // One whose first prompt was never sent would hide the session that goes on in its folder.
+            guard !messages.isEmpty else { return nil }
             for m in messages.reversed() { add(m, hasParts ? parts(of: m, db) : [], to: &t) }
             return t
         }

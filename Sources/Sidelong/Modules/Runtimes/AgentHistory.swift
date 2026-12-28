@@ -231,7 +231,7 @@ extension RuntimeSession {
         switch source {
         case .multica: ["\(host.id)|\(agent)"]
         case .claudeProjects: [AgentHistory.cloud + id]
-        case .local, .orca: local == nil ? [id] : knownIds
+        case .local, .orca, .copilotCloud: local == nil ? [id] : knownIds
         }
     }
 }
