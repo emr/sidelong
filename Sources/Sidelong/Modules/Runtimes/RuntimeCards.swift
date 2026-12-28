@@ -221,8 +221,7 @@ private struct ResultsCard: View {
     private static let mostClosed = 4, mostOpen = 8
 
     var body: some View {
-        // One more takes no more room than their number.
-        let most = !isOpen ? Self.mostClosed : showsAll ? results.count : Self.mostOpen, shown = results.count > most + 1 ? Array(results.prefix(most)) : results
+        let shown = results.shortened(to: !isOpen ? Self.mostClosed : showsAll ? results.count : Self.mostOpen)
         VStack(alignment: .leading, spacing: isOpen ? 6 : 4) {
             ForEach(shown) { if isOpen { row($0) } else { line($0) } }
             if shown.count < results.count {
