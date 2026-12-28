@@ -142,6 +142,12 @@ final class WorkHistoryTests: XCTestCase {
         XCTAssertEqual(pieces.map(\.waited), [0, 90 * 60])
     }
 
+    func testOneMoreTakesNoMoreRoomThanTheButton() {
+        XCTAssertEqual((3...7).map { Array(1...$0).shortened(to: 4).count }, [3, 4, 5, 4, 4])
+        XCTAssertEqual([3, 1, 2].shortened(to: 1), [3], "the first ones")
+        XCTAssertEqual([Int]().shortened(to: 4), [])
+    }
+
     func testDaysBeginAtFour() {
         let starts = WorkDay.starts(now: utc("2026-01-05T03:00:00Z"), in: calendar)
         XCTAssertEqual(starts.first, utc("2026-01-04T04:00:00Z"), "the night is part of the day before")

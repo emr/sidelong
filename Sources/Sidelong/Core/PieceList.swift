@@ -8,8 +8,7 @@ struct PieceList: View {
     @State private var showsAll = false
 
     var body: some View {
-        // One more takes no more room than the button.
-        let shown = showsAll || pieces.count < 6 ? pieces : Array(pieces.prefix(4))
+        let shown = showsAll ? pieces : pieces.shortened(to: 4)
         VStack(alignment: .leading, spacing: 10) {
             ForEach(shown) { PieceRow(piece: $0, ago: showsAgo ? PieceRow.ago($0, now: now) : nil) }
             if shown.count < pieces.count {
@@ -17,6 +16,11 @@ struct PieceList: View {
             }
         }
     }
+}
+
+extension Array {
+    /// Its first ones, and the rest behind a button. One more takes no more room than that button, so then it's all of them.
+    func shortened(to most: Int) -> [Element] { count > most + 1 ? Array(prefix(most)) : self }
 }
 
 /// A piece of work, on a bar that's longer the longer it took: what it was, what the agent said at the end, and how long it
