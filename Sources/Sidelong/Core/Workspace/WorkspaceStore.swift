@@ -1,6 +1,5 @@
 import AppKit
 import Combine
-import CryptoKit
 import Network
 
 /// The workspace: which computers belong to it and what their agents tell. One store serves the modules that need it (made in
@@ -197,7 +196,7 @@ final class WorkspaceStore: ObservableObject {
     }
 
     /// Looks for computers again.
-    func look() {
+    private func look() {
         scan?.cancel()
         isScanning = true
         scan = Task { [weak self] in

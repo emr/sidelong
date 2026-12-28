@@ -1,9 +1,8 @@
 import Foundation
 
 /// The sockets of a monitor, by the code that selects each on most monitors.
-enum MonitorPort: Int, CaseIterable, Identifiable {
+enum MonitorPort: Int, CaseIterable {
     case displayPort1 = 15, displayPort2 = 16, hdmi1 = 17, hdmi2 = 18, usbC = 27
-    var id: Int { rawValue }
 
     var title: String {
         switch self {

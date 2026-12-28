@@ -413,7 +413,6 @@ final class WorkspaceModelTests: XCTestCase {
         XCTAssertEqual(try WorkspaceConfig.load(file), config)
         XCTAssertNil(try WorkspaceConfig.load(home.folder("none.json")))
         XCTAssertTrue(try String(contentsOf: file, encoding: .utf8).contains("\"pc\" : {"), "computers are the keys")
-        XCTAssertTrue(config.monitors[0].isReady)
         XCTAssertEqual(config.monitors[0].computers(showing: 3), [pc])
         XCTAssertEqual(config.monitors[0].computers(showing: 17), [.mac])
         XCTAssertEqual(config.monitors[0].computers(showing: 18), [])

@@ -96,7 +96,6 @@ struct WorkspaceConfig: Codable, Equatable, Sendable {
         var staysPut: Bool?
         var id: String { "\(identity.maker)-\(identity.serial)-\(identity.name)" }
 
-        var isReady: Bool { inputs[.mac] != nil && keys.keys.allSatisfy { inputs[$0] != nil } }
         /// Several when a PC starts one of two systems, each with an agent of its own.
         func computers(showing code: Int) -> [ComputerID] {
             let read = inputs.filter { $0.value.read == code }

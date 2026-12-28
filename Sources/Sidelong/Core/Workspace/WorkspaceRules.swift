@@ -5,7 +5,7 @@ import Foundation
 /// Three things move it: a keyboard or mouse that's switched to another computer, a monitor that's switched to another
 /// input (with its own buttons too), and a computer's button in Sidelong. Each moves everything: the shared monitors, and
 /// every keyboard and mouse that software can switch. The last one wins.
-struct WorkspaceRules: Equatable {
+struct WorkspaceRules {
     /// What has to happen for the workspace to be at `to`.
     struct Move: Equatable {
         struct Send: Equatable { let computer: ComputerID, device: String, host: Int }
@@ -44,8 +44,6 @@ struct WorkspaceRules: Equatable {
     static let settling: TimeInterval = 5
 
     init(known: [WorkspaceConfig.Device] = []) { self.known = known }
-
-    static func == (a: Self, b: Self) -> Bool { a.current == b.current && a.known == b.known && a.here == b.here && a.online == b.online }
 
     /// This Mac woke up.
     mutating func wokeUp() { isUnsure = true }
