@@ -134,15 +134,19 @@ func (p process) runs(session time.Time) bool {
 }
 
 // tools returns the processes of the tool whose command is called one of `names`. A launcher and the program it starts
-// count once. One with the argument `serves` is a server.
-func (p *processes) tools(names []string, serves string) (found []process) {
+// count once. One with an argument of `servers` is a server.
+func (p *processes) tools(names, servers []string) (found []process) {
 	hits := map[int32]bool{} // whether it's a server
 	for pid, x := range p.byPID {
 		if slices.Contains(names, x.name) {
 			hits[pid] = false
-			if serves != "" {
+			if len(servers) > 0 {
 				arguments, _ := (&ps.Process{Pid: pid}).CmdlineSlice()
-				hits[pid] = slices.Contains(arguments, serves)
+				if len(arguments) > 0 && base(arguments[0]) == "codex-linux-sandbox" { // Codex, for a command that it runs
+					delete(hits, pid)
+					continue
+				}
+				hits[pid] = slices.ContainsFunc(arguments, func(a string) bool { return slices.Contains(servers, a) })
 			}
 		}
 	}

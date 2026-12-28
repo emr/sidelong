@@ -27,7 +27,7 @@ struct CopilotTranscripts: TranscriptReader {
         }
         var goesOn = false      // the answer that just ended has tool calls, so there will be another one
         // Helpers in the background work on after the answer, and again when the agent writes to them.
-        var isAnswered = false, helpers: Set<String> = []
+        var isAnswered = false
         var atWork: [String: Bool] = [:]    // those at work, with whether their answer goes on
         func helped(_ at: Date?, wasStopped: Bool = false) {
             t.touch(at)
@@ -45,14 +45,14 @@ struct CopilotTranscripts: TranscriptReader {
                       ?? t.pending.last { $0.id == call }?.summary ?? what.string("intention"), at: at)
             case "permission.completed": t.answered(data.string("requestId"), at: at)
             case "subagent.started" where data.string("executionMode") == "background":
-                if !helper.isEmpty { helpers.insert(helper); atWork[helper] = true }
+                if !helper.isEmpty { atWork[helper] = true }
                 t.touch(at)
             case "subagent.completed", "subagent.failed":
                 atWork[helper] = nil
                 helped(at, wasStopped: data.bool("cancelled") == true)
             case let type where !helper.isEmpty:
                 switch type {
-                case "user.message", "assistant.turn_start": if isAnswered || helpers.contains(helper) { atWork[helper] = true }
+                case "user.message", "assistant.turn_start": atWork[helper] = true
                 case "assistant.message": if atWork[helper] != nil { atWork[helper] = !data.objects("toolRequests").isEmpty }
                 case "assistant.turn_end": if atWork[helper] == false { atWork[helper] = nil }
                 case "session.error": atWork[helper] = nil

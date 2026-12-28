@@ -221,6 +221,9 @@ final class ToolReaderTests: XCTestCase {
             #"{"type":"projection_delta","payload":{"delta":[{"op":"set_envelope","state":{"latestTurn":{"status":"\#(status)"}}}]}}"#
         }
         XCTAssertEqual(try vibe(#"{"type":"idle"}"#, turn("interrupted"), prompt, turn("in_progress")).turnOver, false, "the entry comes a second later")
+        let failed = #"{"type":"failed","message":"Out of credits\nMore"}"#
+        XCTAssertEqual(try vibe(failed, turn("failed"), prompt, turn("in_progress")).turnOver, false)
+        XCTAssertEqual(try vibe(failed, prompt, turn("failed")).failure, "Out of credits")
         for (status, end) in ["completed": AgentSession.LastEvent.turnEnd, "interrupted": .interrupted] {
             t = try vibe(#"{"type":"idle"}"#, prompt, turn(status), effect("cancelled", "file_system.bash", "{}"))
             XCTAssertEqual(t.turnOver, true)

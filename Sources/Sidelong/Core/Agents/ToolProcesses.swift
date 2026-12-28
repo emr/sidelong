@@ -19,10 +19,10 @@ struct ToolProcess: Equatable, Sendable {
 
 extension ProcessTable {
     /// The processes of the tool whose command is called one of `names`. A launcher and the program it starts count once.
-    /// One with the argument `server` is a server.
-    func tools(named names: Set<String>, server: String? = nil) -> [ToolProcess] {
+    /// One with an argument of `servers` is a server.
+    func tools(named names: Set<String>, servers words: Set<String> = []) -> [ToolProcess] {
         let hits = all.filter { names.contains(ProcessNames.shared.name(of: $0)) }
-        let servers = server.map { word in hits.map(\.pid).filter { Self.arguments($0)?.dropFirst().contains(word) ?? false } } ?? []
+        let servers = words.isEmpty ? [] : hits.map(\.pid).filter { Self.arguments($0)?.dropFirst().contains(where: words.contains) ?? false }
         return Self.tools(hits, servers: Set(servers), folder: Self.workingDirectory)
     }
 

@@ -4,8 +4,8 @@ import Foundation
 /// ~/.cline/data/sessions/<session>/<session>.messages.json what was said.
 struct ClineTranscripts: TranscriptReader {
     let tool = AITool.cline
-    let commands: Set<String> = ["cline"]
-    let server: String? = "--cline-hub-daemon"
+    let commands: Set<String> = ["cline", ".cline"]     // npm links its program under the second name
+    let servers: Set<String> = ["--cline-hub-daemon"]
     /// It tells which process started a session, but not which one opened it again.
     let tellsProcess = true
     var root = AgentFiles.folder("CLINE_DIR", ".cline")
@@ -34,7 +34,7 @@ struct ClineTranscripts: TranscriptReader {
             var t = Transcript(id: id)
             t.cwd = s.string("cwd") ?? s.string("workspace_root")
             t.title = s.string("metadata").flatMap { JSONFile.object($0)?.string("title") }
-            t.process = .init(pid: pid, since: started)
+            t.process = .init(pid: pid, since: started); t.isOpen = true
             let at = s.date("updated_at")
             t.prompt(s.string("prompt").map(Self.words), at: started)
             switch s.string("status") {
@@ -61,7 +61,7 @@ struct ClineTranscripts: TranscriptReader {
     func complete(_ transcripts: [Transcript]) -> [Transcript] {
         transcripts.filter { $0.process != nil }.map { state in
             guard var t = transcripts.first(where: { $0.id == state.id && $0.process == nil }) else { return state }
-            (t.cwd, t.title, t.process) = (state.cwd, state.title, state.process)
+            (t.cwd, t.title, t.process, t.isOpen) = (state.cwd, state.title, state.process, true)
             t.lastPrompt = t.lastPrompt ?? state.lastPrompt; t.turnOver = t.turnOver ?? state.turnOver
             // When it's over in the middle of the work, the user stopped it.
             if state.turnOver == true { if t.turnOver != true { t.endTurn(.interrupted, at: state.lastActivity) } }

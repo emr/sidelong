@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -122,26 +123,18 @@ func TestCodexServer(t *testing.T) {
 	}
 }
 
-// `codex exec` writes no logs, so one that's newer than them is no longer the server's.
-func TestWhatIsOpenAndGoesOnElsewhere(t *testing.T) {
+func TestWhatCodexHasOpen(t *testing.T) {
 	root := t.TempDir()
-	database(t, filepath.Join(root, "logs_1.sqlite"), `
-		CREATE TABLE logs (id INTEGER PRIMARY KEY, ts INTEGER, ts_nanos INTEGER, thread_id TEXT, process_uuid TEXT);
-		INSERT INTO logs VALUES (1, 100, 0, 'a', 'pid:7:x');`)
-	found := func(at int64) transcript {
-		x := transcript{id: "a"}
-		x.prompt("Go", time.Unix(at, 0))
-		return codex(root).complete([]transcript{x})[0]
-	}
-	if a, b := found(104), found(160); a.runner.pid != 7 || a.isClosed || b.runner.pid != 0 {
-		t.Fatalf("%+v %+v", a, b)
+	isOpen := func() *bool { return codex(root).complete([]transcript{{id: "a"}})[0].isOpen }
+	if isOpen() != nil {
+		t.Fatal("older versions don't tell")
 	}
 	write(t, root, "thread-writer-locks/b.lock", "")
-	if !found(104).isClosed {
+	if x := isOpen(); x == nil || *x {
 		t.Fatal("it has no lock")
 	}
 	write(t, root, "thread-writer-locks/a.lock", "")
-	if found(104).isClosed {
+	if x := isOpen(); x == nil || !*x {
 		t.Fatal("it has a lock")
 	}
 }
@@ -233,6 +226,12 @@ func TestCopilotAsks(t *testing.T) {
 	}
 	if got = read(append(more, `{"type":"assistant.message","agentId":"h","data":{"content":"Found it."}}`, `{"type":"assistant.turn_end","agentId":"h"}`)...); !got.isOver() {
 		t.Fatalf("%+v", got)
+	}
+	// One that the agent waited for can go on in the background, which only its next answer tells.
+	inFront := append(slices.Clone(done), `{"type":"subagent.started","agentId":"h","data":{"executionMode":"sync"}}`, `{"type":"assistant.turn_start","agentId":"h"}`,
+		`{"type":"assistant.message","data":{"content":"I'll tell you when it's done."}}`)
+	if a, b := read(append(inFront, `{"type":"assistant.turn_end"}`)...), read(append(inFront, stopped, `{"type":"assistant.turn_end"}`)...); !a.goesOn() || !b.isOver() {
+		t.Fatalf("%+v %+v", a, b)
 	}
 	write(t, root, "session-state/s1/inuse.4711.lock", "4711")
 	if all := copilot(root).complete([]transcript{got}); all[0].owner.pid != 4711 {

@@ -153,7 +153,7 @@ func copilot(root string) reader {
 			}
 			goesOn := false // the answer that just ended has tool calls, so there will be another one
 			// Helpers in the background work on after the answer, and again when the agent writes to them.
-			isAnswered, helpers := false, map[string]bool{}
+			isAnswered := false
 			atWork := map[string]bool{} // those at work, with whether their answer goes on
 			helped := func(at time.Time, wasStopped bool) {
 				t.touch(at)
@@ -190,7 +190,7 @@ func copilot(root string) reader {
 					t.answered(data.str("requestId"), at)
 				case kind == "subagent.started" && data.str("executionMode") == "background":
 					if helper != "" {
-						helpers[helper], atWork[helper] = true, true
+						atWork[helper] = true
 					}
 					t.touch(at)
 				case kind == "subagent.completed" || kind == "subagent.failed":
@@ -200,9 +200,7 @@ func copilot(root string) reader {
 					goesOn, isAtWork := atWork[helper]
 					switch kind {
 					case "user.message", "assistant.turn_start":
-						if isAnswered || helpers[helper] {
-							atWork[helper] = true
-						}
+						atWork[helper] = true
 					case "assistant.message":
 						if isAtWork {
 							atWork[helper] = len(data.objs("toolRequests")) > 0

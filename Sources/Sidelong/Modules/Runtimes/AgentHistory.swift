@@ -127,10 +127,11 @@ struct AgentHistory: Equatable, Codable {
         return history
     }
 
-    /// The user turned Claude Projects off.
-    mutating func forgetClaudeProjects() {
-        turns = turns.filter { !$0.key.hasPrefix(Self.cloud) }
-        waits = waits.filter { !$0.key.hasPrefix(Self.cloud) }
+    /// The user turned this cloud off.
+    mutating func forget(_ source: RuntimeSession.Source) {
+        let ids = source == .copilotCloud ? CopilotCloud.hostId + ":" : Self.cloud
+        turns = turns.filter { !$0.key.hasPrefix(ids) }
+        waits = waits.filter { !$0.key.hasPrefix(ids) }
         agents = agents.filter { turns[$0.key] != nil }
     }
 

@@ -42,10 +42,9 @@ struct VibeTranscripts: TranscriptReader {
         let status = session.object("status"), at = session.date("updatedAt")
         switch status?.string("type") {
         case "running": t.turnOver = false; t.touch(at)
+        case _ where lastTurn == "in_progress": t.turnOver = false     // the entry comes a second later
         case "failed": t.endTurn(at: at, failure: status?.string("message")?.components(separatedBy: "\n").first ?? "")
-        default:
-            guard lastTurn != "in_progress" else { t.turnOver = false; break }     // the entry comes a second later
-            t.endTurn(lastTurn == "interrupted" ? .interrupted : .turnEnd, at: at)
+        default: t.endTurn(lastTurn == "interrupted" ? .interrupted : .turnEnd, at: at)
         }
         return [t]
     }

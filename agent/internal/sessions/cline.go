@@ -12,7 +12,7 @@ import (
 func cline(root string) reader {
 	isDatabase := hasExt(".db")
 	// It tells which process started a session, but not which one opened it again.
-	return reader{tool: "cline", commands: []string{"cline"}, server: "--cline-hub-daemon", tellsProcess: true,
+	return reader{tool: "cline", commands: []string{"cline", ".cline"}, servers: []string{"--cline-hub-daemon"}, tellsProcess: true, // npm links its program under the second name
 		companions: func(file string) []string {
 			if isDatabase(file) {
 				return writeAheadLog(file)
@@ -49,7 +49,7 @@ func cline(root string) reader {
 					continue
 				}
 				t := all[i]
-				t.cwd, t.title, t.owner, t.lastPrompt = state.cwd, state.title, state.owner, first(t.lastPrompt, state.lastPrompt)
+				t.cwd, t.title, t.owner, t.isOpen, t.lastPrompt = state.cwd, state.title, state.owner, &yes, first(t.lastPrompt, state.lastPrompt)
 				if t.turnOver == nil {
 					t.turnOver = state.turnOver
 				}
@@ -85,7 +85,7 @@ func clineStates(file string) (found []transcript, ok bool) {
 			continue
 		}
 		t := transcript{id: s.str("session_id"), cwd: first(s.str("cwd"), s.str("workspace_root")),
-			title: parseObject([]byte(s.str("metadata"))).str("title"), owner: owner{pid, s.time("started_at")}}
+			title: parseObject([]byte(s.str("metadata"))).str("title"), owner: owner{pid, s.time("started_at")}, isOpen: &yes}
 		at := s.time("updated_at")
 		t.prompt(clinePrompt(s.str("prompt")), s.time("started_at"))
 		switch s.str("status") {

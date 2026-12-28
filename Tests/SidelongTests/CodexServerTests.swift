@@ -113,20 +113,28 @@ final class CodexServerTests: XCTestCase {
         XCTAssertEqual(found.map(\.turnOver), [false, true, false, true, false])
     }
 
-    /// `codex exec` writes no logs, so one that's newer than them is no longer the server's.
-    func testWhatIsOpenAndGoesOnElsewhere() throws {
-        func found(at seconds: TimeInterval) -> Transcript? {
-            var t = Transcript(id: "a")
+    /// The logs come late, and `codex exec` has none: then what the server says isn't about the last prompt.
+    func testTheServerIsBehindTheSession() throws {
+        let idle = #"{"type":"idle"}"#
+        try serve([message(thread(1, idle)), message(thread(2, idle)), message(thread(3, #"{"type":"active","activeFlags":["waitingOnApproval"]}"#))])
+        let found = CodexTranscripts(root: home.url).complete([("a", 6), ("b", 60), ("c", 60)].map { id, seconds in
+            var t = Transcript(id: id)
             t.prompt("Go", at: Date(timeIntervalSince1970: seconds))
-            return CodexTranscripts(root: home.url).complete([t]).first
-        }
-        XCTAssertEqual(found(at: 6)?.runner?.pid, 41)
-        XCTAssertNil(found(at: 60)?.runner)
-        XCTAssertEqual(found(at: 6)?.isClosed, false)
+            t.toolStarted("call", "shell", ["command": "make"], at: Date(timeIntervalSince1970: seconds + 60))
+            return t
+        })
+        XCTAssertEqual(found.map(\.runner?.pid), [41, 41, 41])
+        XCTAssertEqual(found.map(\.turnOver), [true, false, false])
+        XCTAssertEqual(found.map { $0.asked.map(\.text) }, [[], [], ["Bash: make"]])
+    }
+
+    func testWhatIsOpen() throws {
+        func isOpen() -> Bool? { CodexTranscripts(root: home.url).complete([Transcript(id: "a")]).first?.isOpen }
+        XCTAssertNil(isOpen())
         try home.write("thread-writer-locks/b.lock", "")
-        XCTAssertEqual(found(at: 6)?.isClosed, true)
+        XCTAssertEqual(isOpen(), false)
         try home.write("thread-writer-locks/a.lock", "")
-        XCTAssertEqual(found(at: 6)?.isClosed, false)
+        XCTAssertEqual(isOpen(), true)
     }
 
     func testDoesntAskAServerThatCodexHasntUsed() throws {

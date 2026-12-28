@@ -22,8 +22,8 @@ struct Transcript: Equatable, Sendable {
     var process: Process?
     /// The process that worked on it last, and when, for a tool that only tells that.
     var runner: Process?
-    /// The tool tells which sessions are open, and this one isn't.
-    var isClosed = false
+    /// Whether a process has it open; nil when the tool doesn't tell.
+    var isOpen: Bool?
     /// The app that runs it, for one outside a terminal, what that calls its project, and the link that opens it there.
     var app: String?
     var group: String?
@@ -99,6 +99,20 @@ struct Transcript: Equatable, Sendable {
 
     mutating func touch(_ date: Date?) { lastActivity = date ?? lastActivity }
 
+    /// Its last prompt came after `process` last worked on it.
+    func isNewer(than process: Process) -> Bool { turnStarted ?? lastActivity ?? .distantPast > process.since.addingTimeInterval(5) }
+
+    /// When it gets a process of its folder.
+    fileprivate var turn: Int { isOpen == true ? 0 : app != nil ? 2 : isOpen == nil ? 0 : 1 }
+
+    /// What there is of it when its process runs since `start`, or not any more. Then it was closed with it, unless the tool
+    /// calls it open: another process has it now, or it crashed.
+    func ran(since start: Date?) -> Transcript? {
+        var t = self
+        if let start { t.endTurn(unlessSince: start) } else { t.process = nil }
+        return start != nil || isOpen == true ? t : nil
+    }
+
     /// One of an app that was continued in a terminal is no longer the app's.
     var inTerminal: Transcript {
         var t = self
@@ -143,8 +157,8 @@ protocol TranscriptReader: Sendable {
     var tool: AITool { get }
     /// What its command-line program is called.
     var commands: Set<String> { get }
-    /// The word in its arguments that makes it a server, which runs the sessions of any folder.
-    var server: String? { get }
+    /// The words in its arguments that make it a server, which runs the sessions of any folder.
+    var servers: Set<String> { get }
     /// It tells which process has a session open (`Transcript.process`, set by `complete`), whatever that is called.
     var tellsProcess: Bool { get }
     func files() -> [URL]
@@ -156,7 +170,7 @@ protocol TranscriptReader: Sendable {
 }
 
 extension TranscriptReader {
-    var server: String? { nil }
+    var servers: Set<String> { [] }
     var tellsProcess: Bool { false }
     func companions(of file: URL) -> [URL] { [] }
     func complete(_ transcripts: [Transcript]) -> [Transcript] { transcripts }
@@ -178,17 +192,10 @@ final class TranscriptSource: AgentSessionSource, @unchecked Sendable {
     init(_ reader: any TranscriptReader) { self.reader = reader; tool = reader.tool }
 
     func scan(_ processes: ProcessTable) -> [AgentSession] {
-        let running = processes.tools(named: reader.commands, server: reader.server)
+        let running = processes.tools(named: reader.commands, servers: reader.servers)
         guard !running.isEmpty || reader.tellsProcess else { return [] }   // costs nothing for tools that aren't in use
-        let transcripts = reader.complete(transcripts()).map { t in
-            guard let p = t.process else { return t }
-            var t = t
-            guard let start = processes.start(of: p.pid, sessionFrom: p.since) else {
-                t.process = nil     // it crashed, or another process opened it again: then that runs in its folder
-                return t
-            }
-            t.endTurn(unlessSince: start)
-            return t
+        let transcripts = reader.complete(transcripts()).compactMap { t in
+            t.process == nil ? t : t.ran(since: t.process.flatMap { processes.start(of: $0.pid, sessionFrom: $0.since) })
         }
         return Self.sessions(tool, transcripts, running, tellsProcess: reader.tellsProcess, now: Date())
     }
@@ -232,33 +239,55 @@ final class TranscriptSource: AgentSessionSource, @unchecked Sendable {
             if let p = t.process {
                 taken.insert(p.pid)
                 out.append(session(tool, t, pid: p.pid, now: now))
-            } else if let last = t.runner {
-                guard let p = running.first(where: { $0.has(last.pid) && $0.started <= last.since.addingTimeInterval(5) }) else {
-                    // It was closed. An app lists it again when it's back.
-                    if t.app != nil { t.endTurn(unlessSince: .distantFuture); left.append((t, nil)) }
-                    continue
-                }
-                t.endTurn(unlessSince: p.started)
-                guard p.kind == .one else { left.append((t, p)); continue }
-                guard taken.insert(p.pid).inserted else { continue }    // it went on to a newer one
-                out.append(session(tool, t.inTerminal, pid: p.pid, now: now))
-            } else { left.append((t, nil)) }
+                continue
+            }
+            guard let last = t.runner else { left.append((t, nil)); continue }
+            let by = running.first { $0.has(last.pid) && $0.started <= last.since.addingTimeInterval(5) }
+            if let by {
+                t.endTurn(unlessSince: by.started)
+                if by.kind != .one { left.append((t, by)); continue }
+                if taken.insert(by.pid).inserted { out.append(session(tool, t.inTerminal, pid: by.pid, now: now)); continue }
+            }
+            // That process is gone, or went on to a newer one.
+            if t.isNewer(than: last), t.isOpen != false {
+                t.runner = nil      // another one goes on with it and doesn't say so: `codex exec`
+                left.append((t, nil))
+            } else if by == nil, t.app != nil {
+                t.endTurn(unlessSince: .distantFuture)      // the app lists it again when it's back
+                left.append((t, nil))
+            }
         }
-        let servers = Set(left.compactMap { $0.by?.pid }), tells = tellsProcess || transcripts.contains { $0.runner != nil }
+        let servers = Set(left.compactMap { $0.by?.pid })
+        let tells = tellsProcess || transcripts.contains { $0.runner != nil || $0.isOpen != nil }
         let free = running.filter { p in !(p.kind == .daemon && tells) && !servers.contains(p.pid) && !taken.contains(where: p.has) }
-        var anywhere: [ToolProcess] = []
+        // Those that a terminal can have.
+        func isFree(_ t: Transcript, _ by: ToolProcess?) -> Bool { by == nil ? t.runner == nil : by?.kind == .daemon && t.isOpen != false }
+        var anywhere: [ToolProcess] = [], unused: [ToolProcess] = [], isSure = true
         for (cwd, processes) in Dictionary(grouping: free, by: \.cwd).sorted(by: { $0.key < $1.key }) {
-            let since = processes.map(\.started).min()!.addingTimeInterval(-5)
-            let here = left.filter { t, by in
-                (by == nil ? t.runner == nil : by?.kind != .server) && same(t.cwd!, cwd) && t.lastActivity ?? .distantPast >= since
-            }.map(\.t)
-            let inTerminal = here.filter { $0.app == nil }
-            let mine = (inTerminal.filter { !$0.isClosed } + inTerminal.filter(\.isClosed) + here.filter { $0.app != nil }).prefix(processes.count)
+            let since = processes.map(\.started).min()!.addingTimeInterval(-5), terminals = processes.filter { $0.kind == .one }
+            let here = left.filter { isFree($0, $1) && same($0.cwd!, cwd) && $0.lastActivity ?? .distantPast >= since }.map(\.t)
+            var mine: [Transcript] = []
+            // First what's open, then what may be, then an app's. A closed one can be of a terminal with an older version,
+            // which doesn't tell.
+            for turn in 0...2 {
+                for t in here where t.turn == turn && mine.count < (t.isOpen == false ? terminals : processes).count { mine.append(t) }
+            }
             // With several in one folder there's no telling which process is whose.
             out += mine.map { session(tool, $0.inTerminal, pid: processes.count == 1 ? processes[0].pid : nil, now: now) }
             left.removeAll { l in mine.contains { $0.id == l.t.id } }
+            if terminals.count > mine.count {
+                unused += terminals.dropFirst(mine.count)
+                isSure = isSure && mine.isEmpty
+            }
             if !tellsProcess, cwd == "/" || cwd == home { anywhere += processes.filter { $0.kind != .one || mine.count < processes.count } }
         }
+        // A terminal can have a session of another folder open.
+        if let since = unused.map(\.started).min()?.addingTimeInterval(-5) {
+            let mine = left.filter { $0.isOpen == true && isFree($0, $1) && $0.lastActivity ?? .distantPast >= since }.prefix(unused.count).map(\.t)
+            out += mine.map { session(tool, $0.inTerminal, pid: unused.count == 1 && isSure ? unused[0].pid : nil, now: now) }
+            left.removeAll { l in mine.contains { $0.id == l.t.id } }
+        }
+        // Another program's server can be taken for that of an app, until it has a session.
         let apps = left.filter { $0.t.app != nil }.compactMap(\.by)
         let inFolders = tellsProcess ? [] : free.filter { $0.kind != .one }
         for (var t, by) in left {
@@ -266,7 +295,7 @@ final class TranscriptSource: AgentSessionSource, @unchecked Sendable {
             guard let started = by?.started ?? maybe.map(\.started).min() else { continue }
             t.endTurn(unlessSince: started)
             // What's done in an editor counts for a while, also when it shows another one meanwhile.
-            if t.isClosed, t.app == nil, by?.kind != .server, t.turnOver != false { continue }
+            if t.isOpen == false, t.app == nil, by?.kind != .server, t.turnOver != false { continue }
             let stays = t.app != nil || !t.asked.isEmpty || by != nil && !t.pending.isEmpty
             guard now.timeIntervalSince(t.lastActivity ?? .distantPast) < (stays ? 24 * 3600 : 30 * 60) else { continue }
             out.append(session(tool, t, pid: by?.kind == .server ? by?.pid : nil, now: now))

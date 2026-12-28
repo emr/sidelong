@@ -7,7 +7,7 @@ struct CodexTranscripts: TranscriptReader {
 
     let tool = AITool.codex
     let commands: Set<String> = ["codex"]
-    let server: String? = "app-server"
+    let servers: Set<String> = ["app-server"]
     var root = AgentFiles.folder("CODEX_HOME", ".codex")
 
     func files() -> [URL] { AgentFiles.list(root.appendingPathComponent("sessions")) { $0.pathExtension == "jsonl" } }
@@ -69,9 +69,8 @@ struct CodexTranscripts: TranscriptReader {
         // While a process has a session open, there's a file for it. Older versions have none of this.
         let locks = root.appendingPathComponent("thread-writer-locks"), tells = AgentFiles.exists(locks)
         for i in all.indices {
-            all[i].isClosed = tells && !AgentFiles.exists(locks.appendingPathComponent(all[i].id + ".lock"))
-            // When the session is newer than the logs, one that doesn't log has gone on with it: `codex exec`.
-            if let last = runners[all[i].id], all[i].lastActivity ?? .distantPast < last.since.addingTimeInterval(5) { all[i].runner = last }
+            all[i].runner = runners[all[i].id]
+            if tells { all[i].isOpen = AgentFiles.exists(locks.appendingPathComponent(all[i].id + ".lock")) }
         }
         let open = all.filter { $0.turnOver == false && $0.runner != nil && $0.runner?.pid == pid }.map(\.id)
         for (id, state) in server.states(of: open) {
@@ -80,7 +79,8 @@ struct CodexTranscripts: TranscriptReader {
             case .waiting(let kind) where all[i].asked.isEmpty:
                 let call = all[i].pending.last
                 all[i].ask(call?.id, kind, nil, at: call?.started ?? all[i].lastActivity)
-            case .idle: all[i].endTurn(.interrupted, at: nil)     // it was closed, or stopped without a note
+            // It was closed, or stopped without a note. But the logs come up to ten seconds late, and `codex exec` has none.
+            case .idle where !all[i].isNewer(than: all[i].runner!): all[i].endTurn(.interrupted, at: nil)
             default: break
             }
         }

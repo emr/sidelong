@@ -65,7 +65,7 @@ struct SessionDetails: View {
     }
 }
 
-/// Off until the user turns it on.
+/// Which clouds are read. Claude Projects are off until the user turns them on.
 struct RuntimesSettings: View {
     @ObservedObject var module: RuntimesModule
 

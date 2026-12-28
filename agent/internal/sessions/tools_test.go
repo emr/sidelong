@@ -186,6 +186,9 @@ func TestMistralVibe(t *testing.T) {
 	if x = read(idle, turn("interrupted"), prompt, turn("in_progress")); !x.goesOn() { // the entry comes a second later
 		t.Fatalf("%+v", x)
 	}
+	if x = read(`{"type":"failed","message":"Out of credits"}`, turn("failed"), prompt, turn("in_progress")); !x.goesOn() {
+		t.Fatalf("%+v", x)
+	}
 	if x = read(idle, prompt, turn("in_progress"), turn("completed")); x.lastEvent != "turnEnd" {
 		t.Fatalf("%+v", x)
 	}

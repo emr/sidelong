@@ -303,13 +303,14 @@ final class TranscriptTests: XCTestCase {
     func testAnOpenSessionComesBeforeAClosedOne() {
         let started = now.addingTimeInterval(-90000), terminal = ToolProcess(pid: 8, cwd: "/Users/me/a", started: started)
         var closed = transcript("closed", "/Users/me/a", 5, over: true), open = transcript("open", "/Users/me/a", 7200, over: true)
-        closed.isClosed = true
+        (closed.isOpen, open.isOpen) = (false, true)
         XCTAssertEqual(sessions([closed, open], [terminal]).map(\.id), ["codex:open"])
         // Older versions of the tool don't tell.
         XCTAssertEqual(sessions([closed], [terminal]).map(\.id), ["codex:closed"])
         // A daemon doesn't keep what's closed either.
         let daemon = ToolProcess(pid: 7, cwd: "/", started: started, kind: .daemon)
         closed = ran(closed, 7, 5); open = ran(open, 7, 7200)
+        XCTAssertEqual(sessions([closed], [daemon, terminal]).count, 0, "it was the daemon's")
         let found = sessions([closed, open], [daemon, terminal])
         XCTAssertEqual(found.map(\.id), ["codex:open"])
         XCTAssertEqual(found.map(\.pid), [8])
@@ -317,6 +318,60 @@ final class TranscriptTests: XCTestCase {
         XCTAssertEqual(sessions([closed], [editor]).map(\.id), ["codex:closed"])
         closed.turnOver = false
         XCTAssertEqual(sessions([closed, open], [daemon, terminal]).map(\.id), ["codex:open", "codex:closed"])
+        // Neither does a server that has said nothing yet.
+        closed = transcript("closed", "/Users/me/a", 5, over: true); closed.isOpen = false
+        for kind in [ToolProcess.Kind.server, .daemon] {
+            XCTAssertEqual(sessions([closed], [ToolProcess(pid: 7, cwd: "/Users/me/a", started: started, kind: kind)]).count, 0)
+        }
+    }
+
+    /// Codex writes its logs late, and `codex exec` none.
+    func testASessionThatIsNewerThanItsLogs() {
+        let started = now.addingTimeInterval(-90000), exec = ToolProcess(pid: 8, cwd: "/Users/me/a", started: now.addingTimeInterval(-30))
+        let t = ran(transcript("a", "/Users/me/a", 12, over: false), 7, 60)
+        for kind in [ToolProcess.Kind.one, .server] {
+            let found = sessions([t], [ToolProcess(pid: 7, cwd: "/", started: started, kind: kind)])
+            XCTAssertEqual(found.map(\.pid), [7])
+            XCTAssertEqual(found.map(\.status), [.busy])
+        }
+        XCTAssertEqual(sessions([t], [ToolProcess(pid: 7, cwd: "/", started: started, kind: .daemon), exec]).map(\.pid), [8])
+        // Its terminal is closed, or has another one now.
+        XCTAssertEqual(sessions([t], [exec]).map(\.pid), [8])
+        let next = ran(transcript("next", "/Users/me/a", 5, over: true), 7, 5)
+        XCTAssertEqual(sessions([next, t], [ToolProcess(pid: 7, cwd: "/Users/me/a", started: started), exec]).map(\.pid), [7, 8])
+        XCTAssertEqual(sessions([ran(t, 7, 12)], [exec]).count, 0, "it was closed")
+        var closed = t
+        closed.isOpen = false
+        XCTAssertEqual(sessions([closed], [exec]).count, 0)
+    }
+
+    func testASessionIsClosedWithItsProcess() {
+        var t = transcript("a", "/Users/me/a", 60, over: false)
+        t.process = .init(pid: 7, since: now.addingTimeInterval(-7200))
+        XCTAssertEqual(t.ran(since: now.addingTimeInterval(-7200)), t)
+        XCTAssertEqual(t.ran(since: now)?.lastEvent, .interrupted)
+        XCTAssertNil(t.ran(since: nil))
+        t.isOpen = true
+        XCTAssertEqual(t.ran(since: nil)?.turnOver, false)
+        XCTAssertNil(t.ran(since: nil)?.process)
+    }
+
+    func testAnOpenSessionOfAnotherFolder() {
+        func terminal(_ pid: Int32, _ cwd: String, _ secondsAgo: TimeInterval = 90000) -> ToolProcess {
+            ToolProcess(pid: pid, cwd: cwd, started: now.addingTimeInterval(-secondsAgo))
+        }
+        var open = transcript("open", "/Users/me/a", 60, over: true)
+        XCTAssertEqual(sessions([open], [terminal(8, "/Users/me/b")]).count, 0)
+        open.isOpen = true
+        XCTAssertEqual(sessions([open], [terminal(8, "/Users/me/b")]).map(\.pid), [8])
+        XCTAssertEqual(sessions([open], [terminal(8, "/Users/me/b"), terminal(9, "/Users/me/c")]).map(\.pid), [nil], "either has it")
+        let daemon = ToolProcess(pid: 7, cwd: "/", started: now.addingTimeInterval(-90000), kind: .daemon)
+        XCTAssertEqual(sessions([ran(open, 7, 60)], [daemon, terminal(8, "/Users/me/b")]).map(\.pid), [8])
+        XCTAssertEqual(sessions([ran(open, 7, 60)], [daemon]).map(\.pid), [nil])
+        XCTAssertEqual(sessions([open], [terminal(8, "/Users/me/b", 20)]).count, 0, "nothing has it: it crashed")
+        let here = transcript("here", "/Users/me/b", 5, over: true)
+        XCTAssertEqual(sessions([here, open], [terminal(8, "/Users/me/b")]).map(\.id), ["codex:here"])
+        XCTAssertEqual(sessions([here, open], [terminal(8, "/Users/me/b"), terminal(9, "/Users/me/b")]).map(\.pid), [nil, nil])
     }
 
     /// Cline says who started a session, which can be its background server.
@@ -329,7 +384,7 @@ final class TranscriptTests: XCTestCase {
         }
         XCTAssertEqual(pids([hub, ToolProcess(pid: 8, cwd: "/Users/me/a", started: started)]), [8])
         XCTAssertEqual(pids([hub]), [nil])
-        t.process = nil     // its process is gone, and another one opened it again
+        t.process = nil; t.isOpen = true    // its process is gone, and another one opened it again
         XCTAssertEqual(pids([hub, ToolProcess(pid: 8, cwd: "/Users/me/a", started: started)]), [8])
         XCTAssertEqual(pids([hub]), [])
         XCTAssertEqual(pids([ToolProcess(pid: 8, cwd: "/Users/me/a", started: now.addingTimeInterval(-20))]), [], "it crashed")

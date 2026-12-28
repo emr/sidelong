@@ -20,7 +20,7 @@ import (
 // codex: ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl. As in Sidelong's Core/Agents/Sources/CodexTranscripts.swift and
 // CodexServer.swift.
 func codex(root string) reader {
-	return reader{tool: "codex", commands: []string{"codex"}, server: "app-server",
+	return reader{tool: "codex", commands: []string{"codex"}, servers: []string{"app-server"},
 		files: func() []string { return walk(filepath.Join(root, "sessions"), hasExt(".jsonl")) },
 		read: func(file string) ([]transcript, bool) {
 			head, tail, ok := ends(file, 256<<10, 256<<10)
@@ -101,7 +101,9 @@ func codex(root string) reader {
 			// While a process has a session open, there's a file for it. Older versions have none of this.
 			if locks := filepath.Join(root, "thread-writer-locks"); exists(locks) {
 				for i, t := range all {
-					all[i].isClosed = !exists(filepath.Join(locks, t.id+".lock"))
+					if all[i].isOpen = &no; exists(filepath.Join(locks, t.id+".lock")) {
+						all[i].isOpen = &yes
+					}
 				}
 			}
 			server := readObject(filepath.Join(root, "app-server-daemon", "daemon.pid")).whole("pid")
@@ -115,7 +117,8 @@ func codex(root string) reader {
 			for i := range all {
 				t := &all[i]
 				switch state := states[t.id]; {
-				case state == idle: // it was closed, or stopped without a note
+				// It was closed, or stopped without a note. But the logs come up to ten seconds late, and `codex exec` has none.
+				case state == idle && !t.isNewer():
 					t.stop(time.Time{})
 				case (state == approval || state == answer) && len(t.asked) == 0:
 					call := pendingTool{started: t.lastActivity}
@@ -210,9 +213,8 @@ func codexRunners(root string, all []transcript) {
 		// "pid:4711:<a random id>"
 		if parts := strings.Split(rows[0].str("process"), ":"); len(parts) == 3 {
 			pid, err := strconv.ParseInt(parts[1], 10, 32)
-			// When the session is newer than the logs, one that doesn't log has gone on with it: `codex exec`.
-			if last := (owner{int32(pid), rows[0].time("ts")}); err == nil && all[i].lastActivity.Before(last.since.Add(5*time.Second)) {
-				all[i].runner = last
+			if err == nil {
+				all[i].runner = owner{int32(pid), rows[0].time("ts")}
 			}
 		}
 	}

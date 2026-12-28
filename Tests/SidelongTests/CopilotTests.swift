@@ -85,6 +85,10 @@ final class CopilotTests: XCTestCase {
         XCTAssertEqual(try read(turn, done, event("assistant.turn_start", 7)).turnOver, false, "it tells what the helper did")
         XCTAssertEqual(try read(turn, step, event("subagent.completed", 6, #"{"cancelled":true}"#, helper)).lastEvent, .interrupted)
         XCTAssertEqual(try read(start, event("subagent.started", 2, #"{"executionMode":"sync"}"#, helper), event("assistant.turn_end", 4)).turnOver, true)
+        // One that the agent waited for can go on in the background, which only its next answer tells.
+        let inFront = event("subagent.started", 2, #"{"executionMode":"sync"}"#, helper) + event("assistant.turn_start", 2, "{}", helper)
+        XCTAssertEqual(try read(start, inFront, event("assistant.turn_end", 4)).turnOver, false)
+        XCTAssertEqual(try read(start, inFront, done, event("assistant.turn_end", 7)).turnOver, true)
 
         // It works on when the agent writes to it, and says only with its answer that it's done.
         let more = event("user.message", 7, #"{"source":"agent-s1"}"#, helper) + event("assistant.turn_start", 7, "{}", helper)

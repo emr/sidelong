@@ -302,14 +302,14 @@ func TestServersThatDontSayWhatTheyRun(t *testing.T) {
 	// An open session comes before a closed one.
 	terminal := process{pid: 8, cwd: "/home/me/a", started: started}
 	closed, open := made("closed", "/home/me/a", 0), made("open", "/home/me/a", 2*time.Hour)
-	closed.isClosed = true
+	closed.isOpen, open.isOpen = &no, &yes
 	if a, b := list(false, []transcript{closed, open}, terminal), list(false, []transcript{closed}, terminal); a != "open 8," || b != "closed 8," {
 		t.Error(a, b)
 	}
 	closed.runner, open.runner = owner{7, now}, owner{7, now.Add(-2 * time.Hour)}
 	hub := process{pid: 7, cwd: "/", started: started, kind: daemon}
-	if got := list(false, []transcript{closed, open}, hub, terminal); got != "open 8," {
-		t.Error(got)
+	if a, b := list(false, []transcript{closed, open}, hub, terminal), list(false, []transcript{closed}, hub, terminal); a != "open 8," || b != "" {
+		t.Error(a, b)
 	}
 	editor := hub
 	editor.kind = server
@@ -321,16 +321,100 @@ func TestServersThatDontSayWhatTheyRun(t *testing.T) {
 		t.Error(got)
 	}
 
+	// Neither does a server that has said nothing yet have a closed one.
+	closed = made("closed", "/home/me/a", 0)
+	closed.isOpen = &no
+	for _, k := range []kind{server, daemon} {
+		if got := list(false, []transcript{closed}, process{pid: 7, cwd: "/home/me/a", started: started, kind: k}); got != "" {
+			t.Error(k, got)
+		}
+	}
+
 	// Cline says who started a session, which can be its background server.
 	x := made("a", "/home/me/a", time.Minute)
 	x.owner = owner{7, now.Add(-2 * time.Hour)}
 	if a, b := list(true, []transcript{x}, hub, terminal), list(true, []transcript{x}, hub); a != "a 8," || b != "a 0," {
 		t.Error(a, b)
 	}
-	x.owner = owner{} // it's gone, and another one opened it again
+	x.owner, x.isOpen = owner{}, &yes // it's gone, and another one opened it again
 	new := process{pid: 8, cwd: "/home/me/a", started: now.Add(-20 * time.Second)}
 	if a, b, c := list(true, []transcript{x}, hub, terminal), list(true, []transcript{x}, hub), list(true, []transcript{x}, new); a != "a 8," || b+c != "" {
 		t.Error(a, b, c)
+	}
+}
+
+func TestSessionsThatAnotherProcessGoesOnWith(t *testing.T) {
+	now := time.Now()
+	since := func(pid int32, cwd string, ago time.Duration, k kind) process {
+		return process{pid: pid, cwd: cwd, started: now.Add(-ago), kind: k}
+	}
+	made := func(id, cwd string, ago time.Duration, over bool) transcript {
+		x := transcript{id: id, cwd: cwd}
+		if x.prompt("Go", now.Add(-ago)); over {
+			x.endTurn(time.Time{})
+		}
+		return x
+	}
+	day := 25 * time.Hour
+	exec := since(8, "/home/me/a", 30*time.Second, oneSession)
+	// Codex writes its logs late, and `codex exec` none.
+	x := made("a", "/home/me/a", 12*time.Second, false)
+	x.runner = owner{7, now.Add(-time.Minute)}
+	told, closed, next := x, x, made("next", "/home/me/a", 0, true)
+	told.runner.since, closed.isOpen, next.runner = now.Add(-12*time.Second), &no, owner{7, now}
+	elsewhere, here := made("open", "/home/me/a", time.Minute, true), made("here", "/home/me/b", 0, true)
+	unknown := elsewhere
+	elsewhere.isOpen = &yes
+	daemons := elsewhere
+	daemons.runner = owner{7, now}
+	for name, c := range map[string]struct {
+		all     []transcript
+		running []process
+		want    string
+	}{
+		"the logs are late":              {[]transcript{x}, []process{since(7, "/", day, oneSession)}, "a 7 busy,"},
+		"a server's too":                 {[]transcript{x}, []process{since(7, "/", day, server)}, "a 7 busy,"},
+		"a daemon's":                     {[]transcript{x}, []process{since(7, "/", day, daemon), exec}, "a 8 busy,"},
+		"its terminal is closed":         {[]transcript{x}, []process{exec}, "a 8 busy,"},
+		"its terminal has another":       {[]transcript{next, x}, []process{since(7, "/home/me/a", day, oneSession), exec}, "next 7 idle,a 8 busy,"},
+		"closed with its terminal":       {[]transcript{told}, []process{exec}, ""},
+		"closed":                         {[]transcript{closed}, []process{exec}, ""},
+		"open in another folder, unsaid": {[]transcript{unknown}, []process{since(8, "/home/me/b", day, oneSession)}, ""},
+		"open in another folder":         {[]transcript{elsewhere}, []process{since(8, "/home/me/b", day, oneSession)}, "open 8 idle,"},
+		"a daemon's in another folder":   {[]transcript{daemons}, []process{since(7, "/", day, daemon), since(8, "/home/me/b", day, oneSession)}, "open 8 idle,"},
+		"either has it":                  {[]transcript{elsewhere}, []process{since(8, "/home/me/b", day, oneSession), since(9, "/home/me/c", day, oneSession)}, "open 0 idle,"},
+		"it crashed":                     {[]transcript{elsewhere}, []process{since(8, "/home/me/b", 20*time.Second, oneSession)}, ""},
+		"the other has its own":          {[]transcript{here, elsewhere}, []process{since(8, "/home/me/b", day, oneSession)}, "here 8 idle,"},
+		"one of two has its own":         {[]transcript{here, elsewhere}, []process{since(8, "/home/me/b", day, oneSession), since(9, "/home/me/b", day, oneSession)}, "here 0 idle,open 0 idle,"},
+	} {
+		got := ""
+		for _, s := range open("codex", c.all, c.running, false, now, "/home/me") {
+			got += fmt.Sprintf("%s %d %s,", s.SessionID, s.PID, s.Status)
+		}
+		if got != c.want {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+}
+
+func TestASessionIsClosedWithItsProcess(t *testing.T) {
+	folder, now := t.TempDir(), time.Now()
+	t.Chdir(folder)
+	folder, _ = os.Getwd()
+	write(t, folder, "log", "")
+	x := transcript{id: "a", cwd: folder, owner: owner{pid: -1}}
+	x.touch(now)
+	source := &logSource{reader: reader{tool: "cline", commands: []string{"cline"}, tellsProcess: true, files: func() []string { return []string{filepath.Join(folder, "log")} },
+		read:     func(string) ([]transcript, bool) { return []transcript{x}, true },
+		complete: func(all []transcript) []transcript { return []transcript{x} }}}
+	procs, me := newProcesses(), int32(os.Getpid())
+	procs.byPID[me] = process{pid: me, name: "cline", started: now.Add(-time.Hour)}
+	if found := source.scan(procs, now); len(found) != 0 {
+		t.Fatalf("%+v", found)
+	}
+	x.isOpen = &yes // another one has it now
+	if found := source.scan(procs, now); len(found) != 1 || found[0].PID != me {
+		t.Fatalf("%+v", found)
 	}
 }
 

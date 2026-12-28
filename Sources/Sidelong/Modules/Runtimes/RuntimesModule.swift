@@ -42,7 +42,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     /// How long the start waits for a slow source, and for the workspace's computers, which may be off.
     private static let startLimit: TimeInterval = 8, computersLimit: TimeInterval = 3
     private static let homesKey = "runtimes.homes", projectsKey = "runtimes.claudeProjects", offerKey = "runtimes.claudeProjectsOffered", historyKey = "runtimes.history"
-    private static let copilotKey = "runtimes.copilotCloud", hadCopilotKey = "runtimes.copilotCloudHadTasks"
+    private static let copilotKey = "runtimes.showsCopilotCloud", hadCopilotKey = "runtimes.copilotCloud"
     private static let projectsName = RuntimeSession.Source.claudeProjects.rawValue
 
     private let multica = MulticaClient(), orca = OrcaClient(), claudeProjects = ClaudeProjectsClient(), copilotCloud = CopilotCloud()
@@ -89,6 +89,10 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         new.update(hosts, now: Date())
         guard new != history else { return }
         history = new
+        saveHistorySoon()
+    }
+
+    private func saveHistorySoon() {
         guard historySaving == nil else { return }
         // It's a whole week, so not at every change.
         historySaving = Task { [weak self] in
@@ -242,7 +246,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
             projectThreads = []
             projectAlerts = ClaudeCloud.Alerts()
             failures[Self.projectsName] = nil
-            history.forgetClaudeProjects()
+            history.forget(.claudeProjects)
             Task { await claudeProjects.forget() }
         }
         projectsPoll.due = .distantPast
@@ -257,6 +261,8 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         if !on {
             copilotTasks = nil; copilotFailsSince = nil
             failures[RuntimeSession.Source.copilotCloud.rawValue] = nil
+            history.forget(.copilotCloud)
+            saveHistorySoon()
         }
         copilotPoll.due = .distantPast
         if timer != nil { pollIfDue() }

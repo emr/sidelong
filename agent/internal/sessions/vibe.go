@@ -46,17 +46,17 @@ func vibe(root string) reader {
 				}
 			}
 			status, at := session.obj("status"), session.time("updatedAt")
-			switch status.str("type") {
-			case "running":
+			switch kind := status.str("type"); {
+			case kind == "running":
 				t.turnOver = &no
 				t.touch(at)
-			case "failed":
+			case lastTurn == "in_progress": // the entry comes a second later
+				t.turnOver = &no
+			case kind == "failed":
 				why, _, _ := strings.Cut(status.str("message"), "\n")
 				t.fail(why, at)
 			default:
-				if lastTurn == "in_progress" { // the entry comes a second later
-					t.turnOver = &no
-				} else if t.endTurn(at); lastTurn == "interrupted" {
+				if t.endTurn(at); lastTurn == "interrupted" {
 					t.lastEvent = lastTurn
 				}
 			}
