@@ -5,7 +5,7 @@ import Foundation
 /// Three things move it: a keyboard or mouse that's switched to another computer, a monitor that's switched to another
 /// input (with its own buttons too), and a computer's button in Sidelong. Each moves everything: the shared monitors, and
 /// every keyboard and mouse that software can switch. The last one wins.
-struct WorkspaceRules: Equatable {
+struct WorkspaceRules {
     /// What has to happen for the workspace to be at `to`.
     struct Move: Equatable {
         struct Send: Equatable { let computer: ComputerID, device: String, host: Int }
@@ -44,8 +44,6 @@ struct WorkspaceRules: Equatable {
     static let settling: TimeInterval = 5
 
     init(known: [WorkspaceConfig.Device] = []) { self.known = known }
-
-    static func == (a: Self, b: Self) -> Bool { a.current == b.current && a.known == b.known && a.here == b.here && a.online == b.online }
 
     /// This Mac woke up.
     mutating func wokeUp() { isUnsure = true }
@@ -261,7 +259,7 @@ struct WorkspaceRules: Equatable {
     }
 
     private mutating func send(_ d: InputDevice, from place: ComputerID, to computer: ComputerID, now: Date) -> Move.Send? {
-        guard d.canMove, let i = known.firstIndex(where: { $0.device.isSame(as: d) }), let host = known[i].channels[computer] ?? nil,
+        guard d.canMove, let i = known.firstIndex(where: { $0.device.isSame(as: d) }), let host = known[i].channel(on: computer),
               host != d.host else { return nil }
         sent[known[i].id] = (computer, now)
         return .init(computer: place, device: d.id, host: host)
@@ -303,7 +301,7 @@ struct WorkspaceRules: Equatable {
     /// Easy-Switch devices that can't follow yet, because they've never been on one of the computers.
     func toLearn(_ computers: [ComputerID]) -> [(device: InputDevice, missing: ComputerID)] {
         known.filter(\.device.canMove).flatMap { k in
-            computers.filter { (k.channels[$0] ?? nil) == nil }.map { (k.device, $0) }
+            computers.filter { k.channel(on: $0) == nil }.map { (k.device, $0) }
         }
     }
 }

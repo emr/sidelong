@@ -1,116 +1,5 @@
 import SwiftUI
 
-/// A button per computer of the workspace, and the devices that didn't come along.
-struct WorkspaceButtons: View {
-    @ObservedObject var workspace: WorkspaceSwitcher
-    @ObservedObject var store: WorkspaceStore
-    @ObservedObject var agents: AgentStore
-
-    var body: some View {
-        let computers = workspace.computers
-        VStack(alignment: .leading, spacing: 8) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: computers.count == 3 ? 3 : 2), spacing: 8) {
-                ForEach(computers, id: \.raw) { button($0) }
-            }
-            Group {
-                if let p = workspace.problem ?? store.problem { ProblemLine(text: p) }
-                if let c = workspace.searching {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text("Trying the monitor's inputs for \(store.name(of: c))").font(.boardSmall).fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                // It may tell another code than the one that switches it. The setup asks for its input.
-                if workspace.failed?.wasThere ?? false, !store.isSettingUp { SetupButton("Choose its input") { store.beginSetup(looks: false) } }
-                if workspace.needsPermission, !store.isSettingUp { InputMonitoringProblem(text: "Needs Input Monitoring to switch Logitech devices.") }
-                ForEach(workspace.leftBehind) { d in
-                    HStack(spacing: 8) {
-                        Image(systemName: d.kind.symbol).foregroundStyle(Theme.secondary).frame(width: 18)
-                        Text(d.name).lineLimit(1)
-                        Spacer(minLength: 4)
-                        Text(store.name(of: d.place)).lineLimit(1).foregroundStyle(Theme.secondary)
-                    }
-                    .font(.boardSmall).accessibilityLabel("\(d.name) is still on \(store.name(of: d.place))")
-                }
-            }
-            .besideDockKeys()
-        }
-    }
-
-    private func button(_ id: ComputerID) -> some View {
-        ComputerButton(name: store.name(of: id), os: store.computer(id)?.os, isCurrent: workspace.current == id, isOn: store.isConnected(id),
-                       isStacked: workspace.computers.count == 3, agents: id == .mac ? agents.sessions : store.agents[id]?.sessions ?? []) { workspace.switchTo(id) }
-    }
-}
-
-/// Large tap targets: the dashboard runs on a touchscreen.
-private struct ComputerButton: View {
-    let name: String
-    /// Nil for this Mac.
-    let os: String?
-    let isCurrent: Bool, isOn: Bool
-    /// Three in a row leave no room for a name next to its icon.
-    let isStacked: Bool
-    /// Its AI sessions. The user sees on which one an agent waits before switching.
-    var agents: [AgentSession] = []
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            let layout = isStacked ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
-            layout {
-                ComputerIcon(os: os, size: 20).frame(height: 24)
-                Text(name).font(.system(size: 15, weight: isCurrent ? .semibold : .medium)).lineLimit(1).minimumScaleFactor(0.8)
-            }
-            .padding(.horizontal, 8).dockKey(isOn: isCurrent)
-            .overlay(alignment: .topTrailing) {
-                if !isOn {
-                    Image(systemName: "power").font(.boardSmall).foregroundStyle(isCurrent ? Theme.selectedInk : Theme.secondary).padding(10)
-                        .accessibilityLabel("Not connected")
-                } else {
-                    let asking = agents.filter { $0.status == .waiting }.count, isWorking = agents.contains { $0.status == .busy }
-                    if asking > 0 || isWorking {
-                        // On the selected button the colors of agents can't be read.
-                        Image(systemName: asking > 0 ? "hand.raised.fill" : "circle.fill").font(.system(size: asking > 0 ? 13 : 8))
-                            .foregroundStyle(isCurrent ? Theme.selectedInk : asking > 0 ? Theme.attentionMark : Theme.running).padding(10)
-                            .accessibilityLabel(asking > 0 ? "\(asking) need you" : "Agents at work")
-                    }
-                }
-            }
-        }
-        .buttonStyle(.plain).accessibilityAddTraits(isCurrent ? .isSelected : [])
-    }
-}
-
-/// The same buttons on a Mac that joined another one's workspace.
-struct MemberButtons: View {
-    @ObservedObject var module: DisplaysModule
-    @ObservedObject var member: WorkspaceMember
-    @ObservedObject var devices: MemberDevices
-
-    var body: some View {
-        let computers = member.computers
-        VStack(alignment: .leading, spacing: 8) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: computers.count == 3 ? 3 : 2), spacing: 8) {
-                ForEach(computers) { c in
-                    ComputerButton(name: module.name(c), os: member.isThisMac(c.id) ? nil : c.os, isCurrent: member.workspace?.current == c.id,
-                                   isOn: c.isOn, isStacked: computers.count == 3) { module.switchMember(to: c.id) }
-                }
-            }
-            if !module.store.isSettingUp { MemberProblems(devices: devices).besideDockKeys() }
-        }
-    }
-}
-
-/// What this Mac still needs before it can switch along.
-private struct MemberProblems: View {
-    @ObservedObject var devices: MemberDevices
-
-    var body: some View {
-        if devices.needsPermission { InputMonitoringProblem(text: "Needs Input Monitoring for your keyboards and mice.") }
-    }
-}
-
 /// The setup on a Mac that joined another one's workspace: the rest of it happens there.
 struct MemberSetup: View {
     @ObservedObject var member: WorkspaceMember
@@ -271,9 +160,17 @@ struct WorkspaceSetup: View {
         .onChange(of: os) { hasCopied = false }
     }
 
+    /// Two computers agree on a code.
+    private func pairing(@ViewBuilder _ content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 8, content: content)
+            .padding(10).background(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.data, lineWidth: 1))
+    }
+
+    private func codeText(_ code: String) -> some View { Text(code).font(.system(size: 22, weight: .bold)).monospacedDigit() }
+
     private func request(_ r: WorkspaceStore.Request) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            row(r.os, r.name) { Text(r.code).font(.system(size: 22, weight: .bold)).monospacedDigit() }
+        pairing {
+            row(r.os, r.name) { codeText(r.code) }
             Text(r.isConfirmed ? "Is this the code on \(r.name)?" : "Confirm the code on \(r.name) first.")
                 .foregroundStyle(Theme.secondary)
             HStack(spacing: 8) {
@@ -281,14 +178,13 @@ struct WorkspaceSetup: View {
                 SetupButton("Not mine") { store.answer(r, false) }
             }
         }
-        .padding(10).background(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.data, lineWidth: 1))
     }
 
     /// This Mac asks another one to be added.
     private func joining(_ j: WorkspaceMember.Joining) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        pairing {
             row("mac", j.mac.name) {
-                if case .code(let code) = j.step { Text(code).font(.system(size: 22, weight: .bold)).monospacedDigit() }
+                if case .code(let code) = j.step { codeText(code) }
             }
             switch j.step {
             case .connecting, .agreed:
@@ -312,7 +208,6 @@ struct WorkspaceSetup: View {
                 }
             }
         }
-        .padding(10).background(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.data, lineWidth: 1))
     }
 
     // MARK: Monitors
@@ -367,7 +262,7 @@ struct WorkspaceSetup: View {
 
     @ViewBuilder private var devices: some View {
         if workspace.needsPermission { InputMonitoringProblem(text: "Needs Input Monitoring to switch Logitech devices.") }
-        if !MacInputs.hasPermission, store.config.devices.contains(where: { $0.keysCount && $0.place == .mac }) {
+        if !InputMonitoring.isAllowed, store.config.devices.contains(where: { $0.keysCount && $0.place == .mac }) {
             InputMonitoringProblem(text: "Needs Input Monitoring to see key presses.")
         }
         ForEach(Array(workspace.toLearn.enumerated()), id: \.offset) { _, d in
@@ -388,129 +283,5 @@ struct WorkspaceSetup: View {
             Spacer(minLength: 0)
         }
         .padding(10).background(RoundedRectangle(cornerRadius: 8).fill(Theme.background))
-    }
-}
-
-private struct SetupQuestion<Answers: View>: View {
-    let text: String
-    let answers: Answers
-
-    init(_ text: String, @ViewBuilder answers: () -> Answers) {
-        self.text = text
-        self.answers = answers()
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(text).fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) { answers }
-        }
-    }
-}
-
-/// macOS only lets Sidelong do this once the user allows it in System Settings.
-struct InputMonitoringProblem: View {
-    let text: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ProblemLine(text: text)
-            SetupButton("Open Settings", isMain: true) {
-                MacInputs.requestPermission()       // puts Sidelong in the list there
-                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")!)
-            }
-        }
-    }
-}
-
-/// How the agent gets on the other computers (agent/install.sh and install.ps1).
-enum AgentInstall {
-    private static let folder = "https://github.com/emr/sidelong/raw/main/agent/"
-
-    /// With this Mac's address, the agent doesn't have to look for it.
-    static func command(_ os: String, mac: String?) -> String {
-        os == "windows" ? (mac.map { "$env:SIDELONG_MAC='\($0)'; " } ?? "") + "irm \(folder)install.ps1 | iex"
-            : "curl -fL \(folder)install.sh | sh" + (mac.map { " -s -- \($0)" } ?? "")
-    }
-}
-
-extension InputDevice.Kind {
-    var symbol: String { self == .mouse ? "computermouse" : "keyboard" }
-}
-
-struct ComputerIcon: View {
-    /// Nil for this Mac, "" when it isn't known, "+" for one to add.
-    let os: String?
-    let size: CGFloat
-
-    var body: some View {
-        switch os {
-        case "linux": SystemIcon(system: .linux, size: size)
-        case "windows": SystemIcon(system: .windows, size: size)
-        case "mac": SystemIcon(system: .mac, size: size)
-        case "+": Image(systemName: "plus").font(.system(size: size)).accessibilityHidden(true)
-        case nil: SystemIcon(system: .mac, size: size).accessibilityHidden(true)
-        default: Image(systemName: "desktopcomputer").font(.system(size: size)).accessibilityHidden(true)
-        }
-    }
-}
-
-struct SetupCard<Content: View>: View {
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) { content }
-            .padding(.horizontal, 18).padding(.top, 13).padding(.bottom, 14).frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-struct SetupTitle: View {
-    var text = "Workspace"
-    var isBusy = false
-
-    var body: some View {
-        HStack(spacing: 9) {
-            Image(systemName: "rectangle.connected.to.line.below").font(.system(size: 17)).foregroundStyle(Theme.data)
-            Text(text).font(.system(size: 18, weight: .semibold)).lineLimit(1)
-            Spacer(minLength: 4)
-            if isBusy { ProgressView().controlSize(.small).accessibilityLabel("Looking for computers") }
-        }
-    }
-}
-
-/// At the bottom, like the buttons of every card.
-private struct DoneButton: View {
-    let store: WorkspaceStore
-    var isMain = true
-
-    var body: some View {
-        Button("Done") { withAnimation(.snappy) { store.endSetup() } }.buttonStyle(CardButtonStyle(isMain: isMain)).opensOnFirstClick().padding(.top, 6)
-    }
-}
-
-private struct SetupButton: View {
-    let title: String
-    let isMain: Bool
-    let action: () -> Void
-
-    init(_ title: String, isMain: Bool = false, action: @escaping () -> Void) {
-        self.title = title
-        self.isMain = isMain
-        self.action = action
-    }
-
-    var body: some View {
-        Button(action: action) { SetupLabel(title: title, isMain: isMain) }.buttonStyle(.plain)
-    }
-}
-
-private struct SetupLabel: View {
-    let title: String
-    let isMain: Bool
-
-    var body: some View {
-        Text(title).fontWeight(.semibold).lineLimit(1).foregroundStyle(isMain ? Theme.selectedInk : Theme.ink)
-            .padding(.horizontal, 14).frame(minHeight: 34)
-            .background(Capsule().fill(isMain ? Theme.selected : Theme.control)).contentShape(Capsule())
     }
 }
