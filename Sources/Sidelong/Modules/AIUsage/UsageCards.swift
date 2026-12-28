@@ -122,19 +122,10 @@ extension UsageLimit {
     /// "Claude 5h", "Codex week".
     var name: String { "\(tool.shortName) \(["Day", "Week", "Month"].contains(label) ? label.lowercased() : label)" }
 
-    /// "212 of 300 requests", "$12.40 left", "1.2M tokens".
+    /// "212 of 300", and without a reset "88 left".
     var amount: String? {
-        func text(_ v: Double) -> String {
-            unit == "USD" ? v.formatted(.currency(code: "USD")) : Fmt.compact(Int(v))
-        }
-        let unit = unit.map { $0 == "USD" ? "" : " \($0)" } ?? ""
-        switch (used, limit) {
-        case let (used?, limit?) where resetsAt == nil: return "\(text(max(limit - used, 0)))\(unit) left"
-        case let (used?, limit?): return "\(text(used)) of \(text(limit))\(unit)"
-        case let (used?, nil): return "\(text(used))\(unit)"
-        case let (nil, limit?): return "\(text(limit))\(unit) left"
-        case (nil, nil): return nil
-        }
+        guard let used, let limit else { return nil }
+        return resetsAt == nil ? "\(Fmt.compact(Int(max(limit - used, 0)))) left" : "\(Fmt.compact(Int(used))) of \(Fmt.compact(Int(limit)))"
     }
 }
 

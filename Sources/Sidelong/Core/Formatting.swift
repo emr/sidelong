@@ -13,7 +13,7 @@ enum Fmt {
     }
 
     /// "now", "12m", "3h", "2d": how long ago something happened.
-    static func ago(_ d: Date, now: Date = Date()) -> String {
+    static func ago(_ d: Date, now: Date) -> String {
         let s = now.timeIntervalSince(d)
         switch s {
         case ..<60: return "now"
@@ -48,8 +48,4 @@ extension Calendar {
 extension Bundle {
     /// The app's version, such as "1.2.3". Empty when only the program runs, without the app around it.
     var version: String { object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }
-}
-
-extension String {
-    func ifEmpty(_ fallback: String) -> String { isEmpty ? fallback : self }
 }

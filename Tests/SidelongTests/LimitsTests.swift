@@ -70,6 +70,7 @@ final class LimitsTests: XCTestCase {
         XCTAssertEqual(reading.plan, "Individual Pro")
         XCTAssertEqual(reading.limits.count, 1)
         XCTAssertEqual(reading.limits[0].used, 75)
+        XCTAssertEqual(reading.limits[0].amount, "75 of 300")
         XCTAssertEqual(reading.limits[0].windowStart, utc("2026-01-01T00:00:00Z"))
     }
 

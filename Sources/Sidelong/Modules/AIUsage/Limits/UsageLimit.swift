@@ -13,8 +13,6 @@ struct UsageLimit: Identifiable, Codable, Equatable, Sendable {
     var usedPercent: Double?
     var used: Double?
     var limit: Double?
-    /// What `used` and `limit` count, e.g. "requests".
-    var unit: String?
     var windowStart: Date?
     var resetsAt: Date?
     /// As the tool rates it; nil when it doesn't.
