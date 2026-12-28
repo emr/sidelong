@@ -12,27 +12,41 @@ enum AppleDDC {
     final class Port: DDCLink, @unchecked Sendable {
         /// What the monitor says about itself, in its own format. Nil when it couldn't be read.
         let edid: [UInt8]?
-        private let service: CFTypeRef
-        /// The address at the other end of the cable: 0x37, except for the chip that makes HDMI in some Macs.
-        private let address: UInt32
+        /// Sends a message, the sender first. True only says that macOS took it.
+        private let write: ([UInt8]) -> Bool
+        /// The answer to the last question. Nil when nothing came through.
+        private let read: () -> [UInt8]?
         /// One message at a time: an answer must not mix with another message.
         private let bus = NSLock()
         private let changesWaiting = LockedValue(0)
         private var isFreeAt = Date.distantPast
-        /// The way of asking that this monitor answered last.
-        private var manner = 0
+        /// The way of asking that this monitor answered last, and whether it answered the last question at all.
+        private var manner = 0, isAnswering = false
+        /// Whether messages get lost on the way: some adapters to HDMI swallow the first one or two after a pause or an answer,
+        /// and macOS calls them sent all the same. Nil until a question has told. Once it's true, it stays.
+        private var losesMessages: Bool?
         private let failed = LockedValue(false)
 
-        fileprivate init?(_ entry: io_registry_entry_t) {
-            guard let service = calls?.create(kCFAllocatorDefault, entry)?.takeRetainedValue() else { return nil }
-            self.service = service
+        init(edid: [UInt8]?, write: @escaping ([UInt8]) -> Bool, read: @escaping () -> [UInt8]?) {
+            (self.edid, self.write, self.read) = (edid, write, read)
+        }
+
+        fileprivate convenience init?(_ entry: io_registry_entry_t) {
+            guard let calls, let service = calls.create(kCFAllocatorDefault, entry)?.takeRetainedValue() else { return nil }
             var parent: io_registry_entry_t = 0
             IORegistryEntryGetParentEntry(entry, kIOServicePlane, &parent)
             defer { if parent != 0 { IOObjectRelease(parent) } }
-            address = property(parent, "EPICProviderClass") as? String == "AppleDCPMCDP29XX" ? 0xB7 : 0x37
+            // The address at the other end of the cable: 0x37, except for the chip that makes HDMI in some Macs.
+            let address: UInt32 = property(parent, "EPICProviderClass") as? String == "AppleDCPMCDP29XX" ? 0xB7 : 0x37
             var edid = [UInt8](repeating: 0, count: 128)
-            let hasRead = calls?.read(service, 0x50, 0, &edid, 128) == kIOReturnSuccess
-            self.edid = hasRead && MonitorIdentity(edid: edid) != nil ? edid : nil
+            let hasRead = calls.read(service, 0x50, 0, &edid, 128) == kIOReturnSuccess
+            self.init(edid: hasRead && MonitorIdentity(edid: edid) != nil ? edid : nil) { message in
+                var body = Array(message.dropFirst())       // macOS puts the sender before it
+                return calls.write(service, address, UInt32(message[0]), &body, UInt32(body.count)) == kIOReturnSuccess
+            } read: {
+                var reply = [UInt8](repeating: 0, count: DDCMessage.answerLength)
+                return calls.read(service, address, UInt32(DDCMessage.computer), &reply, UInt32(reply.count)) == kIOReturnSuccess ? reply : nil
+            }
         }
 
         /// Nothing goes through any more: the monitor was unplugged, or macOS made another port for it.
@@ -45,20 +59,26 @@ enum AppleDDC {
             bus.withLock {
                 var gotThrough = false
                 defer { failed.withLock { $0 = !gotThrough } }
-                for i in Self.manners.indices {
+                // The way it answered last comes twice, before the others. Behind some adapters it leaves out several answers in a row,
+                // though, so if it just answered that way, there's no use in others.
+                let ways = [manner] + Self.manners.indices.map { isAnswering ? manner : (manner + $0) % Self.manners.count }
+                isAnswering = false
+                for (i, n) in ways.enumerated() {
                     if i > 0, isCancelled() || changesWaiting.withLock({ $0 > 0 }) { gotThrough = true; break }
-                    let n = (manner + i) % Self.manners.count, how = Self.manners[n]
+                    let how = Self.manners[n]
                     var request = DDCMessage.request(control)
                     if how.leavesSenderOut { request[request.count - 1] ^= DDCMessage.computer }
-                    guard send(request, pause: 0.05) else { continue }
+                    // Most hear the first question. One that only answers a repeated one loses messages.
+                    let isSingle = i == 0 && losesMessages != true
+                    guard send(request, pauses: isSingle ? [0.05] : [0.05, 0.01]) else { continue }
                     Thread.sleep(forTimeInterval: how.wait)
-                    var reply = [UInt8](repeating: 0, count: DDCMessage.answerLength)
-                    let hasRead = calls?.read(service, address, UInt32(DDCMessage.computer), &reply, UInt32(reply.count)) == kIOReturnSuccess
+                    let reply = read()
                     isFreeAt = Date()
-                    guard hasRead else { continue }
+                    guard let reply else { continue }
                     gotThrough = true
                     if let answer = DDCMessage.answer(in: reply, about: control) {
-                        manner = n
+                        (manner, isAnswering) = (n, true)
+                        if isSingle { losesMessages = false } else if i > 0, n == ways[0] { losesMessages = true }
                         return answer
                     }
                 }
@@ -70,20 +90,22 @@ enum AppleDDC {
             changesWaiting.withLock { $0 += 1 }
             bus.withLock {
                 changesWaiting.withLock { $0 -= 1 }
-                let message = DDCMessage.change(control, to: value)
-                // Twice, because some monitors miss the first.
-                let sent = [send(message, pause: 0.05), send(message, pause: 0.01)]
-                failed.withLock { $0 = !sent.contains(true) }
+                // Twice, because some monitors miss the first. Where more gets lost, two in quick succession hardly ever arrive, but
+                // three with a pause do.
+                let hasSent = send(DDCMessage.change(control, to: value), pauses: losesMessages == false ? [0.05, 0.01] : [0.05, 0.05, 0.05])
+                failed.withLock { $0 = !hasSent }
             }
         }
 
-        /// `pause`: how long the monitor needs after the message before.
-        private func send(_ message: [UInt8], pause: TimeInterval) -> Bool {
-            let wait = isFreeAt.timeIntervalSinceNow + pause
-            if wait > 0 { Thread.sleep(forTimeInterval: min(wait, pause)) }
-            defer { isFreeAt = Date() }
-            var body = Array(message.dropFirst())       // macOS puts the sender before it
-            return calls?.write(service, address, UInt32(message[0]), &body, UInt32(body.count)) == kIOReturnSuccess
+        /// Sends a message once after each pause, which is how long the monitor gets after the message before. False when none went out.
+        private func send(_ message: [UInt8], pauses: [TimeInterval]) -> Bool {
+            pauses.map { pause in
+                let wait = isFreeAt.timeIntervalSinceNow + pause
+                if wait > 0 { Thread.sleep(forTimeInterval: min(wait, pause)) }
+                defer { isFreeAt = Date() }
+                return write(message)
+            }
+            .contains(true)
         }
     }
 
