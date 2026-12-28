@@ -617,8 +617,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     /// A Multica daemon is one account on one machine; each agent CLI it found there is a "runtime" of its own.
     private func multicaRows() -> [RuntimeHost] {
         guard let snapshot else { return [] }
-        let daemons = Dictionary(grouping: snapshot.runtimes) { $0.daemonId ?? $0.id }
-        let daemonOf = Dictionary(snapshot.runtimes.map { ($0.id, $0.daemonId ?? $0.id) }) { a, _ in a }
+        let daemons = Dictionary(grouping: snapshot.runtimes, by: \.daemon), daemonOf = snapshot.daemonOf, names = snapshot.agentNames
         let current = MulticaClient.localDaemonId
         func home(_ daemon: String) -> HomeFolder? {
             HomeFolder(in: daemon == current ? NSHomeDirectory() : homes[daemon] ?? "")
@@ -643,7 +642,6 @@ final class RuntimesModule: ObservableObject, MonitorModule {
                 os: os, user: user, device: device, isCurrent: daemon == current, isOnline: online,
                 lastSeen: online ? nil : runtimes.compactMap { MulticaClient.date($0.lastSeenAt) }.max(),
                 tools: runtimes.compactMap { $0.provider?.capitalized }.sorted())
-            let names = Dictionary(snapshot.agents.map { ($0.id, $0.name) }) { a, _ in a }
             // An agent can have been moved since: its runs count where they run.
             let active = snapshot.active.filter { $0.run.runtimeId.flatMap { daemonOf[$0] } == daemon }
             row.sessions = active.map { a in
@@ -672,7 +670,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     /// What Multica's agents finished before what they do now.
     private func earlierRuns(on daemon: String) -> [RuntimeSession] {
         guard let snapshot, !snapshot.earlier.isEmpty else { return [] }
-        let runtimes = Set(snapshot.runtimes.filter { $0.daemonId ?? $0.id == daemon }.map(\.id)), names = Dictionary(snapshot.agents.map { ($0.id, $0.name) }) { a, _ in a }
+        let runtimes = Set(snapshot.runtimes.filter { $0.daemon == daemon }.map(\.id)), names = snapshot.agentNames
         return snapshot.earlier.filter { $0.run.runtimeId.map(runtimes.contains) ?? false }
             .map { Self.session(of: $0, names) }
     }

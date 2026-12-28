@@ -9,6 +9,8 @@ actor MulticaClient {
         let customName: String?, provider: String?, deviceInfo: String?, daemonId: String?, lastSeenAt: String?
         /// The part of "my-mac · 2.1.356 (Claude Code)" that names the machine.
         var device: String? { deviceInfo?.components(separatedBy: " · ").first }
+        /// The daemon that runs it, or itself when that isn't told.
+        var daemon: String { daemonId ?? id }
     }
     struct Agent: Decodable, Sendable {
         let id: String, name: String
@@ -31,6 +33,11 @@ actor MulticaClient {
         var earlier: [KnownRun] = []
         var lastActive: [String: Date] = [:]        // by agent id
         var homes: [String: String] = [:]           // home folder by daemon id, from the runs' folders
+
+        /// Which daemon each runtime is on, by runtime id.
+        var daemonOf: [String: String] { Dictionary(runtimes.map { ($0.id, $0.daemon) }) { a, _ in a } }
+        /// By agent id.
+        var agentNames: [String: String] { Dictionary(agents.map { ($0.id, $0.name) }) { a, _ in a } }
 
         /// Another workspace's.
         mutating func add(_ other: Snapshot) {
@@ -86,7 +93,7 @@ actor MulticaClient {
         let known = Set(out.agents.map(\.id)), activeIds = Set(out.active.map(\.run.id))
         runs = runs.filter { known.contains($0.key) }
         progress = progress.filter { activeIds.contains($0.key) }
-        let daemons = Dictionary(out.runtimes.map { ($0.id, $0.daemonId ?? $0.id) }) { a, _ in a }
+        let daemons = out.daemonOf
         for (agent, list) in runs {
             out.lastActive[agent] = list.compactMap { Self.date($0.completedAt ?? $0.startedAt) }.max()
             for r in list {
