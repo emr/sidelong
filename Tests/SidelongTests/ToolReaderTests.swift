@@ -204,7 +204,8 @@ final class ToolReaderTests: XCTestCase {
         func line(_ session: String, _ pid: Int, _ second: Int, _ message: String = "shell.turn.inference_done") -> String {
             #"{"ts":"2026-01-02T10:00:0\#(second)Z","src":"shell","pid":\#(pid),"sid":"\#(session)","msg":"\#(message)"}"#
         }
-        var log = [line("s1", 5, 1), line("s2", 6, 2), #"{"ts":"2026-01-02T10:00:03Z","pid":7,"msg":"startup complete"}"#]
+        // More than is read of it once more.
+        var log = Array(repeating: line("s3", 4, 1), count: 200) + [line("s1", 5, 1), line("s2", 6, 2), #"{"ts":"2026-01-02T10:00:03Z","pid":7,"msg":"startup complete"}"#]
         func known() throws -> Transcript? {
             try home.write("logs/unified.jsonl", log.joined(separator: "\n") + "\n")
             return reader.complete(read).first

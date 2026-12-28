@@ -240,7 +240,8 @@ func TestGrokAsksAndFails(t *testing.T) {
 	line := func(session string, pid, second int, message string) string {
 		return fmt.Sprintf(`{"ts":"2026-01-02T10:00:0%dZ","src":"shell","pid":%d,"sid":"%s","msg":"%s"}`, second, pid, session, message)
 	}
-	r, log := grok(root), []string{line("s1", 5, 1, "x"), line("s2", 6, 2, "x"), `{"ts":"2026-01-02T10:00:03Z","pid":7,"msg":"startup complete"}`}
+	r, log := grok(root), slices.Repeat([]string{line("s3", 4, 1, "x")}, 200) // more than is read of it once more
+	log = append(log, line("s1", 5, 1, "x"), line("s2", 6, 2, "x"), `{"ts":"2026-01-02T10:00:03Z","pid":7,"msg":"startup complete"}`)
 	known := func() transcript {
 		write(t, root, "logs/unified.jsonl", log...)
 		return r.complete([]transcript{{id: "s1"}})[0]
@@ -283,15 +284,23 @@ func TestGrokAsksAndFails(t *testing.T) {
 func TestFormQuestion(t *testing.T) {
 	radio := `<label><input type="radio" name="a"> The river</label>`
 	for form, want := range map[string]string{
-		`<fieldset><legend>Which <b>map</b> &amp; color?</legend>` + radio + `</fieldset><p>And how?</p><input name="b">`: "Which map & color?",
-		`<p>Both maps are done.</p><label>What should the third be called? <input type="text" name="n"></label>`:          "What should the third be called?",
-		`<p>Both maps are done.</p><fieldset><legend><p>Which one?</p></legend>` + radio + `</fieldset>`:                  "Which one?",
-		`<fieldset><legend>Findings</legend><p>Both maps are slow.</p></fieldset><p>Which map first?</p>` + radio:         "Which map first?",
-		`<fieldset><legend>Storage</legend><p>Which store should I use?</p>` + radio + `</fieldset>`:                      "Which store should I use?",
-		`<p>Which one?</p><fieldset>` + radio + `</fieldset>`:                                                             "Which one?",
-		`<p>Which one?</p><p><img src="a.png"></p><p>&nbsp;</p>` + radio:                                                  "Which one?",
-		`<p>Which one?</p><ul><li>The river is slow</li></ul><pre>a < b</pre>` + radio:                                    "Which one?",
-		`<h2>Maps</h2><ol><li>Which one?<br>` + radio + `</li></ol>`:                                                      "Which one?",
+		`<fieldset><legend>Which <b>map</b> &amp; color?</legend>` + radio + `</fieldset><p>And how?</p><input name="b">`:        "Which map & color?",
+		`<p>Both maps are done.</p><label>What should the third be called? <input type="text" name="n"></label>`:                 "What should the third be called?",
+		`<p>Both maps are done.</p><fieldset><legend><p>Which one?</p></legend>` + radio + `</fieldset>`:                         "Which one?",
+		`<fieldset><legend>Findings</legend><p>Both maps are slow.</p></fieldset><p>Which map first?</p>` + radio:                "Which map first?",
+		`<fieldset><legend>Storage</legend><p>Which store should I use?</p>` + radio + `</fieldset>`:                             "Which store should I use?",
+		`<p>Which one?</p><fieldset>` + radio + `</fieldset>`:                                                                    "Which one?",
+		`<p>Which one?</p><p><img src="a.png"></p><p>&nbsp;</p>` + radio:                                                         "Which one?",
+		`<p>Which one?</p><ul><li>The river is slow</li></ul><pre>a < b</pre>` + radio:                                           "Which one?",
+		`<h2>Maps</h2><ol><li>Which one?<br>` + radio + `</li></ol>`:                                                             "Which one?",
+		`<fieldset><legend>Which map?</legend><p>What I found:</p><ul><li>The river is slow</li></ul>` + radio + `</fieldset>`:   "Which map?",
+		`<fieldset><legend>Which map?</legend><p>In map.swift:</p><pre>a < b</pre>` + radio + `</fieldset>`:                      "Which map?",
+		`<fieldset><legend>Maps</legend><p>Now:</p><img src="a.png"><p>Which one?</p><ul><li>` + radio + `</li></ul></fieldset>`: "Which one?",
+		`<p>Two questions.</p><ol><li><p>Which map?</p><ul><li>` + radio + `</li></ul></li></ol>`:                                "Which map?",
+		`<p>Both maps are done.</p><label>Which first?</label>` + radio:                                                          "Which first?",
+		`<p>Both maps are done.</p><label for="a">Which first?</label><br>` + radio:                                              "Which first?",
+		`<p>Which one?</p><label for="r">The river</label><input type="radio" name="a" id="r">`:                                  "Which one?",
+		`<label><input type="checkbox" name="push"> Push it?</label>`:                                                            "Push it?",
 		`Which map? ` + radio: "Which map?",
 		`<input type="hidden" name="v" value="1"><p>Which map?</p>` + radio:                                   "Which map?",
 		`<label for="n">A name</label><p>Up to 20 letters</p><input id="n" name="n">`:                         "A name",

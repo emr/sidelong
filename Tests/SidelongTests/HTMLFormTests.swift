@@ -16,11 +16,19 @@ final class HTMLFormTests: XCTestCase {
             "<p>Which one?</p><p><img src=\"a.png\"></p><p>&nbsp;</p>\(radio("a", "The river"))": "Which one?",
             "<p>Which one?</p><ul><li>The river is slow</li></ul><pre>a < b</pre>\(radio("a", "The river"))": "Which one?",
             "<h2>Maps</h2><ol><li>Which one?<br>\(radio("a", "The river"))</li></ol>": "Which one?",
+            "<fieldset><legend>Which map?</legend><p>What I found:</p><ul><li>The river is slow</li></ul>\(radio("a", "The river"))</fieldset>": "Which map?",
+            "<fieldset><legend>Which map?</legend><p>In map.swift:</p><pre>a < b</pre>\(radio("a", "The river"))</fieldset>": "Which map?",
+            "<fieldset><legend>Maps</legend><p>Now:</p><img src=\"a.png\"><p>Which one?</p><ul><li>\(radio("a", "The river"))</li></ul></fieldset>": "Which one?",
+            "<p>Two questions.</p><ol><li><p>Which map?</p><ul><li>\(radio("a", "The river"))</li></ul></li></ol>": "Which map?",
+            "<p>Both maps are done.</p><label>Which first?</label>\(radio("a", "The river"))": "Which first?",
+            "<p>Both maps are done.</p><label for=\"a\">Which first?</label><br>\(radio("a", "The river"))": "Which first?",
+            "<p>Which one?</p><label for=\"r\">The river</label><input type=\"radio\" name=\"a\" id=\"r\">": "Which one?",
             "Which map? \(radio("a", "The river"))": "Which map?",
             "<input type=\"hidden\" name=\"v\" value=\"1\"><p>Which map?</p>\(radio("a", "The river"))": "Which map?",
             "<label for=\"n\">A name</label><p>Up to 20 letters</p><input id=\"n\" name=\"n\">": "A name",
             "<label>Notes <textarea name=\"n\">None so far</textarea></label>": "Notes",
             "<!-- <p>No > yes</p> --><style>p { color: red }</style><p title=\"a > b\">Is a < b?</p>\(radio("a", "Yes"))": "Is a < b?",
+            "<p>F&uuml;r 5&nbsp;&euro; &frac12; &AElig;&yuml;?</p><select name=\"a\"></select>": "Für 5 € ½ Æÿ?",
             "<p>Use O&#x27;Reilly &mdash; or &#8220;x&#8221;?</p><select name=\"a\"></select>": "Use O'Reilly — or “x”?",
             "<p>Which findings should I fix?</p><booldeck><card name=\"a\"><p>A slow map</p></card></booldeck>": "Which findings should I fix?",
             "<booldeck><card name=\"a\"><p>A slow map</p></card><card name=\"b\"><p>A blue one</p></card></booldeck>": "A slow map",
@@ -38,8 +46,12 @@ final class HTMLFormTests: XCTestCase {
             """).ask, rivers)
         XCTAssertEqual(HTMLForm(#"<select name="map"><option value="r">The river</option><option>The coast</select><p>Really?</p>"#).ask, rivers)
         XCTAssertEqual(HTMLForm(#"<input type=radio name=map id=r><label for=r>The river</label><input type=radio name=map id=c><label for=c>The coast</label>"#).ask, rivers)
-        XCTAssertEqual(HTMLForm("<input type=\"hidden\" name=\"v\">\(radio("my map", "The river"))\(radio("my color", "Red"))").ask, AgentAsk(choices: ["The river"], more: 1))
+        XCTAssertEqual(HTMLForm("<input type=\"hidden\" name=\"v\">\(radio("my map", "The river"))\(radio("my map", "The coast"))\(radio("my color", "Red"))").ask,
+                       AgentAsk(choices: ["The river", "The coast"], more: 1))
         XCTAssertNil(HTMLForm(#"<label>Notes <input name="notes"></label>"#).ask)
+        let push = HTMLForm(#"<label><input type="checkbox" name="push"> Push it?</label>"#)
+        XCTAssertEqual(push.question, "Push it?")
+        XCTAssertNil(push.ask)
     }
 
     /// Whatever an agent writes, the other sessions don't wait for it.

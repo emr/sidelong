@@ -8,7 +8,7 @@ struct HTMLForm {
 
     private struct Field { let tag: String, name: String?, type: String, id: String?, label: Int?; var before: String?, options: [String] = [] }
 
-    private static let inline: Set<String> = ["a", "abbr", "b", "bdi", "br", "cite", "code", "del", "dfn", "em", "i", "img", "ins", "kbd", "mark", "option", "q", "s",
+    private static let inline: Set<String> = ["a", "abbr", "b", "bdi", "br", "cite", "code", "del", "dfn", "em", "i", "ins", "kbd", "mark", "option", "q", "s",
                                               "samp", "small", "span", "strong", "sub", "sup", "time", "tt", "u", "var", "wbr"]
     /// What they hold isn't text of the form.
     private static let silent: Set<String> = ["button", "head", "script", "style", "svg", "template", "textarea", "title"]
@@ -16,11 +16,14 @@ struct HTMLForm {
 
     private var fields: [Field] = []
     private var labels: [(id: String?, text: String)] = []
-    private var isInLabel = false, isInSelect = false, isInLegend = false, groups = 0, lists = 0, tables = 0, skipped: String?
-    /// The text since the last block began, the latest block in this list, in this group and in the form, and the title of the group.
-    private var line = "", item: String?, before: String?, earlier: String?, title: String?
+    private var isInLabel = false, isInSelect = false, isInLegend = false, groups = 0, tables = 0, skipped: String?
+    /// The text since the last block began, the latest block in each list that's open, in this group and in the form, and the title of the group.
+    private var line = "", items: [String] = [], before: String?, earlier: String?, title: String?
+    /// What a label can be for.
+    private let ids: Set<String>
 
     init(_ html: String) {
+        ids = Set(html.matches(of: #/\sid\s*=\s*["']?([^"'\s>]+)/#.ignoresCase()).map { String($0.1) })
         let bytes = Array(html.utf8), open = UInt8(ascii: "<"), close = UInt8(ascii: ">")
         func text(_ range: Range<Int>) -> String { String(decoding: bytes[range], as: UTF8.self) }
         var at = 0
@@ -62,24 +65,36 @@ struct HTMLForm {
         switch (name, isEnd) {
         case ("br", _): add(" ")
         case ("img", _) where isInLabel: add(Self.attributes(tag)["alt"] ?? "")
+        case ("img", _), ("svg", _): endContext()
         case ("label", false): labels.append((Self.attributes(tag)["for"], "")); isInLabel = true
-        case ("label", true): isInLabel = false
+        case ("label", true):
+            guard isInLabel, let label = labels.last else { break }
+            isInLabel = false
+            // One for no field is text like any other.
+            if fields.last?.label != labels.count - 1, !(label.id.map(ids.contains) ?? false) { add(label.text) }
         case ("select", true): isInSelect = false
         case ("option", false): if isInSelect { fields[fields.count - 1].options.append("") }
         case ("fieldset", _):
             if groups == (isEnd ? 1 : 0) { (before, title) = (nil, nil) }
             groups = max(0, groups + (isEnd ? -1 : 1))
         case ("legend", _): isInLegend = !isEnd && groups == 1
-        case ("ol", _), ("ul", _): (item, lists) = (nil, max(0, lists + (isEnd ? -1 : 1)))
-        case ("pre", _), ("table", _): tables = max(0, tables + (isEnd ? -1 : 1))
+        case ("ol", false), ("ul", false): items.append("")
+        case ("ol", true), ("ul", true): _ = items.popLast(); endContext()
+        case ("pre", _), ("table", _): tables = max(0, tables + (isEnd ? -1 : 1)); endContext()
         case ("input", false), ("select", false), ("textarea", false), ("card", false):
             let a = Self.attributes(tag), type = name == "input" ? a["type"]?.lowercased() ?? "text" : ""
             guard !Self.unasked.contains(type) else { break }
-            fields.append(Field(tag: name, name: a["name"], type: type, id: a["id"], label: isInLabel ? labels.count - 1 : nil, before: item ?? before ?? title ?? earlier))
+            fields.append(Field(tag: name, name: a["name"], type: type, id: a["id"], label: isInLabel ? labels.count - 1 : nil,
+                                before: fields.isEmpty ? items.last { !$0.isEmpty } ?? before ?? title ?? earlier : nil))
             isInSelect = name == "select"
         default: break
         }
         if !isEnd, Self.silent.contains(name), !tag.hasSuffix("/") { skipped = name }
+    }
+
+    /// What's right before a list, a table or a picture is about that, if there's a title to ask with.
+    private mutating func endContext() {
+        if title != nil { before = nil }
     }
 
     private mutating func endBlock() {
@@ -87,7 +102,7 @@ struct HTMLForm {
         line = ""
         if text.isEmpty { return }
         // What's in a list says something about a question only to the fields in it.
-        if lists > 0 { item = text } else if isInLegend { title = text } else { (before, earlier) = (text, text) }
+        if let list = items.indices.last { items[list] = text } else if isInLegend { title = text } else { (before, earlier) = (text, text) }
         isInLegend = false
         // Each card of a deck is a question of its own.
         if fields.count == 1, fields[0].tag == "card", fields[0].before == nil { fields[0].before = text }
@@ -101,8 +116,11 @@ struct HTMLForm {
             return text.isEmpty ? nil : text
         }
         let isGroup = ["radio", "checkbox"].contains(first.type)
+        let group = isGroup ? fields.filter { $0.type == first.type && $0.name == first.name } : []
         question = (isGroup ? nil : label(first)) ?? first.before
-        let choices = isGroup ? fields.filter { $0.type == first.type && $0.name == first.name }.compactMap(label) : first.options.map(Self.words).filter { !$0.isEmpty }
+        // A box to check can be a question by itself.
+        if question == nil, group.count == 1 { question = label(first); return }
+        let choices = isGroup ? group.compactMap(label) : first.options.map(Self.words).filter { !$0.isEmpty }
         if !choices.isEmpty { ask = AgentAsk(choices: choices.prefix(6).map { AgentText.clean($0, max: 80) }, more: max(0, Set(fields.compactMap(\.name)).count - 1)) }
     }
 
@@ -112,11 +130,19 @@ struct HTMLForm {
         return Dictionary(all.map { ($0.1.lowercased(), String($0.2 ?? $0.3 ?? $0.4 ?? "")) }) { a, _ in a }
     }
 
-    private static let signs = ["nbsp": " ", "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "amp": "&", "mdash": "—", "ndash": "–", "hellip": "…", "rarr": "→", "larr": "←",
-                                "ldquo": "“", "rdquo": "”", "lsquo": "‘", "rsquo": "’", "laquo": "«", "raquo": "»", "middot": "·", "bull": "•", "times": "×", "copy": "©"]
+    /// The signs of Latin-1 from 160 on, in their order, and what else is common.
+    private static let signs = Dictionary(uniqueKeysWithValues: """
+        nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 \
+        frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times \
+        Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde \
+        ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml
+        """.split(separator: " ").enumerated().map { (String($0.element), String(UnicodeScalar(UInt8(160 + $0.offset)))) }).merging([
+            "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "amp": "&", "mdash": "—", "ndash": "–", "hellip": "…", "rarr": "→", "larr": "←", "ldquo": "“", "rdquo": "”",
+            "lsquo": "‘", "rsquo": "’", "bull": "•", "euro": "€", "trade": "™", "le": "≤", "ge": "≥", "ne": "≠", "check": "✓",
+        ]) { $1 }
 
     private static func words(_ text: String) -> String {
-        let text = !text.contains("&") ? text : text.replacing(#/&(?:#([0-9]{1,7})|#[xX]([0-9a-fA-F]{1,6})|([a-zA-Z]{2,8}));/#) { code in
+        let text = !text.contains("&") ? text : text.replacing(#/&(?:#([0-9]{1,7})|#[xX]([0-9a-fA-F]{1,6})|([a-zA-Z][a-zA-Z0-9]{1,7}));/#) { code in
             let number = code.1.flatMap { UInt32($0) } ?? code.2.flatMap { UInt32($0, radix: 16) }
             return number.flatMap(UnicodeScalar.init).map { String($0) } ?? code.3.flatMap { signs[String($0)] } ?? String(code.0)
         }

@@ -54,7 +54,8 @@ enum JSONFile {
             guard (try? file.seek(toOffset: 0)) != nil, let all = try? file.readToEnd() else { return nil }
             return (all, all)
         }
-        guard (try? file.seek(toOffset: 0)) != nil, var first = try? file.read(upToCount: head),
+        // Reading no bytes returns nil, as the end of a file does.
+        guard (try? file.seek(toOffset: 0)) != nil, var first = head == 0 ? Data() : try? file.read(upToCount: head),
               (try? file.seek(toOffset: size - UInt64(tail))) != nil, var last = try? file.readToEnd() else { return nil }
         first = first.lastIndex(of: 0x0A).map { first[..<$0] } ?? Data()
         last = last.firstIndex(of: 0x0A).map { last[($0 + 1)...] } ?? Data()
