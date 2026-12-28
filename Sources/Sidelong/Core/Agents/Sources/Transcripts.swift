@@ -7,6 +7,7 @@ enum AgentSources {
             CodexTranscripts(), GeminiTranscripts(), CopilotTranscripts(), OpenCodeTranscripts(), OpenCodeTranscripts.kilo, GrokTranscripts(),
             QwenTranscripts(), AmpTranscripts(), DroidTranscripts(), GooseTranscripts(), KimiTranscripts(), ClineTranscripts(),
             PiTranscripts.pi, PiTranscripts.ohMyPi, PiTranscripts.auggie, DevinTranscripts(), VibeTranscripts(),
+            CursorTranscripts(), AntigravityTranscripts(),
         ]
         return [ClaudeCodeSource()] + readers.map(TranscriptSource.init)
     }
@@ -22,7 +23,7 @@ enum AgentSources {
             (.qwen, QwenTranscripts().root), (.amp, AmpTranscripts().root), (.droid, DroidTranscripts().root), (.goose, GooseTranscripts().root),
             (.kimi, KimiTranscripts().root), (.kilo, OpenCodeLog.kilo.root), (.cline, ClineTranscripts().root),
             (.pi, PiTranscripts.pi.root), (.ohMyPi, PiTranscripts.ohMyPi.root), (.auggie, PiTranscripts.auggie.root),
-            (.devin, DevinTranscripts().root), (.vibe, VibeTranscripts().root),
+            (.devin, DevinTranscripts().root), (.vibe, VibeTranscripts().root), (.antigravity, AntigravityTranscripts().root),
         ]
         let others = [("Claude Desktop", apps.appendingPathComponent("Claude")), ("Multica", home.appendingPathComponent(".multica")),
                       ("Orca", apps.appendingPathComponent("orca"))]
@@ -99,17 +100,24 @@ struct QwenTranscripts: TranscriptReader {
 }
 
 /// Grok Build: ~/.grok/sessions/<escaped folder>/<session>/updates.jsonl, events.jsonl for the approvals, and summary.json.
-/// ~/.grok/active_sessions.json has the open ones with their processes.
+/// ~/.grok/active_sessions.json has the open ones with their processes. Version 2 has its sessions in ~/.grok/agent-host.
 struct GrokTranscripts: TranscriptReader {
     let tool = AITool.grok
     let commands: Set<String> = ["grok"]
     let tellsProcess = true
     var root = AgentFiles.folder("GROK_HOME", ".grok")
 
-    func files() -> [URL] { AgentFiles.list(root.appendingPathComponent("sessions")) { $0.lastPathComponent == "updates.jsonl" } }
-    func companions(of file: URL) -> [URL] { [file.deletingLastPathComponent().appendingPathComponent("events.jsonl")] }
+    func files() -> [URL] {
+        AgentFiles.list(root.appendingPathComponent("sessions")) { $0.lastPathComponent == "updates.jsonl" }
+            + AgentHostChats.files([root.appendingPathComponent("agent-host")])
+    }
+
+    func companions(of file: URL) -> [URL] {
+        file.pathExtension == "sqlite" ? AgentHostChats.companions(of: file) : [file.deletingLastPathComponent().appendingPathComponent("events.jsonl")]
+    }
 
     func read(_ file: URL) -> [Transcript]? {
+        if file.pathExtension == "sqlite" { return AgentHostChats.read(file) }
         let folder = file.deletingLastPathComponent()
         let summary = JSONFile.object(folder.appendingPathComponent("summary.json")) ?? [:]
         guard let ends = JSONFile.ends(file, head: 0, tail: 256 << 10) else { return [] }

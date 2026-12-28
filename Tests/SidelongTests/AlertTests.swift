@@ -243,6 +243,11 @@ final class AlertTests: XCTestCase {
         XCTAssertEqual(made(inChatGPT)?.tellers?.apps.contains(SessionWindow.chatGPTApp), true)
         XCTAssertEqual(made(inChatGPT)?.tellers?.isUsual, true)
         XCTAssertEqual(made(inChatGPT, isHere: false)?.tellers, .init(apps: []))
+        var inCursor = session(.needsYou, apps: [], tool: .cursor)
+        inCursor.local?.entrypoint = CursorTranscripts.app
+        XCTAssertEqual(made(inCursor)?.app, "com.todesktop.230313mzl4w4u92")
+        XCTAssertEqual(made(inCursor)?.tellers?.isUsual, false)
+        XCTAssertNil(made(inCursor, isHere: false)?.app)
         // What an app on another computer shows, nobody sees here.
         let elsewhere = made(session(.needsYou, apps: [terminal.path]), isHere: false)
         XCTAssertNil(elsewhere?.app)

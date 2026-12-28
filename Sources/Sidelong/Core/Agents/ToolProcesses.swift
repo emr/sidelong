@@ -4,8 +4,8 @@ import Darwin
 /// A running coding tool.
 struct ToolProcess: Equatable, Sendable {
     /// One in a terminal has one session. A server has those of the app that started it, of any folder, and a daemon those of
-    /// whatever connects to it, such as the tool in a terminal.
-    enum Kind: Sendable { case one, server, daemon }
+    /// whatever connects to it, such as the tool in a terminal. An app has the ones that say they're of it.
+    enum Kind: Sendable { case one, server, daemon, app }
 
     let pid: Int32
     let cwd: String

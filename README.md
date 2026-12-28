@@ -66,11 +66,11 @@ Sidelong finds the AI tools you use by itself:
 | GitHub Copilot: cloud agent | ✓ | | |
 | Grok Build | ✓ | ✓ | ✓ |
 | Kimi Code | ✓ | ✓ | ✓ |
-| Cursor | | | ✓ |
+| Cursor, now the Grok Build app | ✓ | | ✓ |
 | OpenCode, Kilo Code, Qwen Code, Amp, Droid, Goose | ✓ | ✓ | |
-| Cline, Pi, Oh My Pi, Auggie, Devin, Mistral Vibe | ✓ | | |
+| Cline, Pi, Oh My Pi, Auggie, Devin, Mistral Vibe, Antigravity CLI | ✓ | | |
 
-Not every tool tells when a session is waiting for you. Claude Code, Codex, Copilot, Grok Build, Kimi Code, Cline, Oh My Pi and Mistral Vibe do. OpenCode, Kilo Code, Auggie and Devin do when they ask a question, but not when they wait for your permission. Neither does Codex in an editor or in the ChatGPT app: only its terminal version lets Sidelong ask for that. The others show as working or done, and Gemini CLI, Qwen Code, Amp, Droid, Goose and Devin don't tell of errors either.
+Not every tool tells when a session is waiting for you. Claude Code, Codex, Copilot, Cursor, Grok Build, Kimi Code, Cline, Oh My Pi, Mistral Vibe and Antigravity do. OpenCode, Kilo Code, Auggie, Devin, Cursor's new agent window and version 2 of Grok Build do when they ask a question, but not when they wait for your permission. Neither does Codex in an editor or in the ChatGPT app: only its terminal version lets Sidelong ask for that. The others show as working or done, and Gemini CLI, Qwen Code, Amp, Droid, Goose, Devin and Cursor don't tell of errors either. Of version 2 of Grok Build, tokens aren't counted yet.
 
 The chats of ChatGPT and the projects they're in are only on OpenAI's servers, which let no other app read them. What the ChatGPT app does on your computer is what Sidelong shows: its Codex and Work threads, by project. The tasks of Copilot's cloud agent come from the [GitHub CLI](https://cli.github.com), if it's installed and signed in.
 

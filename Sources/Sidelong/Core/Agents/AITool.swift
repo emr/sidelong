@@ -24,6 +24,7 @@ struct AITool: Hashable, Sendable, Identifiable, Codable {
     static let auggie = AITool(id: "auggie", name: "Auggie", symbol: "a.circle")
     static let devin = AITool(id: "devin", name: "Devin", symbol: "d.circle")
     static let vibe = AITool(id: "mistral-vibe", name: "Mistral Vibe", symbol: "wind")
+    static let antigravity = AITool(id: "antigravity", name: "Antigravity", symbol: "arrow.up.circle")
 
     /// "Claude", "Gemini": without what most of them are called.
     var shortName: String {
@@ -32,5 +33,5 @@ struct AITool: Hashable, Sendable, Identifiable, Codable {
     }
 
     static let all = [claudeCode, codex, gemini, copilot, cursor, openCode, grok, qwen, amp, droid, goose, kimi,
-                      kilo, cline, pi, ohMyPi, auggie, devin, vibe]
+                      kilo, cline, pi, ohMyPi, auggie, devin, vibe, antigravity]
 }

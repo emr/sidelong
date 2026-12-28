@@ -132,12 +132,12 @@ struct Transcript: Equatable, Sendable {
 
     /// The question in the arguments of the tool that asks the user.
     static func question(_ input: JSONObject) -> String? {
-        input.objects("questions").first?.string("question") ?? input.string("question") ?? input.string("message")
+        input.objects("questions").first.flatMap { $0.string("question") ?? $0.string("prompt") } ?? input.string("question") ?? input.string("message")
     }
 
     /// "Bash: npm test", "read_file: main.swift". Tools name their commands and arguments differently.
     static func summary(_ name: String, _ input: JSONObject) -> String {
-        for key in ["command", "cmd"] {
+        for key in ["command", "cmd", "CommandLine"] {
             if let line = input.string(key) { return AgentText.toolSummary("Bash", ["command": line]) }
             if let words = input[key] as? [String], !words.isEmpty {   // ["bash", "-lc", "npm test"]
                 let line = words.count == 3 && words[1].hasPrefix("-") ? words[2] : words.joined(separator: " ")
@@ -145,7 +145,7 @@ struct Transcript: Equatable, Sendable {
             }
         }
         if let lines = input["commands"] as? [String], !lines.isEmpty { return AgentText.toolSummary("Bash", ["command": lines.joined(separator: "; ")]) }
-        for key in ["file_path", "path", "absolute_path", "filePath", "target_file"] {
+        for key in ["file_path", "path", "absolute_path", "filePath", "target_file", "AbsolutePath", "TargetFile", "relativeWorkspacePath", "targetFile"] {
             if let path = input.string(key) { return "\(name): \(URL(fileURLWithPath: path).lastPathComponent)" }
         }
         return AgentText.toolSummary(name, input)
@@ -159,6 +159,8 @@ protocol TranscriptReader: Sendable {
     var commands: Set<String> { get }
     /// The words in its arguments that make it a server, which runs the sessions of any folder.
     var servers: Set<String> { get }
+    /// The commands are of an app that runs its sessions, which say so (`Transcript.app`).
+    var isApp: Bool { get }
     /// It tells which process has a session open (`Transcript.process`, set by `complete`), whatever that is called.
     var tellsProcess: Bool { get }
     func files() -> [URL]
@@ -171,6 +173,7 @@ protocol TranscriptReader: Sendable {
 
 extension TranscriptReader {
     var servers: Set<String> { [] }
+    var isApp: Bool { false }
     var tellsProcess: Bool { false }
     func companions(of file: URL) -> [URL] { [] }
     func complete(_ transcripts: [Transcript]) -> [Transcript] { transcripts }
@@ -192,7 +195,11 @@ final class TranscriptSource: AgentSessionSource, @unchecked Sendable {
     init(_ reader: any TranscriptReader) { self.reader = reader; tool = reader.tool }
 
     func scan(_ processes: ProcessTable) -> [AgentSession] {
-        let running = processes.tools(named: reader.commands, servers: reader.servers)
+        let running = processes.tools(named: reader.commands, servers: reader.servers).map { p in
+            var p = p
+            if reader.isApp { p.kind = .app }
+            return p
+        }
         guard !running.isEmpty || reader.tellsProcess else { return [] }   // costs nothing for tools that aren't in use
         let transcripts = reader.complete(transcripts()).compactMap { t in
             t.process == nil ? t : t.ran(since: t.process.flatMap { processes.start(of: $0.pid, sessionFrom: $0.since) })
@@ -259,7 +266,7 @@ final class TranscriptSource: AgentSessionSource, @unchecked Sendable {
         }
         let servers = Set(left.compactMap { $0.by?.pid })
         let tells = tellsProcess || transcripts.contains { $0.runner != nil || $0.isOpen != nil }
-        let free = running.filter { p in !(p.kind == .daemon && tells) && !servers.contains(p.pid) && !taken.contains(where: p.has) }
+        let free = running.filter { p in p.kind != .app && !(p.kind == .daemon && tells) && !servers.contains(p.pid) && !taken.contains(where: p.has) }
         // Those that a terminal can have.
         func isFree(_ t: Transcript, _ by: ToolProcess?) -> Bool { by == nil ? t.runner == nil : by?.kind == .daemon && t.isOpen != false }
         var anywhere: [ToolProcess] = [], unused: [ToolProcess] = [], isSure = true
@@ -288,7 +295,7 @@ final class TranscriptSource: AgentSessionSource, @unchecked Sendable {
             left.removeAll { l in mine.contains { $0.id == l.t.id } }
         }
         // Another program's server can be taken for that of an app, until it has a session.
-        let apps = left.filter { $0.t.app != nil }.compactMap(\.by)
+        let apps = left.filter { $0.t.app != nil }.compactMap(\.by) + running.filter { $0.kind == .app }
         let inFolders = tellsProcess ? [] : free.filter { $0.kind != .one }
         for (var t, by) in left {
             let maybe = t.app == nil ? anywhere + inFolders.filter { same($0.cwd, t.cwd!) } : anywhere.filter { $0.kind != .one } + apps

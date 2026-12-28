@@ -5,10 +5,12 @@ import AppKit
 enum SessionWindow {
     static let multicaApp = "ai.multica.desktop", orcaApp = "com.stablyai.orca", claudeApp = "com.anthropic.claudefordesktop"
     static let chatGPTApp = "com.openai.codex"
+    /// The apps that run the sessions of a tool, by `AgentSession.entrypoint`. Cursor kept its id as Grok Build.
+    private static let toolApps = [CursorTranscripts.app: "com.todesktop.230313mzl4w4u92"]
 
     /// Whether there may be something to open. What runs a session is looked up when it's opened.
     static func isKnown(for s: RuntimeSession) -> Bool {
-        s.url != nil || s.local?.link != nil || s.local?.pid != nil || s.source == .orca || s.source == .multica
+        s.url != nil || s.local?.link != nil || s.local?.pid != nil || s.source == .orca || s.source == .multica || toolApp(of: s.local) != nil
     }
 
     /// False when no window was found, e.g. for a session inside tmux. For an agent on a paired server, Orca itself comes up.
@@ -58,9 +60,11 @@ enum SessionWindow {
         case .multica: multicaApp
         case .orca: orcaApp
         case .chatGPT: isHere ? chatGPTApp : nil
-        case .tool: isHere ? app(around: s.local, windowed: windowed) : nil
+        case .tool: isHere ? toolApp(of: s.local) ?? app(around: s.local, windowed: windowed) : nil
         }
     }
+
+    private static func toolApp(of s: AgentSession?) -> String? { s?.entrypoint.flatMap { toolApps[$0] } }
 
     private static func app(around s: AgentSession?, windowed: [App]) -> String? {
         app(around: (s?.ancestors ?? []).compactMap(app(in:)), windowed: windowed)?.id
@@ -72,6 +76,7 @@ enum SessionWindow {
         if source == .orca || entrypoint == "orca" || origin.apps.contains(where: { $0.hasSuffix("/Orca Agents.app") }) {
             return .appWithId(orcaApp)
         }
+        if let app = entrypoint.flatMap({ toolApps[$0] }) { return .appWithId(app) }
         guard let app = app(around: origin.apps, windowed: windowed) else {
             return source == .multica ? .appWithId(multicaApp) : nil
         }

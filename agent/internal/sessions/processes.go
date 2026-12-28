@@ -24,13 +24,14 @@ type process struct {
 }
 
 // kind: a process in a terminal has one session. A server has those of the app that started it, of any folder, and a daemon
-// those of whatever connects to it, such as the tool in a terminal.
+// those of whatever connects to it, such as the tool in a terminal. An app has the ones that say they're of it.
 type kind int
 
 const (
 	oneSession kind = iota
 	server
 	daemon
+	app
 )
 
 func (p process) has(pid int32) bool { return p.pid == pid || slices.Contains(p.programs, pid) }
@@ -283,6 +284,7 @@ func Installed() []string {
 		{"Auggie", []string{at(h, ".augment/sessions-v2")}},
 		{"Devin", []string{devinFolder()}},
 		{"Mistral Vibe", []string{at(h, ".vibe/logs")}},
+		{"Antigravity", []string{at(h, ".gemini/antigravity-cli")}},
 		{"Multica", []string{at(h, ".multica")}},
 		{"Orca", []string{at(roaming, "Orca"), at(roaming, "orca"), at(h, ".config/Orca"), at(h, ".config/orca"), at(h, ".orca")}},
 	}

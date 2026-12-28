@@ -82,7 +82,7 @@ func (t *transcript) answered(id string, at time.Time) {
 // askedIn is the question in the arguments of the tool that asks the user.
 func askedIn(input object) string {
 	for _, q := range input.objs("questions") {
-		return q.str("question")
+		return first(q.str("question"), q.str("prompt"))
 	}
 	return first(input.str("question"), input.str("message"))
 }
@@ -154,7 +154,7 @@ func drop(all []pendingTool, id string) (left []pendingTool) {
 
 // callSummary is toolSummary for tools that name their commands and arguments differently.
 func callSummary(name string, input object) string {
-	for _, key := range []string{"command", "cmd"} {
+	for _, key := range []string{"command", "cmd", "CommandLine"} {
 		if line := input.str(key); line != "" {
 			return toolSummary("Bash", object{"command": line})
 		}
@@ -182,7 +182,7 @@ func callSummary(name string, input object) string {
 			return toolSummary("Bash", object{"command": strings.Join(all, "; ")})
 		}
 	}
-	for _, key := range []string{"file_path", "path", "absolute_path", "filePath", "target_file"} {
+	for _, key := range []string{"file_path", "path", "absolute_path", "filePath", "target_file", "AbsolutePath", "TargetFile", "relativeWorkspacePath", "targetFile"} {
 		if path := input.str(key); path != "" {
 			return name + ": " + base(path)
 		}
@@ -202,6 +202,8 @@ type reader struct {
 	read func(file string) (found []transcript, ok bool)
 	// Optional: the words in its arguments that make it a server, which runs the sessions of any folder.
 	servers []string
+	// The commands are of an app that runs its sessions, which say so (transcript.app).
+	isApp bool
 	// It tells which process has a session open (transcript.owner, set by `complete`), whatever that is called.
 	tellsProcess bool
 	// Optional: adds what the tool keeps apart from the transcripts (newest first). At every look, so it must be quick.
@@ -245,6 +247,11 @@ func (s *logSource) stamp(file string) (out stamp) {
 
 func (s *logSource) scan(procs *processes, now time.Time) []Session {
 	running := procs.tools(s.commands, s.servers)
+	for i := range running {
+		if s.isApp {
+			running[i].kind = app
+		}
+	}
 	if len(running) == 0 && !s.tellsProcess {
 		return nil // costs nothing for tools that aren't in use
 	}
@@ -419,7 +426,7 @@ func open(tool string, all []transcript, running []process, tellsProcess bool, n
 	byFolder := map[string][]process{}
 	var folders []string
 	for _, p := range running {
-		if p.kind == daemon && tells || servers[p.pid] || taken[p.pid] || slices.ContainsFunc(p.programs, func(pid int32) bool { return taken[pid] }) {
+		if p.kind == app || p.kind == daemon && tells || servers[p.pid] || taken[p.pid] || slices.ContainsFunc(p.programs, func(pid int32) bool { return taken[pid] }) {
 			continue
 		}
 		if byFolder[p.cwd] == nil {
@@ -501,6 +508,11 @@ func open(tool string, all []transcript, running []process, tellsProcess bool, n
 		return true
 	})
 	// Another program's server can be taken for that of an app, until it has a session.
+	for _, p := range running {
+		if p.kind == app {
+			apps = earlier(apps, p.started)
+		}
+	}
 	for _, t := range left {
 		if t.app != "" && t.by != nil {
 			apps = earlier(apps, t.by.started)

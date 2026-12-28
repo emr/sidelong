@@ -24,7 +24,8 @@ func readers() []reader {
 		piFamily("pi", filepath.Join(folder("PI_CODING_AGENT_DIR", ".pi/agent"), "sessions"), "pi", "pi-coding-agent"),
 		piFamily("oh-my-pi", folder("", ".omp/agent/sessions"), "omp"),
 		piFamily("auggie", folder("", ".augment/sessions-v2"), "auggie", "auggie-v2"),
-		devin(devinFolder()), vibe(folder("VIBE_HOME", ".vibe")),
+		devin(devinFolder()), vibe(folder("VIBE_HOME", ".vibe")), antigravity(folder("", ".gemini/antigravity-cli")),
+		cursor(cursorFolder(), folder("", ".grok/agent-host-daemon"), folder("", ".cursor-agents"), folder("", ".molten-glass")),
 	}
 }
 
@@ -276,12 +277,23 @@ func copilot(root string) reader {
 }
 
 // grok: ~/.grok/sessions/<escaped folder>/<session>/updates.jsonl, events.jsonl for the approvals, and summary.json.
-// ~/.grok/active_sessions.json has the open ones with their processes.
+// ~/.grok/active_sessions.json has the open ones with their processes. Version 2 has its sessions in ~/.grok/agent-host.
 func grok(root string) reader {
-	events := func(file string) []string { return []string{filepath.Join(filepath.Dir(file), "events.jsonl")} }
+	isHost := hasExt(".sqlite")
+	events := func(file string) []string {
+		if isHost(file) {
+			return hostCompanions(file)
+		}
+		return []string{filepath.Join(filepath.Dir(file), "events.jsonl")}
+	}
 	return reader{tool: "grok", commands: []string{"grok"}, companions: events, tellsProcess: true,
-		files: func() []string { return walk(filepath.Join(root, "sessions"), hasName("updates.jsonl")) },
+		files: func() []string {
+			return append(walk(filepath.Join(root, "sessions"), hasName("updates.jsonl")), hostFiles(filepath.Join(root, "agent-host"))...)
+		},
 		read: func(file string) ([]transcript, bool) {
+			if isHost(file) {
+				return readHost(file)
+			}
 			dir := filepath.Dir(file)
 			summary := readObject(filepath.Join(dir, "summary.json"))
 			_, tail, ok := ends(file, 0, 256<<10)
@@ -426,12 +438,7 @@ func amp(root string) reader {
 			}
 			t := transcript{id: first(thread.str("id"), filepath.Base(file)), title: thread.str("title")}
 			if trees := thread.obj("env").obj("initial").objs("trees"); len(trees) > 0 {
-				if u, err := url.Parse(trees[0].str("uri")); err == nil {
-					t.cwd = u.Path
-					if len(t.cwd) > 2 && t.cwd[2] == ':' { // file:///C:/…
-						t.cwd = filepath.FromSlash(t.cwd[1:])
-					}
-				}
+				t.cwd = uriPath(trees[0].str("uri"))
 			}
 			all := thread.objs("messages")
 			for _, m := range all[max(0, len(all)-10):] {

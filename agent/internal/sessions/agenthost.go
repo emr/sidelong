@@ -1,0 +1,209 @@
+package sessions
+
+import (
+	"database/sql"
+	"encoding/binary"
+	"encoding/hex"
+	"fmt"
+	"path/filepath"
+	"time"
+)
+
+// The chats of an agent host: the background program of Grok Build's desktop app, which was called Cursor, and of version 2 of
+// its terminal tool. As in Sidelong's Core/Agents/Sources/AgentHostChats.swift. Each is a folder, sessions/<chat>, with meta.json
+// and session.sqlite. In the latter, everything is stored by its hash, from the chat's state (whose hash is in meta.json) down to
+// a turn's steps, most of it as protocol buffers. An open approval can't be told from a tool that takes long.
+
+// hostFiles lists the databases of the hosts with their data in these folders. A second backend or host has a folder inside.
+func hostFiles(roots ...string) (found []string) {
+	for _, root := range roots {
+		for _, inside := range []string{"", "backends/*", "hosts/*"} {
+			hits, _ := filepath.Glob(filepath.Join(root, filepath.FromSlash(inside), "sessions", "*", "session.sqlite"))
+			found = append(found, hits...)
+		}
+	}
+	return found
+}
+
+func hostCompanions(file string) []string {
+	return append(writeAheadLog(file), filepath.Join(filepath.Dir(file), "meta.json"))
+}
+
+func readHost(file string) ([]transcript, bool) {
+	folder := filepath.Dir(file)
+	meta := readObject(filepath.Join(folder, "meta.json"))
+	db, err := openDatabase(file)
+	if meta == nil || err != nil {
+		return nil, false
+	}
+	defer db.Close()
+	id, root := filepath.Base(folder), meta.str("latestRootBlobIdHex")
+	if root == "" || isHostSubagent(id, folder) {
+		return nil, true
+	}
+	blobs := hostBlobs{db: db}
+	t := transcript{id: id, title: meta.str("title")}
+	if paths, _ := meta["workspacePaths"].([]any); len(paths) > 0 {
+		t.cwd, _ = paths[0].(string)
+	}
+	header, state := hostState(blobs.read(root))
+	turn := parseMessage(blobs.read(blobs.lastTurn(header, state))).in(1)
+	prompt, run := message{}, turn.in(17)
+	if all := turn.texts[1]; len(all) > 0 {
+		prompt = parseMessage(blobs.read(hash(all[0])))
+	}
+	at, text := prompt.millis(25), prompt.text(1)
+	if at.IsZero() {
+		at = run.millis(3)
+	}
+	if prompt.number(5) == 1 { // the app wrote it, such as when a background task is done
+		text = ""
+	}
+	t.prompt(text, at)
+	steps := turn.texts[2]
+	for _, step := range steps[max(0, len(steps)-8):] {
+		t.addHost(parseMessage(blobs.read(hash(step))), &blobs)
+	}
+	// The calls that haven't returned aren't steps yet.
+	for _, text := range state.texts[4] {
+		for _, call := range parseObject([]byte(text)).objs("content") {
+			if call.str("type") == "tool-call" {
+				t.startHost(call.str("toolCallId"), call.str("toolName"), call.obj("args"), time.Time{})
+			}
+		}
+	}
+	end := run.millis(4)
+	switch run.number(2) {
+	case 1:
+		t.turnOver = &no
+	case 2:
+		t.endTurn(end)
+	case 3:
+		t.fail("", end)
+	case 4:
+		t.stop(end)
+	default: // older ones don't tell
+		if len(t.pending) == 0 {
+			t.turnOver = nil
+		}
+	}
+	return []transcript{t}, !blobs.failed
+}
+
+// hostState is the state itself or, before it, its length and a JSON header that says where the lists are that it had inside
+// before.
+func hostState(data string) (header object, state message) {
+	if len(data) > 5 && data[4] == '{' {
+		length := int(binary.LittleEndian.Uint32([]byte(data[:4])))
+		if length <= len(data)-4 {
+			return parseObject([]byte(data[4 : 4+length])), parseMessage(data[4+length:])
+		}
+	}
+	return nil, parseMessage(data)
+}
+
+func hash(blob string) string { return hex.EncodeToString([]byte(blob)) }
+
+type hostBlobs struct {
+	db     *sql.DB
+	failed bool
+}
+
+func (b *hostBlobs) value(text string, values ...any) string {
+	rows, ok := query(b.db, text, values...)
+	b.failed = b.failed || !ok
+	for _, row := range rows {
+		return row.str("value")
+	}
+	return ""
+}
+
+func (b *hostBlobs) read(hash string) string {
+	return b.value("SELECT value FROM cursorDiskKV WHERE key = ? AND length(value) < 4000000", "agentKv:blob:"+hash)
+}
+
+func (b *hostBlobs) lastTurn(header object, state message) string {
+	if last := header.str("lastTurn"); last != "" {
+		return last
+	}
+	if turns, _ := header["turns"].([]any); len(turns) == 2 {
+		key := func(i int) string { return fmt.Sprintf("agentHost:turns:%012.0f", turns[i]) }
+		last := hash(b.value("SELECT value FROM cursorDiskKV WHERE key >= ? AND key < ? ORDER BY key DESC LIMIT 1", key(0), key(1)))
+		return last[:min(64, len(last))]
+	}
+	return hash(state.text(8))
+}
+
+// hostTools say something about what goes on, by their number in a step.
+var hostTools = map[int]string{1: "Bash", 3: "Delete", 8: "Read", 12: "Edit", 19: "Subagent", 23: hostQuestion}
+
+const hostQuestion = "AskQuestion"
+
+func (t *transcript) addHost(step message, blobs *hostBlobs) {
+	switch {
+	case step.has(1):
+		said := step.in(1)
+		t.touch(said.millis(2))
+		t.reply(said.text(1), said.millis(3))
+	case step.has(2):
+		call := step.in(2)
+		// One that's too large is somewhere else.
+		if full := call.in(34).texts[1]; len(full) > 0 {
+			call = parseMessage(blobs.read(hash(full[0]))).in(2)
+		}
+		done := call.millis(60)
+		for kind, name := range hostTools {
+			if !call.has(kind) {
+				continue
+			}
+			id, input, arguments := call.text(57), call.in(kind).in(1), object{}
+			switch name {
+			case hostQuestion:
+				arguments["question"] = first(input.in(2).text(2), input.text(1))
+			case "Bash":
+				arguments["command"] = input.text(1)
+			default:
+				arguments["path"] = input.text(1)
+			}
+			t.startHost(id, name, arguments, call.millis(59))
+			if !done.IsZero() || call.in(kind).has(2) {
+				t.toolFinished(id, done)
+			}
+			return
+		}
+		t.touch(done)
+	default:
+		t.touch(step.in(3).millis(3))
+		t.touch(step.in(3).millis(4))
+	}
+}
+
+func (t *transcript) startHost(id, name string, input object, at time.Time) {
+	for _, p := range t.pending {
+		if p.id == id {
+			return
+		}
+	}
+	if t.toolStarted(id, name, input, at); name == hostQuestion {
+		t.ask(id, answer, askedIn(input), at)
+	}
+}
+
+// isHostSubagent: the host has the chat that started one next to the sessions.
+func isHostSubagent(id, folder string) bool {
+	host := filepath.Join(filepath.Dir(filepath.Dir(folder)), "data.sqlite")
+	if !exists(host) {
+		return false
+	}
+	db, err := openDatabase(host)
+	if err != nil {
+		return false
+	}
+	defer db.Close()
+	rows, _ := query(db, "SELECT value FROM ItemTable WHERE key = ?", "agentHostDaemon:execConfig:"+id)
+	for _, row := range rows {
+		parent := parseObject([]byte(row.str("value"))).obj("parent").str("parentSessionId")
+		return parent != "" && parent != id
+	}
+	return false
+}

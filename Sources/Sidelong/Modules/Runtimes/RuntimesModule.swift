@@ -588,7 +588,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     private static func launcher(of s: AgentSession) -> RuntimeSession.Source? {
         if s.isNested { return .local }
         if s.entrypoint == "orca" { return .orca }
-        if s.entrypoint == CodexTranscripts.chatGPT { return .local }
+        if [CodexTranscripts.chatGPT, CursorTranscripts.app].contains(s.entrypoint) { return .local }
         for path in s.ancestors {
             // Also on the other computers: "…\\Orca.exe", or "orca" in an AppImage.
             let name = path.split { $0 == "/" || $0 == "\\" }.last?.lowercased() ?? ""

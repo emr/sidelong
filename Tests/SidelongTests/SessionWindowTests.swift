@@ -50,6 +50,7 @@ final class SessionWindowTests: XCTestCase {
         XCTAssertNil(target(["/Applications/Helper.app"]))
         XCTAssertEqual(target(["/Users/me/Library/Application Support/orca/Orca Agents.app"]), .appWithId("com.stablyai.orca"))
         XCTAssertEqual(target([], entrypoint: "orca"), .appWithId("com.stablyai.orca"))
+        XCTAssertEqual(target([], entrypoint: CursorTranscripts.app), .appWithId("com.todesktop.230313mzl4w4u92"))
         XCTAssertEqual(target([warp.path], source: .orca, entrypoint: nil), .appWithId("com.stablyai.orca"))
         XCTAssertEqual(target([], source: .multica), .appWithId("ai.multica.desktop"))
         XCTAssertEqual(target([editor.path], source: .multica), .app(path: editor.path))
