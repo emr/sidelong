@@ -13,7 +13,7 @@ final class WorkspaceMember: ObservableObject {
         var name: String
         /// Its last ones, for when it's asleep.
         var rules = AgentMessage.Rules()
-        var id: ComputerID { ComputerID(Noise.id(of: key)) }
+        var id: ComputerID { ComputerID(key: key) }
     }
 
     /// Sidelong on another Mac of this network.
@@ -86,7 +86,7 @@ final class WorkspaceMember: ObservableObject {
         self.browses = browses
     }
 
-    private(set) lazy var ownID: ComputerID? = (try? AgentConnection.ownKey(in: folder)).map { ComputerID(Noise.id(of: $0.publicKey.rawRepresentation)) }
+    private(set) lazy var ownID: ComputerID? = (try? AgentConnection.ownKey(in: folder)).map { ComputerID(key: $0.publicKey.rawRepresentation) }
 
     /// A file that can't be read is like none: joining again writes a new one.
     func load() { main = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(MainMac.self, from: $0) } }
@@ -286,7 +286,7 @@ final class WorkspaceMember: ObservableObject {
         strangers[id] = c
         c.onReady = { [weak self, weak c] key, handshake in
             guard let self, let c else { return }
-            guard link == nil, ComputerID(Noise.id(of: key)) == target, main.map({ $0.key == key }) ?? true else { return c.close() }
+            guard link == nil, ComputerID(key: key) == target, main.map({ $0.key == key }) ?? true else { return c.close() }
             strangers[id] = nil
             letsNothingIn = dialing != id
             if dialing == id { dialing = nil }
@@ -321,12 +321,11 @@ final class WorkspaceMember: ObservableObject {
         }
         var commit: Data?
         if main == nil {
-            let nonce = Data((0..<16).map { _ in UInt8.random(in: .min ... .max) })
+            let nonce = Noise.Pairing.nonce()
             commit = Noise.Pairing.commitment(nonce, handshake: handshake)
             pairing = Pairing(nonce: nonce, handshake: handshake)
         }
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-        c.send("hello", encoding: AgentMessage.Hello(name: WorkspaceStore.macName, os: "mac", user: NSUserName(), home: NSHomeDirectory(), version: version, commit: commit))
+        c.send("hello", encoding: AgentMessage.Hello(name: WorkspaceStore.macName, os: "mac", user: NSUserName(), home: NSHomeDirectory(), version: Bundle.main.version, commit: commit))
     }
 
     private func lost(_ c: AgentConnection) {
@@ -353,7 +352,7 @@ final class WorkspaceMember: ObservableObject {
         switch type {
         case "pair":
             // Once is enough: after the first, the other side knows this side's number.
-            guard !p.isAsked, let theirs: AgentMessage.Pair = AgentMessage.body(data), theirs.nonce.count == 16 else { return fail("\(name) gave a wrong answer.") }
+            guard !p.isAsked, let theirs: AgentMessage.Pair = AgentMessage.body(data), theirs.nonce.count == Noise.Pairing.nonceSize else { return fail("\(name) gave a wrong answer.") }
             pairing?.isAsked = true
             link?.send("reveal", encoding: AgentMessage.Reveal(nonce: p.nonce))
             joining?.step = .code(Noise.Pairing.code(agent: p.nonce, mac: theirs.nonce, handshake: p.handshake))

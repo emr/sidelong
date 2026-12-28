@@ -141,6 +141,9 @@ enum Noise {
     /// The code both screens show while pairing. Each side's random number is fixed (`commitment`) before it learns the
     /// other's, so someone in between, who has two different handshakes, can't make the two codes the same.
     enum Pairing {
+        static let nonceSize = 16
+        static func nonce() -> Data { Data((0..<nonceSize).map { _ in UInt8.random(in: .min ... .max) }) }
+
         static func commitment(_ nonce: Data, handshake: Data) -> Data {
             Data(SHA256.hash(data: Data("commit".utf8) + handshake + nonce))
         }
@@ -156,6 +159,11 @@ enum Noise {
     static func id(of key: Data) -> String {
         String(key.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").prefix(16))
     }
+}
+
+extension ComputerID {
+    /// `key`: the computer's public key.
+    init(key: Data) { self.init(Noise.id(of: key)) }
 }
 
 /// Turns the bytes of a connection into messages and back, after the handshake. A message is JSON in one frame or more: the

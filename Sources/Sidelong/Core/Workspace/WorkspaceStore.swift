@@ -98,7 +98,7 @@ final class WorkspaceStore: ObservableObject {
 
     /// Computers whose agent is older than Sidelong here, so it may not tell all that this version uses. It doesn't update itself.
     var outdated: [WorkspaceConfig.Computer] {
-        let own = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        let own = Bundle.main.version
         return config.computers.filter { $0.os != "mac" && isConnected($0.id) && Self.isOlder(agents[$0.id]?.version ?? "", than: own) }
     }
 
@@ -235,7 +235,7 @@ final class WorkspaceStore: ObservableObject {
             connection.send("refuse")
             return connection.close()
         }
-        let id = ComputerID(Noise.id(of: j.key))
+        let id = ComputerID(key: j.key)
         config.computers.removeAll { $0.id == id }
         config.leaving[id] = nil
         config.computers.append(.init(id: id, name: j.hello.name, os: j.hello.os, user: j.hello.user, home: j.hello.home, key: j.key))
@@ -386,7 +386,7 @@ final class WorkspaceStore: ObservableObject {
             if let known = config.computers.first(where: { $0.key == key }) { serve(connection, known.id) } else {
                 meet(connection, key, handshake)
                 // It's told in there.
-                let its = ComputerID(Noise.id(of: key))
+                let its = ComputerID(key: key)
                 guard config.leaving[its] != nil else { return }
                 connection.onClose = { [weak self] in
                     self?.forget(id)
@@ -425,12 +425,12 @@ final class WorkspaceStore: ObservableObject {
                     connection.send("closed")
                     return connection.close()
                 }
-                let nonce = Data((0..<16).map { _ in UInt8.random(in: .min ... .max) })
+                let nonce = Noise.Pairing.nonce()
                 joining[id] = Joining(hello: hello, nonce: nonce, key: key, handshake: handshake)
                 connection.send("pair", encoding: AgentMessage.Pair(name: Self.macName, nonce: nonce))
             case "reveal":
                 guard let j = joining[id], !requests.contains(where: { $0.id == id }),
-                      let theirs = AgentMessage.body(data, AgentMessage.Reveal.self)?.nonce, theirs.count == 16,
+                      let theirs = AgentMessage.body(data, AgentMessage.Reveal.self)?.nonce, theirs.count == Noise.Pairing.nonceSize,
                       Noise.Pairing.commitment(theirs, handshake: handshake) == j.hello.commit else { return connection.close() }
                 let code = Noise.Pairing.code(agent: theirs, mac: j.nonce, handshake: handshake)
                 requests.append(Request(id: id, name: String(j.hello.name.prefix(40)), os: j.hello.os, code: code))
