@@ -128,7 +128,6 @@ struct DashboardView: View {
 struct SettingsButton: View {
     @EnvironmentObject var modules: ModuleRegistry
     @EnvironmentObject var panel: SidePanel
-    @EnvironmentObject var alerts: AlertCenter
     @AppStorage("app.uiScale") private var uiScale = 1.0
     @State private var isOpen = false
     /// The scale while the slider is dragged. Applied on release: the popover moves with the layout.
@@ -175,7 +174,7 @@ struct SettingsButton: View {
             }
             Divider()
             Toggle("Side panel at the right edge (⌃⌥S)", isOn: Binding { panel.isEnabled } set: { panel.setEnabled($0) })
-            Toggle("Notify when something needs you", isOn: Binding { alerts.isOn } set: { alerts.setOn($0) })
+            NotificationSettings()
             Toggle("Launch at login", isOn: $launchAtLogin)
                 .onChange(of: launchAtLogin) { _, on in
                     do { on ? try SMAppService.mainApp.register() : try SMAppService.mainApp.unregister() }

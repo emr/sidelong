@@ -4,7 +4,7 @@ import Foundation
 /// one's transcript. Transcripts are only re-read when their size or date changes.
 final class ClaudeCodeSource: AgentSessionSource, @unchecked Sendable {
     let tool = AITool.claudeCode
-    private struct Tail {
+    struct Tail {
         var title: String?, lastPrompt: String?, permissionMode: String?
         var pendingTool: String?, background: String?
         var lastEvent: AgentSession.LastEvent?, lastReply: String?, lastActivity: Date?
@@ -122,7 +122,7 @@ final class ClaudeCodeSource: AgentSessionSource, @unchecked Sendable {
 
     private static let skipMarker = Data("\"data-flow-records\"".utf8)
 
-    private static func parse(_ data: Data, partialFirstLine: Bool) -> Tail {
+    static func parse(_ data: Data, partialFirstLine: Bool = false) -> Tail {
         var t = Tail()
         var pending: [(id: String, summary: String)] = []
         let iso = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
@@ -141,8 +141,11 @@ final class ClaudeCodeSource: AgentSessionSource, @unchecked Sendable {
             case "permission-mode": t.permissionMode = o["permissionMode"] as? String ?? t.permissionMode
             case "system":
                 switch o["subtype"] as? String {
-                case "turn_duration", "compact_boundary":
-                    t.lastEvent = .turnEnd; pending.removeAll()
+                case "turn_duration":
+                    // It doesn't say how the turn ended.
+                    switch t.lastEvent { case .failed, .limited, .interrupted: break; default: t.lastEvent = .turnEnd }
+                    pending.removeAll()
+                case "compact_boundary": t.lastEvent = .turnEnd; pending.removeAll()
                 default: break
                 }
             case "user", "assistant":
@@ -164,7 +167,7 @@ final class ClaudeCodeSource: AgentSessionSource, @unchecked Sendable {
                             t.lastEvent = .toolResult
                         case "text":
                             let s = b["text"] as? String ?? ""
-                            if s.hasPrefix("[Request interrupted") { t.lastEvent = .turnEnd; pending.removeAll() }
+                            if s.hasPrefix("[Request interrupted") { t.lastEvent = .interrupted; pending.removeAll() }
                             else if o["isMeta"] as? Bool != true, !s.hasPrefix("<") { t.lastEvent = .prompt }
                         default: break
                         }
@@ -190,6 +193,11 @@ final class ClaudeCodeSource: AgentSessionSource, @unchecked Sendable {
                             t.lastEvent = .tool
                         default: break
                         }
+                    }
+                    if o["isApiErrorMessage"] as? Bool == true {
+                        // The service can also ask for a break that has nothing to do with the plan.
+                        let isLimit = o["error"] as? String == "rate_limit" && t.lastReply?.hasPrefix("API Error") != true
+                        t.lastEvent = isLimit ? .limited : .failed
                     }
                 }
             default: break
