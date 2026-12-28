@@ -23,13 +23,13 @@ type transcript struct {
 	owner                 owner      // the process that has it open, for a tool that tells
 	runner                owner      // the process that worked on it last, and when, for a tool that only tells that
 	isOpen                *bool      // whether a process has it open; nil when the tool doesn't tell. A killed one can be called open for a while
+	isRun                 bool       // it was begun by a single run, such as `codex exec`, not in a terminal's window
 	app, group            string     // the app that runs it, for one outside a terminal, and what that calls its project
 }
 
 type pendingTool struct {
 	id, summary string
 	started     time.Time
-	wantsMore   bool // it asks for more rights than the agent has
 }
 
 type owner struct {
@@ -77,20 +77,14 @@ func (t *transcript) ask(id, kind, text string, at time.Time) {
 	t.touch(at)
 }
 
-// held is the call that waits for the user when the tool only tells that one does: the only one, or the only one that wants more.
-// Naming another one would have the user approve what they didn't read.
-func (t *transcript) held() (id string) {
+// held is the call that waits for the user when the tool only tells that one does. With several there's no telling: also one that
+// asks for more rights can be next in line, or allowed already. Naming another one would have the user approve what they didn't
+// read.
+func (t *transcript) held() string {
 	if len(t.pending) == 1 {
 		return t.pending[0].id
 	}
-	for _, p := range t.pending {
-		if p.wantsMore && id != "" {
-			return ""
-		} else if p.wantsMore {
-			id = p.id
-		}
-	}
-	return id
+	return "several"
 }
 
 func (t *transcript) answered(id string, at time.Time) {
@@ -123,9 +117,7 @@ func (t *transcript) reply(text string, at time.Time) {
 }
 
 func (t *transcript) toolStarted(id, name string, input object, at time.Time) {
-	// As Codex and its older versions say it.
-	wantsMore := input.str("sandbox_permissions") == "require_escalated" || input.boolean("with_escalated_permissions")
-	t.pending = append(t.pending, pendingTool{id, callSummary(first(name, "tool"), input), at, wantsMore})
+	t.pending = append(t.pending, pendingTool{id, callSummary(first(name, "tool"), input), at})
 	t.lastEvent, t.turnOver, t.failure = "tool", &no, ""
 	t.touch(at)
 }
@@ -185,8 +177,9 @@ func callSummary(name string, input object) string {
 				s, _ := x.(string)
 				parts = append(parts, s)
 			}
-			line := strings.Join(parts, " ")
-			if len(parts) == 3 && strings.HasPrefix(parts[1], "-") {
+			line, program := strings.Join(parts, " "), strings.TrimSuffix(strings.ToLower(base(parts[0])), ".exe")
+			isShell := slices.Contains([]string{"bash", "sh", "zsh", "fish", "dash", "powershell", "pwsh", "cmd"}, program)
+			if len(parts) == 3 && isShell && (strings.HasPrefix(parts[1], "-") || program == "cmd") {
 				line = parts[2]
 			}
 			return toolSummary("Bash", object{"command": line})
@@ -365,7 +358,8 @@ func (t transcript) began() time.Time {
 	return t.turnStarted
 }
 
-// isNewer: its last prompt came after its runner last worked on it.
+// isNewer: its last prompt came after its runner last worked on it. That is logged late, so while it still runs, a few seconds
+// don't count.
 func (t transcript) isNewer() bool { return t.began().After(t.runner.since.Add(5 * time.Second)) }
 
 // turn is when it gets a process of its folder: first what's open, then what may be, then an app's, unless it's known that a
@@ -417,9 +411,13 @@ const lag = 20 * time.Second
 func (t transcript) isNewAt(now time.Time) bool { return now.Sub(t.began()) < lag }
 
 // fits, where the logs tell who works on a session: an open one that no process is known to work on is that of a single run, such
-// as `codex exec`, which has no logs. Without one it was killed. It can also be too new to know.
-func (t unmatched) fits(processes []process, now time.Time) bool {
-	return t.by != nil || !t.isSurelyOpen() || t.isNewAt(now) ||
+// as `codex exec`, which has no logs. Without one it was killed. It can also be too new to know. No terminal has that of a run
+// that's over.
+func (t unmatched) fits(logs bool, processes []process, now time.Time) bool {
+	if t.isRun && t.by == nil && t.isClosed() {
+		return false
+	}
+	return !logs || t.by != nil || !t.isSurelyOpen() || t.isNewAt(now) ||
 		slices.ContainsFunc(processes, func(p process) bool { return p.isRun && !p.started.After(t.began().Add(5*time.Second)) })
 }
 
@@ -468,7 +466,7 @@ func open(tool string, all []transcript, running []process, tellsProcess bool, n
 			}
 		}
 		// That process is gone, or went on to a newer one, or a server no longer works on it.
-		if t.isNewer() && !t.isClosed() {
+		if t.isNewer() && !t.isClosed() || i < 0 && t.isSurelyOpen() && t.began().After(t.runner.since) {
 			t.runner = owner{} // another one goes on with it and doesn't say so: `codex exec`
 			left = append(left, unmatched{t, nil})
 		} else if t.app != "" && (i < 0 || running[i].kind != oneSession) { // the app lists it again when it's back
@@ -517,7 +515,7 @@ func open(tool string, all []transcript, running []process, tellsProcess bool, n
 					most = len(terminals)
 				}
 				if len(used) >= most || t.turn() != turn || !t.isFree(hasServer, now) || !samePath(t.cwd, cwd) || t.lastActivity.Before(since.Add(-5*time.Second)) ||
-					logs && !t.fits(procs, now) {
+					!t.fits(logs, procs, now) {
 					continue
 				}
 				used[t.id] = true
@@ -562,7 +560,7 @@ func open(tool string, all []transcript, running []process, tellsProcess bool, n
 			at = t.began()
 		}
 		if free == 0 || !t.isSurelyOpen() || !t.isFree(hasServer, now) || t.app != "" && t.by == nil || tellsProcess && t.by != nil ||
-			at.Before(since.Add(-5*time.Second)) || logs && !t.fits(unused, now) {
+			at.Before(since.Add(-5*time.Second)) || !t.fits(logs, unused, now) {
 			return false
 		}
 		free--

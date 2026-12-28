@@ -372,6 +372,12 @@ func TestSessionsThatAnotherProcessGoesOnWith(t *testing.T) {
 		return x
 	}
 	day := 25 * time.Hour
+	// `codex exec resume`, a moment after its terminal was closed, and one that's over.
+	resumed, over, wentOn := made("r", "/home/me/a", 40*time.Second, false), made("o", "/home/me/a", time.Minute, true), made("w", "/home/me/a", time.Minute, true)
+	resumed.runner, resumed.isOpen, wentOn.runner = owner{7, now.Add(-42 * time.Second)}, &yes, owner{8, now.Add(-time.Minute)}
+	over.isOpen, over.isRun, wentOn.isOpen, wentOn.isRun = &no, true, &no, true
+	run := since(8, "/home/me/a", 41*time.Second, oneSession)
+	run.isRun = true
 	exec := since(8, "/home/me/a", 30*time.Second, oneSession)
 	// Codex writes its logs late, and `codex exec` none.
 	x := made("a", "/home/me/a", 12*time.Second, false)
@@ -406,6 +412,10 @@ func TestSessionsThatAnotherProcessGoesOnWith(t *testing.T) {
 		running []process
 		want    string
 	}{
+		"resumed at once":                {[]transcript{resumed}, []process{run}, "r 8 busy,"},
+		"resumed, but not there":         {[]transcript{resumed}, []process{since(8, "/home/me/a", day, oneSession)}, ""},
+		"a run that's over":              {[]transcript{over}, []process{since(8, "/home/me/a", day, oneSession)}, ""},
+		"it went on in a terminal":       {[]transcript{wentOn}, []process{since(8, "/home/me/a", day, oneSession)}, "w 8 idle,"},
 		"the logs are late":              {[]transcript{x}, []process{since(7, "/", day, oneSession)}, "a 7 busy,"},
 		"a server's too":                 {[]transcript{x}, []process{since(7, "/", day, server)}, "a 7 busy,"},
 		"a daemon's":                     {[]transcript{x}, []process{since(7, "/", day, daemon), exec}, "a 8 busy,"},

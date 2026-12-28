@@ -281,7 +281,7 @@ func copilot(root string) reader {
 }
 
 // grok: ~/.grok/sessions/<escaped folder>/<session>/updates.jsonl, events.jsonl for the approvals, and summary.json.
-// ~/.grok/active_sessions.json has the open ones with their processes. Version 2 has its sessions in ~/.grok/agent-host.
+// ~/.grok/active_sessions.json has those open in terminals with their processes. Version 2 has its sessions in ~/.grok/agent-host.
 func grok(root string) reader {
 	isHost := hasExt(".sqlite")
 	events := func(file string) []string {
@@ -296,7 +296,9 @@ func grok(root string) reader {
 		json.Unmarshal(data, &open)
 		return objects(open)
 	}
-	return reader{tool: "grok", commands: []string{"grok"}, companions: events, tellsProcess: true,
+	log := grokLog{latest: map[string]grokLine{}}
+	// An editor's `grok agent stdio` has all of its threads. `grok agent leader` runs those of the terminals.
+	return reader{tool: "grok", commands: []string{"grok"}, servers: []string{"agent"}, companions: events, tellsProcess: true,
 		files: func() []string {
 			return append(walk(filepath.Join(root, "sessions"), hasName("updates.jsonl")), hostFiles(filepath.Join(root, "agent-host"))...)
 		},
@@ -366,12 +368,16 @@ func grok(root string) reader {
 					since = o.time("ts")
 				}
 			}, `"permission_re`, `"turn_`)
-			if t.goesOn() && len(t.asked) == 0 && !since.IsZero() {
-				t.ask(t.held(), approval, "", since)
+			if n := len(t.pending); t.goesOn() && len(t.asked) == 0 && !since.IsZero() {
+				id := ""
+				if n > 0 { // it writes down a call right before it asks for it, and the next one after the answer
+					id = t.pending[n-1].id
+				}
+				t.ask(id, approval, "", since)
 			}
 			return []transcript{t}, true
 		},
-		// Every terminal is in the list. A `grok -p` or an editor's `grok agent` isn't, so they get what was used in their folder.
+		// Every terminal is in the list. A `grok -p` or an editor's `grok agent` isn't.
 		terminals: func() (found []int32) {
 			for _, o := range list() {
 				found = append(found, o.whole("pid"))
@@ -386,8 +392,48 @@ func grok(root string) reader {
 					}
 				}
 			}
+			if len(all) > 0 {
+				log.read(filepath.Join(root, "logs", "unified.jsonl"))
+			}
+			for i, t := range all {
+				if last, ok := log.latest[t.id]; ok && t.owner.pid == 0 && !exists(filepath.Join(root, "agent-host", "sessions", t.id)) {
+					if all[i].runner = last.by; last.isEnd {
+						all[i].isOpen = &no
+					}
+				}
+			}
 			return all
 		}}
+}
+
+// grokLog is Grok's own log. Each line has the process that wrote it and, if it's about one, the session.
+type grokLog struct {
+	stamp  stamp
+	latest map[string]grokLine // the last line of each session
+}
+
+type grokLine struct {
+	by    owner
+	isEnd bool
+}
+
+func (l *grokLog) read(file string) {
+	info, err := os.Stat(file)
+	if err != nil || l.stamp == (stamp{info.ModTime(), info.Size()}) {
+		return
+	}
+	// Only what's new, with a line that may have been half written.
+	most := int64(1 << 20)
+	if l.stamp.size > 0 && info.Size() >= l.stamp.size {
+		most = min(most, info.Size()-l.stamp.size+8<<10)
+	}
+	l.stamp = stamp{info.ModTime(), info.Size()}
+	_, tail, _ := ends(file, 0, most)
+	lines(tail, func(o object) {
+		if id, pid := o.str("sid"), o.whole("pid"); id != "" && pid > 0 {
+			l.latest[id] = grokLine{owner{pid, o.time("ts")}, strings.HasPrefix(o.str("msg"), "session_end")}
+		}
+	}, `"sid"`)
 }
 
 // droid: ~/.factory/sessions/<escaped folder>/<session>.jsonl.

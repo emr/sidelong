@@ -100,12 +100,15 @@ struct QwenTranscripts: TranscriptReader {
 }
 
 /// Grok Build: ~/.grok/sessions/<escaped folder>/<session>/updates.jsonl, events.jsonl for the approvals, and summary.json.
-/// ~/.grok/active_sessions.json has the open ones with their processes. Version 2 has its sessions in ~/.grok/agent-host.
+/// ~/.grok/active_sessions.json has those open in terminals with their processes. Version 2 has its sessions in ~/.grok/agent-host.
 struct GrokTranscripts: TranscriptReader {
     let tool = AITool.grok
     let commands: Set<String> = ["grok"]
+    /// An editor's `grok agent stdio` has all of its threads. `grok agent leader` runs those of the terminals.
+    let servers: Set<String> = ["agent"]
     let tellsProcess = true
     var root = AgentFiles.folder("GROK_HOME", ".grok")
+    private let log = Log()
 
     func files() -> [URL] {
         AgentFiles.list(root.appendingPathComponent("sessions")) { $0.lastPathComponent == "updates.jsonl" }
@@ -150,7 +153,8 @@ struct GrokTranscripts: TranscriptReader {
             default: break
             }
         }
-        if t.turnOver == false, t.asked.isEmpty, let since = approval(in: companions(of: file)[0]) { t.ask(t.held?.id, .approval, nil, at: since) }
+        // It writes down a call right before it asks for it, and the next one after the answer.
+        if t.turnOver == false, t.asked.isEmpty, let since = approval(in: companions(of: file)[0]) { t.ask(t.pending.last?.id, .approval, nil, at: since) }
         return [t]
     }
 
@@ -167,17 +171,41 @@ struct GrokTranscripts: TranscriptReader {
         return data.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [Any] }?.compactMap { $0 as? JSONObject } ?? []
     }
 
-    /// Every terminal is in the list. A `grok -p` or an editor's `grok agent` isn't, so they get what was used in their folder.
+    /// Every terminal is in the list. A `grok -p` or an editor's `grok agent` isn't.
     func terminals() -> Set<Int32> { Set(open.compactMap { $0.whole("pid") }) }
 
     func complete(_ transcripts: [Transcript]) -> [Transcript] {
-        let open = open
+        let open = open, log = transcripts.isEmpty ? [:] : log.read(root.appendingPathComponent("logs/unified.jsonl"))
         return transcripts.map { t in
             var t = t
             if let o = open.last(where: { $0.string("session_id") == t.id }), let pid: Int32 = o.whole("pid"), let since = o.date("opened_at") {
                 t.process = .init(pid: pid, since: since)
+            } else if let last = log[t.id], !AgentFiles.exists(root.appendingPathComponent("agent-host/sessions/\(t.id)")) {
+                t.runner = last.process
+                if last.isEnd { t.isOpen = false }
             }
             return t
+        }
+    }
+
+    /// Grok's own log. Each line has the process that wrote it and, if it's about one, the session.
+    private final class Log: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stamp = AgentFiles.Stamp([]), latest: [String: (process: Transcript.Process, isEnd: Bool)] = [:]
+
+        /// The last line of each session.
+        func read(_ file: URL) -> [String: (process: Transcript.Process, isEnd: Bool)] {
+            lock.lock(); defer { lock.unlock() }
+            let now = AgentFiles.Stamp([file])
+            guard now != stamp else { return latest }
+            // Only what's new, with a line that may have been half written.
+            let new = stamp.size > 0 && now.size >= stamp.size ? now.size - stamp.size + (8 << 10) : 1 << 20
+            stamp = now
+            JSONFile.lines(JSONFile.ends(file, head: 0, tail: min(new, 1 << 20))?.tail ?? Data(), containing: ["\"sid\""]) { o in
+                guard let id = o.string("sid"), let pid: Int32 = o.whole("pid"), let at = o.date("ts") else { return }
+                latest[id] = (.init(pid: pid, since: at), o.string("msg")?.hasPrefix("session_end") == true)
+            }
+            return latest
         }
     }
 }

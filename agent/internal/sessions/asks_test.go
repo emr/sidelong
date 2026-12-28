@@ -131,38 +131,53 @@ func TestWhereCodexsDatabasesAre(t *testing.T) {
 		"model = \"x\"\nsqlite_home = \"" + strings.ReplaceAll(filepath.Join(root, "x"), `\`, `\\`) + "\"\r\n[features]": filepath.Join(root, "x"),
 	} {
 		write(t, root, "config.toml", settings)
-		if got := codexDatabases(root); got != want {
+		write(t, want, "logs_2.sqlite", "")
+		if got := codexDatabases(root, "logs"); len(got) != 1 || filepath.Dir(got[0]) != want {
 			t.Errorf("%s: %s", settings, got)
 		}
+		os.Remove(filepath.Join(want, "logs_2.sqlite"))
 	}
 	t.Setenv("CODEX_SQLITE_HOME", filepath.Join(root, "y"))
-	for settings, want := range map[string]string{"": "y", `sqlite_home = "db"`: "db"} {
+	for _, file := range []string{"y/logs_1.sqlite", "db/logs_2.sqlite", "mine/logs_3.sqlite", "mine/logs_x.sqlite", "mine/state_4.sqlite"} {
+		write(t, root, file, "")
+	}
+	for settings, want := range map[string][]string{"": {"y/logs_1.sqlite"}, `sqlite_home = "db"`: {"db/logs_2.sqlite"}, `log_dir = "mine"`: {"mine/logs_3.sqlite", "y/logs_1.sqlite"}} {
 		write(t, root, "config.toml", settings)
-		if got := codexDatabases(root); got != filepath.Join(root, want) {
+		for i := range want {
+			want[i] = filepath.Join(root, want[i])
+		}
+		if got := codexDatabases(root, "logs"); !slices.Equal(got, want) {
 			t.Error(settings, got)
 		}
+	}
+	if got := codexDatabases(root, "state"); len(got) != 0 {
+		t.Error("only the logs are there", got)
+	}
+}
+
+// An app can have another version of Codex than the terminal, with logs of its own.
+func TestTwoVersionsOfCodex(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CODEX_SQLITE_HOME", "")
+	for file, rows := range map[string]string{"logs_2.sqlite": "(1, 2, 0, 'a', 'pid:41:x'), (2, 2, 0, 'b', 'pid:41:x')", "logs_3.sqlite": "(1, 1, 0, 'a', 'pid:5:x'), (2, 9, 0, 'b', 'pid:5:x')"} {
+		database(t, filepath.Join(root, file), "CREATE TABLE logs (id INTEGER PRIMARY KEY, ts INTEGER, ts_nanos INTEGER, thread_id TEXT, process_uuid TEXT); INSERT INTO logs VALUES "+rows)
+	}
+	all := []transcript{{id: "a"}, {id: "b"}}
+	if codexRunners(root, all); all[0].runner.pid != 41 || all[1].runner.pid != 5 {
+		t.Fatalf("%+v", all)
 	}
 }
 
 // Some tools only tell that a call waits, not which.
 func TestWhichCallIsHeld(t *testing.T) {
 	x := transcript{id: "a"}
-	add := func(id string, input object) string {
-		x.toolStarted(id, "shell", input, time.Time{})
-		return x.held()
+	for _, want := range []string{"", "Bash: rm -r maps", ""} {
+		held := x
+		held.ask(held.held(), approval, "", time.Time{})
+		asks(t, held, approval, want)
+		x.toolStarted("", "shell", object{"command": []any{"rm", "-r", "maps"}}, time.Time{}) // one that has no id
 	}
-	if got := x.held() + add("a", object{"command": "rm -r maps"}); got != "a" {
-		t.Fatal(got)
-	}
-	if got := add("b", object{"command": "ls"}); got != "" {
-		t.Fatal(got)
-	}
-	x.ask(x.held(), approval, "", time.Time{})
-	asks(t, x, approval, "")
-	if got := add("c", object{"cmd": "make install", "sandbox_permissions": "require_escalated"}); got != "c" {
-		t.Fatal(got)
-	}
-	if got := add("d", object{"command": "make", "with_escalated_permissions": true}); got != "" {
+	if got := callSummary("shell", object{"command": []any{"/bin/bash", "-lc", "npm test"}}); got != "Bash: npm test" {
 		t.Fatal(got)
 	}
 }

@@ -86,13 +86,18 @@ final class CodexServerTests: XCTestCase {
     }
 
     func testWhichProcessRunsASession() throws {
-        XCTAssertEqual(CodexServer.newest("logs", in: home.url)?.lastPathComponent, "logs_2.sqlite")
-        XCTAssertNil(CodexServer.newest("state", in: home.url))
+        XCTAssertEqual(CodexServer.databases("logs", in: home.url).map(\.lastPathComponent), ["logs_2.sqlite", "logs_1.sqlite"])
+        XCTAssertEqual(CodexServer.databases("state", in: home.url), [])
         let runners = CodexServer.runners(of: ["a", "elsewhere", "unknown", "odd"], in: home.url)
         XCTAssertEqual(runners, ["a": .init(pid: 41, since: Date(timeIntervalSince1970: 2)), "elsewhere": .init(pid: 7, since: Date(timeIntervalSince1970: 2))])
-        // An older version's.
-        try home.database("logs_3.sqlite", "CREATE TABLE logs (id INTEGER PRIMARY KEY, ts INTEGER, thread_id TEXT)")
-        XCTAssertEqual(CodexServer.runners(of: ["a"], in: home.url), [:])
+        // Two versions at once.
+        try home.database("logs_3.sqlite", """
+            CREATE TABLE logs (id INTEGER PRIMARY KEY, ts INTEGER, ts_nanos INTEGER, thread_id TEXT, process_uuid TEXT);
+            INSERT INTO logs VALUES (1, 1, 0, 'a', 'pid:5:x'), (2, 9, 0, 'elsewhere', 'pid:5:x');
+            """)
+        XCTAssertEqual(CodexServer.runners(of: ["a", "elsewhere"], in: home.url).mapValues(\.pid), ["a": 41, "elsewhere": 5])
+        try home.database("logs_4.sqlite", "CREATE TABLE logs (id INTEGER PRIMARY KEY, ts INTEGER, thread_id TEXT)")
+        XCTAssertEqual(CodexServer.runners(of: ["a"], in: home.url).mapValues(\.pid), ["a": 41], "one that doesn't tell")
     }
 
     /// The logs don't tell that a session waits for an approval, or that it was closed.
@@ -117,21 +122,26 @@ final class CodexServerTests: XCTestCase {
         try home.database("db/logs_1.sqlite", "CREATE TABLE logs (id INTEGER PRIMARY KEY, ts INTEGER)")
         for line in [#"sqlite_home = "db""#, "sqlite_home='\(home.url.path)/db'   # not here"] {
             try home.write("config.toml", "model = \"x\"\n\(line)\n\n[features]\nx = true\n")
-            XCTAssertEqual(CodexServer.newest("logs", in: home.url)?.lastPathComponent, "logs_1.sqlite")
+            XCTAssertEqual(CodexServer.databases("logs", in: home.url).map(\.lastPathComponent), ["logs_1.sqlite"])
         }
         try home.write("config.toml", "[profiles.x]\nsqlite_home = \"db\"\n")
-        XCTAssertEqual(CodexServer.newest("logs", in: home.url)?.lastPathComponent, "logs_2.sqlite")
+        XCTAssertEqual(CodexServer.databases("logs", in: home.url).first?.lastPathComponent, "logs_2.sqlite")
+        try home.write("config.toml", "log_dir = \"mine\"\nsqlite_home = \"db\"")
+        try home.write("mine/logs_7.sqlite", "")
+        try home.write("mine/state_7.sqlite", "")
+        XCTAssertEqual(CodexServer.databases("logs", in: home.url).map(\.lastPathComponent), ["logs_7.sqlite", "logs_1.sqlite"])
+        XCTAssertEqual(CodexServer.databases("state", in: home.url), [], "only the logs are there")
     }
 
-    /// The server tells that a session waits for an approval, but not for which call.
+    /// The server tells that a session waits for an approval, but not for which call: a patch can come before what asks for more rights.
     func testAnApprovalOfOneOfSeveralCalls() throws {
         let waits = #"{"type":"active","activeFlags":["waitingOnApproval"]}"#
         try serve([message(thread(1, waits)), message(thread(2, waits))])
         let found = CodexTranscripts(root: home.url).complete(["a", "b"].map { id in
             var t = Transcript(id: id)
             t.prompt("Go", at: Date(timeIntervalSince1970: 1))
-            t.toolStarted("1", "exec_command", ["cmd": "make install", "sandbox_permissions": id == "a" ? "require_escalated" : "use_default"], at: Date(timeIntervalSince1970: 3))
-            t.toolStarted("2", "exec_command", ["cmd": "ls"], at: Date(timeIntervalSince1970: 3))
+            t.toolStarted("1", "exec_command", ["cmd": "make install", "sandbox_permissions": "require_escalated"], at: Date(timeIntervalSince1970: 3))
+            if id == "b" { t.toolStarted("2", "apply_patch", [:], at: Date(timeIntervalSince1970: 3)) }
             return t
         })
         XCTAssertEqual(found.map { $0.asked.map(\.text) }, [["Bash: make install"], [nil]])

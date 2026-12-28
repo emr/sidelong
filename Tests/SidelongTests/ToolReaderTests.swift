@@ -52,15 +52,15 @@ final class ToolReaderTests: XCTestCase {
 
     // MARK: Cline
 
-    private func cline(_ status: String, _ messages: String..., ended: String = "NULL") throws -> [Transcript] {
+    private func cline(_ status: String, _ messages: String..., ended: String = "NULL", lock: Int = 3) throws -> [Transcript] {
         home = try FakeHome()
         try home.database("data/db/sessions.db", """
             CREATE TABLE sessions (session_id TEXT, pid INTEGER, started_at TEXT, ended_at TEXT, status TEXT, cwd TEXT, workspace_root TEXT,
-                parent_session_id TEXT, is_subagent INTEGER, prompt TEXT, metadata_json TEXT, updated_at TEXT);
+                parent_session_id TEXT, is_subagent INTEGER, prompt TEXT, metadata_json TEXT, updated_at TEXT, status_lock INTEGER);
             INSERT INTO sessions VALUES ('s1', 4711, '2026-01-02T10:00:00.000Z', \(ended), '\(status)', '/Users/me/atlas-web', '/Users/me/atlas-web',
-                NULL, 0, '<user_input mode="act">Fix the map</user_input>', '{"title":"Maps"}', '2026-01-02T10:00:09.000Z');
-            INSERT INTO sessions VALUES ('s3', 1e300, '2026-01-02T10:00:00.000Z', NULL, 'running', '/x', '/x', NULL, 0, 'x', '{}', '2026-01-02T10:00:09.000Z');
-            INSERT INTO sessions VALUES ('s2', 4711, '2026-01-02T10:00:00.000Z', NULL, 'running', '/x', '/x', 's1', 1, 'x', '{}', '2026-01-02T10:00:09.000Z');
+                NULL, 0, '<user_input mode="act">Fix the map</user_input>', '{"title":"Maps"}', '2026-01-02T10:00:09.000Z', \(lock));
+            INSERT INTO sessions VALUES ('s3', 1e300, '2026-01-02T10:00:00.000Z', NULL, 'running', '/x', '/x', NULL, 0, 'x', '{}', '2026-01-02T10:00:09.000Z', 0);
+            INSERT INTO sessions VALUES ('s2', 4711, '2026-01-02T10:00:00.000Z', NULL, 'running', '/x', '/x', 's1', 1, 'x', '{}', '2026-01-02T10:00:09.000Z', 0);
             """)
         try home.write("data/sessions/s2/s2.messages.json", #"{"messages":[{"role":"user","ts":1,"content":"Help the other one"}]}"#)
         if !messages.isEmpty { try home.write("data/sessions/s1/s1.messages.json", #"{"messages":[\#(messages.joined(separator: ","))]}"#) }
@@ -79,6 +79,12 @@ final class ToolReaderTests: XCTestCase {
         XCTAssertEqual([t.title, t.lastPrompt, t.cwd], ["Maps", "Fix the map", "/Users/me/atlas-web"])
         XCTAssertEqual(t.process, .init(pid: 4711, since: utc("2026-01-02T10:00:00Z")))
         XCTAssertEqual(t.turnOver, false)
+        XCTAssertNotNil(t.ran(since: nil), "another process opened it again")
+        for messages in [[], [prompt]] {
+            t = try XCTUnwrap(messages.isEmpty ? cline("running", lock: 0).first : cline("running", messages[0], lock: 0).first)
+            XCTAssertNotNil(t.ran(since: utc("2026-01-02T10:00:00Z")))
+            XCTAssertNil(t.ran(since: nil), "its first run crashed")
+        }
         t = try XCTUnwrap(cline("pending", prompt, call).first)
         XCTAssertEqual(t.lastPrompt, "Now the legend")
         XCTAssertEqual(t.asked, [.init(id: "c", kind: .approval, text: "Bash: make; ls", since: utc("2026-01-02T10:00:09Z"))])
@@ -135,14 +141,7 @@ final class ToolReaderTests: XCTestCase {
             let input = String(decoding: try JSONSerialization.data(withJSONObject: ["html": html]), as: UTF8.self)
             return try pi(assistant("toolUse", #"{"type":"toolCall","id":"q","name":"ask","arguments":\#(input)}"#)).asked.first
         }
-        var asked = try form("""
-            <form><p>Both maps are done.</p><fieldset><legend>Which <b>map</b> &amp; color?</legend>
-            <label><input type="radio" name="map" value="r" checked> The river</label> <label><input name='map' type='radio' value="c">The
-            coast</label></fieldset><p>And how?</p><label>Notes <input type="text" name="notes"></label></form>
-            """)
-        XCTAssertEqual(asked?.text, "Which map & color?")
-        XCTAssertEqual(asked?.ask, AgentAsk(choices: ["The river", "The coast"], more: 1))
-        asked = try form(#"<form><p>Which map?</p><select name="map"><option value="r">The river</option><option>The coast</select></form>"#)
+        var asked = try form(#"<form><p>Which map?</p><select name="map"><option value="r">The river</option><option>The coast</select></form>"#)
         XCTAssertEqual(asked?.text, "Which map?")
         XCTAssertEqual(asked?.ask, AgentAsk(choices: ["The river", "The coast"]))
         asked = try form("<form><input name=\"map\"></form>")
@@ -200,12 +199,36 @@ final class ToolReaderTests: XCTestCase {
         let reader = GrokTranscripts(root: home.url), read = reader.files().flatMap { reader.read($0) ?? [] }
         try home.write("active_sessions.json", "[]")
         XCTAssertEqual(reader.complete(read).map(\.process), [nil], "it was closed, or is one of `grok -p`")
+        XCTAssertEqual(reader.complete(read).map(\.isOpen), [nil], "an older version has no log")
+        // Which one it is, its log tells.
+        func line(_ session: String, _ pid: Int, _ second: Int, _ message: String = "shell.turn.inference_done") -> String {
+            #"{"ts":"2026-01-02T10:00:0\#(second)Z","src":"shell","pid":\#(pid),"sid":"\#(session)","msg":"\#(message)"}"#
+        }
+        var log = [line("s1", 5, 1), line("s2", 6, 2), #"{"ts":"2026-01-02T10:00:03Z","pid":7,"msg":"startup complete"}"#]
+        func known() throws -> Transcript? {
+            try home.write("logs/unified.jsonl", log.joined(separator: "\n") + "\n")
+            return reader.complete(read).first
+        }
+        XCTAssertEqual(try known()?.runner, .init(pid: 5, since: utc("2026-01-02T10:00:01Z")))
+        log.append(line("s1", 8, 4))
+        XCTAssertEqual(try known()?.runner, .init(pid: 8, since: utc("2026-01-02T10:00:04Z")), "another one went on with it")
+        XCTAssertNil(try known()?.isOpen)
+        log.append(line("s1", 8, 5, "session_end.timings"))
+        XCTAssertEqual(try known()?.isOpen, false)
+        log = [line("s1", 9, 6)]
+        XCTAssertEqual(try known()?.runner?.pid, 9, "a new file")
+        XCTAssertNil(try known()?.isOpen)
+        try home.write("agent-host/sessions/s1/meta.json", "{}")
+        XCTAssertNil(try known()?.runner, "version 2 runs it in the background")
         XCTAssertEqual(reader.terminals(), [])
         try home.write("active_sessions.json", #"[{"session_id":"s1","pid":4711,"opened_at":"2026-01-02T09:00:00Z"},{"session_id":"new","pid":4712,"opened_at":"2026-01-02T09:00:00Z"}]"#)
         XCTAssertEqual(reader.terminals(), [4711, 4712])
         try FileManager.default.removeItem(at: home.folder("active_sessions.json"))
         XCTAssertEqual(reader.terminals(), [], "an older version doesn't tell")
         XCTAssertEqual(try grok([prompt, call], "permission_requested", "permission_resolved").asked, [])
+        let sleep = #""sessionUpdate":"tool_call","toolCallId":"s","title":"run_terminal_command","rawInput":{"command":"sleep 9"}"#
+        XCTAssertEqual(try grok([prompt, sleep, call], "permission_requested").asked.map(\.text), ["Bash: make"], "it's written down when it asks")
+        XCTAssertEqual(try grok([prompt], "permission_requested").asked.map(\.text), [nil])
         t = try grok([prompt, #""sessionUpdate":"tool_call","toolCallId":"q","title":"Ask","_meta":{"x.ai/tool":{"name":"ask_user_question"}},"rawInput":{"questions":[{"question":"Which map?"}]}"#])
         XCTAssertEqual(t.asked.map(\.text), ["Which map?"])
         t = try grok([prompt, #""sessionUpdate":"turn_completed","stop_reason":"error","agent_result":"Out of credits""#], "permission_requested")

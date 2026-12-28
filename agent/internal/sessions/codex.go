@@ -3,6 +3,7 @@ package sessions
 import (
 	"bufio"
 	"crypto/rand"
+	"database/sql"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -39,7 +40,7 @@ func codex(root string) reader {
 			if source := meta.obj("source"); meta == nil || source["subagent"] != nil || source["internal"] != nil {
 				return nil, true
 			}
-			t := transcript{id: first(meta.str("id"), filepath.Base(file)), cwd: meta.str("cwd")}
+			t := transcript{id: first(meta.str("id"), filepath.Base(file)), cwd: meta.str("cwd"), isRun: meta.str("source") == "exec"}
 			if by := strings.ToLower(meta.str("originator")); by == "codex desktop" || by == "codex_work_desktop" {
 				t.app = chatGPT
 			}
@@ -140,11 +141,11 @@ const chatGPT = "chatgpt"
 // codexTitles adds the names of sessions and the projects that the ChatGPT app files them under. They're in a database; older
 // versions have less in it.
 func codexTitles(root string, all []transcript) {
-	file := newestDatabase(root, "state")
-	if file == "" || len(all) == 0 {
+	files := codexDatabases(root, "state")
+	if len(files) == 0 || len(all) == 0 {
 		return
 	}
-	db, err := openDatabase(file)
+	db, err := openDatabase(files[0])
 	if err != nil {
 		return
 	}
@@ -180,56 +181,67 @@ func codexTitles(root string, all []transcript) {
 	}
 }
 
-// newestDatabase: Codex's databases have a number: "state_5.sqlite". It goes up when their shape changes.
-func newestDatabase(root, name string) (newest string) {
-	files, _ := filepath.Glob(filepath.Join(codexDatabases(root), name+"_*.sqlite"))
-	most := -1
-	for _, f := range files {
-		number := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(f), name+"_"), ".sqlite")
-		if n, err := strconv.Atoi(number); err == nil && n > most {
-			newest, most = f, n
-		}
+// codexDatabases: Codex's databases have a number: "state_5.sqlite". It goes up when their shape changes. The newest one comes
+// first. The user can keep them in another folder, with a setting or an environment variable, and the logs in one of their own.
+func codexDatabases(root, name string) (found []string) {
+	settings := codexSettings(root)
+	folders := []string{first(settings["sqlite_home"], os.Getenv("CODEX_SQLITE_HOME"), root)}
+	if logs := settings["log_dir"]; name == "logs" && logs != "" {
+		folders = append(folders, logs)
 	}
-	return newest
+	number := func(file string) int {
+		n, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(filepath.Base(file), name+"_"), ".sqlite"))
+		if err != nil {
+			return -1
+		}
+		return n
+	}
+	for _, folder := range folders {
+		if rest, ok := strings.CutPrefix(folder, "~"); ok {
+			folder = filepath.Join(home(), rest)
+		} else if !filepath.IsAbs(folder) {
+			folder = filepath.Join(root, folder)
+		}
+		files, _ := filepath.Glob(filepath.Join(folder, name+"_*.sqlite"))
+		found = append(found, files...)
+	}
+	found = slices.DeleteFunc(found, func(file string) bool { return number(file) < 0 })
+	slices.SortStableFunc(found, func(a, b string) int { return number(b) - number(a) })
+	return found
 }
 
-var sqliteHome = regexp.MustCompile(`^\s*sqlite_home\s*=\s*(?:"([^"]+)"|'([^']+)')`)
+var codexSetting = regexp.MustCompile(`^\s*(\w+)\s*=\s*(?:"([^"]+)"|'([^']+)')`)
 
-// codexDatabases: the user can keep them in another folder: `sqlite_home` in config.toml, or else an environment variable.
-func codexDatabases(root string) string {
-	settings, _ := os.ReadFile(filepath.Join(root, "config.toml"))
-	path := ""
-	for line := range strings.Lines(string(settings)) {
-		if strings.HasPrefix(strings.TrimSpace(line), "[") { // it's before the tables
+// codexSettings are those with a text in config.toml, before its tables.
+func codexSettings(root string) map[string]string {
+	text, _ := os.ReadFile(filepath.Join(root, "config.toml"))
+	found := map[string]string{}
+	for line := range strings.Lines(string(text)) {
+		if strings.HasPrefix(strings.TrimSpace(line), "[") {
 			break
 		}
-		if hit := sqliteHome.FindStringSubmatch(line); hit != nil {
-			path = first(strings.ReplaceAll(hit[1], `\\`, `\`), hit[2])
+		if hit := codexSetting.FindStringSubmatch(line); hit != nil {
+			found[hit[1]] = first(strings.ReplaceAll(hit[2], `\\`, `\`), hit[3])
 		}
 	}
-	if path = first(path, os.Getenv("CODEX_SQLITE_HOME")); path == "" {
-		return root
-	}
-	if rest, ok := strings.CutPrefix(path, "~"); ok {
-		return filepath.Join(home(), rest)
-	}
-	if !filepath.IsAbs(path) {
-		return filepath.Join(root, path)
-	}
-	return path
+	return found
 }
 
-// codexRunners adds the process that wrote each session's latest log line, and when. Older versions don't log that.
+// codexRunners adds the process that wrote each session's latest log line, and when. Older versions don't log that. The one
+// inside an app can be of another version than the one in the terminal, with a database of its own.
 func codexRunners(root string, all []transcript) {
-	file := newestDatabase(root, "logs")
-	if file == "" || len(all) == 0 {
+	if len(all) == 0 {
 		return
 	}
-	db, err := openDatabase(file)
-	if err != nil {
-		return
+	for _, file := range codexDatabases(root, "logs") {
+		if db, err := openDatabase(file); err == nil {
+			addRunners(db, all)
+			db.Close()
+		}
 	}
-	defer db.Close()
+}
+
+func addRunners(db *sql.DB, all []transcript) {
 	for i := range all {
 		rows, ok := query(db, "SELECT process_uuid AS process, ts FROM logs WHERE thread_id = ? ORDER BY ts DESC, ts_nanos DESC, id DESC LIMIT 1", all[i].id)
 		if !ok {
@@ -241,8 +253,8 @@ func codexRunners(root string, all []transcript) {
 		// "pid:4711:<a random id>"
 		if parts := strings.Split(rows[0].str("process"), ":"); len(parts) == 3 {
 			pid, err := strconv.ParseInt(parts[1], 10, 32)
-			if err == nil {
-				all[i].runner = owner{int32(pid), rows[0].time("ts")}
+			if at := rows[0].time("ts"); err == nil && at.After(all[i].runner.since) {
+				all[i].runner = owner{int32(pid), at}
 			}
 		}
 	}

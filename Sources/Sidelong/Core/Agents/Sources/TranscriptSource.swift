@@ -26,15 +26,17 @@ struct Transcript: Equatable, Sendable {
     var runner: Process?
     /// Whether a process has it open; nil when the tool doesn't tell. A killed one can be called open for a while.
     var isOpen: Bool?
+    /// It was begun by a single run, such as `codex exec`, not in a terminal's window.
+    var isRun = false
     /// The app that runs it, for one outside a terminal, what that calls its project, and the link that opens it there.
     var app: String?
     var group: String?
     var link: URL?
 
-    /// `whole` is what `summary` leaves out of it. With `wantsMore` it asks for more rights than the agent has.
+    /// `whole` is what `summary` leaves out of it.
     struct PendingTool: Equatable, Sendable {
         let id: String, summary: String
-        var started: Date? = nil, whole: AgentAsk? = nil, wantsMore = false
+        var started: Date? = nil, whole: AgentAsk? = nil
     }
 
     struct Process: Equatable, Sendable { let pid: Int32, since: Date }
@@ -67,12 +69,9 @@ struct Transcript: Equatable, Sendable {
         touch(date)
     }
 
-    /// The call that waits for the user when the tool only tells that one does: the only one, or the only one that wants more. Naming
-    /// another one would have the user approve what they didn't read.
-    var held: PendingTool? {
-        let held = pending.count == 1 ? pending : pending.filter(\.wantsMore)
-        return held.count == 1 ? held[0] : nil
-    }
+    /// The call that waits for the user when the tool only tells that one does. With several there's no telling: also one that asks for
+    /// more rights can be next in line, or allowed already. Naming another one would have the user approve what they didn't read.
+    var held: PendingTool? { pending.count == 1 ? pending[0] : nil }
 
     mutating func answered(_ id: String?, at date: Date?) {
         asked.removeAll { $0.id == id ?? "" }
@@ -88,9 +87,7 @@ struct Transcript: Equatable, Sendable {
     }
 
     mutating func toolStarted(_ id: String?, _ name: String?, _ input: JSONObject, at date: Date?) {
-        // As Codex and its older versions say it.
-        let wantsMore = input.string("sandbox_permissions") == "require_escalated" || input.bool("with_escalated_permissions") == true
-        pending.append(PendingTool(id: id ?? "", summary: Self.summary(name ?? "tool", input), started: date, whole: Self.whole(input), wantsMore: wantsMore))
+        pending.append(PendingTool(id: id ?? "", summary: Self.summary(name ?? "tool", input), started: date, whole: Self.whole(input)))
         lastEvent = .tool; turnOver = false; failure = nil
         touch(date)
     }
@@ -117,8 +114,11 @@ struct Transcript: Equatable, Sendable {
 
     mutating func touch(_ date: Date?) { lastActivity = date ?? lastActivity }
 
-    /// Its last prompt came after `process` last worked on it.
-    func isNewer(than process: Process) -> Bool { turnStarted ?? lastActivity ?? .distantPast > process.since.addingTimeInterval(5) }
+    /// When its last prompt came, as far as that's known.
+    var began: Date { turnStarted ?? lastActivity ?? .distantPast }
+
+    /// Its last prompt came after `process` last worked on it. That is logged late, so while it still runs, a few seconds don't count.
+    func isNewer(than process: Process, isGone: Bool = false) -> Bool { began > process.since.addingTimeInterval(isGone ? 0 : 5) }
 
     /// What there is of it when its process runs since `start`, or not any more. Then it was closed with it, unless the tool
     /// calls it open: another process has it now, or it crashed.
@@ -184,11 +184,14 @@ struct Transcript: Equatable, Sendable {
         for key in ["command", "cmd", "CommandLine"] {
             if let line = input.string(key) { return line }
             if let words = input[key] as? [String], !words.isEmpty {   // ["bash", "-lc", "npm test"]
-                return words.count == 3 && words[1].hasPrefix("-") ? words[2] : words.joined(separator: " ")
+                let program = words[0].lowercased().split { $0 == "/" || $0 == "\\" }.last.map { $0.hasSuffix(".exe") ? String($0.dropLast(4)) : String($0) } ?? ""
+                return words.count == 3 && shells.contains(program) && (words[1].hasPrefix("-") || program == "cmd") ? words[2] : words.joined(separator: " ")
             }
         }
         return (input["commands"] as? [String]).flatMap { $0.isEmpty ? nil : $0.joined(separator: "; ") }
     }
+
+    private static let shells = ["bash", "sh", "zsh", "fish", "dash", "powershell", "pwsh", "cmd"]
 
     private static func path(_ input: JSONObject) -> String? {
         ["file_path", "path", "absolute_path", "filePath", "target_file", "AbsolutePath", "TargetFile", "relativeWorkspacePath", "targetFile"]
@@ -316,7 +319,7 @@ final class TranscriptSource: AgentSessionSource, @unchecked Sendable {
                 } else if taken.insert(by.pid).inserted { out.append(session(tool, t.inTerminal, pid: by.pid, now: now)); continue }
             }
             // That process is gone, or went on to a newer one, or a server no longer works on it.
-            if t.isNewer(than: last), t.isOpen != false {
+            if t.isNewer(than: last, isGone: by == nil && t.isOpen == true), t.isOpen != false {
                 t.runner = nil      // another one goes on with it and doesn't say so: `codex exec`
                 left.append((t, nil))
             } else if t.app != nil, by?.kind != .one {
@@ -327,8 +330,7 @@ final class TranscriptSource: AgentSessionSource, @unchecked Sendable {
         let servers = Set(left.compactMap { $0.by?.pid })
         let logs = transcripts.contains { $0.runner != nil }, tells = tellsProcess || logs || transcripts.contains { $0.isOpen != nil }
         let free = running.filter { p in p.kind != .app && !(p.kind == .daemon && tells) && !servers.contains(p.pid) && !taken.contains(where: p.has) }
-        func began(_ t: Transcript) -> Date { t.turnStarted ?? t.lastActivity ?? .distantPast }
-        func isNew(_ t: Transcript) -> Bool { now.timeIntervalSince(began(t)) < lag }
+        func isNew(_ t: Transcript) -> Bool { now.timeIntervalSince(t.began) < lag }
         let hasServer = running.contains { $0.kind == .server }
         // Those that a terminal can have. An app's own can be too new to know.
         func isFree(_ t: Transcript, _ by: ToolProcess?) -> Bool {
@@ -336,10 +338,11 @@ final class TranscriptSource: AgentSessionSource, @unchecked Sendable {
             return t.runner == nil && !(t.app != nil && t.isOpen == true && hasServer && isNew(t))
         }
         // Where the logs tell who works on a session, an open one that no process is known to work on is that of a single run, such as
-        // `codex exec`, which has no logs. Without one it was killed. It can also be too new to know.
+        // `codex exec`, which has no logs. Without one it was killed. It can also be too new to know. No terminal has that of a run that's over.
         func fits(_ t: Transcript, _ by: ToolProcess?, _ processes: [ToolProcess]) -> Bool {
+            if t.isRun, by == nil, t.isOpen == false { return false }
             guard logs, !tellsProcess, by == nil, t.isOpen == true, !isNew(t) else { return true }
-            return processes.contains { $0.isRun && $0.started <= began(t).addingTimeInterval(5) }
+            return processes.contains { $0.isRun && $0.started <= t.began.addingTimeInterval(5) }
         }
         // First what's open, then what may be, then an app's, unless it's known that a terminal went on with it. A closed one can be of a
         // terminal with an older version, which doesn't tell.
@@ -367,7 +370,7 @@ final class TranscriptSource: AgentSessionSource, @unchecked Sendable {
         if let since = unused.map(\.started).min()?.addingTimeInterval(-5) {
             let mine = left.filter { t, by in
                 t.isOpen == true && isFree(t, by) && (t.app == nil || by != nil) && fits(t, by, unused)
-                    && (tellsProcess ? by == nil && began(t) >= since : t.lastActivity ?? .distantPast >= since)
+                    && (tellsProcess ? by == nil && t.began >= since : t.lastActivity ?? .distantPast >= since)
             }.prefix(unused.count).map(\.t)
             out += mine.map { session(tool, $0.inTerminal, pid: unused.count == 1 && isSure ? unused[0].pid : nil, now: now) }
             left.removeAll { l in mine.contains { $0.id == l.t.id } }

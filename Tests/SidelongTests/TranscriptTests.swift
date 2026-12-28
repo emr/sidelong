@@ -219,11 +219,13 @@ final class TranscriptTests: XCTestCase {
         XCTAssertNil(t.held, "either")
         t.ask(t.held?.id, .approval, nil, at: nil)
         XCTAssertEqual(t.asked, [.init(id: "", kind: .approval, text: nil, since: nil)])
-        t.toolStarted("c", "exec_command", ["cmd": "make install", "sandbox_permissions": "require_escalated"], at: nil)
-        t.toolStarted("d", "exec_command", ["cmd": "ls", "sandbox_permissions": "use_default"], at: nil)
-        XCTAssertEqual(t.held?.id, "c")
-        t.toolStarted("e", "shell", ["command": "make", "with_escalated_permissions": true], at: nil)
-        XCTAssertNil(t.held)
+    }
+
+    func testACommandInWords() {
+        for (words, summary) in [["bash", "-lc", "npm test"]: "Bash: npm test", ["/bin/zsh", "-c", "npm test"]: "Bash: npm test", ["C:\\x\\Powershell.exe", "-Command", "dir"]: "Bash: dir",
+                                 ["cmd", "/c", "dir"]: "Bash: dir", ["rm", "-rf", "maps"]: "Bash: rm -rf maps", ["sh", "make.sh", "all"]: "Bash: sh make.sh all"] {
+            XCTAssertEqual(Transcript.summary("shell", ["command": words]), summary)
+        }
     }
 
     // MARK: Which transcripts are open sessions
@@ -406,6 +408,25 @@ final class TranscriptTests: XCTestCase {
         var closed = t
         closed.isOpen = false
         XCTAssertEqual(sessions([closed], [exec]).count, 0)
+        // `codex exec resume`, a moment after its terminal was closed.
+        var resumed = ran(transcript("a", "/Users/me/a", 40, over: false), 7, 42)
+        let run = ToolProcess(pid: 8, cwd: "/Users/me/a", started: now.addingTimeInterval(-41), isRun: true)
+        XCTAssertEqual(sessions([resumed], [run]).count, 0, "it doesn't say that it's open")
+        resumed.isOpen = true
+        XCTAssertEqual(sessions([resumed], [run]).map(\.pid), [8])
+        XCTAssertEqual(sessions([resumed], [ToolProcess(pid: 8, cwd: "/Users/me/a", started: started)]).count, 0, "that can't have it")
+    }
+
+    func testNoTerminalHasTheSessionOfARunThatIsOver() {
+        let terminal = ToolProcess(pid: 8, cwd: "/Users/me/a", started: now.addingTimeInterval(-600))
+        var t = transcript("a", "/Users/me/a", 60, over: true)
+        t.isOpen = false
+        XCTAssertEqual(sessions([t], [terminal]).map(\.pid), [8], "an older version's")
+        t.isRun = true
+        XCTAssertEqual(sessions([t], [terminal]).count, 0)
+        XCTAssertEqual(sessions([ran(t, 8, 60)], [terminal]).map(\.pid), [8], "it went on there")
+        t.isOpen = nil
+        XCTAssertEqual(sessions([t], [terminal]).map(\.pid), [8], "it may have")
     }
 
     /// After that time the logs would say so. The lock of a killed one stays until the next Codex starts.

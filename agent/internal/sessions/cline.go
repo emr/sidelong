@@ -49,7 +49,7 @@ func cline(root string) reader {
 					continue
 				}
 				t := all[i]
-				t.cwd, t.title, t.owner, t.isOpen, t.lastPrompt = state.cwd, state.title, state.owner, &yes, first(t.lastPrompt, state.lastPrompt)
+				t.cwd, t.title, t.owner, t.isOpen, t.lastPrompt = state.cwd, state.title, state.owner, state.isOpen, first(t.lastPrompt, state.lastPrompt)
 				if t.turnOver == nil {
 					t.turnOver = state.turnOver
 				}
@@ -73,15 +73,18 @@ func clineStates(file string) (found []transcript, ok bool) {
 		return nil, false
 	}
 	defer db.Close()
-	rows, ok := query(db, `SELECT session_id, pid, started_at, updated_at, status, cwd, workspace_root, prompt, metadata_json AS metadata
-		FROM sessions WHERE ended_at IS NULL AND is_subagent = 0 AND parent_session_id IS NULL ORDER BY updated_at DESC LIMIT 10`)
+	rows, ok := query(db, `SELECT * FROM sessions WHERE ended_at IS NULL AND is_subagent = 0 AND parent_session_id IS NULL ORDER BY updated_at DESC LIMIT 10`)
 	for _, s := range rows {
 		pid := s.whole("pid")
 		if pid == 0 {
 			continue
 		}
 		t := transcript{id: s.str("session_id"), cwd: first(s.str("cwd"), s.str("workspace_root")),
-			title: parseObject([]byte(s.str("metadata"))).str("title"), owner: owner{pid, s.time("started_at")}, isOpen: &yes}
+			title: parseObject([]byte(s.str("metadata_json"))).str("title"), owner: owner{pid, s.time("started_at")}, isOpen: &yes}
+		// It goes up with each new state. At 0 no other process can have it yet: when its own is gone, it crashed.
+		if n, ok := s["status_lock"].(int64); ok && n == 0 {
+			t.isOpen = nil
+		}
 		at := s.time("updated_at")
 		t.prompt(clinePrompt(s.str("prompt")), s.time("started_at"))
 		switch s.str("status") {

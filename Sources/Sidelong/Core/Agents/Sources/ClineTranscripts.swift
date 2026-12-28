@@ -26,15 +26,16 @@ struct ClineTranscripts: TranscriptReader {
     private func states(_ file: URL) -> [Transcript]? {
         guard let db = SQLiteFile(file) else { return nil }
         let rows = db.query("""
-            SELECT session_id, pid, started_at, updated_at, status, cwd, workspace_root, prompt, metadata_json AS metadata FROM sessions
-            WHERE ended_at IS NULL AND is_subagent = 0 AND parent_session_id IS NULL ORDER BY updated_at DESC LIMIT 10
+            SELECT * FROM sessions WHERE ended_at IS NULL AND is_subagent = 0 AND parent_session_id IS NULL ORDER BY updated_at DESC LIMIT 10
             """) ?? []
         let found = rows.compactMap { s -> Transcript? in
             guard let id = s.string("session_id"), let pid: Int32 = s.whole("pid"), let started = s.date("started_at") else { return nil }
             var t = Transcript(id: id)
             t.cwd = s.string("cwd") ?? s.string("workspace_root")
-            t.title = s.string("metadata").flatMap { JSONFile.object($0)?.string("title") }
-            t.process = .init(pid: pid, since: started); t.isOpen = true
+            t.title = s.string("metadata_json").flatMap { JSONFile.object($0)?.string("title") }
+            t.process = .init(pid: pid, since: started)
+            // It goes up with each new state. At 0 no other process can have it yet: when its own is gone, it crashed.
+            t.isOpen = s.whole("status_lock") == 0 ? nil : true
             let at = s.date("updated_at")
             t.prompt(s.string("prompt").map(Self.words), at: started)
             switch s.string("status") {
@@ -61,7 +62,7 @@ struct ClineTranscripts: TranscriptReader {
     func complete(_ transcripts: [Transcript]) -> [Transcript] {
         transcripts.filter { $0.process != nil }.map { state in
             guard var t = transcripts.first(where: { $0.id == state.id && $0.process == nil }) else { return state }
-            (t.cwd, t.title, t.process, t.isOpen) = (state.cwd, state.title, state.process, true)
+            (t.cwd, t.title, t.process, t.isOpen) = (state.cwd, state.title, state.process, state.isOpen)
             t.lastPrompt = t.lastPrompt ?? state.lastPrompt; t.turnOver = t.turnOver ?? state.turnOver
             // When it's over in the middle of the work, the user stopped it.
             if state.turnOver == true { if t.turnOver != true { t.endTurn(.interrupted, at: state.lastActivity) } }

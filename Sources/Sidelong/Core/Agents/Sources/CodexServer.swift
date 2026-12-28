@@ -34,41 +34,48 @@ struct CodexServer {
         return found
     }
 
-    /// The process that wrote each session's latest log line, and when. Older versions don't log that.
+    /// The process that wrote each session's latest log line, and when. Older versions don't log that. The one inside an app can be
+    /// of another version than the one in the terminal, with a database of its own.
     static func runners(of sessions: [String], in root: URL) -> [String: Transcript.Process] {
-        guard !sessions.isEmpty, let logs = newest("logs", in: root).flatMap(SQLiteFile.init) else { return [:] }
+        guard !sessions.isEmpty else { return [:] }
         var found: [String: Transcript.Process] = [:]
-        for id in sessions {
-            guard let rows = logs.query("SELECT process_uuid AS process, ts FROM logs WHERE thread_id = ? ORDER BY ts DESC, ts_nanos DESC, id DESC LIMIT 1", [id])
-            else { return found }
-            // "pid:4711:<a random id>"
-            guard let parts = rows.first?.string("process")?.split(separator: ":"), parts.count == 3, let pid = Int32(parts[1]), let at = rows[0].date("ts")
-            else { continue }
-            found[id] = .init(pid: pid, since: at)
+        for logs in databases("logs", in: root).compactMap(SQLiteFile.init) {
+            for id in sessions {
+                guard let rows = logs.query("SELECT process_uuid AS process, ts FROM logs WHERE thread_id = ? ORDER BY ts DESC, ts_nanos DESC, id DESC LIMIT 1", [id])
+                else { break }
+                // "pid:4711:<a random id>"
+                guard let parts = rows.first?.string("process")?.split(separator: ":"), parts.count == 3, let pid = Int32(parts[1]), let at = rows[0].date("ts"),
+                      at > found[id]?.since ?? .distantPast else { continue }
+                found[id] = .init(pid: pid, since: at)
+            }
         }
         return found
     }
 
-    /// Codex's databases have a number: "state_5.sqlite". It goes up when their shape changes.
-    static func newest(_ name: String, in root: URL) -> URL? {
-        let files = (try? FileManager.default.contentsOfDirectory(at: databases(root), includingPropertiesForKeys: nil)) ?? []
-        return files.compactMap { file -> (URL, Int)? in
-            guard file.pathExtension == "sqlite", file.lastPathComponent.hasPrefix(name + "_") else { return nil }
-            return Int(file.deletingPathExtension().lastPathComponent.dropFirst(name.count + 1)).map { (file, $0) }
-        }.max { $0.1 < $1.1 }?.0
-    }
-
-    /// The user can keep them in another folder: `sqlite_home` in config.toml, or else an environment variable.
-    private static func databases(_ root: URL) -> URL {
-        let settings = (try? String(contentsOf: root.appendingPathComponent("config.toml"), encoding: .utf8)) ?? ""
-        for line in settings.split(whereSeparator: \.isNewline) {
-            if line.trimmingCharacters(in: .whitespaces).hasPrefix("[") { break }     // it's before the tables
-            guard let hit = line.wholeMatch(of: #/\s*sqlite_home\s*=\s*(?:"([^"]+)"|'([^']+)')\s*(?:#.*)?/#), let path = hit.1 ?? hit.2 else { continue }
-            let full = (String(path) as NSString).expandingTildeInPath
+    /// Codex's databases have a number: "state_5.sqlite". It goes up when their shape changes. The newest one comes first. The user can
+    /// keep them in another folder, with a setting or an environment variable, and the logs in one of their own.
+    static func databases(_ name: String, in root: URL) -> [URL] {
+        let settings = settings(root), home = ProcessInfo.processInfo.environment["CODEX_SQLITE_HOME"].flatMap { $0.isEmpty ? nil : $0 }
+        func folder(_ path: String) -> URL {
+            let full = (path as NSString).expandingTildeInPath
             return full.hasPrefix("/") ? URL(fileURLWithPath: full) : root.appendingPathComponent(full)
         }
-        guard let path = ProcessInfo.processInfo.environment["CODEX_SQLITE_HOME"], !path.isEmpty else { return root }
-        return URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+        let folders = [name == "logs" ? settings["log_dir"].map(folder) : nil, (settings["sqlite_home"] ?? home).map(folder) ?? root].compactMap { $0 }
+        return folders.flatMap { (try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)) ?? [] }.compactMap { file -> (URL, Int)? in
+            guard file.pathExtension == "sqlite", file.lastPathComponent.hasPrefix(name + "_") else { return nil }
+            return Int(file.deletingPathExtension().lastPathComponent.dropFirst(name.count + 1)).map { (file, $0) }
+        }.sorted { $0.1 > $1.1 }.map(\.0)
+    }
+
+    /// Those with a text in config.toml, before its tables.
+    private static func settings(_ root: URL) -> [String: String] {
+        let text = (try? String(contentsOf: root.appendingPathComponent("config.toml"), encoding: .utf8)) ?? ""
+        var found: [String: String] = [:]
+        for line in text.split(whereSeparator: \.isNewline) {
+            if line.trimmingCharacters(in: .whitespaces).hasPrefix("[") { break }
+            if let hit = line.wholeMatch(of: #/\s*(\w+)\s*=\s*(?:"([^"]+)"|'([^']+)')\s*(?:#.*)?/#), let value = hit.2 ?? hit.3 { found[String(hit.1)] = String(value) }
+        }
+        return found
     }
 
     /// A WebSocket on a Unix socket, for a few small messages.

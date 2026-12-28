@@ -21,6 +21,7 @@ struct CodexTranscripts: TranscriptReader {
         guard let meta, meta.object("source").map({ $0["subagent"] == nil && $0["internal"] == nil }) ?? true else { return [] }
         var t = Transcript(id: meta.string("id") ?? file.lastPathComponent)
         t.cwd = meta.string("cwd")
+        t.isRun = meta.string("source") == "exec"
         if ["codex desktop", "codex_work_desktop"].contains(meta.string("originator")?.lowercased()) { t.app = Self.chatGPT }
         JSONFile.lines(ends.tail) { o in
             guard let p = o.object("payload") else { return }
@@ -90,7 +91,7 @@ struct CodexTranscripts: TranscriptReader {
     /// The names of sessions and the projects that the ChatGPT app files them under are in a database. Older versions have
     /// less in it.
     private func addTitles(to all: inout [Transcript]) {
-        guard !all.isEmpty, let db = CodexServer.newest("state", in: root).flatMap(SQLiteFile.init) else { return }
+        guard !all.isEmpty, let db = CodexServer.databases("state", in: root).first.flatMap(SQLiteFile.init) else { return }
         let columns = db.columns("threads"), hasProjects = columns.contains("project_id") && db.hasTable("projects")
         guard columns.contains("id"), columns.contains("title") else { return }
         let rows = db.query("""
