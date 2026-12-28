@@ -65,7 +65,6 @@ final class WorkspaceSwitcher: ObservableObject {
     /// The computers that could ever tell what a monitor shows, by monitor id.
     private var readers: [String: Set<ComputerID>] = [:]
     private let readQueue = DispatchQueue(label: "workspace.read", qos: .utility)
-    private let writeQueue = DispatchQueue(label: "workspace.write", qos: .userInteractive)
 
     init(store: WorkspaceStore) { self.store = store }
 
@@ -284,8 +283,7 @@ final class WorkspaceSwitcher: ObservableObject {
                 if let lg = input.lg { body["lg"] = lg }
                 store.send("switch", body, to: id)
             }
-            guard let name = screens.ddcName(m.identity) else { continue }
-            writeQueue.async { try? DDC.selectInput(name, input.lg ?? input.write, lg: input.lg != nil) }
+            screens.select(input, on: m.identity)
         }
     }
 
@@ -589,42 +587,5 @@ final class WorkspaceSwitcher: ObservableObject {
     func forget(_ id: UUID) {
         rules.known.removeAll { $0.id == id }
         update()
-    }
-}
-
-/// This Mac's external screens, also those that show another computer now if the monitor lets go of the Mac.
-@MainActor
-struct MacScreens {
-    private(set) var all: [MonitorIdentity] = []
-    /// Those that macOS sees now.
-    private(set) var connected: [MonitorIdentity] = []
-    /// What macOS knows each of them by.
-    private var keys: [MonitorIdentity: String] = [:]
-
-    mutating func update() {
-        connected = []
-        for s in ScreenInfo.all() where !s.isBuiltIn && !s.isAirPlay {
-            let m = s.identity
-            if !all.contains(m) { all.append(m) }
-            if !connected.contains(m) { connected.append(m) }
-            keys[m] = s.key
-        }
-    }
-
-    /// What `DDC` finds a monitor by. Nil when only another one of the same model is connected to this Mac.
-    func ddcName(_ m: MonitorIdentity) -> String? {
-        let alike = all.filter { $0.name == m.name }
-        guard let it = alike.first(where: { $0 == m || $0.match(m) == .same }) else {
-            return alike.allSatisfy { $0.match(m) == .maybe } ? m.name : nil
-        }
-        return keys[it]
-    }
-}
-
-extension ScreenInfo {
-    /// What the monitor says about itself, for telling whether another computer has the same one.
-    var identity: MonitorIdentity {
-        .init(maker: MonitorIdentity.maker(CGDisplayVendorNumber(id)), product: Int(CGDisplayModelNumber(id)),
-              serial: CGDisplaySerialNumber(id), name: model)
     }
 }
