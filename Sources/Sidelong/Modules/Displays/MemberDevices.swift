@@ -8,8 +8,6 @@ final class MemberDevices: ObservableObject {
     let member: WorkspaceMember
     /// macOS doesn't let Sidelong switch the Logitech devices, or see the key presses that count.
     @Published private(set) var needsPermission = false
-    /// This Mac has a monitor to switch, but not the tool for it.
-    @Published private(set) var needsDDC = false
 
     private let agents: AgentStore
     private let inputs = MacInputs()
@@ -74,7 +72,7 @@ final class MemberDevices: ObservableObject {
             agents.stop()
             inputs.stop()
             (readings, told, devices, visited) = (MonitorReadings(), [], [], [])
-            (needsPermission, needsDDC) = (false, false)
+            needsPermission = false
             return
         }
         inputs.watched = Set(member.main?.rules.keys ?? [])
@@ -93,9 +91,6 @@ final class MemberDevices: ObservableObject {
         readInputs()
         let blocked = inputs.isBlocked || !inputs.watched.isEmpty && !MacInputs.hasPermission
         if needsPermission != blocked { needsPermission = blocked }
-        let isShared = !(member.main?.rules.inputs.isEmpty ?? true) || member.workspace?.isSettingUp ?? false
-        let missing = isShared && !screens.connected.isEmpty && !DDC.isInstalled
-        if needsDDC != missing { needsDDC = missing }
     }
 
     private func happened(_ event: WorkspaceMember.Event) {
@@ -104,7 +99,7 @@ final class MemberDevices: ObservableObject {
         case .connected:
             // What's here already didn't just arrive.
             let gone = visited.filter { v in !devices.contains { $0.id == v.id } }
-            member.send("devices", encoding: AgentMessage.Devices(list: devices, settling: true, visited: gone.isEmpty ? nil : gone))
+            member.send("devices", encoding: AgentMessage.Devices(devices, settling: true, visited: gone))
             visited = []
             // The main Mac may have switched the monitors meanwhile, and would take an old answer for a new switch.
             readings.forget(now: Date())
@@ -124,9 +119,10 @@ final class MemberDevices: ObservableObject {
     private func devicesChanged(_ list: [InputDevice], settling: Bool) {
         let new = list.filter { d in !devices.contains { $0.id == d.id } }
         devices = list
-        guard !member.send("devices", encoding: AgentMessage.Devices(list: list, settling: settling, visited: nil)), !settling, !new.isEmpty else { return }
+        guard !member.send("devices", encoding: AgentMessage.Devices(list, settling: settling)), !settling, !new.isEmpty else { return }
         visited += new.filter { d in !visited.contains { $0.id == d.id } }
-        take()
+        let moving = member.main?.rules.receivers ?? []
+        if new.contains(where: { d in d.isReceiver != true || moving.contains(where: d.isReceiver) }) { take() }
     }
 
     private func keyPressed(_ device: String) {
@@ -152,7 +148,7 @@ final class MemberDevices: ObservableObject {
         writeQueue.async { try? DDC.selectInput(name, input.lg ?? input.write, lg: input.lg != nil) }
     }
 
-    /// Each read runs a program, so only the shared monitors are read, and none while the displays sleep.
+    /// Only the shared monitors are read, and none while the displays sleep.
     private func readInputs() {
         let areAsleep = CGDisplayIsAsleep(CGMainDisplayID()) != 0
         if areAsleep, !displaysSleep {
@@ -161,7 +157,7 @@ final class MemberDevices: ObservableObject {
             tellMonitors()
         }
         displaysSleep = areAsleep
-        guard !areAsleep, !isReading, DDC.isInstalled, let rules = member.main?.rules else { return }
+        guard !areAsleep, !isReading, let rules = member.main?.rules else { return }
         let now = Date(), isSettingUp = member.workspace?.isSettingUp ?? false
         let due = screens.connected.filter { m in
             (isSettingUp || rules.inputs[key(m)] != nil) && readings.isDue(key(m), isConnected: member.isConnected, isSettingUp: isSettingUp, now: now)
@@ -171,7 +167,7 @@ final class MemberDevices: ObservableObject {
         isReading = true
         for (key, _) in names { readings.triedAt[key] = now }
         readQueue.async {
-            let found = names.map { ($0.0, try? DDC.readInput($0.1, attempts: 2)) }
+            let found = names.map { ($0.0, try? DDC.readInput($0.1)) }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self.isReading = false

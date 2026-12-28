@@ -53,3 +53,15 @@ func addressOf(parent string) string {
 	}
 	return ""
 }
+
+// serialOf reads the serial number from a USB device's id. Without one, Windows makes up something with an & in it.
+func serialOf(id string) (serial string, ok bool) {
+	parts := strings.Split(id, `\`)
+	if len(parts) != 3 || !strings.EqualFold(parts[0], "USB") || strings.Contains(strings.ToUpper(parts[1]), "&MI_") {
+		return "", false
+	}
+	if strings.Contains(parts[2], "&") {
+		return "", true
+	}
+	return parts[2], true
+}

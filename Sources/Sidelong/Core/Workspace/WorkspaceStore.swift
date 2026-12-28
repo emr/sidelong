@@ -479,8 +479,8 @@ final class WorkspaceStore: ObservableObject {
             send("welcome", to: id)
         case "devices":
             guard let new = body(AgentMessage.Devices.self) else { return }
-            agents[id]?.devices = new.list ?? []
-            onChange?(.devices(id, new.list ?? [], settling: new.settling, visited: new.visited ?? []))
+            agents[id]?.devices = new.all
+            onChange?(.devices(id, new.all, settling: new.settling, visited: (new.visited ?? []).compactMap(\.sorted)))
         case "monitors":
             guard let new = body(AgentMessage.Monitors.self)?.list else { return }
             agents[id]?.monitors = new

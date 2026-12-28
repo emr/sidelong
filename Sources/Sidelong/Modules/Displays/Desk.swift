@@ -23,6 +23,8 @@ struct Desk: Equatable {
         let shows: ComputerID?
         /// It tells what it shows, so switching it with its own buttons starts a switch.
         let tells: Bool
+        /// The user doesn't want it to be switched.
+        let staysPut: Bool
         let cables: [Cable]
     }
 
@@ -57,17 +59,17 @@ struct Desk: Equatable {
             + config.computers.map { Computer(id: $0.id, name: $0.name, os: $0.os, isOn: isOn($0.id)) }
         let on = computers.filter(\.isOn).map(\.id)
         monitors = config.monitors.map { m in
-            let shown: ComputerID?
+            let shown: ComputerID?, staysPut = m.staysPut == true
             // 0 tells nothing. Then the monitor is where the workspace is.
             if let code = shows[m.id], code != 0 {
                 let all = m.computers(showing: code)
                 shown = all.first { $0 == current } ?? all.first(where: on.contains) ?? all.first
             } else {
-                shown = current.flatMap { m.inputs[$0] == nil ? nil : $0 }
+                shown = staysPut ? nil : current.flatMap { m.inputs[$0] == nil ? nil : $0 }
             }
             let connected = [.mac] + config.computers.map(\.id).filter { m.keys[$0] != nil }
-            return Monitor(id: m.id, name: m.identity.name, shows: shown, tells: (shows[m.id] ?? 0) != 0, cables: connected.map { id in
-                Cable(computer: id, isKnown: m.inputs[id] != nil, port: m.inputs[id].flatMap { MonitorPort(rawValue: $0.write)?.title })
+            return Monitor(id: m.id, name: m.identity.name, shows: shown, tells: (shows[m.id] ?? 0) != 0, staysPut: staysPut, cables: connected.map { id in
+                Cable(computer: id, isKnown: m.inputs[id] != nil, port: m.inputs[id].flatMap { MonitorPort.title(of: $0.write, m.identity.maker) })
             })
         }
         /// Two systems of one PC count as one: they have the same input on a monitor.
@@ -75,7 +77,11 @@ struct Desk: Equatable {
             for m in config.monitors { if let input = m.inputs[id] { return "\(m.id) \(input.write)" } }
             return id.raw
         }
-        devices = config.devices.map { d in
+        /// Of the receivers, those that may have a keyboard, which can count, and those that move.
+        func isShown(_ d: WorkspaceConfig.Device) -> Bool {
+            d.device.isReceiver != true || d.keysCount || d.device.tells != true && (d.device.kind == .keyboard || d.isSwitchedReceiver)
+        }
+        devices = config.devices.filter(isShown).map { d in
             let hasMoved = Set(d.channels.keys.map(place)).count > 1
             // One that never moved may be able to. Not Apple's, which pair with one computer. Others use Apple's USB number too.
             let isApples = d.device.vendor == 0x004C || d.device.vendor == 0x05AC && ["Magic", "Apple"].contains(where: d.device.name.contains)
@@ -89,10 +95,10 @@ struct Desk: Equatable {
     /// Each of these brings the whole workspace along.
     var starts: [Item] {
         devices.filter(\.travels).map(item) + devices.filter(\.keysCount).map { Item(id: "typing \($0.id)", kind: .typing, name: "Typing on \($0.name)") }
-            + monitors.filter(\.tells).map(item) + [Item(id: "button", kind: .button, name: "A button here")]
+            + monitors.filter { $0.tells && !$0.staysPut }.map(item) + [Item(id: "button", kind: .button, name: "A button here")]
     }
 
-    var comeAlong: [Item] { monitors.map(item) + devices.filter(\.follows).map(item) }
+    var comeAlong: [Item] { monitors.filter { !$0.staysPut }.map(item) + devices.filter(\.follows).map(item) }
 
     /// What the user has to switch: software can't.
     var byHand: [Item] { devices.filter { $0.travels && !$0.follows }.map(item) }

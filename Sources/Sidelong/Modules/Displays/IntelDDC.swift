@@ -3,9 +3,8 @@ import IOKit
 import IOKit.graphics
 import IOKit.i2c
 
-/// DDC/CI on a Mac with an Intel processor. m1ddc only works on Apple chips, but there macOS itself lets an app talk to
-/// a monitor (IOI2CInterface.h), so nothing has to be installed. `DDC` uses it for the same names and controls.
-/// Blocking: call off the main actor.
+/// DDC/CI on a Mac with an Intel processor, where macOS itself lets an app talk to a monitor (IOI2CInterface.h). Blocking: call
+/// off the main actor.
 enum IntelDDC {
     /// Also false for an Intel build that runs on an Apple chip with Rosetta.
     static let isIntelMac: Bool = {
@@ -14,81 +13,37 @@ enum IntelDDC {
         return sysctlbyname("hw.optional.arm64", &isAppleChip, &size, nil, 0) != 0 || isAppleChip == 0
     }()
 
-    /// Nil without a valid answer. `isCancelled`: a switch is waiting to get through.
-    static func read(_ name: String, _ control: String, isCancelled: () -> Bool) throws -> Int? {
-        guard let code = codes[control] else { return nil }
-        let display = try display(name)
-        guard let framebuffer = framebuffer(of: display) else { throw DDC.Failure.displayNotFound(name) }
-        defer { IOObjectRelease(framebuffer) }
-        // Some monitors need longer than usual to answer.
-        for delay in [usualDelay(framebuffer), 40_000_000] where !isCancelled() {
-            let answer = transfer(framebuffer) { send(request(code), waitingForReply: delay, over: $0, $1).flatMap { value(in: $0, of: code) } }
-            if let answer { return answer }
+    struct Link: DDCLink {
+        let display: CGDirectDisplayID
+
+        /// Nil for a display without DDC, such as AirPlay.
+        init?(display: CGDirectDisplayID) {
+            self.display = display
+            guard let framebuffer = framebuffer(of: display) else { return nil }
+            IOObjectRelease(framebuffer)
         }
-        return nil
-    }
 
-    static func write(_ name: String, _ control: String, _ value: Int) throws {
-        guard let code = codes[control] else { return }
-        let display = try display(name)
-        guard let framebuffer = framebuffer(of: display) else { throw DDC.Failure.displayNotFound(name) }
-        defer { IOObjectRelease(framebuffer) }
-        _ = transfer(framebuffer) { send(change(code, to: value), waitingForReply: nil, over: $0, $1) }
-    }
+        func ask(_ control: DDCControl, isCancelled: () -> Bool) -> DDCMessage.Answer? {
+            guard let framebuffer = framebuffer(of: display) else { return nil }
+            defer { IOObjectRelease(framebuffer) }
+            // Some monitors need longer than usual to answer, and an answer can get lost.
+            for delay in [usualDelay(framebuffer), 40_000_000, 40_000_000] where !isCancelled() {
+                let answer = transfer(framebuffer) {
+                    send(DDCMessage.request(control), waitingForReply: delay, over: $0, $1).flatMap { DDCMessage.answer(in: $0, about: control) }
+                }
+                if let answer { return answer }
+            }
+            return nil
+        }
 
-    // MARK: Messages
-
-    /// By m1ddc's names for them. The last one is LG's own.
-    private static let codes: [String: UInt8] = ["luminance": 0x10, "contrast": 0x12, "input": 0x60, "input-alt": 0xF4]
-
-    static func request(_ code: UInt8) -> [UInt8] { message(from: 0x51, [0x01, code]) }
-
-    /// LG monitors only take their own command from another sender. The agent sends the same (agent/internal/monitor/ddc.go).
-    static func change(_ code: UInt8, to value: Int) -> [UInt8] {
-        message(from: code == 0xF4 ? 0x50 : 0x51, [0x03, code, UInt8(value >> 8 & 0xFF), UInt8(value & 0xFF)])
-    }
-
-    private static func message(from sender: UInt8, _ payload: [UInt8]) -> [UInt8] {
-        let m = [sender, 0x80 | UInt8(payload.count)] + payload
-        return m + [m.reduce(0x6E, ^)]
-    }
-
-    /// The value in a monitor's answer; nil if it's garbled, about something else, or says the monitor doesn't have the control.
-    static func value(in reply: [UInt8], of code: UInt8) -> Int? {
-        // Some LG monitors put the sender where the length (0x88) belongs, but count the length in the checksum.
-        guard reply.count >= 11, reply[0] == 0x6E, reply[1] == 0x88 || reply[1] == 0x51, reply[2] == 0x02, reply[3] == 0,
-              reply[4] == code, reply[2..<10].reduce(0x50 ^ 0x6E ^ 0x88, ^) == reply[10] else { return nil }
-        return Int(reply[8]) << 8 | Int(reply[9])
+        func change(_ control: DDCControl, to value: Int) {
+            guard let framebuffer = framebuffer(of: display) else { return }
+            defer { IOObjectRelease(framebuffer) }
+            _ = transfer(framebuffer) { send(DDCMessage.change(control, to: value), waitingForReply: nil, over: $0, $1) }
+        }
     }
 
     // MARK: Finding the monitor
-
-    /// By name until the screens change, because finding one waits for the main thread.
-    private static let known = LockedValue<[String: CGDirectDisplayID]>([:])
-    static func forgetDisplays() { known.withLock { $0.removeAll() } }
-
-    private static func display(_ name: String) throws -> CGDirectDisplayID {
-        if let id = known.withLock({ $0[name] }) { return id }
-        // NSScreen is for the main thread. So is forgetting, so what's remembered here is never from before a change.
-        guard let id = Thread.isMainThread ? look(for: name) : DispatchQueue.main.sync(execute: { look(for: name) })
-        else { throw DDC.Failure.displayNotFound(name) }
-        return id
-    }
-
-    private static func look(for name: String) -> CGDirectDisplayID? {
-        let screens = ScreenInfo.all().filter { !$0.isBuiltIn }.map { s in
-            (s.id, s.name, CGDisplayCreateUUIDFromDisplayID(s.id).map { CFUUIDCreateString(nil, $0.takeRetainedValue()) as String })
-        }
-        guard let id = find(name, in: screens) else { return nil }
-        known.withLock { $0[name] = id }
-        return id
-    }
-
-    /// `name` is a display's name or UUID. macOS numbers two of the same model: "DELL U2723QE (1)".
-    static func find(_ name: String, in displays: [(id: CGDirectDisplayID, name: String, uuid: String?)]) -> CGDirectDisplayID? {
-        (displays.first { $0.uuid?.caseInsensitiveCompare(name) == .orderedSame || $0.name == name }
-            ?? displays.first { $0.name.hasPrefix(name + " (") })?.id
-    }
 
     private typealias ServiceForDisplay = @convention(c) (CGDirectDisplayID, UnsafeMutablePointer<io_service_t>) -> Void
     /// Private, so it's looked up at run time. It's the only way to tell two monitors of one model without serial numbers apart.
@@ -161,7 +116,7 @@ enum IntelDDC {
     /// Sends a message, and returns the monitor's answer (empty if none is asked for); nil if it failed.
     private static func send(_ message: [UInt8], waitingForReply delay: UInt64?, over interface: io_service_t, _ connection: IOI2CConnectRef) -> [UInt8]? {
         var message = message
-        var reply = [UInt8](repeating: 0, count: delay == nil ? 0 : 11)
+        var reply = [UInt8](repeating: 0, count: delay == nil ? 0 : DDCMessage.answerLength)
         var r = IOI2CRequest()
         r.sendAddress = 0x6E
         r.sendTransactionType = IOOptionBits(kIOI2CSimpleTransactionType)
@@ -170,7 +125,7 @@ enum IntelDDC {
             guard let type = replyType(interface) else { return nil }
             r.replyTransactionType = type
             r.replyAddress = 0x6F
-            r.replySubAddress = 0x51
+            r.replySubAddress = DDCMessage.computer
             r.minReplyDelay = delay
         }
         let ok = message.withUnsafeMutableBytes { out in

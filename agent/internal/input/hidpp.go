@@ -3,7 +3,7 @@ package input
 import (
 	"encoding/hex"
 	"errors"
-	"sync"
+	"regexp"
 	"time"
 )
 
@@ -13,7 +13,8 @@ var (
 	errSilent     = errors.New("the device didn't answer")
 )
 
-// channel is an open HID++ 2.0 device: 20-byte "long" reports.
+// channel is an open Logitech device or receiver, which speak HID++. Sidelong has the same in Swift
+// (Sources/Sidelong/Modules/Displays/HIDPP.swift).
 type channel interface {
 	write(report []byte) error
 	// read returns nil when nothing came in time.
@@ -22,111 +23,274 @@ type channel interface {
 }
 
 const (
-	featureRoot       = 0x0000
+	// Messages are 7 or 20 bytes long.
+	shortReport = 0x10
+	longReport  = 0x11
+	shortLength = 7
+	longLength  = 20
+	// The device number of one that isn't behind a receiver, and of a receiver itself.
+	own = 0xFF
+	// softwareID goes along with each question, so an answer to another program isn't taken for ours. No other program is known
+	// to use it.
+	softwareID = 0x0C
+
 	featureInfo       = 0x0003
+	featureName       = 0x0005
 	featureChangeHost = 0x1814
-	softwareID        = 0x0A
+	featureHosts      = 0x1815
 )
 
-// Feature numbers, by device ID and feature. They're fixed for a device's firmware.
-var features sync.Map
-
-// Tests put a made-up device here.
-var openChannel = open
-
-func hidppReport(index, function byte, params ...byte) []byte {
-	report := make([]byte, 20)
-	copy(report, append([]byte{0x11, 0xFF, index, function<<4 | softwareID}, params...))
-	return report
+// takesHIDPP tells whether a device has the long messages, from its report descriptor. The page they're on differs: 0xFF43
+// with Bluetooth LE, others with older Bluetooth and on receivers.
+func takesHIDPP(descriptor []byte) bool {
+	var id, size, count, bits int
+	for d := descriptor; len(d) > 0; {
+		n := []int{0, 1, 2, 4}[d[0]&3]
+		if d[0] == 0xFE || len(d) < 1+n { // a long item, which nobody uses
+			break
+		}
+		value := 0
+		for i, b := range d[1 : 1+n] {
+			value |= int(b) << (8 * i)
+		}
+		switch d[0] &^ 3 {
+		case 0x74:
+			size = value
+		case 0x84:
+			id = value
+		case 0x94:
+			count = value
+		case 0x80: // an input
+			if id == longReport {
+				bits += size * count
+			}
+		}
+		d = d[1+n:]
+	}
+	return bits == 8*(longLength-1)
 }
 
-// request sends one and waits for its answer, whose parameters it returns.
-func request(c channel, index, function byte, params ...byte) ([]byte, error) {
-	out := hidppReport(index, function, params...)
-	if err := c.write(out); err != nil {
+// description is what a device says about itself.
+type description struct {
+	// unit is its own number: the same on every computer and however it's connected. Empty when it has none.
+	unit string
+	// hosts is how many computers it can be paired with, and host which of them this is (from 0). 0 hosts: it can't be sent to
+	// another.
+	hosts, host int
+	// empty are those that it isn't paired with now. Sent there, it would be lost until the user presses its button.
+	empty map[int]bool
+	// Only known behind a receiver. An empty kind is something else, such as a presenter.
+	name, kind string
+	product    int
+	// changer is the number of its feature for changing computers.
+	changer byte
+}
+
+// talk is a conversation with one device.
+type talk struct {
+	c channel
+	// device is its number behind a receiver, from 1.
+	device byte
+	// others gets the messages that came in between, such as what a receiver tells about its other devices.
+	others func([]byte)
+}
+
+// ask calls a function of a feature, and returns the 16 bytes it answers.
+func (t talk) ask(feature, function byte, body ...byte) ([]byte, error) {
+	if err := t.tell(feature, function, body...); err != nil {
 		return nil, err
 	}
-	for end := time.Now().Add(600 * time.Millisecond); time.Now().Before(end); {
-		r, err := c.read(time.Until(end))
+	return t.answer(feature, function, longReport)
+}
+
+func (t talk) answer(feature, function, kind byte) ([]byte, error) {
+	call := function<<4 | softwareID
+	for end := time.Now().Add(time.Second); time.Now().Before(end); {
+		r, err := t.c.read(time.Until(end))
 		if err != nil {
 			return nil, err
 		}
-		if len(r) < 7 || r[0] != 0x11 {
+		if r == nil {
 			continue
 		}
-		if r[2] == out[2] && r[3] == out[3] {
+		// With older Bluetooth, the device number can be 0.
+		isIts := len(r) >= shortLength && (r[1] == t.device || t.device == own && r[1] == 0)
+		switch {
+		case isIts && r[2] == feature && r[3] == call && (kind == shortReport || r[0] == longReport && len(r) >= longLength):
 			return r[4:], nil
-		}
-		if r[2] == 0xFF && r[3] == out[2] {
-			return nil, errCannotMove // it reports an error
+		case isIts && r[2] == 0xFF && r[3] == feature && r[4] == call:
+			if r[5] == 8 {
+				return nil, errSilent // busy
+			}
+			return nil, errCannotMove
+		case isIts && r[2] == 0x8F && r[3] == feature && r[4] == call:
+			switch r[5] {
+			case 1:
+				return nil, errCannotMove // it only speaks the first version
+			case 7:
+				return nil, errSilent // busy
+			}
+			return nil, errGone // says the receiver
+		case t.others != nil:
+			t.others(r)
 		}
 	}
 	return nil, errSilent
 }
 
-func (d Device) feature(c channel, feature int) (byte, error) {
-	key := [2]any{d.ID, feature}
-	if known, ok := features.Load(key); ok {
-		return known.(byte), nil
-	}
-	r, err := request(c, featureRoot, 0, byte(feature>>8), byte(feature))
-	if err != nil {
+func (t talk) tell(feature, function byte, body ...byte) error {
+	report := make([]byte, longLength)
+	copy(report, append([]byte{longReport, t.device, feature, function<<4 | softwareID}, body...))
+	return t.c.write(report)
+}
+
+// number finds a feature, which has a number of its own on every model. 0: it doesn't have it.
+func (t talk) number(feature int) (byte, error) {
+	r, err := t.ask(0, 0, byte(feature>>8), byte(feature))
+	if errors.Is(err, errCannotMove) {
+		return 0, nil
+	} else if err != nil {
 		return 0, err
 	}
-	if r[0] == 0 {
-		return 0, errCannotMove
-	}
-	features.Store(key, r[0])
 	return r[0], nil
 }
 
-// describe asks for the device's own number, what it is, and which of its computers this is.
+var nameStart = regexp.MustCompile(`^Wireless (Mobile )?(Mouse|Keyboard) `)
+
+func (t talk) describe() (d description, err error) {
+	if t.device != own {
+		// Those of the first version say so, but may not even hear the long messages. Linux asks the same.
+		if err := t.c.write([]byte{shortReport, t.device, 0, 1<<4 | softwareID, 0, 0, 0x5A}); err != nil {
+			return d, err
+		}
+		if _, err := t.answer(0, 1, shortReport); err != nil {
+			return d, err
+		}
+	}
+	i, err := t.number(featureInfo)
+	if err != nil {
+		return d, err
+	}
+	if i != 0 {
+		info, err := t.ask(i, 0)
+		if err != nil {
+			return d, err
+		}
+		// The number is unique among devices of one model, so both together name it.
+		if number := hex.EncodeToString(info[1:5]); number != "00000000" {
+			d.unit = number + "-" + hex.EncodeToString(info[7:13])
+		}
+	}
+	if i, err = t.number(featureChangeHost); err != nil {
+		return d, err
+	}
+	if i != 0 {
+		answer, err := t.ask(i, 0)
+		if err != nil {
+			return d, err
+		}
+		if hosts, host := int(answer[0]), int(answer[1]); hosts > 1 && hosts < 8 && host < hosts {
+			d.hosts, d.host, d.changer = hosts, host, i
+		}
+	}
+	if d.hosts > 0 {
+		if i, err = t.number(featureHosts); err != nil {
+			return d, err
+		}
+	}
+	if d.hosts > 0 && i != 0 {
+		empty := map[int]bool{}
+		for h := range d.hosts {
+			r, err := t.ask(i, 1, byte(h))
+			if errors.Is(err, errCannotMove) {
+				continue // it can still be sent
+			} else if err != nil {
+				return d, err
+			}
+			if r[1] != 1 {
+				empty[h] = true
+			}
+		}
+		// Some call even the one they're on not paired, which tells nothing.
+		if !empty[d.host] {
+			d.empty = empty
+		}
+	}
+	if t.device == own {
+		return d, nil
+	}
+	if i, err = t.number(featureName); err != nil || i == 0 {
+		return d, err
+	}
+	r, err := t.ask(i, 0)
+	if err != nil {
+		return d, err
+	}
+	var name []byte
+	for length := min(int(r[0]), 64); len(name) < length; {
+		if r, err = t.ask(i, 1, byte(len(name))); err != nil {
+			return d, err
+		}
+		for _, b := range r {
+			if len(name) == length || b == 0 {
+				length = len(name)
+				break
+			}
+			name = append(name, b)
+		}
+	}
+	d.name = nameStart.ReplaceAllString(string(name), "")
+	if r, err = t.ask(i, 2); err != nil {
+		return d, err
+	}
+	d.kind = map[byte]string{0: "keyboard", 2: "keyboard", 3: "mouse", 4: "mouse", 5: "mouse"}[r[0]]
+	return d, nil
+}
+
+// change sends the device to another of its computers, as its Easy-Switch button would. It doesn't answer.
+func (t talk) change(host int, changer byte) error { return t.tell(changer, 1, byte(host)) }
+
+// Tests put a made-up device here.
+var openChannel = open
+
+// describe asks for the device's own number, and which of its computers this is.
 func (d *Device) describe() error {
 	c, err := openChannel(d.hidpp)
 	if err != nil {
 		return err
 	}
 	defer c.close()
-	i, err := d.feature(c, featureInfo)
+	about, err := talk{c: c, device: own}.describe()
 	if err != nil {
 		return err
 	}
-	info, err := request(c, i, 0)
-	if err != nil {
-		return err
-	}
-	// The number is unique among devices of one model, so both together name it.
-	d.Unit = hex.EncodeToString(info[1:5]) + "-" + hex.EncodeToString(info[7:13])
-	i, err = d.feature(c, featureChangeHost)
-	if errors.Is(err, errCannotMove) {
-		return nil
-	} else if err != nil {
-		return err
-	}
-	host, err := request(c, i, 0)
-	if err != nil {
-		return err
-	}
-	if n, now := int(host[0]), int(host[1]); n > 1 && n < 8 && now < n {
-		d.Hosts, d.Host = n, now
-	}
+	d.about = about
+	d.Unit, d.Hosts, d.Host = about.unit, about.hosts, about.host
 	return nil
 }
 
-// send changes the device's computer, as its Easy-Switch button would, and checks that it left.
+// send changes the device's computer, and checks that it left.
 func (d Device) send(host int) error {
 	c, err := openChannel(d.hidpp)
 	if err != nil {
 		return err
 	}
 	defer c.close()
-	i, err := d.feature(c, featureChangeHost)
-	if err != nil {
-		return err
+	t, about := talk{c: c, device: own}, d.about
+	if about.empty[host] {
+		// It may have been paired since.
+		if about, err = t.describe(); err != nil {
+			return err
+		}
 	}
-	for range 3 {
-		if err := c.write(hidppReport(i, 1, byte(host))); err != nil {
-			return nil // it's gone
+	if about.changer == 0 || about.empty[host] {
+		return errCannotMove
+	}
+	for i := range 3 {
+		if err := t.change(host, about.changer); err != nil && i == 0 {
+			return errGone
+		} else if err != nil {
+			return nil // it left meanwhile
 		}
 		// Keep it open for a moment: closing right after the write can drop the report.
 		for end := time.Now().Add(300 * time.Millisecond); time.Now().Before(end); {
@@ -134,7 +298,7 @@ func (d Device) send(host int) error {
 				return nil
 			}
 		}
-		if _, err := request(c, i, 0); err != nil {
+		if _, err := t.ask(about.changer, 0); err != nil {
 			return nil
 		}
 	}

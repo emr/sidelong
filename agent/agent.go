@@ -23,6 +23,8 @@ type rules struct {
 	Inputs map[string]inputCode `json:"inputs,omitempty"`
 	// Keys lists the keyboards on which a key press counts.
 	Keys []string `json:"keys,omitempty"`
+	// Receivers are the units of those that move between the computers, with a USB switch.
+	Receivers []string `json:"receivers,omitempty"`
 }
 
 type inputCode struct {
@@ -57,12 +59,16 @@ type agent struct {
 
 type deviceList struct {
 	List []input.Device `json:"list"`
+	// Receivers of wireless keyboards and mice. They only tell something when they move themselves, with a USB switch.
+	Receivers []input.Device `json:"receivers,omitempty"`
 	// Settling: the computer just started or woke up, so devices come and go by themselves.
 	Settling bool `json:"settling"`
 	// Visited are the devices that came here while the Mac couldn't be reached, and have left again. One that woke the Mac up
 	// may be among them.
 	Visited []input.Device `json:"visited,omitempty"`
 }
+
+func (l deviceList) has(d input.Device) bool { return has(l.List, d) || has(l.Receivers, d) }
 
 type sessionList struct {
 	List  []sessions.Session `json:"list"`
@@ -252,7 +258,7 @@ func (a *agent) serve(conn *link.Conn) {
 			a.conn = conn
 			devices, monitors, found := a.devices, a.monitors, a.sessions
 			for _, d := range a.visited {
-				if !has(devices.List, d) {
+				if !devices.has(d) {
 					devices.Visited = append(devices.Visited, d)
 				}
 			}
@@ -351,23 +357,30 @@ func has(list []input.Device, d input.Device) bool {
 }
 
 func (a *agent) devicesChanged(list []input.Device, settling bool) {
+	now := deviceList{List: []input.Device{}, Settling: settling}
+	for _, d := range list {
+		if d.IsReceiver {
+			now.Receivers = append(now.Receivers, d)
+		} else {
+			now.List = append(now.List, d)
+		}
+	}
 	a.mu.Lock()
-	before := a.devices.List
-	a.devices = deviceList{List: list, Settling: settling}
+	before, moving := a.devices, a.config.Rules.Receivers
+	a.devices = now
 	if a.conn == nil && !settling {
 		for _, d := range list {
-			if !has(before, d) && !has(a.visited, d) {
+			if !before.has(d) && !has(a.visited, d) {
 				a.visited = append(a.visited, d)
 			}
 		}
 	}
-	now := a.devices
 	a.mu.Unlock()
 	if a.send("devices", now) || settling {
 		return
 	}
 	for _, d := range list {
-		if !has(before, d) {
+		if !before.has(d) && (!d.IsReceiver || slices.ContainsFunc(moving, d.Is)) {
 			a.take()
 			return
 		}

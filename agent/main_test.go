@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/emr/sidelong/agent/internal/input"
 	"github.com/emr/sidelong/agent/internal/link"
 )
 
@@ -91,5 +92,19 @@ func TestOnlyADeadConnectionIsReplaced(t *testing.T) {
 	a.met(last)
 	if len(a.arrivals) != 1 || first.Send("ping", nil) == nil {
 		t.Fatal("the dead connection stayed")
+	}
+}
+
+func TestReceiversAreAListOfTheirOwn(t *testing.T) {
+	a := newAgent(&config{})
+	mouse, receiver := input.Device{ID: "m"}, input.Device{ID: "r", IsReceiver: true}
+	a.devicesChanged([]input.Device{mouse, receiver}, true)
+	if len(a.devices.List) != 1 || len(a.devices.Receivers) != 1 || !a.devices.has(receiver) || len(a.visited) != 0 {
+		t.Fatalf("%+v %+v", a.devices, a.visited)
+	}
+	a.devicesChanged(nil, false)
+	a.devicesChanged([]input.Device{receiver}, false)
+	if a.devices.List == nil || len(a.visited) != 1 {
+		t.Fatalf("%+v %+v", a.devices, a.visited)
 	}
 }

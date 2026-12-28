@@ -29,3 +29,20 @@ func TestWindowsPaths(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+func TestSerialOf(t *testing.T) {
+	for id, want := range map[string]struct {
+		serial string
+		ok     bool
+	}{
+		`USB\VID_046D&PID_C547\ABC123`:             {"ABC123", true},
+		`USB\VID_046D&PID_C548\5&1a2b3c&0&1`:       {"", true},
+		`USB\VID_046D&PID_C548&MI_01\6&1a2b3c&0&1`: {"", false},
+		`HID\VID_046D&PID_C548\6&1a2b3c&0&1`:       {"", false},
+		``:                                         {"", false},
+	} {
+		if serial, ok := serialOf(id); serial != want.serial || ok != want.ok {
+			t.Error(id, serial, ok)
+		}
+	}
+}

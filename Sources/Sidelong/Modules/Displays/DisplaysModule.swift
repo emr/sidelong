@@ -28,14 +28,30 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     /// A switch whose result hasn't been confirmed yet. `current` already shows its target.
     @Published private(set) var switching: MonitorInput?
     @Published private(set) var message: String?
-    /// Brightness/contrast (0–100) by screen name as last set or read; a missing value isn't known yet.
+    /// The message goes as soon as the monitor answers.
+    private var messageIsAboutReading = false
+    /// Brightness/contrast (0–100) by screen (`ScreenInfo.key`) as last set or read; a missing value isn't known yet.
     @Published private(set) var levels: [String: [LevelControl: Int]] = [:]
     /// Night Shift as last checked; nil if it can't be read (then it's always day).
     @Published private(set) var nightShift: NightShift.Status?
     /// Night levels apply while Night Shift is on, day levels otherwise.
     var isNight: Bool { nightShift?.isOn ?? false }
-    /// Screens `DDC` can't reach: no level sliders for them.
-    @Published private(set) var noLevels: Set<String> = []
+    enum LevelProblem {
+        /// Its connection doesn't let Sidelong talk to it, as on a DisplayLink dock or AirPlay.
+        case noLink
+        /// It never answers. In most monitors that's a setting of their own.
+        case silent
+    }
+    /// Why a screen's levels can't be changed, by screen.
+    @Published private(set) var levelProblems: [String: LevelProblem] = [:]
+    /// Controls that a monitor says it doesn't have.
+    @Published private var missingControls: Set<LevelKey> = []
+    /// Rounds in a row in which a screen gave no answer, and when the last one was.
+    private var silentRounds: [String: (count: Int, last: Date)] = [:]
+    /// Screens that answered since Sidelong runs, so one that goes silent is just asleep or shows another computer.
+    private var haveAnswered: Set<String> = []
+    /// What a screen may not have got, because it didn't answer.
+    private var missedLevels: Set<LevelKey> = []
     /// Status reads run here; a switch runs right away on its own and cancels any read in progress.
     private let readQueue = DispatchQueue(label: "displays.read", qos: .utility)
     private let switchQueue = DispatchQueue(label: "displays.switch", qos: .userInteractive)
@@ -51,10 +67,9 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     private var lastLevelWrite: [LevelKey: Date] = [:]
     private var lastLevelRead = Date.distantPast
     private var readingLevels = false
-    /// What the user set with the sliders, kept separately for day (false) and night (true). Only slider moves
-    /// change these; values read from the monitors (auto-brightness, brightness keys) don't.
-    private var profiles: [Bool: [String: [LevelControl: Int]]] = [:]
-    private static func profileKey(night: Bool) -> String { night ? "displays.levels.night" : "displays.levels.day" }
+    /// The screens changed while they were being read.
+    private var readsAgain = false
+    private var profiles = LevelProfiles(.standard)
 
     /// The monitor follows the keyboards, and the mouse follows the monitor (see "Following the keyboards").
     @Published var followKeyboard = UserDefaults.standard.object(forKey: "displays.followKeyboard") as? Bool ?? true {
@@ -98,21 +113,6 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     init(workspace store: WorkspaceStore, agents: AgentStore) {
         workspace = WorkspaceSwitcher(store: store)
         devices = MemberDevices(member: store.member, agents: agents)
-        let d = UserDefaults.standard
-        // Levels saved before day/night profiles existed become the day profile.
-        if d.object(forKey: Self.profileKey(night: false)) == nil, let old = d.dictionary(forKey: "displays.levels") {
-            d.set(old, forKey: Self.profileKey(night: false))
-            d.removeObject(forKey: "displays.levels")
-        }
-        for night in [false, true] {
-            for (k, v) in d.dictionary(forKey: Self.profileKey(night: night)) as? [String: Int] ?? [:] {
-                let parts = k.split(separator: "|", maxSplits: 1).map(String.init)
-                if parts.count == 2, let c = LevelControl(rawValue: parts[1]) {
-                    profiles[night, default: [:]][parts[0], default: [:]][c] = v
-                }
-            }
-        }
-        levels = profiles[false] ?? [:]
         for change in [workspace.objectWillChange.eraseToAnyPublisher(), store.member.objectWillChange.eraseToAnyPublisher(),
                        devices.objectWillChange.eraseToAnyPublisher(), store.$config.removeDuplicates().map { _ in }.eraseToAnyPublisher(),
                        store.$isUnreadable.removeDuplicates().map { _ in }.eraseToAnyPublisher(),
@@ -162,6 +162,7 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     func makeMenuItems() -> AnyView? { AnyView(DisplaysMenuItems(module: self)) }
 
     func start() {
+        DDC.screensChanged()        // nobody noticed while this was off
         devices.start()
         workspace.start()
         message = DisplaysSetup.problem
@@ -169,7 +170,7 @@ final class DisplaysModule: MonitorModule, ObservableObject {
         checkNightShift(apply: true)   // bring every screen to the current period's levels
         // Notice switches made with the monitor's buttons or from the PC.
         timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.checkNightShift(); self?.readInput(); self?.readLevels(builtInOnly: true) }
+            Task { @MainActor in self?.checkNightShift(); self?.readInput(); self?.readLevels(all: false) }
         }
         screenChanges = NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .sink { [weak self] _ in self?.screensChanged() }
@@ -194,28 +195,41 @@ final class DisplaysModule: MonitorModule, ObservableObject {
         screens = ScreenInfo.all()
         // Tapping the window to bring it forward shouldn't start a read that the tap's switch then interrupts.
         if reason == .user || Date().timeIntervalSince(lastRead) > 10 { readInput() }
-        readLevels(builtInOnly: reason != .user && Date().timeIntervalSince(lastLevelRead) < 60)
+        readLevels(all: reason == .user || Date().timeIntervalSince(lastLevelRead) >= 60)
         checkNightShift()
     }
 
     /// A newly connected screen gets the current period's levels.
     private func screensChanged() {
-        DDC.forgetIndexes()
-        let old = Set(screens.map(\.name))
+        DDC.screensChanged()
+        // By their names too, because one that was asleep had another.
+        let old = Set(screens.map { "\($0.key) \($0.name)" })
         screens = ScreenInfo.all()
-        noLevels.formIntersection(screens.map(\.name))   // one that comes back gets another chance
-        applyProfile(only: Set(screens.map(\.name)).subtracting(old))
-        readLevels()
+        // One that comes back, or has another cable now, gets another chance.
+        silentRounds = [:]
+        levelProblems = levelProblems.filter { problem in problem.value == .silent && screens.contains { $0.key == problem.key } }
+        readLevels(all: true)
+        applyProfile(only: Set(screens.filter { !old.contains("\($0.key) \($0.name)") }.map(\.key)))
     }
 
     // MARK: Brightness / contrast
 
+    /// What the user can change on a screen. A monitor that takes changes without ever answering keeps its sliders if they've
+    /// been used.
+    func controls(_ s: ScreenInfo) -> [LevelControl] {
+        switch levelProblems[s.key] {
+        case _ where s.isAirPlay, .noLink: []
+        case .silent where !profiles.know(s): []
+        default: LevelBackend(s).controls.filter { !missingControls.contains(LevelKey(screen: s.key, control: $0)) }
+        }
+    }
+
     /// From a slider: saves the value to the current period (day or night) and sends it.
     func setLevel(_ s: ScreenInfo, _ c: LevelControl, _ value: Int) {
         let v = min(max(value, 0), 100)
-        guard levels[s.name]?[c] != v else { return }
-        profiles[isNight, default: [:]][s.name, default: [:]][c] = v
-        saveProfile(night: isNight)
+        guard levels[s.key]?[c] != v else { return }
+        profiles.set(c, v, on: s, night: isNight)
+        profiles.save(.standard)
         sendLevel(s, c, v)
     }
 
@@ -228,18 +242,22 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     }
 
     /// Sends the current period's saved levels. Settings never set for this period are left as they are.
-    private func applyProfile(only names: Set<String>? = nil) {
-        let profile = profiles[isNight] ?? [:]
-        for s in screens where !noLevels.contains(s.name) && names.map({ $0.contains(s.name) }) ?? true {
+    private func applyProfile(only keys: Set<String>? = nil) {
+        let before = profiles
+        for s in screens where !s.isAirPlay { profiles.meet(s) }
+        if profiles != before { profiles.save(.standard) }
+        for s in screens where !s.isAirPlay && keys.map({ $0.contains(s.key) }) ?? true {
+            if silentRounds[s.key] != nil { missedAll(s) }
+            if levelProblems[s.key] == .noLink { continue }
             let backend = LevelBackend(s)
-            for (c, v) in profile[s.name] ?? [:] where backend.controls.contains(c) { sendLevel(s, c, v) }
+            for (c, v) in profiles.levels(of: s, night: isNight) where backend.controls.contains(c) { sendLevel(s, c, v) }
         }
     }
 
     /// Shows the value at once; the write follows in the background, coalesced while a slider is dragged.
     private func sendLevel(_ s: ScreenInfo, _ c: LevelControl, _ v: Int) {
-        levels[s.name, default: [:]][c] = v
-        let key = LevelKey(screen: s.name, control: c)
+        levels[s.key, default: [:]][c] = v
+        let key = LevelKey(screen: s.key, control: c)
         lastLevelWrite[key] = Date()
         pendingLevels[key] = (LevelBackend(s), v)
         flushLevel(key)
@@ -249,53 +267,104 @@ final class DisplaysModule: MonitorModule, ObservableObject {
         guard !writingLevels.contains(key), let (backend, v) = pendingLevels.removeValue(forKey: key) else { return }
         writingLevels.insert(key)
         levelQueue.async {
-            let result = Result { try backend.write(key.control, v) }
+            let hasLink = (try? backend.write(key.control, v)) != nil
             DispatchQueue.main.async {
                 self.writingLevels.remove(key)
-                if case .failure(let e) = result { self.levelFailed(key.screen, e) }
+                if !hasLink {
+                    self.levelProblems[key.screen] = .noLink
+                    self.missed(key)
+                } else if self.pendingLevels[key] == nil { self.checkLevel(key, backend, v) }
                 self.flushLevel(key)
             }
         }
     }
 
-    /// Reads every screen's levels (built-in only: just the cheap built-in brightness, e.g. after the brightness keys).
-    private func readLevels(builtInOnly: Bool = false) {
-        guard !readingLevels, switching == nil else { return }
-        let targets = screens.filter { builtInOnly ? $0.isBuiltIn : !noLevels.contains($0.name) }
-            .map { ($0.name, LevelBackend($0)) }
-        guard !targets.isEmpty else { return }
-        readingLevels = true
-        let started = Date()
-        if !builtInOnly { lastLevelRead = started }
-        levelQueue.async {
-            var found: [(String, LevelControl, Int)] = []
-            var failures: [(String, Error)] = []
-            for (name, backend) in targets {
-                do {
-                    for c in backend.controls { if let v = try backend.read(c) { found.append((name, c, v)) } }
-                } catch { failures.append((name, error)) }
-            }
-            DispatchQueue.main.async {
-                self.readingLevels = false
-                for (name, c, v) in found {
-                    // A slider moved since the read began: its value wins.
-                    if let w = self.lastLevelWrite[LevelKey(screen: name, control: c)], w >= started { continue }
-                    if self.levels[name]?[c] != v { self.levels[name, default: [:]][c] = v }
-                }
-                for (name, e) in failures { self.levelFailed(name, e) }
+    /// Some monitors miss a change now and then, so the last one of a drag is sent again if it didn't arrive.
+    private func checkLevel(_ key: LevelKey, _ backend: LevelBackend, _ v: Int) {
+        guard !backend.isApple, levelProblems[key.screen] == nil, let written = lastLevelWrite[key] else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            guard self.lastLevelWrite[key] == written, self.switching == nil else { return }
+            self.levelQueue.async {
+                let now = try? backend.read(key.control)
+                if now == nil { DispatchQueue.main.async { self.missed(key) } }
+                if case .percent(let now) = now, now != v { try? backend.write(key.control, v) }
             }
         }
     }
 
-    private func levelFailed(_ screen: String, _ e: Error) {
-        if case DDC.Failure.displayNotFound = e { noLevels.insert(screen); return }
-        message = e.localizedDescription
+    /// Nobody knows whether the monitor got this. Once it answers, it gets it again.
+    private func missed(_ key: LevelKey) {
+        missedLevels.insert(key)
+        if silentRounds[key.screen] == nil { silentRounds[key.screen] = (1, Date()) }
     }
 
-    private func saveProfile(night: Bool) {
-        var d: [String: Int] = [:]
-        for (screen, vs) in profiles[night] ?? [:] { for (c, v) in vs { d["\(screen)|\(c.rawValue)"] = v } }
-        UserDefaults.standard.set(d, forKey: Self.profileKey(night: night))
+    private func missedAll(_ s: ScreenInfo) {
+        for c in profiles.levels(of: s, night: isNight).keys { missedLevels.insert(LevelKey(screen: s.key, control: c)) }
+    }
+
+    /// Reads the screens' levels. Not `all`: those where it costs nothing, e.g. after the brightness keys, and now and then a
+    /// monitor that didn't answer.
+    private func readLevels(all: Bool) {
+        guard !readingLevels, switching == nil else {
+            if all { readsAgain = true }
+            return
+        }
+        let started = Date()
+        let targets = screens.filter { !$0.isAirPlay }.map { ($0.key, LevelBackend($0), CGDisplayIsAsleep($0.id) != 0) }.filter { key, backend, isAsleep in
+            backend.isApple || !isAsleep && (all || silentRounds[key].map { started.timeIntervalSince($0.last) > ($0.count < 3 ? 5 : 60) } ?? false)
+        }
+        guard !targets.isEmpty else { return }
+        readingLevels = true
+        if all { lastLevelRead = started }
+        levelQueue.async {
+            let found = targets.map { key, backend, _ in
+                (key, Result { try backend.controls.compactMap { c in try backend.read(c).map { (c, $0) } } })
+            }
+            DispatchQueue.main.async {
+                self.readingLevels = false
+                for (key, result) in found { self.levelsRead(key, result, since: started) }
+                if self.readsAgain {
+                    self.readsAgain = false
+                    self.readLevels(all: true)
+                }
+            }
+        }
+    }
+
+    private func levelsRead(_ screen: String, _ result: Result<[(LevelControl, DDC.Level)], Error>, since started: Date) {
+        guard let s = screens.first(where: { $0.key == screen }) else { return }
+        for (c, level) in (try? result.get()) ?? [] {
+            let key = LevelKey(screen: screen, control: c)
+            switch level {
+            case .unsupported: if !missingControls.contains(key) { missingControls.insert(key) }
+            case .percent(let v):
+                if missingControls.contains(key) { missingControls.remove(key) }
+                // A slider moved since the read began: its value wins.
+                if let w = lastLevelWrite[key], w >= started { continue }
+                if levels[screen]?[c] != v { levels[screen, default: [:]][c] = v }
+            }
+        }
+        let before = levelProblems[screen]
+        if case .success(let answers) = result, !answers.isEmpty {
+            haveAnswered.insert(screen)
+            if before != nil { levelProblems[screen] = nil }
+            // Such as those for the night. Otherwise it keeps what the user did with its own buttons. It may have got them after all, or
+            // the nearest that it has.
+            let wanted = profiles.levels(of: s, night: isNight)
+            for (c, level) in answers where missedLevels.remove(LevelKey(screen: screen, control: c)) != nil {
+                if case .percent(let v) = level, let w = wanted[c], abs(v - w) > 3 { sendLevel(s, c, w) }
+            }
+            // It only answered about the others.
+            silentRounds[screen] = missedLevels.contains { $0.screen == screen } ? ((silentRounds[screen]?.count ?? 0) + 1, Date()) : nil
+        } else {
+            let rounds = (silentRounds[screen]?.count ?? 0) + 1
+            silentRounds[screen] = (rounds, Date())
+            let isFine = haveAnswered.contains(screen) || workspace.isAway(s.identity) || usesSetupFile && current == SharedMonitor.pc && DDC.isLoosely(SharedMonitor.name, s.name)
+            if !haveAnswered.contains(screen) { missedAll(s) }
+            let problem: LevelProblem? = if case .failure = result { .noLink } else { rounds < 3 ? before : isFine ? nil : .silent }
+            if problem != before { levelProblems[screen] = problem }
+            if rounds < 3 { DispatchQueue.main.asyncAfter(deadline: .now() + 6) { if self.timer != nil { self.readLevels(all: false) } } }
+        }
     }
 
     /// `sidelong://displays/switch/<pc|mac>`, or with the name of a computer of the workspace. Deskflow (the keyboard/mouse share with the PC) runs
@@ -382,8 +451,8 @@ final class DisplaysModule: MonitorModule, ObservableObject {
         }
     }
 
-    /// While the mouse is here, keep reading the monitor's input (one try each, back to back: a read takes
-    /// 0.2–1 s on this HDMI link), in case the PC took it without the link telling us.
+    /// While the mouse is here, keep reading the monitor's input, back to back, in case the PC took it without the link
+    /// telling us.
     private func mouseChanged(connected: Bool, initial: Bool) {
         mouseWatchTimer?.invalidate()
         mouseWatchTimer = nil
@@ -396,7 +465,7 @@ final class DisplaysModule: MonitorModule, ObservableObject {
         let cameBack = mouseOnPC && !initial
         mouseOnPC = false
         mouseWatchTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.readInput(attempts: 1) }
+            Task { @MainActor in self?.readInput() }
         }
         if cameBack { mouseReturned() }
     }
@@ -485,7 +554,7 @@ final class DisplaysModule: MonitorModule, ObservableObject {
         readCancellation = nil
         switching = input
         current = input
-        message = nil
+        (message, messageIsAboutReading) = (nil, false)
         mouseCameBack = false
         if input == SharedMonitor.pc { lastHandOff = Date() }
         // Hand the mouse over now rather than after the ~1.5 s confirmation; if the switch fails, the side that
@@ -514,13 +583,13 @@ final class DisplaysModule: MonitorModule, ObservableObject {
         }
     }
 
-    private func readInput(attempts: Int = 3) {
+    private func readInput() {
         guard usesSetupFile, switching == nil, readCancellation == nil else { return }
         let cancellation = DDC.ReadCancellation()
         readCancellation = cancellation
         lastRead = Date()
         readQueue.async {
-            let result = Result { try DDC.readInput(SharedMonitor.name, attempts: attempts, cancellation: cancellation) }
+            let result = Result { try DDC.readInput(SharedMonitor.name, cancellation: cancellation) }
             DispatchQueue.main.async {
                 guard self.readCancellation === cancellation else { return }   // cancelled by a switch: its result wins
                 self.readCancellation = nil
@@ -528,6 +597,7 @@ final class DisplaysModule: MonitorModule, ObservableObject {
                 self.macIfPCAfterRead = false
                 switch result {
                 case .success(let code?):
+                    if self.messageIsAboutReading { (self.message, self.messageIsAboutReading) = (nil, false) }
                     self.current = SharedMonitor.inputs.first { $0.readCode == code }
                     let mouseCameBack = self.mouseCameBack
                     self.mouseCameBack = false
@@ -541,7 +611,7 @@ final class DisplaysModule: MonitorModule, ObservableObject {
                 case .success(nil):
                     break   // no reply this time: keep the last known input
                 case .failure(let e):
-                    self.message = e.localizedDescription
+                    if self.message == nil { (self.message, self.messageIsAboutReading) = (e.localizedDescription, true) }
                 }
             }
         }
@@ -550,6 +620,9 @@ final class DisplaysModule: MonitorModule, ObservableObject {
 
 struct ScreenInfo: Identifiable {
     let id: CGDirectDisplayID
+    /// The same whenever it's connected (its UUID), also for each of two monitors of one model.
+    let key: String
+    /// macOS numbers two of one model: "DELL U2723QE (1)".
     let name: String
     /// Size in points ("looks like").
     let size: CGSize
@@ -558,11 +631,19 @@ struct ScreenInfo: Identifiable {
     let isBuiltIn: Bool
     let rotation: Int
 
+    /// Not on a cable. While the displays sleep or another account is in front, macOS lists stand-ins that look the same:
+    /// " (AirPlay) (1)".
+    var isAirPlay: Bool { name.contains("(AirPlay)") }
+
+    /// Its name without that number.
+    var model: String { name.replacingOccurrences(of: #" \(\d+\)$"#, with: "", options: .regularExpression) }
+
     static func all() -> [ScreenInfo] {
         let main = CGMainDisplayID()
         return NSScreen.screens.compactMap { s in
             guard let id = s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID else { return nil }
-            return ScreenInfo(id: id, name: s.localizedName, size: s.frame.size,
+            let uuid = CGDisplayCreateUUIDFromDisplayID(id).map { CFUUIDCreateString(nil, $0.takeRetainedValue()) as String }
+            return ScreenInfo(id: id, key: uuid ?? s.localizedName, name: s.localizedName, size: s.frame.size,
                               refreshRate: s.maximumFramesPerSecond, isMain: id == main,
                               isBuiltIn: CGDisplayIsBuiltin(id) != 0, rotation: Int(CGDisplayRotation(id)))
         }

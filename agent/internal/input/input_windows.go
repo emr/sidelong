@@ -218,7 +218,7 @@ func list() []Device {
 			continue
 		}
 		path := rawName(r.handle)
-		if d, group, ok := describePath(path); ok {
+		if d, group, ok := groupOf(path); ok {
 			if d.Bus == "bluetooth" && d.address == "" {
 				if d.address = addressOf(parent(instance(path))); d.address != "" {
 					if !isConnected(d.address) {
@@ -239,7 +239,7 @@ func list() []Device {
 	for _, group := range order {
 		all := parts[group]
 		sort.Slice(all, func(a, b int) bool { return strings.ToLower(all[a].path) < strings.ToLower(all[b].path) })
-		d, own, _ := describePath(all[0].path)
+		d, own, _ := groupOf(all[0].path)
 		if d.address = addresses[group]; d.address != "" {
 			d.Name = bluetoothName(d.address)
 		}
@@ -251,7 +251,7 @@ func list() []Device {
 			kind = "keyboard"
 		}
 		d.finish(kind)
-		if d.isReceiver() {
+		if notInput.MatchString(d.Name) {
 			continue
 		}
 		for _, p := range all {
@@ -259,16 +259,44 @@ func list() []Device {
 				d.keys = append(d.keys, p.path)
 			}
 		}
+		if d.looksLikeReceiver() {
+			d.place = usbDevice(all[0].path)
+			serial, _ := serialOf(d.place)
+			d.asReceiver(serial)
+			if d.Vendor == logitech {
+				d.hidpp, d.hidppShort = vendorInterface(own, longLength), vendorInterface(own, shortLength)
+			}
+		}
 		if d.Vendor == logitech && d.Bus == "bluetooth" {
-			d.hidpp = vendorInterface(own)
+			d.hidpp = vendorInterface(own, longLength)
 		}
 		found = append(found, d)
 	}
-	return found
+	return unique(found)
 }
 
-// vendorInterface finds the part of a Logitech device that takes HID++ (usage page 0xFF43).
-func vendorInterface(group string) string {
+// groupOf is like describePath, with the USB device in the group: two of the same model are two.
+func groupOf(path string) (d Device, group string, ok bool) {
+	if d, group, ok = describePath(path); d.Bus == "usb" {
+		group += strings.ToLower(usbDevice(path))
+	}
+	return d, group, ok
+}
+
+// usbDevice is the id of the USB device that this is a part of.
+func usbDevice(path string) string {
+	id := instance(path)
+	for range 3 { // the device, or its part and then the device
+		id = parent(id)
+		if _, ok := serialOf(id); ok {
+			return id
+		}
+	}
+	return ""
+}
+
+// vendorInterface finds the part of a Logitech device that takes HID++ messages of a length.
+func vendorInterface(group string, length uint16) string {
 	var n uint32
 	guid := uintptr(unsafe.Pointer(&hidInterface))
 	if r, _, _ := interfaceListSize.Call(uintptr(unsafe.Pointer(&n)), guid, 0, 0); r != 0 || n < 2 {
@@ -281,27 +309,28 @@ func vendorInterface(group string) string {
 	for len(buf) > 0 && buf[0] != 0 {
 		path := windows.UTF16ToString(buf)
 		buf = buf[min(len(buf), len(windows.StringToUTF16(path))):]
-		if _, g, ok := describePath(path); ok && strings.EqualFold(g, group) && usagePage(path) == 0xFF43 {
+		if _, g, ok := groupOf(path); ok && strings.EqualFold(g, group) && takesReports(path, length) {
 			return path
 		}
 	}
 	return ""
 }
 
-func usagePage(path string) uint16 {
+// takesReports goes by their length, because the page differs: it's 0xFF43 with Bluetooth LE.
+func takesReports(path string, length uint16) bool {
 	h, err := openFile(path, 0)
 	if err != nil {
-		return 0
+		return false
 	}
 	defer windows.CloseHandle(h)
 	var data uintptr
 	if ok, _, _ := getPreparsedData.Call(uintptr(h), uintptr(unsafe.Pointer(&data))); ok&0xFF == 0 {
-		return 0
+		return false
 	}
 	defer freePreparsedData.Call(data)
-	var caps [32]uint16 // HIDP_CAPS: usage, usage page, …
+	var caps [32]uint16 // HIDP_CAPS: usage, usage page, longest input, longest output, …
 	getCaps.Call(data, uintptr(unsafe.Pointer(&caps[0])))
-	return caps[1]
+	return caps[1] == 0xFF43 || caps[1] >= 0xFF00 && caps[2] == length && caps[3] == length
 }
 
 func openFile(path string, access uint32) (windows.Handle, error) {
@@ -321,6 +350,20 @@ func open(path string) (channel, error) {
 		return nil, err
 	}
 	return fileChannel{h}, nil
+}
+
+// openReceiver opens what carries a receiver's messages. Windows only lets each part have its own.
+func openReceiver(d Device) ([]channel, error) {
+	short, err := open(d.hidppShort)
+	if err != nil {
+		return nil, err
+	}
+	long, err := open(d.hidpp)
+	if err != nil {
+		short.close()
+		return nil, err
+	}
+	return []channel{short, long}, nil
 }
 
 func (c fileChannel) close() { windows.CloseHandle(c.handle) }
@@ -354,7 +397,10 @@ func (c fileChannel) transfer(timeout time.Duration, start func(*windows.Overlap
 	var n uint32
 	if r, _ := windows.WaitForSingleObject(event, uint32(timeout.Milliseconds())+1); r != windows.WAIT_OBJECT_0 {
 		windows.CancelIoEx(c.handle, o)
-		windows.GetOverlappedResult(c.handle, o, &n, true) // the buffer is in use until it's really cancelled
+		// The buffer is in use until it's really cancelled. Or it was done just before.
+		if windows.GetOverlappedResult(c.handle, o, &n, true) == nil {
+			return n, nil
+		}
 		return 0, errTimeout
 	}
 	err = windows.GetOverlappedResult(c.handle, o, &n, false)
@@ -421,25 +467,8 @@ func watchKeys(w *Watcher, wanted map[string]bool, pressed func(string), stop <-
 	if window == 0 {
 		return
 	}
-	known := map[uintptr]string{}
 	keyDown = func(device uintptr) {
-		id, ok := known[device]
-		if !ok {
-			path := rawName(device)
-			w.mu.Lock()
-			for _, d := range w.list {
-				for _, p := range d.keys {
-					if strings.EqualFold(p, path) {
-						id = d.ID
-					}
-				}
-			}
-			w.mu.Unlock()
-			if id != "" { // it may not be listed yet
-				known[device] = id
-			}
-		}
-		if wanted[id] {
+		if id := w.keyboard(rawName(device)); wanted[id] {
 			pressed(id)
 		}
 	}

@@ -294,11 +294,27 @@ final class WorkspaceRulesTests: XCTestCase {
     func testAPCsOtherSystemDoesntTakeTheWorkspace() {
         let other = ComputerID("other"), wired = InputDevice(id: "w", kind: .keyboard, name: "Wired", bus: "usb", vendor: 5, product: 6)
         XCTAssertNil(devices([wired], on: pc, settling: true))
-        rules.offline(pc)
+        rules.offline(pc, now: now)
         later(60)
         rules.online.insert(other)
         XCTAssertNil(devices([wired], on: other, settling: true))
         XCTAssertEqual(rules.current, .mac)
+    }
+
+    /// Someone suspends the PC and presses the button of the USB switch.
+    func testAWiredKeyboardLeavesAPCThatSleeps() {
+        let wired = InputDevice(id: "w", kind: .keyboard, name: "Wired", bus: "usb", vendor: 5, product: 6)
+        XCTAssertEqual(devices([wired], on: pc)?.to, pc)
+        later(60)
+        XCTAssertEqual(devices([wired], on: .mac)?.to, .mac)
+        later(15)
+        rules.offline(pc, now: now)
+        XCTAssertEqual(rules.known.filter { $0.device.name == "Wired" }.map(\.place), [.mac])
+        later(60)
+        rules.online.insert(pc)
+        XCTAssertNil(devices([], on: pc, settling: true))
+        XCTAssertNil(devices([], on: .mac))
+        XCTAssertEqual(devices([wired], on: pc)?.to, pc)
     }
 
     /// Channels count from 0.
@@ -311,7 +327,7 @@ final class WorkspaceRulesTests: XCTestCase {
     }
 
     func testAMouseIsNotSentToAComputerThatIsOff() {
-        rules.offline(pc)
+        rules.offline(pc, now: now)
         XCTAssertEqual(rules.move(to: pc, now: now), .init(to: pc))
     }
 
@@ -527,6 +543,41 @@ final class WorkspaceModelTests: XCTestCase {
         let known = monitor("GSM", [.mac: .init(write: 17, lg: 0x90), pc: .init(write: 27, lg: 0xD2)])
         XCTAssertEqual(known.outcome(after: ways(known, pc, 3), to: pc, codes: [], isOn: true, tells: false), .tryNext(.init(write: 27, lg: 0xD2)))
         XCTAssertEqual(known.outcome(after: ways(known, pc, 4), to: pc, codes: [], isOn: true, tells: false), .unknown)
+    }
+
+    /// It tells 17 and 18, the usual codes, but only takes Samsung's.
+    func testASamsungThatOnlyTakesItsOwnCodes() {
+        let pc = ComputerID("pc")
+        var m = monitor("SAM", [.mac: .init(write: 17), pc: .init(write: 18)])
+        let obeys: (WorkspaceConfig.Input) -> Int? = { [5: 17, 6: 18][$0.write] }
+        var (how, tries) = attempts(&m, to: pc, from: 17, obeys: obeys)
+        XCTAssertEqual(how, .arrived(.init(write: 6, read: 18, works: true)))
+        XCTAssertEqual(tries, 2)
+        (how, tries) = attempts(&m, to: .mac, from: 18, obeys: obeys)
+        XCTAssertEqual(how, .arrived(.init(write: 5, read: 17, works: true)))
+        XCTAssertEqual(attempts(&m, to: pc, from: 17, obeys: obeys).tries, 1, "it's known now")
+        XCTAssertEqual(MonitorPort.title(of: 6, "SAM"), "HDMI 2", "for the picture")
+        // One that's off can't tell whether it worked.
+        XCTAssertEqual(monitor("SAM", [.mac: .init(write: 17)]).otherWays(to: .mac, isOn: false), [])
+    }
+
+    func testSocketsToChooseFrom() {
+        XCTAssertEqual(MonitorPort.choices("ACM").map(\.code), [15, 16, 17, 18, 27])
+        XCTAssertEqual(MonitorPort.choices("DEL").last?.title, "USB-C, other code")
+        for maker in ["SAM", "BNQ", "LHC"] {
+            let titles = MonitorPort.choices(maker).map(\.title)
+            XCTAssertEqual(Set(titles).count, titles.count)
+        }
+        XCTAssertEqual(MonitorPort.title(of: 19, "BNQ"), "USB-C")
+        XCTAssertEqual(MonitorPort.title(of: 19, "HWP"), "DisplayPort 2")
+        XCTAssertNil(MonitorPort.title(of: 19, "ACM"))
+        XCTAssertNil(MonitorPort.title(of: 16, "MSI"), "DisplayPort 2 or USB-C")
+    }
+
+    /// Some monitors fill the other byte with something that means nothing.
+    func testOnlyOneByteOfAnInputCounts() throws {
+        let saved = try JSONDecoder().decode(WorkspaceConfig.Input.self, from: Data(#"{"write":3855,"read":3855,"works":true}"#.utf8))
+        XCTAssertEqual(saved, .init(write: 15, works: true))
     }
 
     func testAnAgentsSessions() throws {

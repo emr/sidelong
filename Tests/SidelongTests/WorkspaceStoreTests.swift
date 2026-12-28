@@ -345,8 +345,8 @@ final class WorkspaceMemberTests: XCTestCase {
         XCTAssertEqual(store.config.computers.first?.os, "mac")
         try await wait("connected again") { store.isConnected(id) && member.isConnected }
 
-        member.send("devices", encoding: AgentMessage.Devices(list: [.init(id: "m", kind: .mouse, name: "Mouse", bus: "bluetooth", vendor: 1, product: 2, unit: "u", hosts: 3, host: 1)],
-                                                              settling: false, visited: nil))
+        member.send("devices", encoding: AgentMessage.Devices([.init(id: "m", kind: .mouse, name: "Mouse", bus: "bluetooth", vendor: 1, product: 2, unit: "u", hosts: 3, host: 1)],
+                                                              settling: false))
         member.send("monitors", encoding: AgentMessage.Monitors(list: [.init(key: "k", maker: "DEL", product: 1, serial: 7, name: "U2723QE", input: nil)]))
         try await wait("told") { store.agents[id]?.devices.first?.host == 1 && store.agents[id]?.monitors.first?.identity.serial == 7 }
         store.send("rules", ["inputs": ["k": ["write": 15, "read": 6, "lg": 0]], "keys": ["a"]], to: id)

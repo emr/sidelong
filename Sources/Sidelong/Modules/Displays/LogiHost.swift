@@ -1,13 +1,11 @@
 import Foundation
 import IOKit.hid
 
-/// Sends a Logitech Easy-Switch mouse (such as an MX Master) to another of its paired computers, as its Easy-Switch
+/// Sends a Logitech Easy-Switch keyboard or mouse (such as an MX Master) to another of its paired computers, as its Easy-Switch
 /// button would, over HID++ 2.0 (the protocol Logi Options+ uses). Works over Bluetooth LE without any permission,
-/// unless the user has turned Input Monitoring off for Sidelong.
+/// unless the user has turned Input Monitoring off for Sidelong. Those behind a receiver are `LogiReceiver`'s.
 ///
-/// Found by testing an MX Master 3S: the mouse has a vendor collection (usage page 0xFF43) that takes 20-byte
-/// "long" reports (ID 0x11, device index 0xFF). CHANGE_HOST (feature 0x1814) sat at index 0x0A, and reports
-/// 3 hosts. Slots on the mouse are numbered from 1, hosts here from 0.
+/// Slots on the device are numbered from 1, hosts here from 0.
 /// Blocking: call off the main actor.
 enum LogiHost {
     enum Failure: LocalizedError {
@@ -22,13 +20,11 @@ enum LogiHost {
         }
     }
 
-    static let vendorID = 0x046D
     /// Part of the mouse's name, from the user's setup file; nil when no mouse follows the monitor.
     static let productName = DisplaysSetup.current?.mouse
 
-    /// Feature indexes by device name and feature, looked up once (they're fixed for a device's firmware).
-    private static let known = LockedValue<[String: UInt8]>([:])
-    private static let deviceInfo: UInt16 = 0x0003, changeHost: UInt16 = 0x1814
+    /// What the devices said about themselves, by name and serial number, for sending one away with a single message.
+    private static let known = LockedValue<[String: HIDPP.Description]>([:])
 
     /// Sends the mouse of the setup file to `host` (0-based: slot 1 is host 0).
     static func switchTo(host: Int) throws {
@@ -36,108 +32,96 @@ enum LogiHost {
         try send(productName, to: host)
     }
 
-    /// Sends a device to `host` at once: a single write once the feature index is known. There's no point asking which host
-    /// it's on first: if it's connected here, it's on this Mac's.
+    /// Sends a device to `host` at once. There's no point asking which host it's on first: if it's connected here, it's on this
+    /// Mac's.
     static func send(_ name: String, serial: String? = nil, to host: Int) throws {
-        guard (0..<7).contains(host) else { throw Failure.unsupported }
-        let link = try Link(name, serial)
-        defer { link.close() }
-        // CHANGE_HOST.setCurrentHost(host): no reply, the device disconnects right away.
-        link.send([try index(of: changeHost, name, link), 0x1A, UInt8(host)])
+        try talk(name, serial) { talk in
+            var d = try known.withLock { $0[key(name, serial)] } ?? describe(name, serial, talk)
+            // It may have been paired since.
+            if d.emptyHosts.contains(host) { d = try describe(name, serial, talk) }
+            guard let changer = d.changer, let hosts = d.hosts, host < hosts, !d.emptyHosts.contains(host) else { throw Failure.unsupported }
+            try talk.change(to: host, changer)
+        }
     }
 
     /// The device's own number, the same on every computer, and which of its computers this is. No hosts: it can't be sent
     /// to another.
-    static func describe(_ name: String, serial: String? = nil) throws -> (unit: String, hosts: Int?, host: Int?) {
-        let link = try Link(name, serial)
-        defer { link.close() }
-        guard let info = link.request([try index(of: deviceInfo, name, link), 0x0A]), info.count >= 17 else { throw Failure.noReply }
-        func hex(_ bytes: ArraySlice<UInt8>) -> String { bytes.map { String(format: "%02x", $0) }.joined() }
-        // Unique among devices of one model, so together with the model. The agent makes the same (agent/internal/input).
-        let unit = hex(info[5..<9]) + "-" + hex(info[11..<17])
-        let i: UInt8
-        do { i = try index(of: changeHost, name, link) } catch Failure.unsupported { return (unit, nil, nil) }
-        guard let reply = link.request([i, 0x0A]) else { throw Failure.noReply }
-        let hosts = Int(reply[4]), host = Int(reply[5])
-        return (2...7).contains(hosts) && host < hosts ? (unit, hosts, host) : (unit, nil, nil)
+    static func describe(_ name: String, serial: String? = nil) throws -> HIDPP.Description {
+        try talk(name, serial) { try describe(name, serial, $0) }
     }
 
-    /// IRoot.getFeature(feature).
-    private static func index(of feature: UInt16, _ name: String, _ link: Link) throws -> UInt8 {
-        let key = "\(name)|\(feature)"
-        if let index = known.withLock({ $0[key] }) { return index }
-        guard let root = link.request([0x00, 0x0A, UInt8(feature >> 8), UInt8(feature & 0xFF)]) else { throw Failure.noReply }
-        guard root[4] != 0 else { throw Failure.unsupported }
-        known.withLock { $0[key] = root[4] }
-        return root[4]
+    private static func describe(_ name: String, _ serial: String?, _ talk: HIDPP.Talk) throws -> HIDPP.Description {
+        let d = try talk.describe()
+        known.withLock { $0[key(name, serial)] = d }
+        return d
     }
 
-    /// A device's HID++ collection, opened for one exchange. Replies arrive on this thread's run loop.
-    private final class Link {
-        let device: IOHIDDevice
-        private let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 64)
-        private var reply: [UInt8]?
-        private var waitingFor: (UInt8, UInt8)?
+    private static func key(_ name: String, _ serial: String?) -> String { "\(name)|\(serial ?? "")" }
 
-        /// `productName`: part of its name. `serial`: its Bluetooth address, to tell two of the same model apart.
-        init(_ productName: String, _ serial: String? = nil) throws {
-            let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
-            IOHIDManagerSetDeviceMatching(manager, [kIOHIDVendorIDKey: LogiHost.vendorID] as CFDictionary)
-            let devices = (IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice>) ?? []
-            let parts = devices.filter { d in
-                (IOHIDDeviceGetProperty(d, kIOHIDProductKey as CFString) as? String ?? "").contains(productName)
-                    && (serial == nil || IOHIDDeviceGetProperty(d, kIOHIDSerialNumberKey as CFString) as? String == serial)
+    /// `name`: part of the device's name. `serial`: its Bluetooth address, to tell two of the same model apart.
+    private static func talk<T>(_ name: String, _ serial: String?, _ body: (HIDPP.Talk) throws -> T) throws -> T {
+        let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
+        IOHIDManagerSetDeviceMatching(manager, [kIOHIDVendorIDKey: HIDPP.vendorID] as CFDictionary)
+        let devices = (IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice>) ?? []
+        let parts = devices.filter { d in
+            (IOHIDDeviceGetProperty(d, kIOHIDProductKey as CFString) as? String ?? "").contains(name)
+                && (serial == nil || IOHIDDeviceGetProperty(d, kIOHIDSerialNumberKey as CFString) as? String == serial)
+        }
+        guard !parts.isEmpty else { throw Failure.notConnected }
+        guard let device = parts.first(where: HIDChannel.speaksHIDPP) else { throw Failure.unsupported }
+        let channel = try HIDChannel(device)
+        defer { channel.close() }
+        do { return try body(HIDPP.Talk(channel: channel)) } catch let error as HIDPP.Failure {
+            switch error {
+            case .gone: throw Failure.notConnected
+            case .silent: throw Failure.noReply
+            case .unsupported: throw Failure.unsupported
             }
-            guard !parts.isEmpty else { throw Failure.notConnected }
-            guard let d = parts.first(where: { d in
-                let pairs = IOHIDDeviceGetProperty(d, kIOHIDDeviceUsagePairsKey as CFString) as? [[String: Int]] ?? []
-                return pairs.contains { $0[kIOHIDDeviceUsagePageKey] == 0xFF43 }
-            }) else { throw Failure.unsupported }
-            switch IOHIDDeviceOpen(d, IOOptionBits(kIOHIDOptionsTypeNone)) {
-            case kIOReturnSuccess: break
-            case kIOReturnNotPermitted: throw Failure.notAllowed
-            default: throw Failure.notConnected
-            }
-            device = d
-            IOHIDDeviceRegisterInputReportCallback(d, buffer, 64, { context, _, _, _, _, report, length in
-                guard let context else { return }
-                let link = Unmanaged<Link>.fromOpaque(context).takeUnretainedValue()
-                link.received(Array(UnsafeBufferPointer(start: report, count: length)))
-            }, Unmanaged.passUnretained(self).toOpaque())
-            IOHIDDeviceScheduleWithRunLoop(d, CFRunLoopGetCurrent(), CFRunLoopMode.defaultMode.rawValue)
         }
+    }
+}
 
-        func close() {
-            IOHIDDeviceUnscheduleFromRunLoop(device, CFRunLoopGetCurrent(), CFRunLoopMode.defaultMode.rawValue)
-            IOHIDDeviceClose(device, IOOptionBits(kIOHIDOptionsTypeNone))
-            buffer.deallocate()
-        }
+/// A Logitech device or receiver, opened for HID++. What it says arrives on the run loop of the thread that opened it, and only that one
+/// may use it.
+final class HIDChannel: HIDPPChannel {
+    private let device: IOHIDDevice
+    private let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 64)
+    private var heard: [[UInt8]] = []
 
-        /// `body` is [feature index, function << 4 | software id, params…]; header and padding are added.
-        func send(_ body: [UInt8]) {
-            var report: [UInt8] = [0x11, 0xFF] + body
-            report += Array(repeating: 0, count: 20 - report.count)
-            IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, CFIndex(report[0]), &report, report.count)
-        }
+    static func speaksHIDPP(_ device: IOHIDDevice) -> Bool {
+        HIDPP.isSpoken(by: [UInt8](IOHIDDeviceGetProperty(device, kIOHIDReportDescriptorKey as CFString) as? Data ?? Data()))
+    }
 
-        /// Sends and waits up to a second for the reply to the same feature and function.
-        func request(_ body: [UInt8]) -> [UInt8]? {
-            reply = nil
-            waitingFor = (body[0], body[1])
-            send(body)
-            let deadline = Date().addingTimeInterval(1)
-            while reply == nil, waitingFor != nil, Date() < deadline { CFRunLoopRunInMode(.defaultMode, 0.05, true) }
-            waitingFor = nil
-            return reply
+    init(_ device: IOHIDDevice) throws {
+        switch IOHIDDeviceOpen(device, IOOptionBits(kIOHIDOptionsTypeNone)) {
+        case kIOReturnSuccess: break
+        case kIOReturnNotPermitted: throw LogiHost.Failure.notAllowed
+        default: throw LogiHost.Failure.notConnected
         }
+        self.device = device
+        IOHIDDeviceRegisterInputReportCallback(device, buffer, 64, { context, _, _, _, id, report, length in
+            guard let context else { return }
+            let bytes = Array(UnsafeBufferPointer(start: report, count: length)), id = UInt8(truncatingIfNeeded: id)
+            // Some reports start with their number, some don't.
+            Unmanaged<HIDChannel>.fromOpaque(context).takeUnretainedValue().heard.append(bytes.first == id ? bytes : [id] + bytes)
+        }, Unmanaged.passUnretained(self).toOpaque())
+        IOHIDDeviceScheduleWithRunLoop(device, CFRunLoopGetCurrent(), CFRunLoopMode.defaultMode.rawValue)
+    }
 
-        private func received(_ r: [UInt8]) {
-            // Some reports start with the report ID, some don't; normalise to [0x11, 0xFF, index, function…].
-            let bytes = r.first == 0x11 ? r : [0x11] + r
-            guard bytes.count >= 6, let (index, function) = waitingFor, bytes[1] == 0xFF else { return }
-            if bytes[2] == index && bytes[3] == function { reply = bytes }
-            // HID++ error (feature 0xFF): give up waiting with no reply.
-            else if bytes[2] == 0xFF && bytes[3] == index { waitingFor = nil; reply = nil }
-        }
+    func close() {
+        IOHIDDeviceUnscheduleFromRunLoop(device, CFRunLoopGetCurrent(), CFRunLoopMode.defaultMode.rawValue)
+        IOHIDDeviceClose(device, IOOptionBits(kIOHIDOptionsTypeNone))
+        buffer.deallocate()
+    }
+
+    func write(_ report: [UInt8]) throws {
+        let result = IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, CFIndex(report[0]), report, report.count)
+        // It can be gone by the time it has heard that it should leave.
+        if result == kIOReturnNoDevice || result == kIOReturnNotOpen { throw HIDPP.Failure.gone }
+    }
+
+    func read(_ seconds: TimeInterval) throws -> [UInt8]? {
+        if heard.isEmpty, CFRunLoopRunInMode(.defaultMode, seconds, true) == .finished { throw HIDPP.Failure.gone }
+        return heard.isEmpty ? nil : heard.removeFirst()
     }
 }
