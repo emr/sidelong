@@ -13,8 +13,7 @@ struct RuntimeReadings {
     var orcaReads: [String: Date] = [:]
     var projectThreads: [ClaudeProjectsClient.Thread] = []
     var projectAlerts = ClaudeCloud.Alerts()
-    /// Nil until they were read once: without a plan or a login they can't be, which is no problem.
-    var copilotTasks: [CopilotCloud.Task]?, copilotRead: Date?
+    var copilot = CopilotCloud.Followed()
     /// Home folder by Multica daemon or Orca server id, learned from the folders their agents worked in. Kept, so
     /// a machine that's off still has its name.
     var homes: [String: String] = [:]
@@ -29,7 +28,7 @@ struct RuntimeReadings {
             if case .agents(let agents) = state { for a in agents { times[a.id] = orcaReads[server] } }
         }
         for t in projectThreads { times[t.id] = projectAlerts.read }
-        for t in copilotTasks ?? [] { times[CopilotCloud.lineId(t)] = copilotRead }
+        for t in copilot.tasks ?? [] { times[CopilotCloud.lineId(t)] = copilot.read }
         return times
     }
 }
@@ -96,7 +95,7 @@ struct RuntimeRows {
             rows[i].computer = c.id
             add(agent.sessions, to: &rows[i])
         }
-        rows += [cloud.host, readings.copilotTasks.flatMap { CopilotCloud.row($0, now: now) }].compactMap { $0 }
+        rows += [cloud.host, readings.copilot.tasks.flatMap { CopilotCloud.row($0, now: now) }].compactMap { $0 }
         for i in rows.indices {
             rows[i].sessions.sort {
                 $0.state != $1.state ? $0.state.rawValue < $1.state.rawValue
@@ -123,7 +122,7 @@ struct RuntimeRows {
         } else if isProjectsRead {
             rows.append(RuntimeHost(id: ClaudeCloud.hostId, name: "", isCloud: true, isOnline: true))
         }
-        if readings.copilotTasks?.isEmpty == true { rows.append(RuntimeHost(id: CopilotCloud.hostId, name: "", isCloud: true, isOnline: true)) }
+        if readings.copilot.tasks?.isEmpty == true { rows.append(RuntimeHost(id: CopilotCloud.hostId, name: "", isCloud: true, isOnline: true)) }
         if !rows.contains(where: \.isCurrent) { rows.append(RuntimeHost(id: "local", name: "", isCurrent: true, isOnline: true)) }
         return rows
     }

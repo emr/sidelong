@@ -57,7 +57,6 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     private var startedAt = Date.distantPast
     private var multicaPoll = Poll(), orcaPoll = Poll(), serverPoll = Poll(), projectsPoll = Poll(), copilotPoll = Poll()
     private var lastFullRead = Date.distantPast, lastServerList = Date.distantPast
-    private var copilotFailsSince: Date?
     /// Set after Claude's service asked to wait: no calls until then, not even for the refresh button.
     private var projectsBreak = Date.distantPast
     private var historySaving: Task<Void, Never>?
@@ -260,7 +259,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         if reason == .user || failures[Self.projectsName] == nil && Date().timeIntervalSince(projectsPoll.last) >= 60 {
             projectsPoll.due = .distantPast
         }
-        if reason == .user || readings.copilotTasks != nil && Date().timeIntervalSince(copilotPoll.last) >= 60 { copilotPoll.due = .distantPast }
+        if reason == .user || readings.copilot.tasks != nil && Date().timeIntervalSince(copilotPoll.last) >= 60 { copilotPoll.due = .distantPast }
         if timer != nil { pollIfDue(); agents.scan() }
     }
 
@@ -291,7 +290,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         if !on {
             inbox.forget(.copilotCloud)
             beforeClear = nil
-            readings.copilotTasks = nil; copilotFailsSince = nil
+            readings.copilot = CopilotCloud.Followed()
             failures[RuntimeSession.Source.copilotCloud.rawValue] = nil
             history.forget(.copilotCloud)
             saveHistorySoon()
@@ -445,23 +444,13 @@ final class RuntimesModule: ObservableObject, MonitorModule {
 
     private func readCopilotTasks() async -> TimeInterval {
         guard showsCopilotCloud, CopilotCloud.toolPath != nil else { return 300 }
-        do {
-            let tasks = try await copilotCloud.tasks()
-            guard showsCopilotCloud else { return 300 }     // turned off meanwhile
-            readings.copilotTasks = tasks; readings.copilotRead = Date(); copilotFailsSince = nil
-            UserDefaults.standard.set(!tasks.isEmpty, forKey: Self.hadCopilotKey)
-            failures[RuntimeSession.Source.copilotCloud.rawValue] = nil
-            return CopilotCloud.wait(after: tasks)
-        } catch {
-            guard showsCopilotCloud else { return 300 }
-            let since = copilotFailsSince ?? Date(), problem = error.localizedDescription
-            copilotFailsSince = since
-            // What it read is too old by now.
-            if Date().timeIntervalSince(since) > 3600 { readings.copilotTasks = nil }
-            let isShown = readings.copilotTasks?.isEmpty == false && !problem.contains("error connecting")
-            failures[RuntimeSession.Source.copilotCloud.rawValue] = isShown ? problem : nil
-            return readings.copilotTasks == nil && CopilotCloud.isRefused(error) ? 30 * 60 : 5 * 60
-        }
+        let result: Result<[CopilotCloud.Task], Error>
+        do { result = .success(try await copilotCloud.tasks()) } catch { result = .failure(error) }
+        guard showsCopilotCloud else { return 300 }     // turned off meanwhile
+        let step = readings.copilot.take(result, now: Date())
+        if case .success(let tasks) = result { UserDefaults.standard.set(!tasks.isEmpty, forKey: Self.hadCopilotKey) }
+        failures[RuntimeSession.Source.copilotCloud.rawValue] = step.problem
+        return step.wait
     }
 
     /// A thread asked something in the last minutes that the user hasn't seen. Not for an hour after the service asked for a

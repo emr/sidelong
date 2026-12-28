@@ -153,7 +153,7 @@ final class RuntimeRowsTests: XCTestCase {
     func testTheInboxKnowsWhatWasRead() throws {
         XCTAssertEqual(rows.hosts, [])
         XCTAssertEqual(rows.forInbox(isProjectsRead: false).map(\.id), ["local"], "what runs here is always known")
-        readings.copilotTasks = []
+        _ = readings.copilot.take(.success([]), now: now)
         XCTAssertEqual(rows.forInbox(isProjectsRead: true).map(\.id), [ClaudeCloud.hostId, CopilotCloud.hostId, "local"], "there's nothing, which isn't the same as unknown")
         readings.snapshot = try snapshot(active: [run("new", "running", in: garden)], earlier: [run("old", "completed", ended: 5, in: garden)])
         let known = rows.forInbox(isProjectsRead: false)
@@ -168,8 +168,7 @@ final class RuntimeRowsTests: XCTestCase {
         readings.orcaAgents = [chat("here", "working", 1)]
         readings.orcaServerStates = ["a": .agents([chat("there", "working", 1)]), "b": .unreachable]
         readings.orcaReads = ["": ago(1), "a": ago(2), "b": ago(3)]
-        readings.copilotTasks = [.init(id: "task", title: nil, repository: nil, state: .working, started: nil, updated: nil, url: nil)]
-        readings.copilotRead = ago(4)
+        _ = readings.copilot.take(.success([.init(id: "task", title: nil, repository: nil, state: .working, started: nil, updated: nil, url: nil)]), now: ago(4))
         XCTAssertEqual(readings.times, ["here": ago(1), "there": ago(2), "copilot-cloud:task": ago(4)])
     }
 }
