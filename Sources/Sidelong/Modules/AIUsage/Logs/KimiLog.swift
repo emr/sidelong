@@ -3,9 +3,9 @@ import Foundation
 /// Kimi Code: ~/.kimi-code/sessions/<folder>/<session>/agents/<agent>/wire.jsonl.
 struct KimiLog: UsageLog {
     let tool = AITool.kimi
-    var root = AgentFiles.folder("KIMI_CODE_HOME", ".kimi-code")
+    var root = KimiTranscripts().root
 
-    func files() -> [URL] { AgentFiles.list(root.appendingPathComponent("sessions")) { $0.lastPathComponent == "wire.jsonl" } }
+    func files() -> [URL] { KimiTranscripts.logs(in: root) }
 
     func parse(_ file: URL) -> [UsageEntry]? {
         let agent = file.deletingLastPathComponent()

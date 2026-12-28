@@ -4,7 +4,7 @@ import Foundation
 /// Old rollouts that Codex compressed (.jsonl.zst) aren't read.
 struct CodexLog: UsageLog {
     let tool = AITool.codex
-    var root = AgentFiles.folder("CODEX_HOME", ".codex")
+    var root = CodexTranscripts().root
 
     func files() -> [URL] {
         ["sessions", "archived_sessions"].flatMap { folder in

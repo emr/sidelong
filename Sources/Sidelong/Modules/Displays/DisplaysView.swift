@@ -2,6 +2,8 @@ import SwiftUI
 
 struct DisplaysView: View {
     @ObservedObject var module: DisplaysModule
+    @ObservedObject var shared: SharedMonitorSwitcher
+    @ObservedObject var levels: LevelStore
     /// A bar for each screen, and the switch for following, are only needed now and then: hidden until opened, and remembered.
     @AppStorage("displays.showLevels") private var showLevels = false
     @State private var showStatus = false
@@ -14,8 +16,8 @@ struct DisplaysView: View {
             } else if module.workspace.isActive {
                 WorkspaceButtons(workspace: module.workspace, store: module.store, agents: module.agents)
                 problem
-            } else if module.usesSetupFile {
-                sharedMonitorCard
+            } else if shared.usesSetupFile {
+                SharedMonitorButtons(shared: shared) { problem }
             } else {
                 problem
             }
@@ -26,21 +28,21 @@ struct DisplaysView: View {
                 }
                 .besideDockKeys()
             }
-            levels
+            bars
         }
         .padding(.bottom, 4)
     }
 
     /// One bar for all screens. A tap on it shows one for each. Next to it is the workspace.
-    private var levels: some View {
-        let screens = module.screens.filter { !$0.isAirPlay }, dimmable = module.dimmable
+    private var bars: some View {
+        let screens = levels.screens.filter { !$0.isAirPlay }, dimmable = levels.dimmable
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 if !dimmable.isEmpty {
-                    LevelBar(name: "Brightness of all screens", symbol: module.isNight ? "moon.fill" : "sun.max.fill", value: module.desk, isOpen: showLevels,
-                             tap: { withAnimation(.snappy) { showLevels.toggle() } }, ask: { module.ask(nil, .brightness, $0) }) { module.setDesk($0) }
-                    if module.switching != nil { ProgressView().controlSize(.small).accessibilityLabel("Confirming the switch") }
-                } else if screens.contains(where: { module.levelProblems[$0.key] == .silent }) {
+                    LevelBar(name: "Brightness of all screens", symbol: levels.isNight ? "moon.fill" : "sun.max.fill", value: levels.desk, isOpen: showLevels,
+                             tap: { withAnimation(.snappy) { showLevels.toggle() } }, ask: { levels.ask(nil, .brightness, $0) }) { levels.setDesk($0) }
+                    if shared.switching != nil { ProgressView().controlSize(.small).accessibilityLabel("Confirming the switch") }
+                } else if screens.contains(where: { levels.levelProblems[$0.key] == .silent }) {
                     SilentScreen()
                 } else {
                     Spacer(minLength: 0)
@@ -49,92 +51,15 @@ struct DisplaysView: View {
             }
             // Without a bar for all, there's nothing to show them with.
             if showLevels || dimmable.isEmpty {
-                ForEach(screens.filter { !dimmable.isEmpty || !module.controls($0).isEmpty }) { ScreenLevels(module: module, screen: $0) }
-                if module.canFollow, !dimmable.isEmpty { followRow.padding(.vertical, 4).besideDockKeys() }
-            }
-        }
-    }
-
-    private var sharedMonitorCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                ForEach(SharedMonitor.inputs) { input in inputButton(input) }
-            }
-            problem
-            if module.canFollow, module.followKeyboard, !module.keyboardPermission {
-                HStack(spacing: 6) {
-                    ProblemLine(text: "Needs Input Monitoring to see key presses.")
-                    Button("Open Settings") {
-                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")!)
-                    }
-                    .buttonStyle(.link).font(.boardSmall)
-                }
-                .besideDockKeys()
+                ForEach(screens.filter { !dimmable.isEmpty || !levels.controls($0).isEmpty }) { ScreenLevels(levels: levels, screen: $0) }
+                if shared.canFollow, !dimmable.isEmpty { FollowRow(shared: shared, showStatus: $showStatus).padding(.vertical, 4).besideDockKeys() }
             }
         }
     }
 
     @ViewBuilder private var problem: some View {
-        if let m = module.message { ProblemLine(text: m).besideDockKeys() }
+        if let m = shared.message { ProblemLine(text: m).besideDockKeys() }
         if let m = module.member.problem, !module.store.isSettingUp { ProblemLine(text: m).besideDockKeys() }
-    }
-
-    /// The monitor follows the keyboards and the mouse follows the monitor (DisplaysModule, "Following the keyboards").
-    private var followRow: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Text("Follow \(DisplaysSetup.current?.travellingKeyboard ?? "keyboard and mouse")").lineLimit(1)
-                Spacer(minLength: 4)
-                if module.followKeyboard {
-                    // Bright when linked to the PC. Tap for what that means and what it last did.
-                    Button { showStatus.toggle() } label: {
-                        Image(systemName: "link").frame(minWidth: 32, minHeight: 28).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain).foregroundStyle(module.pcLinked ? Theme.data : Theme.secondary.opacity(0.6))
-                    .help(module.pcLinked ? "Linked to the PC" : "Not linked to the PC")
-                }
-                Toggle("Follow the keyboard and mouse", isOn: $module.followKeyboard).toggleStyle(.switch).labelsHidden()
-            }
-            .help("A key on the Mac's keyboard or the travelling keyboard connecting here brings the monitor to this Mac; "
-                  + "the PC takes it the same way. The mouse follows the monitor, "
-                  + "and brings it here when you switch the mouse back from the PC with the button under it.")
-            if module.followKeyboard, showStatus {
-                Label(module.pcLinked ? "Linked to the PC: the mouse moves instantly"
-                                      : "Not linked to the PC: the mouse follows within a second or two",
-                      systemImage: module.pcLinked ? "link" : "link.badge.plus")
-                    .font(.boardSmall).foregroundStyle(Theme.secondary)
-            }
-            if module.followKeyboard, showStatus, let s = module.followStatus {
-                Text(s).font(.boardSmall).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    /// Large tap targets: the dashboard runs on a touchscreen.
-    private func inputButton(_ input: MonitorInput) -> some View {
-        let active = module.current == input
-        // Told by the ping: which system the PC runs now, if it's on.
-        let system = input == SharedMonitor.pc ? module.pcSystem : nil
-        return Button { module.switchTo(input) } label: {
-            HStack(spacing: 8) {
-                Group {
-                    if let logo = system.flatMap({ SystemIcon.System(rawValue: $0.rawValue) }) {
-                        SystemIcon(system: logo, size: 20)
-                    } else {
-                        Image(systemName: input.symbol).font(.system(size: 20))
-                    }
-                }
-                .accessibilityHidden(true)
-                HStack(spacing: 5) {
-                    Text(input.name).font(.system(size: 15, weight: active ? .semibold : .medium))
-                    if let system { Text(system.name).font(.boardSmall).foregroundStyle(active ? Theme.selectedInk : Theme.secondary) }
-                }
-            }
-            .dockKey(isOn: active)
-        }
-        .buttonStyle(.plain)
-        .help((active ? "Showing \(input.name)" : "Switch \(SharedMonitor.name) to \(input.name)")
-              + (input == SharedMonitor.pc ? module.pcSystem.map { " · running \($0.name)" } ?? "" : ""))
     }
 }
 
@@ -163,17 +88,17 @@ private struct WorkspaceButton: View {
 
 /// The brightness of one screen, and its contrast behind a button.
 private struct ScreenLevels: View {
-    @ObservedObject var module: DisplaysModule
+    @ObservedObject var levels: LevelStore
     let screen: ScreenInfo
     @State private var showsContrast = false
 
     var body: some View {
-        let controls = module.controls(screen)
+        let controls = levels.controls(screen)
         if !controls.isEmpty {
             HStack(spacing: 6) {
                 let shown = controls.contains(.brightness) && !showsContrast ? LevelControl.brightness : controls.contains(.contrast) ? .contrast : .brightness
                 LevelBar(name: "\(screen.name) \(shown.label.lowercased())", title: screen.name, symbol: shown == .contrast ? shown.symbol : icon,
-                         value: module.levels[screen.key]?[shown], ask: { module.ask(screen, shown, $0) }) { module.setLevel(screen, shown, $0) }
+                         value: levels.levels[screen.key]?[shown], ask: { levels.ask(screen, shown, $0) }) { levels.setLevel(screen, shown, $0) }
                 if controls.count > 1 {
                     Button { showsContrast.toggle() } label: {
                         Image(systemName: LevelControl.contrast.symbol).font(.system(size: 16)).levelKey(isOn: showsContrast).frame(minWidth: 52)
@@ -181,7 +106,7 @@ private struct ScreenLevels: View {
                     .buttonStyle(.plain).opensOnFirstClick().fixedSize().accessibilityLabel("Contrast").accessibilityAddTraits(showsContrast ? .isSelected : [])
                 }
             }
-        } else if module.levelProblems[screen.key] == .silent {
+        } else if levels.levelProblems[screen.key] == .silent {
             SilentScreen(name: screen.name)
         }
     }
@@ -291,17 +216,19 @@ private extension View {
 
 struct DisplaysSettings: View {
     @ObservedObject var module: DisplaysModule
+    @ObservedObject var shared: SharedMonitorSwitcher
+    @ObservedObject var levels: LevelStore
     @ObservedObject var keys: LevelKeys
 
     var body: some View {
         Button(module.workspace.isActive || module.isMember ? "Change Workspace…" : "Set Up Workspace…") { module.setUpWorkspace(true) }
             .disabled(module.store.isUnreadable || module.store.isSettingUp)
-        if module.canFollow { Toggle("Follow keyboard and mouse", isOn: $module.followKeyboard) }
-        if !module.dimmable.isEmpty {
-            if module.canFollowMac { Toggle("Other screens follow this Mac's", isOn: $module.followsMac) }
+        if shared.canFollow { Toggle("Follow keyboard and mouse", isOn: $shared.followKeyboard) }
+        if !levels.dimmable.isEmpty {
+            if levels.canFollowMac { Toggle("Other screens follow this Mac's", isOn: $levels.followsMac) }
             if keys.areFree {
                 Toggle("The keyboard's brightness keys", isOn: $keys.usesBrightnessKeys)
-                if keys.usesBrightnessKeys, !MacInputs.hasPermission { InputMonitoringProblem(text: "Needs Input Monitoring.") }
+                if keys.usesBrightnessKeys, !InputMonitoring.isAllowed { InputMonitoringProblem(text: "Needs Input Monitoring.") }
             }
             Toggle("Brightness with \(keys.down) and \(keys.up) (⇧ for all)", isOn: $keys.hasShortcuts)
         }
@@ -314,7 +241,7 @@ struct DisplaysMenuItems: View {
     var body: some View {
         if module.isMember {
             ForEach(module.member.computers) { c in
-                Button("Switch to \(module.name(c))") { module.switchMember(to: c.id) }
+                Button("Switch to \(module.member.name(of: c))") { module.devices.switchTo(c.id) }
                     .disabled(module.member.workspace?.current == c.id || !module.member.isConnected && !module.member.isThisMac(c.id))
             }
         } else if module.workspace.isActive {
@@ -322,16 +249,6 @@ struct DisplaysMenuItems: View {
                 Button("Switch to \(module.store.name(of: id))") { module.workspace.switchTo(id) }
                     .disabled(module.workspace.current == id)
             }
-        } else if module.usesSetupFile { shared } else { Text("Screens: \(module.screens.count)") }
-    }
-
-    @ViewBuilder private var shared: some View {
-        Text("\(SharedMonitor.name): \(module.current?.name ?? "unknown")")
-        if let system = module.pcSystem { Text("PC: \(system == .off ? "off" : "running \(system.name)")") }
-        ForEach(SharedMonitor.inputs) { input in
-            Button("Switch to \(input.name)") { module.switchTo(input) }
-                .disabled(module.current == input || module.switching != nil)
-        }
-        if module.canFollow { Toggle("Follow keyboard and mouse", isOn: $module.followKeyboard) }
+        } else if module.shared.usesSetupFile { SharedMonitorMenuItems(shared: module.shared) } else { Text("Screens: \(module.levels.screens.count)") }
     }
 }

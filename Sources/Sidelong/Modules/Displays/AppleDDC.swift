@@ -20,8 +20,8 @@ enum AppleDDC {
         private let bus = NSLock()
         private let changesWaiting = LockedValue(0)
         private var isFreeAt = Date.distantPast
-        /// The way of asking that this monitor answered last.
-        private var manner = 0
+        /// The way of asking that this monitor answered last, and whether it answered the last question at all.
+        private var manner = 0, isAnswering = false
         /// Whether messages get lost on the way: some adapters to HDMI swallow the first one or two after a pause or an answer,
         /// and macOS calls them sent all the same. Nil until a question has told. Once it's true, it stays.
         private var losesMessages: Bool?
@@ -59,8 +59,10 @@ enum AppleDDC {
             bus.withLock {
                 var gotThrough = false
                 defer { failed.withLock { $0 = !gotThrough } }
-                // The way it answered last comes twice, before the others.
-                let ways = [manner] + Self.manners.indices.map { (manner + $0) % Self.manners.count }
+                // The way it answered last comes twice, before the others. Behind some adapters it leaves out several answers in a row,
+                // though, so if it just answered that way, there's no use in others.
+                let ways = [manner] + Self.manners.indices.map { isAnswering ? manner : (manner + $0) % Self.manners.count }
+                isAnswering = false
                 for (i, n) in ways.enumerated() {
                     if i > 0, isCancelled() || changesWaiting.withLock({ $0 > 0 }) { gotThrough = true; break }
                     let how = Self.manners[n]
@@ -75,8 +77,8 @@ enum AppleDDC {
                     guard let reply else { continue }
                     gotThrough = true
                     if let answer = DDCMessage.answer(in: reply, about: control) {
-                        manner = n
-                        if isSingle { losesMessages = false } else if i == 1 { losesMessages = true }
+                        (manner, isAnswering) = (n, true)
+                        if isSingle { losesMessages = false } else if i > 0, n == ways[0] { losesMessages = true }
                         return answer
                     }
                 }

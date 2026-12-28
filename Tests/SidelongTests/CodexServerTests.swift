@@ -86,18 +86,18 @@ final class CodexServerTests: XCTestCase {
     }
 
     func testWhichProcessRunsASession() throws {
-        XCTAssertEqual(CodexServer.databases("logs", in: home.url).map(\.lastPathComponent), ["logs_2.sqlite", "logs_1.sqlite"])
-        XCTAssertEqual(CodexServer.databases("state", in: home.url), [])
-        let runners = CodexServer.runners(of: ["a", "elsewhere", "unknown", "odd"], in: home.url)
+        XCTAssertEqual(CodexDatabases(root: home.url).files("logs").map(\.lastPathComponent), ["logs_2.sqlite", "logs_1.sqlite"])
+        XCTAssertEqual(CodexDatabases(root: home.url).files("state"), [])
+        let runners = CodexDatabases(root: home.url).runners(of: ["a", "elsewhere", "unknown", "odd"])
         XCTAssertEqual(runners, ["a": .init(pid: 41, since: Date(timeIntervalSince1970: 2)), "elsewhere": .init(pid: 7, since: Date(timeIntervalSince1970: 2))])
         // Two versions at once.
         try home.database("logs_3.sqlite", """
             CREATE TABLE logs (id INTEGER PRIMARY KEY, ts INTEGER, ts_nanos INTEGER, thread_id TEXT, process_uuid TEXT);
             INSERT INTO logs VALUES (1, 1, 0, 'a', 'pid:5:x'), (2, 9, 0, 'elsewhere', 'pid:5:x');
             """)
-        XCTAssertEqual(CodexServer.runners(of: ["a", "elsewhere"], in: home.url).mapValues(\.pid), ["a": 41, "elsewhere": 5])
+        XCTAssertEqual(CodexDatabases(root: home.url).runners(of: ["a", "elsewhere"]).mapValues(\.pid), ["a": 41, "elsewhere": 5])
         try home.database("logs_4.sqlite", "CREATE TABLE logs (id INTEGER PRIMARY KEY, ts INTEGER, thread_id TEXT)")
-        XCTAssertEqual(CodexServer.runners(of: ["a"], in: home.url).mapValues(\.pid), ["a": 41], "one that doesn't tell")
+        XCTAssertEqual(CodexDatabases(root: home.url).runners(of: ["a"]).mapValues(\.pid), ["a": 41], "one that doesn't tell")
     }
 
     /// The logs don't tell that a session waits for an approval, or that it was closed.
@@ -122,15 +122,15 @@ final class CodexServerTests: XCTestCase {
         try home.database("db/logs_1.sqlite", "CREATE TABLE logs (id INTEGER PRIMARY KEY, ts INTEGER)")
         for line in [#"sqlite_home = "db""#, "sqlite_home='\(home.url.path)/db'   # not here"] {
             try home.write("config.toml", "model = \"x\"\n\(line)\n\n[features]\nx = true\n")
-            XCTAssertEqual(CodexServer.databases("logs", in: home.url).map(\.lastPathComponent), ["logs_1.sqlite"])
+            XCTAssertEqual(CodexDatabases(root: home.url).files("logs").map(\.lastPathComponent), ["logs_1.sqlite"])
         }
         try home.write("config.toml", "[profiles.x]\nsqlite_home = \"db\"\n")
-        XCTAssertEqual(CodexServer.databases("logs", in: home.url).first?.lastPathComponent, "logs_2.sqlite")
+        XCTAssertEqual(CodexDatabases(root: home.url).files("logs").first?.lastPathComponent, "logs_2.sqlite")
         try home.write("config.toml", "log_dir = \"mine\"\nsqlite_home = \"db\"")
         try home.write("mine/logs_7.sqlite", "")
         try home.write("mine/state_7.sqlite", "")
-        XCTAssertEqual(CodexServer.databases("logs", in: home.url).map(\.lastPathComponent), ["logs_7.sqlite", "logs_1.sqlite"])
-        XCTAssertEqual(CodexServer.databases("state", in: home.url), [], "only the logs are there")
+        XCTAssertEqual(CodexDatabases(root: home.url).files("logs").map(\.lastPathComponent), ["logs_7.sqlite", "logs_1.sqlite"])
+        XCTAssertEqual(CodexDatabases(root: home.url).files("state"), [], "only the logs are there")
     }
 
     /// The server tells that a session waits for an approval, but not for which call: a patch can come before what asks for more rights.

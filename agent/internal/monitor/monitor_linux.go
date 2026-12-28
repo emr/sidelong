@@ -22,7 +22,7 @@ func List() (found []Monitor) {
 	files, _ := filepath.Glob(sysfs + "/card*-*/edid")
 	for _, file := range files {
 		data, _ := os.ReadFile(file)
-		m, ok := ParseEDID(data)
+		m, ok := parseEDID(data)
 		if !ok || strings.Contains(file, "-eDP-") || strings.Contains(file, "-LVDS-") {
 			continue // nothing connected, or a laptop's own screen
 		}

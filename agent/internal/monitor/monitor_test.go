@@ -19,14 +19,14 @@ func edid(serial byte, texts map[byte]string) []byte {
 }
 
 func TestEDID(t *testing.T) {
-	m, ok := ParseEDID(edid(7, map[byte]string{0xFC: "DELL U2723QE", 0xFF: "ABC1234"}))
+	m, ok := parseEDID(edid(7, map[byte]string{0xFC: "DELL U2723QE", 0xFF: "ABC1234"}))
 	if !ok || m.Maker != "DEL" || m.Product != 0x41A8 || m.Serial != 7 || m.Name != "DELL U2723QE" || m.SerialText != "ABC1234" {
 		t.Fatalf("%+v", m)
 	}
-	if _, ok := ParseEDID(nil); ok {
+	if _, ok := parseEDID(nil); ok {
 		t.Fatal("an unplugged connector is a monitor")
 	}
-	if m, _ := ParseEDID(edid(0, nil)); m.Name != "DEL monitor" || m.SerialText != "" {
+	if m, _ := parseEDID(edid(0, nil)); m.Name != "DEL monitor" || m.SerialText != "" {
 		t.Fatalf("%+v", m)
 	}
 }

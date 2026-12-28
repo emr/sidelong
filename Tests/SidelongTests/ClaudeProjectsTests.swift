@@ -3,7 +3,6 @@ import XCTest
 
 /// The answers of Claude's Projects service, with made-up projects.
 final class ClaudeProjectsTests: XCTestCase {
-    private func json(_ text: String) -> JSONObject { JSONFile.object(text)! }
     private let project = ClaudeProjectsClient.Project(id: "chan_1", name: "Garden", lastActivity: nil)
 
     func testProjects() {

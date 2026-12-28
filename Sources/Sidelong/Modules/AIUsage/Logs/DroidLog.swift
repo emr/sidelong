@@ -4,9 +4,9 @@ import Foundation
 /// <session>.settings.json. They're spread evenly over its answers, so each day gets its share.
 struct DroidLog: UsageLog {
     let tool = AITool.droid
-    var root = AgentFiles.home.appendingPathComponent(".factory/sessions")
+    var root = DroidTranscripts().root
 
-    func files() -> [URL] { AgentFiles.list(root) { $0.pathExtension == "jsonl" } }
+    func files() -> [URL] { DroidTranscripts(root: root).files() }
     func companions(of file: URL) -> [URL] { [file.deletingPathExtension().appendingPathExtension("settings.json")] }
 
     func parse(_ file: URL) -> [UsageEntry]? {

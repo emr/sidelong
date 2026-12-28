@@ -67,8 +67,7 @@ struct Desk: Equatable {
             } else {
                 shown = staysPut ? nil : current.flatMap { m.inputs[$0] == nil ? nil : $0 }
             }
-            let connected = [.mac] + config.computers.map(\.id).filter { m.keys[$0] != nil }
-            return Monitor(id: m.id, name: m.identity.name, shows: shown, tells: (shows[m.id] ?? 0) != 0, staysPut: staysPut, cables: connected.map { id in
+            return Monitor(id: m.id, name: m.identity.name, shows: shown, tells: (shows[m.id] ?? 0) != 0, staysPut: staysPut, cables: config.computers(sharing: m).map { id in
                 Cable(computer: id, isKnown: m.inputs[id] != nil, port: m.inputs[id].flatMap { MonitorPort.title(of: $0.write, m.identity.maker) })
             })
         }
@@ -87,7 +86,7 @@ struct Desk: Equatable {
             let isApples = d.device.vendor == 0x004C || d.device.vendor == 0x05AC && ["Magic", "Apple"].contains(where: d.device.name.contains)
             let mayMove = d.device.bus == "bluetooth" && !isApples && !d.keysCount
             return Device(id: d.id, name: d.device.title, kind: d.device.kind, place: d.place, follows: d.device.canMove,
-                   isLearned: !d.device.canMove || on.allSatisfy { (d.channels[$0] ?? nil) != nil },
+                   isLearned: !d.device.canMove || on.allSatisfy { d.channel(on: $0) != nil },
                    travels: d.device.canMove || hasMoved || mayMove, keysCount: d.keysCount, isConnected: !away.contains(d.id))
         }
     }

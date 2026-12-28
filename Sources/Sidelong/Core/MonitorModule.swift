@@ -2,7 +2,7 @@ import SwiftUI
 import Combine
 
 /// Why a module is asked to refresh. Each module decides how much work a reason is worth
-/// (the Claude module, for example, throttles its network call unless the user asked).
+/// (the AI Usage module, for example, throttles its network calls unless the user asked).
 enum RefreshReason {
     /// The dashboard window appeared or came to the front.
     case windowActivated
@@ -10,7 +10,7 @@ enum RefreshReason {
     case user
 }
 
-/// One self-contained feature of the monitor (Claude usage, and whatever comes next).
+/// One self-contained feature of the monitor (AI Usage, Displays, and whatever comes next).
 ///
 /// A module owns its data, background work and views. For each enabled module the app shell shows its cards in the
 /// dashboard's pile, a section in the menu-bar dropdown, and its `menuBarText` in the menu-bar title. Only the identity and

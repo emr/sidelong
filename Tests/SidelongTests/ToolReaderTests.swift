@@ -26,7 +26,7 @@ final class ToolReaderTests: XCTestCase {
             INSERT INTO part VALUES ('p1', 'm1', 1, '{"type":"text","text":"Paint the lantern"}'), ('p2', 'm1', 2, '{"type":"text","synthetic":true,"text":"x"}');
             \(parts.map { "INSERT INTO part VALUES ('p', 'm2', 3, '\($0)');" }.joined())
             """)
-        let reader = OpenCodeTranscripts(log: OpenCodeLog(tool: .kilo, name: "kilo", root: home.url))
+        let reader = OpenCodeTranscripts(tool: .kilo, name: "kilo", root: home.url)
         XCTAssertTrue(reader.files().contains { $0.lastPathComponent == file })
         return try XCTUnwrap(reader.read(home.folder(file))?.first)
     }
@@ -304,7 +304,7 @@ final class ToolReaderTests: XCTestCase {
 
     func testAToolThatIsntInstalledShowsNothing() {
         let none = home.folder("none")
-        for reader in [OpenCodeTranscripts(log: OpenCodeLog(root: none)), ClineTranscripts(root: none), PiTranscripts(tool: .pi, commands: [], root: none),
+        for reader in [OpenCodeTranscripts(root: none), ClineTranscripts(root: none), PiTranscripts(tool: .pi, commands: [], root: none),
                        DevinTranscripts(root: none), VibeTranscripts(root: none), CopilotTranscripts(root: none)] as [any TranscriptReader] {
             XCTAssertEqual(reader.files().filter(AgentFiles.exists), [], reader.tool.name)
         }

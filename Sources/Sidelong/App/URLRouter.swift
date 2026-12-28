@@ -26,19 +26,3 @@ enum URLRouter {
         }
     }
 }
-
-final class AppDelegate: NSObject, NSApplicationDelegate {
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        MainActor.assumeIsolated {
-            Updater.shared.start()
-            NewCopy.shared.start()
-        }
-    }
-
-    /// SwiftUI would quit an app whose only window closes.
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
-
-    func application(_ application: NSApplication, open urls: [URL]) {
-        MainActor.assumeIsolated { URLRouter.open(urls) }
-    }
-}

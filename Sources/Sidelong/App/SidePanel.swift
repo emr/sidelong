@@ -22,8 +22,8 @@ final class SidePanel: ObservableObject {
     private let modules: ModuleRegistry
     private var window: Panel?
     /// By number, because macOS makes new objects when the screens change.
-    private var screenNumber: NSNumber?
-    private var screen: NSScreen? { NSScreen.screens.first { $0.number == screenNumber } }
+    private var screenNumber: CGDirectDisplayID?
+    private var screen: NSScreen? { NSScreen.screens.first { $0.displayId == screenNumber } }
     private(set) var isOpen = false
     private var opened = Date.distantPast
     /// Opened by the pointer and not clicked yet, so it also closes when the pointer leaves.
@@ -102,7 +102,7 @@ final class SidePanel: ObservableObject {
             if !(w.contentView is Content) {
                 w.contentView = Content(rootView: content())
             }
-            screenNumber = Self.screenWithPointer?.number
+            screenNumber = Self.screenWithPointer?.displayId
             guard let end = frame else { return isOpen = false }
             if !w.isVisible {
                 w.alphaValue = 0
@@ -164,9 +164,7 @@ final class SidePanel: ObservableObject {
     nonisolated private static let margin: CGFloat = 8
 
     private var frame: NSRect? {
-        let saved = UserDefaults.standard.object(forKey: "app.uiScale") as? Double ?? 1
-        let scale = min(max(saved, UIScale.min), UIScale.max)
-        return screen.map { Self.frame(in: $0.visibleFrame, scale: scale) }
+        screen.map { Self.frame(in: $0.visibleFrame, scale: UIScale.saved) }
     }
 
     nonisolated static func frame(in area: NSRect, scale: Double) -> NSRect {
@@ -245,7 +243,7 @@ final class SidePanel: ObservableObject {
 
     private func screensChanged() {
         guard isOpen else { return }
-        if screen == nil { screenNumber = Self.screenWithPointer?.number }
+        if screen == nil { screenNumber = Self.screenWithPointer?.displayId }
         place()
     }
 
@@ -339,16 +337,12 @@ final class SidePanel: ObservableObject {
     }
 }
 
-private extension NSScreen {
-    var number: NSNumber? { deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber }
-}
-
 struct SidePanelView: View {
     let panel: SidePanel
-    @AppStorage("app.uiScale") private var uiScale = 1.0
+    @AppStorage(UIScale.key) private var uiScale = 1.0
 
     var body: some View {
-        let radius = Theme.Radius.panel * min(max(uiScale, UIScale.min), UIScale.max)   // the dock's corners grow too
+        let radius = Theme.Radius.panel * UIScale.clamped(uiScale)   // the dock's corners grow too
         DashboardView(isPanel: true)
             .environment(\.isOnGlass, true)
             .background { GlassSheet(radius: radius) }

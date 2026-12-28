@@ -8,7 +8,7 @@ struct SidelongApp: App {
     @StateObject private var panel: SidePanel
     @StateObject private var alerts: AlertCenter
     private let statusItem: StatusItem
-    @AppStorage("app.uiScale") private var uiScale = 1.0
+    @AppStorage(UIScale.key) private var uiScale = 1.0
     @Environment(\.openWindow) private var openWindow
 
     init() {
@@ -46,31 +46,18 @@ struct SidelongApp: App {
     }
 }
 
-/// The menu of the menu-bar icon: each module's quick numbers, plus a way back to the window.
-struct MenuBarMenu: View {
-    @EnvironmentObject var modules: ModuleRegistry
-    @EnvironmentObject var panel: SidePanel
-
-    var body: some View {
-        ForEach(modules.enabled, id: \.id) { m in
-            if let items = m.makeMenuItems() {
-                Section(m.title) { items }
-            }
-        }
-        Section {
-            if panel.isEnabled {
-                Button("Side Panel") { panel.toggle() }.keyboardShortcut("s", modifiers: [.control, .option])
-            }
-            Button("Open Sidelong") { MainWindowController.show() }.keyboardShortcut("o")
-            Button("Refresh") { modules.refreshAll(.user) }.keyboardShortcut("r")
-        }
-        Section {
-            UpdateMenuItem()
-            Button("Quit") { NSApp.terminate(nil) }.keyboardShortcut("q")
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        MainActor.assumeIsolated {
+            Updater.shared.start()
+            NewCopy.shared.start()
         }
     }
-}
 
-enum UIScale {
-    static let min = 0.7, max = 2.0, step = 0.1
+    /// SwiftUI would quit an app whose only window closes.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        MainActor.assumeIsolated { URLRouter.open(urls) }
+    }
 }

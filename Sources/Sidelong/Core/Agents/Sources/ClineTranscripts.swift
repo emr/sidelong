@@ -14,11 +14,11 @@ struct ClineTranscripts: TranscriptReader {
 
     func files() -> [URL] {
         guard AgentFiles.exists(database) else { return [] }
-        let sessions = (try? FileManager.default.contentsOfDirectory(at: root.appendingPathComponent("data/sessions"), includingPropertiesForKeys: nil)) ?? []
+        let sessions = AgentFiles.inside(root.appendingPathComponent("data/sessions"))
         return [database] + sessions.map { $0.appendingPathComponent($0.lastPathComponent + ".messages.json") }
     }
 
-    func companions(of file: URL) -> [URL] { file.pathExtension == "db" ? [URL(fileURLWithPath: file.path + "-wal")] : [] }
+    func companions(of file: URL) -> [URL] { file.pathExtension == "db" ? [SQLiteFile.writeAheadLog(of: file)] : [] }
 
     func read(_ file: URL) -> [Transcript]? { file.pathExtension == "db" ? states(file) : messages(file) }
 
@@ -84,7 +84,7 @@ struct ClineTranscripts: TranscriptReader {
         for call in calls {
             let input = call.object("input") ?? [:]
             t.toolStarted(call.string("id"), call.string("name"), input, at: at)
-            if call.string("name") == "ask_question" { t.ask(call.string("id"), .answer, Transcript.question(input), Transcript.choices(input), at: at) }
+            if call.string("name") == "ask_question" { t.askQuestion(call.string("id"), input, at: at) }
         }
         if calls.isEmpty, text != nil { t.endTurn(at: at) }
     }

@@ -93,7 +93,7 @@ func List() (found []Monitor) {
 		if err != nil {
 			return
 		}
-		if m, ok := ParseEDID(data); ok {
+		if m, ok := parseEDID(data); ok {
 			m.Handle = path
 			found = append(found, m)
 		}

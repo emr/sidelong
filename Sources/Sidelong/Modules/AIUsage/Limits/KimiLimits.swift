@@ -3,7 +3,7 @@ import Foundation
 /// Kimi Code's limits, from the endpoint its `/usage` uses, with the login in ~/.kimi-code/credentials.
 struct KimiLimits: LimitsClient {
     let tool = AITool.kimi
-    var root = AgentFiles.folder("KIMI_CODE_HOME", ".kimi-code")
+    var root = KimiTranscripts().root
     private static let endpoint = URL(string: "https://api.kimi.com/coding/v1/usages")!
 
     func fetch() async throws -> LimitsReading {

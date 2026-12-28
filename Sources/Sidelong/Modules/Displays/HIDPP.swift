@@ -61,7 +61,13 @@ enum HIDPP {
         var kind: InputDevice.Kind?
         var product = 0
         /// The number of its feature for changing computers.
-        fileprivate(set) var changer: UInt8?
+        fileprivate var changer: UInt8?
+
+        /// The same, if it can be sent to that computer.
+        func changer(to host: Int) -> UInt8? {
+            guard let changer, let hosts, host < hosts, !emptyHosts.contains(host) else { return nil }
+            return changer
+        }
     }
 
     /// A conversation with one device.
@@ -244,7 +250,7 @@ enum HIDPP {
                 guard let now = devices[device] else { throw Failure.gone }
                 d = now
             }
-            guard let changer = d.changer, let hosts = d.hosts, host < hosts, !d.emptyHosts.contains(host) else { throw Failure.unsupported }
+            guard let changer = d.changer(to: host) else { throw Failure.unsupported }
             for _ in 0..<3 {
                 try Talk(channel: channel, device: device).change(to: host, changer)
                 let deadline = Date().addingTimeInterval(0.7)

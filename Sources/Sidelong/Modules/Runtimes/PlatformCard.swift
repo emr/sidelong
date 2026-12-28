@@ -90,15 +90,15 @@ struct PlatformCard: View {
 
     private var rows: some View {
         let quiet = status.groups.filter { $0.mark == .idle && now.timeIntervalSince($0.lastActive) >= PlatformStatus.lately }
-        let shown = cut(status.groups, min(quiet.count, status.groups.count - 4), in: status.id)
+        let shown = cut(status.groups, to: max(status.groups.count - quiet.count, 4), in: status.id)
         return VStack(alignment: .leading, spacing: 6) {
             ForEach(shown) { row($0) }
             more(status.groups.count - shown.count, in: status.id)
         }
     }
 
-    /// The list without its last ones, until the user wants to see it whole. One more takes no more room than the button.
-    private func cut<T>(_ list: [T], _ last: Int, in id: String) -> [T] { last < 2 || whole.contains(id) ? list : list.dropLast(last) }
+    /// The list without its last ones, until the user wants to see it whole.
+    private func cut<T>(_ list: [T], to most: Int, in id: String) -> [T] { whole.contains(id) ? list : list.shortened(to: most) }
 
     @ViewBuilder private func more(_ count: Int, in id: String) -> some View {
         if count > 0 { MoreButton(count: count) { whole.insert(id) } }
@@ -159,7 +159,7 @@ struct PlatformCard: View {
 
     @ViewBuilder private func opened(_ g: Group) -> some View {
         // All that goes on, and of the rest as many as make it six.
-        let shown = cut(g.items, g.items.count - max(g.items.filter { $0.mark != .idle }.count, 6), in: g.id), rest = g.items.count - shown.count
+        let shown = cut(g.items, to: max(g.items.filter { $0.mark != .idle }.count, 6), in: g.id), rest = g.items.count - shown.count
         if status.platform == .claudeProjects {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(shown) { thread($0, g) }

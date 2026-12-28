@@ -114,6 +114,8 @@ final class DDCTests: XCTestCase {
     private final class FakeCable: @unchecked Sendable {
         let swallows: Int
         var sent: [[UInt8]] = [], value = 70
+        /// Answers it still leaves out.
+        var leavesOut = 0
         private var toSwallow: Int, question: UInt8?
         init(swallows: Int) { (self.swallows, toSwallow) = (swallows, swallows) }
 
@@ -126,7 +128,8 @@ final class DDCTests: XCTestCase {
 
         func read() -> [UInt8]? {
             defer { (question, toSwallow) = (nil, swallows) }
-            guard let question else { return [0x6E, 0x80, 0xBE, 0, 0, 0, 0, 0, 0, 0, 0] }
+            leavesOut -= 1
+            guard let question, leavesOut < 0 else { return [0x6E, 0x80, 0xBE, 0, 0, 0, 0, 0, 0, 0, 0] }
             let r: [UInt8] = [0x6E, 0x88, 0x02, 0, question, 0, 0, 100, 0, UInt8(value)]
             return r + [r.reduce(0x50, ^)]
         }
@@ -143,6 +146,10 @@ final class DDCTests: XCTestCase {
         port.change(.brightness, to: 40)
         XCTAssertEqual(cable.sent.count, 3)
         XCTAssertEqual(port.ask(.brightness) { false }, .value(40, maximum: 100))
+        cable.leavesOut = 4
+        XCTAssertEqual(port.ask(.brightness) { false }, .value(40, maximum: 100), "the fifth answer comes")
+        cable.leavesOut = 5
+        XCTAssertNil(port.ask(.brightness) { false })
         XCTAssertFalse(port.isDead)
     }
 
@@ -176,6 +183,8 @@ final class DDCTests: XCTestCase {
         // One with only every fifth step. It could also have missed a small change.
         check = LevelCheck(wanted: 47, most: 6)
         XCTAssertEqual([45, 45, 45].map { check.next($0) }, [.again, .again, .arrived])
+        check = LevelCheck(wanted: 60, most: 6)
+        XCTAssertEqual([66, nil, 63].map { check.next($0) }, [.again, .again, .givesUp], "the user is at the monitor's own buttons")
     }
 
     // MARK: Brightness and contrast

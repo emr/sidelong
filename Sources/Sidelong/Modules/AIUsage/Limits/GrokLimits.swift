@@ -3,7 +3,7 @@ import Foundation
 /// Grok Build's credits, from the endpoint its CLI uses, with the login in ~/.grok/auth.json.
 struct GrokLimits: LimitsClient {
     let tool = AITool.grok
-    var root = AgentFiles.folder("GROK_HOME", ".grok")
+    var root = GrokTranscripts().root
     private static let endpoint = URL(string: "https://cli-chat-proxy.grok.com/v1/billing?format=credits")!
 
     func fetch() async throws -> LimitsReading {

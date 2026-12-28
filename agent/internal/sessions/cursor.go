@@ -1,7 +1,6 @@
 package sessions
 
 import (
-	"database/sql"
 	"os"
 	"path/filepath"
 	"slices"
@@ -59,15 +58,15 @@ func cursor(root string, hosts ...string) reader {
 }
 
 func cursorChats(file string) (found []transcript, ok bool) {
-	db, err := openDatabase(file)
-	if err != nil {
+	db := openDatabase(file)
+	if db == nil {
 		return nil, false
 	}
-	defer db.Close()
-	if tables, ok := query(db, "SELECT 1 FROM sqlite_master WHERE name = 'composerHeaders'"); len(tables) == 0 {
-		return nil, ok
+	defer db.close()
+	if tables := db.query("SELECT 1 FROM sqlite_master WHERE name = 'composerHeaders'"); len(tables) == 0 {
+		return nil, !db.failed
 	}
-	rows, ok := query(db, `
+	rows := db.query(`
 		WITH chats AS (
 			SELECT composerId, lastUpdatedAt, json_extract(value, '$.name') AS name,
 				coalesce(json_extract(value, '$.workspaceIdentifier.uri.fsPath'), json_extract(value, '$.workspaceIdentifier.uri.path')) AS folder,
@@ -83,9 +82,7 @@ func cursorChats(file string) (found []transcript, ok bool) {
 		FROM chats JOIN cursorDiskKV d ON d.key = 'composerData:' || composerId AND json_valid(CAST(d.value AS TEXT))`)
 	for _, row := range rows {
 		t := transcript{id: row.str("id"), cwd: cursorPlace(row), title: row.str("name")}
-		messages, read := cursorMessages(db, t.id)
-		ok = ok && read
-		for _, m := range messages {
+		for _, m := range cursorMessages(db, t.id) {
 			t.addCursor(m)
 		}
 		updated := row.time("updated")
@@ -115,7 +112,7 @@ func cursorChats(file string) (found []transcript, ok bool) {
 		t.touch(updated)
 		found = append(found, t)
 	}
-	return found, ok
+	return found, !db.failed
 }
 
 // cursorPlace is the folder of a chat's window. Of a workspace with several, it's where its file is. Windows without a folder, and
@@ -131,9 +128,9 @@ func cursorPlace(row object) string {
 }
 
 // cursorMessages are the last prompt and the last few messages after it.
-func cursorMessages(db *sql.DB, chat string) (found []object, ok bool) {
+func cursorMessages(db *sqliteFile, chat string) (found []object) {
 	const user = 1
-	last, ok := query(db, `
+	last := db.query(`
 		SELECT json_extract(m.value, '$.bubbleId') AS id, json_extract(m.value, '$.type') AS type
 		FROM cursorDiskKV d, json_each(CAST(d.value AS TEXT), '$.fullConversationHeadersOnly') m WHERE d.key = ? ORDER BY m.key DESC LIMIT 500`,
 		"composerData:"+chat)
@@ -145,16 +142,15 @@ func cursorMessages(db *sql.DB, chat string) (found []object, ok bool) {
 		wanted = append(slices.Clone(last[:min(8, prompt)]), last[prompt])
 	}
 	for _, m := range slices.Backward(wanted) {
-		rows, read := query(db, `
+		rows := db.query(`
 			SELECT json_extract(j, '$.type') AS type, json_extract(j, '$.text') AS text, json_extract(j, '$.createdAt') AS at,
 				json_extract(j, '$.toolFormerData.toolCallId') AS call, json_extract(j, '$.toolFormerData.name') AS tool,
 				json_extract(j, '$.toolFormerData.status') AS status, json_extract(j, '$.toolFormerData.additionalData.status') AS answer,
 				ifnull(json_extract(j, '$.toolFormerData.params'), json_extract(j, '$.toolFormerData.rawArgs')) AS input
 			FROM (SELECT CAST(value AS TEXT) AS j FROM cursorDiskKV WHERE key = ?) WHERE json_valid(j)`, "bubbleId:"+chat+":"+m.str("id"))
-		ok = ok && read
 		found = append(found, rows...)
 	}
-	return found, ok
+	return found
 }
 
 func (t *transcript) addCursor(m object) {
@@ -171,7 +167,7 @@ func (t *transcript) addCursor(m object) {
 	t.toolStarted(call, m.str("tool"), input, at)
 	status := m.str("status")
 	if m.str("tool") == "ask_question" && m.str("answer") == "pending" && status != "cancelled" && status != "error" {
-		t.ask(call, answer, askedIn(input), at)
+		t.askQuestion(call, input, at)
 	} else if status != "loading" {
 		t.toolFinished(call, at)
 	}

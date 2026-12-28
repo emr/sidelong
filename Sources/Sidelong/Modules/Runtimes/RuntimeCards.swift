@@ -114,7 +114,7 @@ private struct QuestionCard: View {
                 buttons
             }
         }
-        .padding(.horizontal, 18).padding(.top, 13).padding(.bottom, isOpen ? 18 : 12)
+        .cardPadding(isOpen: isOpen)
     }
 
     private var head: some View {
@@ -202,7 +202,7 @@ private struct QuestionCard: View {
                 }
                 .buttonStyle(CardButtonStyle(isMain: true, isOnAttention: true))
             }
-            Button("Later") { swipes.clear(card) }.buttonStyle(CardButtonStyle(isOnAttention: true))
+            ClearCardButton("Later").buttonStyle(CardButtonStyle(isOnAttention: true))
         }
         .opensOnFirstClick()
     }
@@ -215,21 +215,18 @@ private struct ResultsCard: View {
     @ObservedObject var module: RuntimesModule
     let isOpen: Bool
     let now: Date
-    @EnvironmentObject private var swipes: Swipes
-    @Environment(\.swipedCard) private var card
     @State private var showsAll = false
     private static let mostClosed = 4, mostOpen = 8
 
     var body: some View {
-        // One more takes no more room than their number.
-        let most = !isOpen ? Self.mostClosed : showsAll ? results.count : Self.mostOpen, shown = results.count > most + 1 ? Array(results.prefix(most)) : results
+        let shown = results.shortened(to: !isOpen ? Self.mostClosed : showsAll ? results.count : Self.mostOpen)
         VStack(alignment: .leading, spacing: isOpen ? 6 : 4) {
             ForEach(shown) { if isOpen { row($0) } else { line($0) } }
             if shown.count < results.count {
                 if isOpen { MoreButton(count: results.count - shown.count) { showsAll = true } } else { MoreCount(count: results.count - shown.count) }
             }
             if isOpen {
-                Button("Put Away") { swipes.clear(card) }
+                ClearCardButton("Put Away")
                     .buttonStyle(CardButtonStyle()).opensOnFirstClick().padding(.top, 4)
             } else if results.count == 1, let said = results[0].session.lastWords {
                 Text(said).font(.system(size: 14)).foregroundStyle(Theme.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
@@ -335,8 +332,6 @@ private struct QuietCard: View {
 private struct OfferCard: View {
     @ObservedObject var module: RuntimesModule
     let isOpen: Bool
-    @EnvironmentObject private var swipes: Swipes
-    @Environment(\.swipedCard) private var card
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -351,12 +346,12 @@ private struct OfferCard: View {
                     .font(.system(size: 15)).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 10) {
                     Button("Turn On") { module.setShowsClaudeProjects(true) }.buttonStyle(CardButtonStyle(isMain: true))
-                    Button("Not Now") { swipes.clear(card) }.buttonStyle(CardButtonStyle())
+                    ClearCardButton("Not Now").buttonStyle(CardButtonStyle())
                 }
                 .opensOnFirstClick()
             }
         }
-        .padding(.horizontal, 18).padding(.top, 13).padding(.bottom, isOpen ? 18 : 12)
+        .cardPadding(isOpen: isOpen)
     }
 }
 
@@ -387,7 +382,7 @@ private struct ComputersCard: View {
                 HStack(spacing: 16) { ForEach(machines) { h in HStack(spacing: 6) { name(h) } } }.font(.system(size: 14))
             }
         }
-        .lineLimit(1).padding(.horizontal, 18).padding(.top, 13).padding(.bottom, isOpen ? 18 : 12)
+        .lineLimit(1).cardPadding(isOpen: isOpen)
     }
 
     private func name(_ h: RuntimeHost) -> some View {

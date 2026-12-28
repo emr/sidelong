@@ -10,13 +10,14 @@ struct CursorTranscripts: TranscriptReader {
     let tool = AITool.cursor
     let commands: Set<String> = ["Cursor", "Grok Build"]
     let isApp = true
+    var root: URL { AgentFiles.home.appendingPathComponent("Library/Application Support/Cursor") }
     var database = AgentFiles.home.appendingPathComponent("Library/Application Support/Cursor/User/globalStorage/state.vscdb")
     var hosts = [".grok/agent-host-daemon", ".cursor-agents", ".molten-glass"].map(AgentFiles.home.appendingPathComponent)
 
     func files() -> [URL] { [database].filter(AgentFiles.exists) + AgentHostChats.files(hosts) }
 
     func companions(of file: URL) -> [URL] {
-        file == database ? [URL(fileURLWithPath: file.path + "-wal")] : AgentHostChats.companions(of: file)
+        file == database ? [SQLiteFile.writeAheadLog(of: file)] : AgentHostChats.companions(of: file)
     }
 
     func read(_ file: URL) -> [Transcript]? {
@@ -107,7 +108,7 @@ struct CursorTranscripts: TranscriptReader {
         let input = m.string("input").flatMap(JSONFile.object) as JSONObject? ?? [:], status = m.string("status") ?? ""
         t.toolStarted(call, tool, input, at: at)
         if tool == "ask_question", m.string("answer") == "pending", !["cancelled", "error"].contains(status) {
-            t.ask(call, .answer, Transcript.question(input), Transcript.choices(input), at: at)
+            t.askQuestion(call, input, at: at)
         } else if status != "loading" { t.toolFinished(call, at: at) }
     }
 }

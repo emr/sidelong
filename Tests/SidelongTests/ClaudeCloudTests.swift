@@ -298,7 +298,7 @@ final class ClaudeCloudTests: XCTestCase {
             Client.Thread(id: "t", project: "Garden", title: nil, state: state, since: reply, url: nil)
         }
         let reply = now.addingTimeInterval(-3600)
-        var alerts = ClaudeCloud.Alerts()
+        var alerts = ClaudeCloud.Waits()
         alerts.update([thread(.needsYou, reply: reply)], now: now)
         XCTAssertEqual(alerts.since["t"], .distantPast, "it did so before Sidelong started")
         alerts.update([thread(.working, reply: reply)], now: now)
