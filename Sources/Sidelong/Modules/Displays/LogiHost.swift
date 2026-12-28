@@ -20,17 +20,8 @@ enum LogiHost {
         }
     }
 
-    /// Part of the mouse's name, from the user's setup file; nil when no mouse follows the monitor.
-    static let productName = DisplaysSetup.current?.mouse
-
     /// What the devices said about themselves, by name and serial number, for sending one away with a single message.
     private static let known = LockedValue<[String: HIDPP.Description]>([:])
-
-    /// Sends the mouse of the setup file to `host` (0-based: slot 1 is host 0).
-    static func switchTo(host: Int) throws {
-        guard let productName else { throw Failure.notConnected }
-        try send(productName, to: host)
-    }
 
     /// Sends a device to `host` at once. There's no point asking which host it's on first: if it's connected here, it's on this
     /// Mac's.
