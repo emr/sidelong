@@ -31,7 +31,7 @@ final class LogiReceiver: @unchecked Sendable {
     /// Whether this is the part of a receiver that can tell. Some small receivers have it in one with their mouse. Nothing on those has
     /// Easy-Switch, and macOS would ask for a permission.
     static func canTell(_ device: IOHIDDevice) -> Bool {
-        let usages = IOHIDDeviceGetProperty(device, kIOHIDDeviceUsagePairsKey as CFString) as? [[String: Int]] ?? []
+        let usages: [[String: Int]] = device.property(kIOHIDDeviceUsagePairsKey) ?? []
         return !usages.isEmpty && usages.allSatisfy { ($0[kIOHIDDeviceUsagePageKey] ?? 0) >= 0xFF00 } && HIDChannel.speaksHIDPP(device)
     }
 
@@ -40,7 +40,7 @@ final class LogiReceiver: @unchecked Sendable {
         service = IOHIDDeviceGetService(device)
         guard service != 0, IOObjectRetain(service) == KERN_SUCCESS else { return nil }
         (self.changed, self.refused) = (changed, refused)
-        place = String(IOHIDDeviceGetProperty(device, kIOHIDLocationIDKey as CFString) as? Int ?? 0, radix: 16)
+        place = String(device.property(kIOHIDLocationIDKey) as Int? ?? 0, radix: 16)
         let thread = Thread { self.run() }
         thread.name = "workspace.receiver"
         thread.qualityOfService = .userInteractive
