@@ -12,6 +12,8 @@ import IOKit.hid
 final class KeyboardWatcher {
     static let travellingName = DisplaysSetup.current?.travellingKeyboard
     static let stayingName = DisplaysSetup.current?.macKeyboard
+    /// Nil when no mouse follows the monitor.
+    static let mouseName = DisplaysSetup.current?.mouse
 
     var onTravellingConnected: (() -> Void)?
     var onStayingKey: (() -> Void)?
@@ -77,7 +79,7 @@ final class KeyboardWatcher {
         let name = IOHIDDeviceGetProperty(device, kIOHIDProductKey as CFString) as? String ?? ""
         if let n = travellingName, name.contains(n) { return .travelling }
         if let n = stayingName, name.contains(n) { return .staying }
-        if let n = LogiHost.productName, name.contains(n) { return .mouse }
+        if let n = mouseName, name.contains(n) { return .mouse }
         return nil
     }
 

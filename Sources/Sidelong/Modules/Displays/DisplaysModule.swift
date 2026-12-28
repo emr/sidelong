@@ -829,7 +829,7 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     private func mouseReturned() {
         guard switching == nil, Date().timeIntervalSince(lastHandOff) > 5 else { return }
         if current != SharedMonitor.mac {
-            followStatus = "\(LogiHost.productName ?? "Mouse") came back: switching to this Mac"
+            followStatus = "\(KeyboardWatcher.mouseName ?? "Mouse") came back: switching to this Mac"
             requestSwitch(SharedMonitor.mac)
         } else {
             mouseCameBack = true
@@ -851,12 +851,13 @@ final class DisplaysModule: MonitorModule, ObservableObject {
         guard following, keyboards.mouseConnected, !sendingMouse else { return }
         sendingMouse = true
         lastHandOff = Date()
-        let known = pcSystem
+        let known = pcSystem, mouse = KeyboardWatcher.mouseName
         mouseQueue.async {
             let system = known ?? PCSystem.detect()
             let result = Result { () -> Void in
                 guard let host = system.mouseHost else { throw LogiHost.Failure.unsupported }
-                try LogiHost.switchTo(host: host)
+                guard let mouse else { throw LogiHost.Failure.notConnected }
+                try LogiHost.send(mouse, to: host)
             }
             DispatchQueue.main.async {
                 self.sendingMouse = false
@@ -950,7 +951,7 @@ final class DisplaysModule: MonitorModule, ObservableObject {
                     self.mouseCameBack = false
                     if macIfPC || mouseCameBack, self.current == SharedMonitor.pc {
                         self.followStatus = macIfPC ? "\(KeyboardWatcher.stayingName ?? "Keyboard") used: switching to this Mac"
-                            : "\(LogiHost.productName ?? "Mouse") came back: switching to this Mac"
+                            : "\(KeyboardWatcher.mouseName ?? "Mouse") came back: switching to this Mac"
                         self.switchTo(SharedMonitor.mac)
                     } else if self.current == SharedMonitor.pc {
                         // The fallback for when the link didn't say so: the mouse goes there too.
