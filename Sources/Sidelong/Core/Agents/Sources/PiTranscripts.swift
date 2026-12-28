@@ -6,7 +6,7 @@ struct PiTranscripts: TranscriptReader {
     let commands: Set<String>
     let root: URL
 
-    static let pi = PiTranscripts(tool: .pi, commands: ["pi"], root: AgentFiles.folder("PI_CODING_AGENT_DIR", ".pi/agent").appendingPathComponent("sessions"))
+    static let pi = PiTranscripts(tool: .pi, commands: ["pi", "pi-coding-agent"], root: AgentFiles.folder("PI_CODING_AGENT_DIR", ".pi/agent").appendingPathComponent("sessions"))
     static let ohMyPi = PiTranscripts(tool: .ohMyPi, commands: ["omp"], root: AgentFiles.home.appendingPathComponent(".omp/agent/sessions"))
     static let auggie = PiTranscripts(tool: .auggie, commands: ["auggie", "auggie-v2"], root: AgentFiles.home.appendingPathComponent(".augment/sessions-v2"))
 
@@ -28,13 +28,18 @@ struct PiTranscripts: TranscriptReader {
         guard let header else { return [] }
         var t = Transcript(id: header.string("id") ?? file.lastPathComponent)
         t.cwd = header.string("cwd"); t.title = title ?? header.string("title")
+        var inside: [String: [String]] = [:]    // the calls that a call made; only that one has a result after a crash
         JSONFile.lines(ends.tail) { o in
             let at = o.date("timestamp"), data = o.object("data") ?? [:]
             switch (o.string("type"), o.string("customType")) {
-            case ("message", _): add(o.object("message") ?? [:], at: at, to: &t)
+            case ("message", _):
+                let message = o.object("message") ?? [:]
+                add(message, at: at, to: &t)
+                if message.string("role") == "toolResult", let calls = message.string("toolCallId").flatMap({ inside[$0] }) { calls.forEach { t.answered($0, at: at) } }
             case ("session_info", _): t.title = o.string("name") ?? t.title
             case ("custom", "tool_approval_requested"):
                 let call = data.string("toolCallId")
+                if let call, let parent = data.string("parentToolCallId") { inside[parent, default: []].append(call) }
                 t.ask(call, .approval, t.pending.contains { $0.id == call } ? nil : data.string("toolName"), at: at)
             case ("custom", "tool_approval_resolved"): t.answered(data.string("toolCallId"), at: at)
             case ("custom", "session_exit"): if t.turnOver != true { t.endTurn(at: at) }

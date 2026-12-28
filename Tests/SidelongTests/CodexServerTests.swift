@@ -14,6 +14,7 @@ private func give(_ socket: Int32, _ path: String) -> Int32 {
 /// What Codex's own server says of its sessions, from a made-up one.
 final class CodexServerTests: XCTestCase {
     private var home: FakeHome!
+    private var server: CodexServer { CodexServer(root: home.url) }
     private var listener: Int32 = -1
     private var short: URL!
 
@@ -25,7 +26,8 @@ final class CodexServerTests: XCTestCase {
         try home.database("logs_2.sqlite", """
             CREATE TABLE logs (id INTEGER PRIMARY KEY, ts INTEGER, ts_nanos INTEGER, thread_id TEXT, process_uuid TEXT);
             INSERT INTO logs (ts, ts_nanos, thread_id, process_uuid) VALUES
-                (1, 0, 'a', 'pid:7:x'), (2, 0, 'a', 'pid:41:y'), (1, 0, 'b', 'pid:41:y'), (1, 0, 'c', 'pid:41:y'), (2, 0, 'elsewhere', 'pid:7:x');
+                (1, 0, 'a', 'pid:7:x'), (2, 0, 'a', 'pid:41:y'), (1, 0, 'b', 'pid:41:y'), (1, 0, 'c', 'pid:41:y'), (1, 0, 'over', 'pid:41:y'),
+                (2, 0, 'elsewhere', 'pid:7:x'), (1, 0, 'odd', 'x');
             """)
         try home.write("logs_1.sqlite", "")
     }
@@ -67,29 +69,59 @@ final class CodexServerTests: XCTestCase {
         #"{"id":\#(id),"result":{"thread":{"cwd":"\#(String(repeating: "x", count: 200))","status":\#(status)}}}"#
     }
 
-    func testTellsWhoWaits() throws {
+    func testTellsTheStates() throws {
         let cut = Array(#"{"id":2,"result":{"thread":{"status":{"type":"idle"}}}}"#.utf8)
         try serve([message(#"{"id":0,"result":{}}"#), message(#"{"method":"thread/status/changed","id":1,"params":{}}"#), [0x89, 0],
                    message(thread(1, #"{"type":"active","activeFlags":["waitingOnApproval"]}"#)),
                    [0x01, 9] + cut[..<9] + [0x80, UInt8(cut.count - 9)] + cut[9...],
-                   message(#"{"id":3,"error":{"code":-32600,"message":"thread not loaded"}}"#)])
-        let waits = CodexServer(root: home.url).waits(of: ["a", "b", "c", "elsewhere", "unknown"])
-        XCTAssertEqual(Set(waits.keys), ["a", "b"])
-        XCTAssertEqual(waits["a"], .some(.approval))
-        XCTAssertEqual(waits["b"], .some(nil))
-    }
-
-    func testDoesntAskAServerThatCodexHasntUsed() throws {
-        try serve([])
-        XCTAssertTrue(CodexServer(root: home.url).waits(of: ["elsewhere"]).isEmpty)
-        try home.write("app-server-daemon/daemon.pid", "")
-        XCTAssertTrue(CodexServer(root: home.url).waits(of: ["a"]).isEmpty)
+                   message(#"{"id":3,"error":{"code":-32600,"message":"no such thread"}}"#), message(#"{"id":1e300,"result":{}}"#),
+                   message(thread(4, #"{"type":"active","activeFlags":[]}"#))])
+        XCTAssertEqual(server.states(of: ["a", "b", "c", "d"]), ["a": .waiting(.approval), "b": .idle, "d": .working])
     }
 
     func testNoServer() {
-        XCTAssertTrue(CodexServer(root: home.url).waits(of: ["a"]).isEmpty)
+        XCTAssertEqual(server.states(of: ["a"]), [:])
+        XCTAssertEqual(server.pid, 41)
+        XCTAssertNil(CodexServer(root: home.folder("none")).pid)
+    }
+
+    func testWhichProcessRunsASession() throws {
         XCTAssertEqual(CodexServer.newest("logs", in: home.url)?.lastPathComponent, "logs_2.sqlite")
         XCTAssertNil(CodexServer.newest("state", in: home.url))
+        let runners = CodexServer.runners(of: ["a", "elsewhere", "unknown", "odd"], in: home.url)
+        XCTAssertEqual(runners, ["a": .init(pid: 41, since: Date(timeIntervalSince1970: 2)), "elsewhere": .init(pid: 7, since: Date(timeIntervalSince1970: 2))])
+        // An older version's.
+        try home.database("logs_3.sqlite", "CREATE TABLE logs (id INTEGER PRIMARY KEY, ts INTEGER, thread_id TEXT)")
+        XCTAssertEqual(CodexServer.runners(of: ["a"], in: home.url), [:])
+    }
+
+    /// The logs don't tell that a session waits for an approval, or that it was closed.
+    func testStatesOfTheServersSessions() throws {
+        try serve([message(thread(1, #"{"type":"active","activeFlags":["waitingOnApproval"]}"#)), message(thread(2, #"{"type":"notLoaded"}"#)),
+                   message(thread(3, #"{"type":"active","activeFlags":["waitingOnUserInput"]}"#))])
+        let transcripts = ["a", "b", "c", "over", "elsewhere"].map { id in
+            var t = Transcript(id: id)
+            t.prompt("Go", at: Date(timeIntervalSince1970: 1))
+            t.toolStarted("call", "shell", ["command": "make"], at: Date(timeIntervalSince1970: 3))
+            if id == "c" { t.ask("call", .answer, "Which map?", at: Date(timeIntervalSince1970: 3)) }
+            if id == "over" { t.endTurn(at: nil) }
+            return t
+        }
+        let found = CodexTranscripts(root: home.url).complete(transcripts)
+        XCTAssertEqual(found.map(\.runner?.pid), [41, 41, 41, 41, 7])
+        XCTAssertEqual(found.map { $0.asked.map(\.text) }, [["Bash: make"], [], ["Which map?"], [], []])
+        XCTAssertEqual(found.map(\.turnOver), [false, true, false, true, false])
+    }
+
+    func testDoesntAskAServerThatCodexHasntUsed() throws {
+        try serve([message(thread(1, #"{"type":"idle"}"#))])
+        var t = Transcript(id: "elsewhere")
+        t.prompt("Go", at: Date(timeIntervalSince1970: 1))
+        XCTAssertEqual(CodexTranscripts(root: home.url).complete([t]).first?.turnOver, false)
+        try home.write("app-server-daemon/daemon.pid", "")
+        t = Transcript(id: "unknown")
+        t.prompt("Go", at: Date(timeIntervalSince1970: 1))
+        XCTAssertEqual(CodexTranscripts(root: home.url).complete([t]).first?.turnOver, false)
     }
 
     func testTitlesAndProjects() throws {
@@ -97,15 +129,15 @@ final class CodexServerTests: XCTestCase {
             CREATE TABLE projects (id TEXT, name TEXT);
             CREATE TABLE threads (id TEXT, title TEXT, name TEXT, project_id TEXT);
             INSERT INTO projects VALUES ('p', 'Atlas');
-            INSERT INTO threads VALUES ('01a2ba19-30d8-7763-b494-2ad30ddbefa3', 'Fix the map', 'Map fix', 'p'), ('b', 'Say hi', NULL, NULL);
+            INSERT INTO threads VALUES ('00000000-0000-4000-8000-000000000001', 'Fix the map', 'Map fix', 'p'), ('b', 'Say hi', NULL, NULL);
             """)
-        let reader = CodexTranscripts(root: home.url), ids = ["01a2ba19-30d8-7763-b494-2ad30ddbefa3", "b", "b"]
+        let reader = CodexTranscripts(root: home.url), ids = ["00000000-0000-4000-8000-000000000001", "b", "b"]
         let found = reader.complete(ids.map(Transcript.init(id:)))
         XCTAssertEqual(found.map(\.id), Array(ids[..<2]))
         XCTAssertEqual(found.map(\.title), ["Map fix", "Say hi"])
         XCTAssertEqual(found.map(\.group), ["Atlas", nil])
         XCTAssertEqual(found.map(\.app), ["chatgpt", nil])
-        XCTAssertEqual(found.map(\.link), [URL(string: "codex://threads/01a2ba19-30d8-7763-b494-2ad30ddbefa3"), nil])
+        XCTAssertEqual(found.map(\.link), [URL(string: "codex://threads/00000000-0000-4000-8000-000000000001"), nil])
         // An older version's.
         try home.database("state_6.sqlite", "CREATE TABLE threads (id TEXT, title TEXT); INSERT INTO threads VALUES ('b', 'Say hello')")
         XCTAssertEqual(reader.complete([Transcript(id: "b")]).first?.title, "Say hello")

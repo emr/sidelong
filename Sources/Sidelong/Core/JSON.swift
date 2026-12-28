@@ -16,6 +16,8 @@ extension Dictionary where Key == String, Value == Any {
     }
     /// A count: zero when missing or negative.
     func count(_ key: String) -> Int { double(key).map { Int(Swift.min(Swift.max($0, 0), 1e15)) } ?? 0 }
+    /// A whole number, such as an id; nil when it's none or too large.
+    func whole<T: FixedWidthInteger>(_ key: String) -> T? { double(key).flatMap { T(exactly: $0) } }
     func date(_ key: String) -> Date? { Timestamp.parse(self[key]) }
 }
 

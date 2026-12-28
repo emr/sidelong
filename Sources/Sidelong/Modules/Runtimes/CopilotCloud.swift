@@ -20,7 +20,8 @@ actor CopilotCloud {
     static let toolPath: String? = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh", AgentFiles.home.appendingPathComponent(".local/bin/gh").path]
         .first { FileManager.default.isExecutableFile(atPath: $0) }
 
-    private var names: [Int: String] = [:]
+    /// Of repositories, by number; nil inside for one that can't be read.
+    private var names: [Int: String?] = [:]
 
     /// Those of the last day.
     func tasks(now: Date = Date()) async throws -> [Task] {
@@ -38,8 +39,11 @@ actor CopilotCloud {
         var tasks: [Task] = []
         for (var task, id) in reading {
             if task.repository == nil, let id {
-                if names[id] == nil, let data = try? await api(gh, "/repositories/\(id)") { names[id] = JSONFile.object(data)?.string("name") }
-                task.repository = names[id]
+                if names[id] == nil {
+                    let data = try? await api(gh, "/repositories/\(id)")
+                    names[id] = .some(data.flatMap(JSONFile.object)?.string("name"))
+                }
+                task.repository = names[id] ?? nil
             }
             tasks.append(task)
         }
@@ -59,7 +63,7 @@ actor CopilotCloud {
             let updated = t.date("updated_at") ?? t.date("created_at")
             return (Task(id: id, title: t.string("name"), repository: path.count > 4 ? path[2] : nil, state: state,
                          started: t.count("session_count") > 1 ? nil : t.date("created_at"), updated: updated, url: url),
-                    t.object("repository")?.double("id").map { Int($0) })
+                    t.object("repository")?.whole("id"))
         }
     }
 

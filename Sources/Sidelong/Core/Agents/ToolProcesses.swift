@@ -3,22 +3,38 @@ import Darwin
 
 /// A running coding tool.
 struct ToolProcess: Equatable, Sendable {
-    /// The folder of one that runs sessions of any project.
-    static let anywhere = "/"
+    /// One in a terminal has one session. A server has those of the app that started it, of any folder, and a daemon those of
+    /// whatever connects to it, such as the tool in a terminal.
+    enum Kind: Sendable { case one, server, daemon }
+
     let pid: Int32
     let cwd: String
     let started: Date
+    var kind = Kind.one
+    /// The programs it started, if it's their launcher.
+    var programs: Set<Int32> = []
+
+    func has(_ pid: Int32) -> Bool { pid == self.pid || programs.contains(pid) }
 }
 
 extension ProcessTable {
     /// The processes of the tool whose command is called one of `names`. A launcher and the program it starts count once.
-    /// One with the argument `server` stays in the folder where it happened to be started, whatever it works on.
+    /// One with the argument `server` is a server.
     func tools(named names: Set<String>, server: String? = nil) -> [ToolProcess] {
         let hits = all.filter { names.contains(ProcessNames.shared.name(of: $0)) }
+        let servers = server.map { word in hits.map(\.pid).filter { Self.arguments($0)?.dropFirst().contains(word) ?? false } } ?? []
+        return Self.tools(hits, servers: Set(servers), folder: Self.workingDirectory)
+    }
+
+    static func tools(_ hits: [Process], servers: Set<Int32>, folder: (Int32) -> String?) -> [ToolProcess] {
         let pids = Set(hits.map(\.pid))
-        return hits.filter { !pids.contains($0.ppid) }.compactMap { p in
-            let isServer = server.map { Self.arguments(p.pid)?.dropFirst().contains($0) ?? false } ?? false
-            return (isServer ? ToolProcess.anywhere : Self.workingDirectory(p.pid)).map { ToolProcess(pid: p.pid, cwd: $0, started: p.start) }
+        func isStarted(by launcher: Int32, _ p: Process) -> Bool { p.ppid == launcher && servers.contains(p.pid) == servers.contains(launcher) }
+        return hits.filter { !(pids.contains($0.ppid) && isStarted(by: $0.ppid, $0)) }.compactMap { p in
+            guard let cwd = folder(p.pid) else { return nil }
+            // The first one in a terminal starts the daemon.
+            let isDaemon = p.ppid <= 1 || pids.contains(p.ppid)
+            return ToolProcess(pid: p.pid, cwd: cwd, started: p.start, kind: !servers.contains(p.pid) ? .one : isDaemon ? .daemon : .server,
+                               programs: Set(hits.filter { isStarted(by: p.pid, $0) }.map(\.pid)))
         }
     }
 

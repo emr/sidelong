@@ -1,41 +1,52 @@
 import Foundation
 
-/// The server that runs Codex's sessions, for what its logs don't tell: whether one waits for the user. It speaks JSON-RPC in
-/// WebSocket messages on a socket in Codex's folder. This only asks for the state of sessions, and never loads, continues or
-/// answers one.
+/// The server in the background that runs the sessions of Codex in a terminal, for what the logs don't tell: whether one
+/// waits for the user. It speaks JSON-RPC in WebSocket messages on a socket in Codex's folder. This only asks for the state of
+/// sessions, and never loads, continues or answers one.
 struct CodexServer {
+    enum State: Equatable, Sendable { case working, waiting(Transcript.Question.Kind), idle }
+
     /// Codex's folder.
     let root: URL
 
-    /// For each of these sessions that the server runs: what it waits for, or nil inside when it doesn't.
-    func waits(of sessions: [String]) -> [String: Transcript.Question.Kind?] {
-        let mine = sessions.filter(runs)
+    var pid: Int32? { JSONFile.object(root.appendingPathComponent("app-server-daemon/daemon.pid"))?.whole("pid") }
+
+    /// The states of sessions that the server runs. Its first client gives the server's requests to OpenAI their name, so ask
+    /// only for sessions that Codex itself has there.
+    func states(of mine: [String]) -> [String: State] {
         guard !mine.isEmpty, let connection = Connection(root.appendingPathComponent("app-server-control/app-server-control.sock")) else { return [:] }
         connection.send(["id": 0, "method": "initialize", "params": ["clientInfo": ["name": "sidelong", "title": "Sidelong", "version": "1"]]])
         connection.send(["method": "initialized"])
         for (i, id) in mine.enumerated() { connection.send(["id": i + 1, "method": "thread/read", "params": ["threadId": id]]) }
-        var found: [String: Transcript.Question.Kind?] = [:], open = Set(1...mine.count)
+        var found: [String: State] = [:], open = Set(1...mine.count)
         while !open.isEmpty, let answer = connection.receive() {
             // Its own requests and events have a method.
-            guard answer["method"] == nil, let id = answer.double("id").map({ Int($0) }), open.remove(id) != nil,
+            guard answer["method"] == nil, let id = answer.whole("id") as Int?, open.remove(id) != nil,
                   let status = answer.object("result")?.object("thread")?.object("status") else { continue }
             let flags = status["activeFlags"] as? [String] ?? []
             switch status.string("type") {
-            case "active": found[mine[id - 1]] = .some(flags.contains("waitingOnApproval") ? .approval : flags.contains("waitingOnUserInput") ? .answer : nil)
-            case "idle", "systemError": found[mine[id - 1]] = .some(nil)
+            case "active":
+                found[mine[id - 1]] = flags.contains("waitingOnApproval") ? .waiting(.approval) : flags.contains("waitingOnUserInput") ? .waiting(.answer) : .working
+            case "idle", "notLoaded", "systemError": found[mine[id - 1]] = .idle
             default: break
             }
         }
         return found
     }
 
-    /// Whether a session's latest log lines are the server's. Its first client gives the server's requests to OpenAI their
-    /// name, so nothing connects before Codex itself has.
-    private func runs(_ session: String) -> Bool {
-        guard let pid = JSONFile.object(root.appendingPathComponent("app-server-daemon/daemon.pid"))?.double("pid"),
-              let logs = CodexServer.newest("logs", in: root).flatMap(SQLiteFile.init) else { return false }
-        let row = logs.query("SELECT process_uuid AS process FROM logs WHERE thread_id = ? ORDER BY ts DESC, ts_nanos DESC, id DESC LIMIT 1", [session])?.first
-        return row?.string("process")?.hasPrefix("pid:\(Int(pid)):") ?? false
+    /// The process that wrote each session's latest log line, and when. Older versions don't log that.
+    static func runners(of sessions: [String], in root: URL) -> [String: Transcript.Process] {
+        guard !sessions.isEmpty, let logs = newest("logs", in: root).flatMap(SQLiteFile.init) else { return [:] }
+        var found: [String: Transcript.Process] = [:]
+        for id in sessions {
+            guard let rows = logs.query("SELECT process_uuid AS process, ts FROM logs WHERE thread_id = ? ORDER BY ts DESC, ts_nanos DESC, id DESC LIMIT 1", [id])
+            else { return found }
+            // "pid:4711:<a random id>"
+            guard let parts = rows.first?.string("process")?.split(separator: ":"), parts.count == 3, let pid = Int32(parts[1]), let at = rows[0].date("ts")
+            else { continue }
+            found[id] = .init(pid: pid, since: at)
+        }
+        return found
     }
 
     /// Codex's databases have a number: "state_5.sqlite". It goes up when their shape changes.

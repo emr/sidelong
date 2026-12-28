@@ -191,6 +191,75 @@ final class TranscriptTests: XCTestCase {
         XCTAssertNil(found.first?.pid)
     }
 
+    func testOneStartedAtTheTopHasItsSession() {
+        let all = [transcript("a", "/", 7200, over: true), transcript("closed", "/Users/me/a", 60, over: true)]
+        XCTAssertEqual(sessions(all, [ToolProcess(pid: 7, cwd: "/", started: now.addingTimeInterval(-90000))]).map(\.pid), [7])
+    }
+
+    private func ran(_ t: Transcript, _ pid: Int32, _ secondsAgo: TimeInterval) -> Transcript {
+        var t = t
+        t.runner = .init(pid: pid, since: now.addingTimeInterval(-secondsAgo))
+        return t
+    }
+
+    func testASessionClosedWithItsProcessIsGone() {
+        var asking = transcript("a", "/Users/me/a", 60, over: false)
+        asking.ask("q", .answer, "Which map?", at: now.addingTimeInterval(-60))
+        let started = now.addingTimeInterval(-90000), other = ToolProcess(pid: 9, cwd: "/", started: started)
+        XCTAssertEqual(sessions([ran(asking, 7, 60)], [other]).count, 0)
+        // Another one has its number now.
+        XCTAssertEqual(sessions([ran(asking, 7, 60)], [other, ToolProcess(pid: 7, cwd: "/Users/me/a", started: now.addingTimeInterval(-20))]).count, 0)
+        // A launcher counts as the program it started.
+        let launcher = ToolProcess(pid: 6, cwd: "/Users/me/a", started: started, programs: [7])
+        XCTAssertEqual(sessions([ran(asking, 7, 60)], [other, launcher]).map(\.pid), [6])
+        XCTAssertEqual(sessions([ran(asking, 7, 60)], [other, launcher]).first?.status, .waiting)
+        // It was opened again since, and the question isn't there any more.
+        let again = sessions([ran(asking, 7, 5)], [ToolProcess(pid: 7, cwd: "/Users/me/a", started: now.addingTimeInterval(-20))])
+        XCTAssertEqual(again.map(\.status), [.idle])
+    }
+
+    func testATerminalHasItsLatestSession() {
+        let found = sessions([ran(transcript("new", "/Users/me/a", 5, over: true), 7, 5), ran(transcript("old", "/Users/me/b", 60, over: true), 7, 60)],
+                             [ToolProcess(pid: 7, cwd: "/Users/me/a", started: now.addingTimeInterval(-90000))])
+        XCTAssertEqual(found.map(\.id), ["codex:new"])
+    }
+
+    func testAServerHasManySessions() {
+        let server = ToolProcess(pid: 7, cwd: "/Users/me/a", started: now.addingTimeInterval(-90000), kind: .server)
+        var asking = transcript("asking", "/Users/me/b", 7200, over: false)
+        asking.ask("q", .answer, "Which map?", at: now.addingTimeInterval(-7200))
+        let all = [ran(transcript("a", "/Users/me/a", 60, over: true), 7, 60), ran(asking, 7, 60), ran(transcript("old", "/Users/me/a", 7200, over: true), 7, 60),
+                   transcript("closed", "/Users/me/a", 30, over: true)]
+        let found = sessions(all, [server])
+        XCTAssertEqual(found.map(\.id), ["codex:a", "codex:asking"])
+        XCTAssertEqual(found.map(\.pid), [7, 7])
+    }
+
+    func testADaemonsSessionIsTheTerminalsThatShowsIt() {
+        let started = now.addingTimeInterval(-90000), daemon = ToolProcess(pid: 7, cwd: "/Users/me/b", started: started, kind: .daemon)
+        let all = [ran(transcript("a", "/Users/me/a", 60, over: true), 7, 60), ran(transcript("b", "/Users/me/b", 60, over: true), 7, 60)]
+        let found = sessions(all, [daemon, ToolProcess(pid: 8, cwd: "/Users/me/a", started: started)])
+        XCTAssertEqual(found.map(\.id), ["codex:a", "codex:b"])
+        XCTAssertEqual(found.map(\.pid), [8, nil])
+    }
+
+    func testAToolThatTellsItsProcessesHasNoOthers() {
+        let atHome = [ToolProcess(pid: 7, cwd: "/Users/me", started: now.addingTimeInterval(-90000))], closed = [transcript("a", "/Users/me/a", 60, over: true)]
+        XCTAssertEqual(sessions(closed, atHome).count, 1)
+        XCTAssertEqual(TranscriptSource.sessions(.copilot, closed, atHome, tellsProcess: true, now: now, home: "/Users/me").count, 0)
+    }
+
+    func testAnAppsSessionsComeBackWithIt() {
+        var asking = transcript("a", "/Users/me/a", 7200, over: false), new = transcript("b", "/Users/me/b", 5, over: true)
+        asking.ask("q", .answer, "Which map?", at: now.addingTimeInterval(-7200))
+        asking.app = "chatgpt"; new.app = "chatgpt"
+        let app = ToolProcess(pid: 9, cwd: "/Applications", started: now.addingTimeInterval(-60), kind: .server)
+        let found = sessions([ran(new, 9, 5), ran(asking, 7, 7200)], [app])
+        XCTAssertEqual(found.map(\.id), ["codex:b", "codex:a"])
+        XCTAssertEqual(found.map(\.status), [.idle, .idle])
+        XCTAssertEqual(sessions([ran(asking, 7, 7200)], [app]).count, 0)
+    }
+
     func testAnAppsSessionsStayForADay() {
         var idle = transcript("a", "/Users/me/a", 7200, over: true)
         idle.app = "chatgpt"; idle.group = "Atlas"
@@ -207,7 +276,7 @@ final class TranscriptTests: XCTestCase {
         // The tool's process is that one, and has no other session.
         let old = transcript("old", "/Users/me/a", 5, over: true), here = ToolProcess(pid: 9, cwd: "/Users/me/a", started: now.addingTimeInterval(-90000))
         XCTAssertEqual(sessions([old, a], [here]).map(\.id), ["codex:a"])
-        XCTAssertEqual(sessions([old, a], [here, ToolProcess(pid: 10, cwd: "/Users/me/a", started: here.started)]).map(\.id), ["codex:a", "codex:old"])
+        XCTAssertEqual(sessions([old, a], [here, ToolProcess(pid: 10, cwd: "/Users/me/a", started: here.started)]).map(\.pid), [9, 10])
     }
 
     func testASessionOfAnAppContinuedInATerminalIsTheTerminals() {
@@ -235,6 +304,22 @@ final class TranscriptTests: XCTestCase {
         t.touch(now.addingTimeInterval(-20))
         XCTAssertEqual(sessions([t], open).first?.failure, "No connection")
         XCTAssertEqual(sessions([t], open).first?.headline, "No connection")
+    }
+
+    func testAnErrorIsOverWhenItGoesOn() {
+        var t = transcript("a", "/Users/me/a", 60, over: false)
+        t.endTurn(at: nil, failure: "Overloaded")
+        t.toolStarted("c", "shell", ["command": "make"], at: now)
+        XCTAssertNil(t.failure)
+        XCTAssertNil(Transcript.question(["questions": []]))
+    }
+
+    func testALongTitleIsCut() {
+        var t = transcript("a", "/Users/me/a", 60, over: true)
+        t.title = String(repeating: "map\n", count: 1000)
+        let title = sessions([t], [ToolProcess(pid: 7, cwd: "/Users/me/a", started: now.addingTimeInterval(-90000))]).first?.title
+        XCTAssertLessThan(title?.count ?? 1000, 130)
+        XCTAssertEqual(title?.contains("\n"), false)
     }
 
     func testASilentTurnWasStopped() {

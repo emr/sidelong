@@ -30,8 +30,10 @@ func vibe(root string) reader {
 			if metadata.str("parent_session_id") != "" {
 				return nil, true
 			}
-			t := transcript{id: first(session.str("id"), filepath.Base(filepath.Dir(file))), cwd: metadata.str("cwd"),
-				title: first(session.str("title"), session.str("preview"))}
+			t := transcript{id: session.str("id"), cwd: metadata.str("cwd"), title: first(session.str("title"), session.str("preview"))}
+			if t.id == "" || strings.ContainsAny(t.id, `/\`) { // it's the name of a file as well
+				t.id = filepath.Base(filepath.Dir(file))
+			}
 			for _, part := range journal(file) {
 				if _, tail, ok := ends(part, 0, 256<<10); ok {
 					lines(tail, t.addVibe, `"projection_delta"`, `"callback_re`)
@@ -53,8 +55,8 @@ func vibe(root string) reader {
 		complete: func(all []transcript) []transcript {
 			for i := range all {
 				lock := readObject(filepath.Join(logs, "active", all[i].id+".lock.json"))
-				if pid, _ := lock["process_id"].(float64); pid > 0 {
-					all[i].owner = owner{int32(pid), lock.time("acquired_at")}
+				if pid := lock.whole("process_id"); pid > 0 {
+					all[i].owner = owner{pid, lock.time("acquired_at")}
 				}
 			}
 			return all

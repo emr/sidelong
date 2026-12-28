@@ -2,6 +2,7 @@ package sessions
 
 import (
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -19,6 +20,7 @@ type transcript struct {
 	pending               []pendingTool
 	asked                 []question // what has no answer yet
 	owner                 owner      // the process that has it open, for a tool that tells
+	runner                owner      // the process that worked on it last, and when, for a tool that only tells that
 	app, group            string     // the app that runs it, for one outside a terminal, and what that calls its project
 }
 
@@ -102,7 +104,7 @@ func (t *transcript) reply(text string, at time.Time) {
 
 func (t *transcript) toolStarted(id, name string, input object, at time.Time) {
 	t.pending = append(t.pending, pendingTool{id, callSummary(first(name, "tool"), input), at})
-	t.lastEvent, t.turnOver = "tool", &no
+	t.lastEvent, t.turnOver, t.failure = "tool", &no, ""
 	t.touch(at)
 }
 
@@ -121,6 +123,13 @@ func (t *transcript) endTurn(at time.Time) {
 func (t *transcript) fail(message string, at time.Time) {
 	t.endTurn(at)
 	t.failure = first(plain(message, 300), "Stopped with an error")
+}
+
+// endTurnUnlessSince: whatever went on before its process started stopped with an earlier one.
+func (t *transcript) endTurnUnlessSince(start time.Time) {
+	if t.goesOn() && t.lastActivity.Before(start.Add(-5*time.Second)) {
+		t.endTurn(time.Time{})
+	}
 }
 
 func (t transcript) goesOn() bool { return t.turnOver != nil && !*t.turnOver }
@@ -235,12 +244,17 @@ func (s *logSource) scan(procs *processes, now time.Time) []Session {
 	if s.complete != nil {
 		all = s.complete(all)
 	}
-	for i, t := range all {
-		if t.owner.pid != 0 && !procs.alive(t.owner.pid, t.owner.since) {
-			all[i].owner = owner{} // it crashed
+	var alive []transcript
+	for _, t := range all {
+		if t.owner.pid != 0 {
+			if !procs.alive(t.owner.pid, t.owner.since) {
+				continue // it crashed
+			}
+			t.endTurnUnlessSince(procs.byPID[t.owner.pid].started)
 		}
+		alive = append(alive, t)
 	}
-	return open(s.tool, all, running, now, home())
+	return open(s.tool, alive, running, s.tellsProcess, now, home())
 }
 
 // transcripts returns the latest ones, newest first. The folders are listed every 20 s, the files in use looked at every
@@ -294,57 +308,86 @@ func samePath(a, b string) bool {
 	return a == b
 }
 
-// anywhere is the folder of a process that runs sessions of any project.
-const anywhere = "/"
-
-// open matches transcripts (newest first) with the running processes, where the tool doesn't tell: each process has one
+// open matches transcripts (newest first) with the running processes. Where the tool doesn't tell, each process has one
 // session in its folder, the latest one it has worked on. Editors and desktop apps run the tool outside any project, for many
-// sessions at once; then the ones used in the last half hour count, and for a day those that wait for an answer or that the
-// app lists.
-func open(tool string, all []transcript, running []process, now time.Time, home string) (out []Session) {
-	used := map[string]bool{}
+// sessions at once: then those used in the last half hour count, and for a day the ones that wait for the user, that their
+// server is known to work on, or that the app lists.
+func open(tool string, all []transcript, running []process, tellsProcess bool, now time.Time, home string) (out []Session) {
+	type unmatched struct {
+		transcript
+		by *process
+	}
+	var left []unmatched
+	taken, servers := map[int32]bool{}, map[int32]bool{}
 	for _, t := range all {
-		if t.owner.pid != 0 && t.cwd != "" && !used[t.id] {
-			used[t.id] = true
+		if t.cwd == "" {
+			continue
+		}
+		if t.owner.pid != 0 {
+			taken[t.owner.pid] = true
 			out = append(out, t.session(tool, t.owner.pid, now))
+			continue
+		}
+		if t.runner.pid == 0 {
+			left = append(left, unmatched{t, nil})
+			continue
+		}
+		i := slices.IndexFunc(running, func(p process) bool { return p.has(t.runner.pid) && p.runs(t.runner.since) })
+		if i < 0 { // it was closed; an app lists it again when it's back
+			if t.app != "" {
+				if t.goesOn() {
+					t.endTurn(time.Time{})
+				}
+				left = append(left, unmatched{t, nil})
+			}
+			continue
+		}
+		p := running[i]
+		t.endTurnUnlessSince(p.started)
+		if p.kind != oneSession {
+			servers[p.pid] = true
+			left = append(left, unmatched{t, &p})
+		} else if !taken[p.pid] { // else it went on to a newer one
+			taken[p.pid] = true
+			t.app = "" // it was continued in a terminal
+			out = append(out, t.session(tool, p.pid, now))
 		}
 	}
 	byFolder := map[string][]process{}
 	var folders []string
-	var server time.Time // when the first of those that run them anywhere was started
 	for _, p := range running {
-		if p.cwd != anywhere && byFolder[p.cwd] == nil {
+		if p.kind == daemon || servers[p.pid] || taken[p.pid] || slices.ContainsFunc(p.programs, func(pid int32) bool { return taken[pid] }) {
+			continue
+		}
+		if byFolder[p.cwd] == nil {
 			folders = append(folders, p.cwd)
 		}
 		byFolder[p.cwd] = append(byFolder[p.cwd], p)
-		if p.cwd == anywhere || samePath(p.cwd, home) || strings.HasSuffix(strings.ToLower(p.cwd), `\system32`) {
-			if server.IsZero() || p.started.Before(server) {
-				server = p.started
-			}
-		}
 	}
 	sort.Strings(folders)
+	var anywhere time.Time // since when some run sessions of any folder
+	earlier := func(a, b time.Time) time.Time {
+		if a.IsZero() || b.Before(a) {
+			return b
+		}
+		return a
+	}
 	for _, cwd := range folders {
 		procs := byFolder[cwd]
-		since, left := procs[0].started, len(procs)
+		var since time.Time
 		for _, p := range procs {
-			if p.started.Before(since) {
-				since = p.started
-			}
+			since = earlier(since, p.started)
 		}
-		for _, t := range all {
-			if t.owner.pid != 0 && samePath(t.cwd, cwd) {
-				left--
-			}
-		}
+		free, used := len(procs), map[string]bool{}
 		for _, ofApp := range []bool{false, true} {
-			for _, t := range all {
-				if left <= 0 || (t.app != "") != ofApp || t.cwd == "" || used[t.id] || !samePath(t.cwd, cwd) || t.lastActivity.Before(since.Add(-5*time.Second)) {
+			for _, t := range left {
+				if free == 0 || (t.app != "") != ofApp || t.by != nil && t.by.kind == server || !samePath(t.cwd, cwd) ||
+					t.lastActivity.Before(since.Add(-5*time.Second)) {
 					continue
 				}
-				left--
+				free--
 				used[t.id] = true
-				t.app = "" // it was continued in a terminal
+				t.app = ""
 				pid := int32(0)
 				if len(procs) == 1 { // with several in one folder there's no telling which process is whose
 					pid = procs[0].pid
@@ -352,24 +395,38 @@ func open(tool string, all []transcript, running []process, now time.Time, home 
 				out = append(out, t.session(tool, pid, now))
 			}
 		}
+		left = slices.DeleteFunc(left, func(t unmatched) bool { return used[t.id] })
+		if !tellsProcess && free > 0 && (cwd == "/" || samePath(cwd, home) || strings.HasSuffix(strings.ToLower(cwd), `\system32`)) {
+			anywhere = earlier(anywhere, since)
+		}
 	}
-	if server.IsZero() {
-		return out
+	apps := anywhere
+	for _, t := range left {
+		if t.app != "" && t.by != nil {
+			apps = earlier(apps, t.by.started)
+		}
 	}
-	for _, t := range all {
-		if t.cwd == "" || used[t.id] {
+	for _, t := range left {
+		started, pid := anywhere, int32(0)
+		switch {
+		case t.by != nil:
+			started = t.by.started
+			if t.by.kind == server {
+				pid = t.by.pid
+			}
+		case t.app != "":
+			started = apps
+		}
+		if started.IsZero() && t.by == nil {
 			continue
 		}
-		used[t.id] = true
-		if t.lastActivity.Before(server.Add(-5*time.Second)) && t.goesOn() {
-			t.endTurn(time.Time{}) // it stopped with what ran it
-		}
+		t.endTurnUnlessSince(started)
 		most := 30 * time.Minute
-		if t.app != "" || len(t.asked) > 0 {
+		if t.app != "" || len(t.asked) > 0 || t.by != nil && len(t.pending) > 0 {
 			most = 24 * time.Hour
 		}
 		if now.Sub(t.lastActivity) < most {
-			out = append(out, t.session(tool, 0, now))
+			out = append(out, t.session(tool, pid, now))
 		}
 	}
 	return out
@@ -388,7 +445,7 @@ func (t transcript) session(tool string, pid int32, now time.Time) Session {
 		// Still going, unless it was stopped without a note: an agent rarely says nothing for ten minutes.
 		busy = busy || quiet < 10*time.Minute
 	}
-	s := Session{ID: tool + ":" + t.id, Tool: tool, PID: pid, SessionID: t.id, Folder: t.cwd, Title: t.title, Entrypoint: t.app, Group: t.group,
+	s := Session{ID: tool + ":" + t.id, Tool: tool, PID: pid, SessionID: t.id, Folder: t.cwd, Title: clean(t.title, 120), Entrypoint: t.app, Group: t.group,
 		Status: "idle", Since: millis(t.lastActivity), LastEvent: t.lastEvent, LastPrompt: t.lastPrompt, LastReply: t.lastReply,
 		LastActivity: millis(t.lastActivity)}
 	for _, q := range t.asked {

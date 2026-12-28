@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -61,9 +62,19 @@ func TestCline(t *testing.T) {
 				parent_session_id TEXT, is_subagent INTEGER, prompt TEXT, metadata_json TEXT, updated_at TEXT);
 			INSERT INTO sessions VALUES ('s1', 4711, '2026-01-02T10:00:00.000Z', NULL, '`+status+`', '/home/me/atlas-web', '', NULL, 0,
 				'<user_input mode="act">Fix the map</user_input>', '{"title":"Maps"}', '2026-01-02T10:00:09.000Z'),
+				('s3', 1e300, '2026-01-02T10:00:00.000Z', NULL, 'running', '/x', '/x', NULL, 0, 'x', '{}', '2026-01-02T10:00:10.000Z'),
 				('s2', 4711, '2026-01-02T10:00:00.000Z', '2026-01-02T10:00:00.000Z', 'failed', '/x', '/x', NULL, 0, 'x', '{}', '2026-01-02T10:00:10.000Z');`)
 		write(t, root, "data/sessions/s1/s1.messages.json", `{"messages":[`+messages+`]}`)
-		return only(t, cline(root))
+		write(t, root, "data/sessions/s2/s2.messages.json", `{"messages":[{"role":"user","content":"That's over"}]}`)
+		r, all := cline(root), []transcript{}
+		for _, file := range r.files() {
+			found, _ := r.read(file)
+			all = append(all, found...)
+		}
+		if all = r.complete(all); len(all) != 1 {
+			t.Fatalf("%+v", all)
+		}
+		return all[0]
 	}
 	x := read("running", "")
 	if x.lastPrompt != "Fix the map" || x.owner.pid != 4711 || x.owner.since.IsZero() || !x.goesOn() {
@@ -97,12 +108,15 @@ func TestPi(t *testing.T) {
 	custom := func(kind string) string {
 		return `{"type":"custom","customType":"` + kind + `","data":{"toolCallId":"c","toolName":"bash"},"timestamp":"2026-01-02T10:00:03Z"}`
 	}
+	result := `{"type":"message","timestamp":"2026-01-02T10:00:04Z","message":{"role":"toolResult","toolCallId":"c"}}`
 	call := says("toolUse", `{"type":"toolCall","id":"c","name":"bash","arguments":{"command":"make"}}`, "")
 	expect(t, read(call), "/home/me/atlas-web", "Maps", "Bash: make", &no)
 	asks(t, read(call, custom("tool_approval_requested")), approval, "Bash: make")
-	x := read(call, custom("tool_approval_requested"), custom("tool_approval_resolved"),
-		`{"type":"message","timestamp":"2026-01-02T10:00:04Z","message":{"role":"toolResult","toolCallId":"c"}}`)
+	x := read(call, custom("tool_approval_requested"), custom("tool_approval_resolved"), result)
 	asks(t, x, "", "")
+	inside := strings.Replace(custom("tool_approval_requested"), `"toolCallId":"c"`, `"toolCallId":"d","parentToolCallId":"c"`, 1)
+	asks(t, read(call, inside), approval, "bash")
+	asks(t, read(call, inside, result), "", "")
 	expect(t, x, "/home/me/atlas-web", "Maps", "", &no)
 	asks(t, read(says("toolUse", `{"type":"toolCall","id":"q","name":"ask","arguments":{"questions":[{"question":"Which map?"}]}}`, "")), answer, "Which map?")
 	expect(t, read(says("stop", `{"type":"text","text":"Done."}`, "")), "/home/me/atlas-web", "Maps", "", &yes)

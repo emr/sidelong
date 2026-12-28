@@ -17,8 +17,23 @@ type process struct {
 	name        string // what it's called: for a script, the script's name rather than that of node or python
 	exe         string
 	started     time.Time
-	cwd         string // only filled in by tools()
+	// Only filled in by tools():
+	cwd      string
+	kind     kind
+	programs []int32 // the programs it started, if it's their launcher
 }
+
+// kind: a process in a terminal has one session. A server has those of the app that started it, of any folder, and a daemon
+// those of whatever connects to it, such as the tool in a terminal.
+type kind int
+
+const (
+	oneSession kind = iota
+	server
+	daemon
+)
+
+func (p process) has(pid int32) bool { return p.pid == pid || slices.Contains(p.programs, pid) }
 
 // processes is a snapshot of the running programs. What's known of a process is kept while it runs.
 type processes struct {
@@ -107,31 +122,55 @@ func scriptName(program string, arguments []string) string {
 // alive: the process exists and started no later than the session did, so a reused pid doesn't count.
 func (p *processes) alive(pid int32, started time.Time) bool {
 	found, ok := p.byPID[pid]
-	return ok && (started.IsZero() || found.started.IsZero() || !found.started.After(started.Add(5*time.Second)))
+	return ok && found.runs(started)
+}
+
+func (p process) runs(session time.Time) bool {
+	return session.IsZero() || p.started.IsZero() || !p.started.After(session.Add(5*time.Second))
 }
 
 // tools returns the processes of the tool whose command is called one of `names`. A launcher and the program it starts
-// count once. One with the argument `server` stays in the folder where it happened to be started, whatever it works on.
-func (p *processes) tools(names []string, server string) (found []process) {
-	hits := map[int32]bool{}
+// count once. One with the argument `serves` is a server.
+func (p *processes) tools(names []string, serves string) (found []process) {
+	hits := map[int32]bool{} // whether it's a server
 	for pid, x := range p.byPID {
 		if slices.Contains(names, x.name) {
-			hits[pid] = true
+			hits[pid] = false
+			if serves != "" {
+				arguments, _ := (&ps.Process{Pid: pid}).CmdlineSlice()
+				hits[pid] = slices.Contains(arguments, serves)
+			}
 		}
 	}
-	for pid := range hits {
+	return p.grouped(hits, func(pid int32) string {
+		cwd, _ := (&ps.Process{Pid: pid}).Cwd()
+		return trimFolder(cwd)
+	})
+}
+
+func (p *processes) grouped(hits map[int32]bool, folder func(int32) string) (found []process) {
+	for pid, serves := range hits {
 		x := p.byPID[pid]
-		if hits[x.parent] {
-			continue
+		by, started := hits[x.parent]
+		if started && by == serves {
+			continue // of a launcher
 		}
 		// Other users' processes don't tell their folder.
-		if cwd, err := (&ps.Process{Pid: pid}).Cwd(); err == nil && cwd != "" {
-			x.cwd = trimFolder(cwd)
-			if arguments, err := (&ps.Process{Pid: pid}).CmdlineSlice(); server != "" && err == nil && slices.Contains(arguments, server) {
-				x.cwd = anywhere
-			}
-			found = append(found, x)
+		if x.cwd = folder(pid); x.cwd == "" {
+			continue
 		}
+		if _, hasParent := p.byPID[x.parent]; serves {
+			x.kind = server
+			if started || !hasParent || x.parent <= 1 { // the first one in a terminal starts the daemon
+				x.kind = daemon
+			}
+		}
+		for other, too := range hits {
+			if p.byPID[other].parent == pid && too == serves {
+				x.programs = append(x.programs, other)
+			}
+		}
+		found = append(found, x)
 	}
 	slices.SortFunc(found, func(a, b process) int { return int(a.pid - b.pid) })
 	return found

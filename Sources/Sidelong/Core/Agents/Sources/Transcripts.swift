@@ -157,8 +157,8 @@ struct GrokTranscripts: TranscriptReader {
         let open = ((try? JSONSerialization.jsonObject(with: data)) as? [Any])?.compactMap { $0 as? JSONObject } ?? []
         return transcripts.map { t in
             var t = t
-            if let o = open.last(where: { $0.string("session_id") == t.id }), let pid = o.double("pid"), let since = o.date("opened_at") {
-                t.process = .init(pid: Int32(clamping: Int(pid)), since: since)
+            if let o = open.last(where: { $0.string("session_id") == t.id }), let pid: Int32 = o.whole("pid"), let since = o.date("opened_at") {
+                t.process = .init(pid: pid, since: since)
             }
             return t
         }

@@ -32,15 +32,25 @@ func piFamily(tool, root string, commands ...string) reader {
 				return nil, true
 			}
 			t := transcript{id: first(header.str("id"), filepath.Base(file)), cwd: header.str("cwd"), title: first(title, header.str("title"))}
+			inside := map[string][]string{} // the calls that a call made; only that one has a result after a crash
 			lines(tail, func(o object) {
 				at, data := o.time("timestamp"), o.obj("data")
 				switch o.str("type") + "/" + o.str("customType") {
 				case "message/":
-					t.addPi(o.obj("message"), at)
+					message := o.obj("message")
+					t.addPi(message, at)
+					if message.str("role") == "toolResult" {
+						for _, call := range inside[message.str("toolCallId")] {
+							t.answered(call, at)
+						}
+					}
 				case "session_info/":
 					t.title = first(o.str("name"), t.title)
 				case "custom/tool_approval_requested":
 					call, text := data.str("toolCallId"), data.str("toolName")
+					if parent := data.str("parentToolCallId"); parent != "" {
+						inside[parent] = append(inside[parent], call)
+					}
 					if slices.ContainsFunc(t.pending, func(p pendingTool) bool { return p.id == call }) {
 						text = ""
 					}

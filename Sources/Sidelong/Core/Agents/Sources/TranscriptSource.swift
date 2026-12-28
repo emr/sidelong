@@ -20,6 +20,8 @@ struct Transcript: Equatable, Sendable {
     private(set) var asked: [Question] = []
     /// The process that has it open, for a tool that tells.
     var process: Process?
+    /// The process that worked on it last, and when, for a tool that only tells that.
+    var runner: Process?
     /// The app that runs it, for one outside a terminal, what that calls its project, and the link that opens it there.
     var app: String?
     var group: String?
@@ -69,7 +71,7 @@ struct Transcript: Equatable, Sendable {
 
     mutating func toolStarted(_ id: String?, _ name: String?, _ input: JSONObject, at date: Date?) {
         pending.append(PendingTool(id: id ?? "", summary: Self.summary(name ?? "tool", input), started: date))
-        lastEvent = .tool; turnOver = false
+        lastEvent = .tool; turnOver = false; failure = nil
         touch(date)
     }
 
@@ -87,7 +89,19 @@ struct Transcript: Equatable, Sendable {
         touch(date)
     }
 
+    /// Whatever went on before its process started stopped with an earlier one.
+    mutating func endTurn(unlessSince start: Date) {
+        if turnOver == false, lastActivity ?? .distantPast < start.addingTimeInterval(-5) { endTurn(at: nil) }
+    }
+
     mutating func touch(_ date: Date?) { lastActivity = date ?? lastActivity }
+
+    /// One of an app that was continued in a terminal is no longer the app's.
+    var inTerminal: Transcript {
+        var t = self
+        (t.app, t.link) = (nil, nil)
+        return t
+    }
 
     /// The words of a message: plain text, or the text blocks in a list of blocks.
     static func text(_ content: Any?) -> String? {
@@ -100,8 +114,8 @@ struct Transcript: Equatable, Sendable {
     }
 
     /// The question in the arguments of the tool that asks the user.
-    static func question(_ input: JSONObject) -> String {
-        input.objects("questions").first?.string("question") ?? input.string("question") ?? input.string("message") ?? ""
+    static func question(_ input: JSONObject) -> String? {
+        input.objects("questions").first?.string("question") ?? input.string("question") ?? input.string("message")
     }
 
     /// "Bash: npm test", "read_file: main.swift". Tools name their commands and arguments differently.
@@ -163,13 +177,14 @@ final class TranscriptSource: AgentSessionSource, @unchecked Sendable {
     func scan(_ processes: ProcessTable) -> [AgentSession] {
         let running = processes.tools(named: reader.commands, server: reader.server)
         guard !running.isEmpty || reader.tellsProcess else { return [] }   // costs nothing for tools that aren't in use
-        let transcripts = reader.complete(transcripts()).map { t in
-            guard let p = t.process, !processes.isAlive(p.pid, startedAt: p.since) else { return t }
+        let transcripts = reader.complete(transcripts()).compactMap { t -> Transcript? in
+            guard let p = t.process else { return t }
+            guard let start = processes.start(of: p.pid, sessionFrom: p.since) else { return nil }  // it crashed
             var t = t
-            t.process = nil     // it crashed
+            t.endTurn(unlessSince: start)
             return t
         }
-        return Self.sessions(tool, transcripts, running, now: Date())
+        return Self.sessions(tool, transcripts, running, tellsProcess: reader.tellsProcess, now: Date())
     }
 
     /// The latest transcripts, newest first. The folders are listed every 20 s, the files in use looked at every time.
@@ -198,32 +213,48 @@ final class TranscriptSource: AgentSessionSource, @unchecked Sendable {
 
     private func stamp(_ file: URL) -> AgentFiles.Stamp { AgentFiles.Stamp([file] + reader.companions(of: file)) }
 
-    /// Matches transcripts (newest first) with the running processes, where the tool doesn't tell: each process has one session
+    /// Matches transcripts (newest first) with the running processes. Where the tool doesn't tell, each process has one session
     /// in its folder, the latest one it has worked on. Editors and desktop apps run the tool outside any project, for many
-    /// sessions at once; then the ones used in the last half hour count, and for a day those that wait for an answer or that
-    /// the app lists.
-    static func sessions(_ tool: AITool, _ transcripts: [Transcript], _ running: [ToolProcess], now: Date,
+    /// sessions at once: then those used in the last half hour count, and for a day the ones that wait for the user, that their
+    /// server is known to work on, or that the app lists.
+    static func sessions(_ tool: AITool, _ transcripts: [Transcript], _ running: [ToolProcess], tellsProcess: Bool = false, now: Date,
                          home: String = AgentFiles.home.path) -> [AgentSession] {
-        let known = transcripts.filter { $0.cwd != nil }, told = known.filter { $0.process != nil }
-        var out = told.map { session(tool, $0, pid: $0.process?.pid, now: now) }, left = known.filter { $0.process == nil }
-        for (cwd, processes) in Dictionary(grouping: running, by: \.cwd).sorted(by: { $0.key < $1.key }) where cwd != ToolProcess.anywhere {
-            let since = processes.map(\.started).min()!.addingTimeInterval(-5), count = processes.count - told.filter { same($0.cwd!, cwd) }.count
-            let here = left.filter { same($0.cwd!, cwd) && $0.lastActivity ?? .distantPast >= since }
-            let mine = (here.filter { $0.app == nil } + here.filter { $0.app != nil }).prefix(max(count, 0))
-            // With several in one folder there's no telling which process is whose.
-            out += mine.map { t in
-                var t = t
-                (t.app, t.link) = (nil, nil)    // it was continued in a terminal
-                return session(tool, t, pid: processes.count == 1 ? processes[0].pid : nil, now: now)
-            }
-            left.removeAll { t in mine.contains { $0.id == t.id } }
+        var out: [AgentSession] = [], left: [(t: Transcript, by: ToolProcess?)] = [], taken: Set<Int32> = []
+        for var t in transcripts where t.cwd != nil {
+            if let p = t.process {
+                taken.insert(p.pid)
+                out.append(session(tool, t, pid: p.pid, now: now))
+            } else if let last = t.runner {
+                guard let p = running.first(where: { $0.has(last.pid) && $0.started <= last.since.addingTimeInterval(5) }) else {
+                    // It was closed. An app lists it again when it's back.
+                    if t.app != nil { t.endTurn(unlessSince: .distantFuture); left.append((t, nil)) }
+                    continue
+                }
+                t.endTurn(unlessSince: p.started)
+                guard p.kind == .one else { left.append((t, p)); continue }
+                guard taken.insert(p.pid).inserted else { continue }    // it went on to a newer one
+                out.append(session(tool, t.inTerminal, pid: p.pid, now: now))
+            } else { left.append((t, nil)) }
         }
-        guard let started = running.filter({ $0.cwd == ToolProcess.anywhere || $0.cwd == home }).map(\.started).min() else { return out }
-        for var t in left {
-            let last = t.lastActivity ?? .distantPast
-            if last < started.addingTimeInterval(-5), t.turnOver == false { t.endTurn(at: nil) }    // it stopped with what ran it
-            guard now.timeIntervalSince(last) < (t.app != nil || !t.asked.isEmpty ? 24 * 3600 : 30 * 60) else { continue }
-            out.append(session(tool, t, pid: nil, now: now))
+        let servers = Set(left.compactMap { $0.by?.pid })
+        let free = running.filter { p in p.kind != .daemon && !servers.contains(p.pid) && !taken.contains(where: p.has) }
+        var anywhere: [ToolProcess] = []
+        for (cwd, processes) in Dictionary(grouping: free, by: \.cwd).sorted(by: { $0.key < $1.key }) {
+            let since = processes.map(\.started).min()!.addingTimeInterval(-5)
+            let here = left.filter { $0.by?.kind != .server && same($0.t.cwd!, cwd) && $0.t.lastActivity ?? .distantPast >= since }.map(\.t)
+            let mine = (here.filter { $0.app == nil } + here.filter { $0.app != nil }).prefix(processes.count)
+            // With several in one folder there's no telling which process is whose.
+            out += mine.map { session(tool, $0.inTerminal, pid: processes.count == 1 ? processes[0].pid : nil, now: now) }
+            left.removeAll { l in mine.contains { $0.id == l.t.id } }
+            if !tellsProcess, cwd == "/" || cwd == home, mine.count < processes.count { anywhere += processes }
+        }
+        let apps = left.filter { $0.t.app != nil }.compactMap(\.by)
+        for (var t, by) in left {
+            guard let started = by?.started ?? (t.app == nil ? anywhere : anywhere + apps).map(\.started).min() else { continue }
+            t.endTurn(unlessSince: started)
+            let stays = t.app != nil || !t.asked.isEmpty || by != nil && !t.pending.isEmpty
+            guard now.timeIntervalSince(t.lastActivity ?? .distantPast) < (stays ? 24 * 3600 : 30 * 60) else { continue }
+            out.append(session(tool, t, pid: by?.kind == .server ? by?.pid : nil, now: now))
         }
         return out
     }
@@ -246,7 +277,7 @@ final class TranscriptSource: AgentSessionSource, @unchecked Sendable {
         // Some tools log a request also when it's approved right away, by a rule.
         let question = t.asked.first { now.timeIntervalSince($0.since ?? .distantPast) >= 2 }
         return AgentSession(id: "\(tool.id):\(t.id)", tool: tool, pid: pid, sessionId: t.id, cwd: t.cwd ?? "?",
-                            project: ProjectName.from(cwd: t.cwd ?? "?"), group: t.group, title: t.title, entrypoint: t.app, link: t.link,
+                            project: ProjectName.from(cwd: t.cwd ?? "?"), group: t.group, title: t.title.map { AgentText.clean($0, max: 120) }, entrypoint: t.app, link: t.link,
                             status: question != nil ? .waiting : busy ? .busy : .idle,
                             since: question.map { $0.since ?? t.lastActivity } ?? (busy ? t.turnStarted ?? t.lastActivity : t.lastActivity),
                             waitingFor: question?.kind.rawValue, pendingTool: question.map(\.text) ?? (busy ? t.pending.last?.summary : nil),

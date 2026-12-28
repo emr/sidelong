@@ -16,10 +16,25 @@ import (
 // object is JSON whose shape other programs decide, read leniently. As in Sidelong's Core/JSON.swift.
 type object map[string]any
 
-func (o object) str(key string) string     { s, _ := o[key].(string); return s }
-func (o object) obj(key string) object     { m, _ := o[key].(map[string]any); return m }
-func (o object) boolean(key string) bool   { b, _ := o[key].(bool); return b }
-func (o object) objs(key string) []object  { return objects(o[key]) }
+func (o object) str(key string) string    { s, _ := o[key].(string); return s }
+func (o object) obj(key string) object    { m, _ := o[key].(map[string]any); return m }
+func (o object) boolean(key string) bool  { b, _ := o[key].(bool); return b }
+func (o object) objs(key string) []object { return objects(o[key]) }
+
+// whole is a whole number, such as an id; 0 when it's none or too large.
+func (o object) whole(key string) int32 {
+	switch n := o[key].(type) {
+	case float64:
+		if n == float64(int32(n)) {
+			return int32(n)
+		}
+	case int64:
+		if n == int64(int32(n)) {
+			return int32(n)
+		}
+	}
+	return 0
+}
 func (o object) time(key string) time.Time { return parseTime(o[key]) }
 
 func objects(v any) (out []object) {

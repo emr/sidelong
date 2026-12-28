@@ -63,10 +63,18 @@ struct CodexTranscripts: TranscriptReader {
         // A session that went on in a second file has both; they come newest first.
         for t in transcripts where !all.contains(where: { $0.id == t.id }) { all.append(t) }
         addTitles(to: &all)
-        let quiet = all.filter { $0.turnOver == false && $0.asked.isEmpty && !$0.pending.isEmpty }.map(\.id)
-        for (id, wait) in CodexServer(root: root).waits(of: quiet) {
-            guard let wait, let i = all.firstIndex(where: { $0.id == id }), let call = all[i].pending.last else { continue }
-            all[i].ask(call.id, wait, nil, at: call.started)
+        let runners = CodexServer.runners(of: all.map(\.id), in: root), server = CodexServer(root: root), pid = server.pid
+        for i in all.indices { all[i].runner = runners[all[i].id] }
+        let open = all.filter { $0.turnOver == false && $0.runner != nil && $0.runner?.pid == pid }.map(\.id)
+        for (id, state) in server.states(of: open) {
+            guard let i = all.firstIndex(where: { $0.id == id }) else { continue }
+            switch state {
+            case .waiting(let kind) where all[i].asked.isEmpty:
+                let call = all[i].pending.last
+                all[i].ask(call?.id, kind, nil, at: call?.started ?? all[i].lastActivity)
+            case .idle: all[i].endTurn(at: nil)     // it was closed, or stopped without a note
+            default: break
+            }
         }
         return all
     }
@@ -85,7 +93,7 @@ struct CodexTranscripts: TranscriptReader {
             """, all.map(\.id)) ?? []
         for row in rows {
             guard let i = all.firstIndex(where: { $0.id == row.string("id") }) else { continue }
-            all[i].title = (row.string("name") ?? row.string("title")).map { AgentText.clean($0, max: 120) }
+            all[i].title = row.string("name") ?? row.string("title")
             all[i].group = row.string("project")
             if all[i].group != nil { all[i].app = Self.chatGPT }
             if all[i].app == Self.chatGPT { all[i].link = Self.link(all[i].id) }

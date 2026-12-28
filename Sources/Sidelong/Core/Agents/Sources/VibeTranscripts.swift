@@ -26,7 +26,8 @@ struct VibeTranscripts: TranscriptReader {
         else { return nil }     // it's being written
         // Those that another session started are part of it.
         guard metadata.string("parent_session_id") == nil else { return [] }
-        var t = Transcript(id: session.string("id") ?? file.deletingLastPathComponent().lastPathComponent)
+        let id = session.string("id").flatMap { $0.contains("/") ? nil : $0 }    // it's the name of a file as well
+        var t = Transcript(id: id ?? file.deletingLastPathComponent().lastPathComponent)
         t.cwd = metadata.string("cwd"); t.title = session.string("title") ?? session.string("preview")
         for part in companions(of: file) {
             guard let ends = JSONFile.ends(part, head: 0, tail: 256 << 10) else { continue }
@@ -75,7 +76,7 @@ struct VibeTranscripts: TranscriptReader {
         transcripts.map { t in
             var t = t
             let lock = JSONFile.object(logs.appendingPathComponent("active/\(t.id).lock.json"))
-            if let pid = lock?.double("process_id"), let since = lock?.date("acquired_at") { t.process = .init(pid: Int32(clamping: Int(pid)), since: since) }
+            if let pid: Int32 = lock?.whole("process_id"), let since = lock?.date("acquired_at") { t.process = .init(pid: pid, since: since) }
             return t
         }
     }

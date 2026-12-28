@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -59,7 +60,8 @@ func TestCodexServer(t *testing.T) {
 	root := t.TempDir()
 	database(t, filepath.Join(root, "logs_1.sqlite"), `
 		CREATE TABLE logs (id INTEGER PRIMARY KEY, ts INTEGER, ts_nanos INTEGER, thread_id TEXT, process_uuid TEXT);
-		INSERT INTO logs VALUES (1, 1, 0, 'a', 'pid:7:x'), (2, 1, 0, 'b', 'pid:7:x'), (3, 1, 0, 'c', 'pid:8:x');`)
+		INSERT INTO logs VALUES (1, 1, 0, 'a', 'pid:8:x'), (2, 2, 0, 'a', 'pid:7:x'), (3, 1, 0, 'b', 'pid:7:x'), (4, 1, 0, 'c', 'pid:8:x'),
+			(5, 1, 0, 'gone', 'pid:7:x'), (6, 1, 0, 'odd', 'x');`)
 	write(t, root, "app-server-daemon/daemon.pid", `{"pid":7}`)
 	short, err := os.MkdirTemp("", "s") // a socket's path can't be long
 	if err != nil {
@@ -92,8 +94,11 @@ func TestCodexServer(t *testing.T) {
 				return
 			}
 			status := object{"type": "active", "activeFlags": []string{"waitingOnApproval"}}
-			if message.obj("params").str("threadId") == "b" {
+			switch message.obj("params").str("threadId") {
+			case "b":
 				status["activeFlags"] = []string{}
+			case "gone":
+				status = object{"type": "notLoaded"}
 			}
 			if message["id"] != nil {
 				text, _ := json.Marshal(object{"id": message["id"], "result": object{"thread": object{"status": status}}})
@@ -101,9 +106,19 @@ func TestCodexServer(t *testing.T) {
 			}
 		}
 	}()
-	waits := codexWaits(root, []string{"a", "b", "c"})
-	if len(waits) != 1 || waits["a"] != approval {
-		t.Fatal(waits)
+	var all []transcript
+	for _, id := range []string{"a", "b", "c", "gone", "odd"} {
+		x := transcript{id: id}
+		x.prompt("Go", time.Unix(1, 0))
+		x.toolStarted("call", "shell", object{"command": "make"}, time.Unix(3, 0))
+		all = append(all, x)
+	}
+	got := ""
+	for _, x := range codex(root).complete(all) {
+		got += fmt.Sprint(x.id, x.runner.pid, x.runner.since.Unix() == 2, len(x.asked), x.isOver(), " ")
+	}
+	if got != "a7 true 1 false b7 false 0 false c8 false 0 false gone7 false 0 true odd0 false 0 false " {
+		t.Fatal(got)
 	}
 }
 
@@ -185,6 +200,14 @@ func TestWhatIsSent(t *testing.T) {
 	if s := x.session("codex", 0, now.Add(2*time.Second)); s.Status != "waiting" || s.WaitingFor != approval || s.PendingTool != "Bash: make" {
 		t.Fatalf("%+v", s)
 	}
+	x.title = strings.Repeat("map\n", 1000)
+	if s := x.session("codex", 0, now); len(s.Title) > 130 || strings.Contains(s.Title, "\n") {
+		t.Fatal(s.Title)
+	}
+	x.fail("Overloaded", now)
+	if x.toolStarted("c", "shell", nil, now); x.failure != "" {
+		t.Fatal("it went on")
+	}
 	x.fail("", now)
 	if s := x.session("codex", 0, now); s.Status != "busy" {
 		t.Fatalf("it may try again: %+v", s)
@@ -197,7 +220,7 @@ func TestWhatIsSent(t *testing.T) {
 	other.touch(now.Add(-time.Hour))
 	other.app = chatGPT
 	told.touch(now)
-	found := open("codex", []transcript{told, x, other}, []process{{pid: 7, cwd: anywhere, started: now.Add(-2 * time.Hour)}}, now, "/home/me")
+	found := open("codex", []transcript{told, x, other}, []process{{pid: 7, cwd: "/", started: now.Add(-2 * time.Hour)}}, false, now, "/home/me")
 	if len(found) != 3 || found[0].PID != 9 || found[1].PID != 0 || found[2].Entrypoint != chatGPT {
 		t.Fatalf("%+v", found)
 	}

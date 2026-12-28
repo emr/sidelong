@@ -1,17 +1,11 @@
 package sessions
 
 import (
-	"os"
 	"path/filepath"
 	"time"
 )
 
-func devinFolder() string {
-	if set := os.Getenv("DEVIN_SESSIONS_DIR"); set != "" {
-		return set
-	}
-	return dataFolder("devin/cli")
-}
+func devinFolder() string { return dataFolder("devin/cli") }
 
 // devin: its local sessions, ~/.local/share/devin/cli/sessions.db. It doesn't tell that it waits for an approval.
 func devin(root string) reader {

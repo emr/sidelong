@@ -2,6 +2,7 @@ package sessions
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -175,27 +176,94 @@ func TestWhichTranscriptsAreOpen(t *testing.T) {
 		return x
 	}
 	all := []transcript{made("new", "/home/me/a", 5*time.Second), made("other", "/home/me/b", 60*time.Second), made("old", "/home/me/a", 900*time.Second)}
-	found := open("codex", all, []process{{pid: 7, cwd: "/home/me/a", started: now.Add(-time.Hour)}}, now, "/home/me")
+	found := open("codex", all, []process{{pid: 7, cwd: "/home/me/a", started: now.Add(-time.Hour)}}, false, now, "/home/me")
 	if len(found) != 1 || found[0].ID != "codex:new" || found[0].PID != 7 || found[0].Status != "busy" {
 		t.Fatalf("%+v", found)
 	}
-	if found = open("codex", all, []process{{pid: 7, cwd: "/home/me/a", started: now.Add(time.Minute)}}, now.Add(time.Minute), "/home/me"); len(found) != 0 {
+	if found = open("codex", all, []process{{pid: 7, cwd: "/home/me/a", started: now.Add(time.Minute)}}, false, now.Add(time.Minute), "/home/me"); len(found) != 0 {
 		t.Fatalf("an old transcript is a new process's: %+v", found)
 	}
-	if found = open("codex", all, []process{{pid: 7, cwd: "/home/me", started: now}}, now, "/home/me"); len(found) != 3 {
+	if found = open("codex", all, []process{{pid: 7, cwd: "/home/me", started: now}}, false, now, "/home/me"); len(found) != 3 {
 		t.Fatalf("%+v", found)
+	}
+	if found = open("copilot-cli", all, []process{{pid: 7, cwd: "/home/me", started: now}}, true, now, "/home/me"); len(found) != 0 {
+		t.Fatalf("it would have told: %+v", found)
 	}
 	if !samePath(`C:\Work\App`, "c:/work/app") || samePath("/a", "/A") {
 		t.Fatal("paths")
 	}
 }
 
+func TestSessionsByTheProcessThatRanThem(t *testing.T) {
+	now := time.Now()
+	started := now.Add(-25 * time.Hour)
+	made := func(id, cwd string, ago time.Duration, pid int32, over bool) transcript {
+		x := transcript{id: id, runner: owner{pid, now.Add(-ago)}}
+		x.prompt("Go", now.Add(-ago))
+		if x.cwd = cwd; over {
+			x.endTurn(time.Time{})
+		}
+		return x
+	}
+	asking := func(pid int32, ago time.Duration) transcript {
+		x := made("asking", "/home/me/a", ago, pid, false)
+		x.ask("q", answer, "Which map?", now.Add(-ago))
+		return x
+	}
+	again := asking(7, time.Hour)
+	again.runner.since = now
+	app, back := asking(7, 2*time.Hour), made("b", "/home/me/b", 0, 9, true)
+	app.app, back.app = chatGPT, chatGPT
+	for name, c := range map[string]struct {
+		all     []transcript
+		running []process
+		want    string
+	}{
+		"closed, though another runs": {[]transcript{asking(7, time.Minute)}, []process{{pid: 9, cwd: "/", started: started}}, ""},
+		"another has its number":      {[]transcript{asking(7, time.Minute)}, []process{{pid: 7, cwd: "/home/me/a", started: now.Add(-20 * time.Second)}}, ""},
+		"a launcher and its program":  {[]transcript{asking(7, time.Minute)}, []process{{pid: 6, cwd: "/x", started: started, programs: []int32{7}}}, "asking 6 waiting,"},
+		"opened again since":          {[]transcript{again}, []process{{pid: 7, cwd: "/home/me/a", started: now.Add(-20 * time.Second)}}, "asking 7 idle,"},
+		"a terminal's latest": {[]transcript{made("new", "/home/me/a", 0, 7, true), made("old", "/home/me/b", time.Minute, 7, true)},
+			[]process{{pid: 7, cwd: "/home/me/a", started: started}}, "new 7 idle,"},
+		"a server's": {[]transcript{made("a", "/home/me/b", time.Minute, 7, true), asking(7, 2*time.Hour), made("old", "/home/me/a", 2*time.Hour, 7, true), made("closed", "/home/me/a", 0, 0, true)},
+			[]process{{pid: 7, cwd: "/home/me/a", started: started, kind: server}}, "a 7 idle,asking 7 waiting,"},
+		"a daemon's, with and without a terminal": {[]transcript{made("a", "/home/me/a", time.Minute, 7, true), made("b", "/home/me/b", time.Minute, 7, true)},
+			[]process{{pid: 7, cwd: "/home/me/b", started: started, kind: daemon}, {pid: 8, cwd: "/home/me/a", started: started}}, "a 8 idle,b 0 idle,"},
+		"an app that's back": {[]transcript{back, app}, []process{{pid: 9, cwd: "/x", started: now.Add(-time.Minute), kind: server}}, "b 9 idle,asking 0 idle,"},
+		"an app that isn't":  {[]transcript{app}, []process{{pid: 9, cwd: "/x", started: now.Add(-time.Minute), kind: server}}, ""},
+		"started at the top": {[]transcript{made("a", "/", 2*time.Hour, 0, true), made("closed", "/home/me/a", 0, 0, true)}, []process{{pid: 7, cwd: "/", started: started}}, "a 7 idle,"},
+	} {
+		got := ""
+		for _, s := range open("codex", c.all, c.running, false, now, "/home/me") {
+			got += fmt.Sprintf("%s %d %s,", s.SessionID, s.PID, s.Status)
+		}
+		if got != c.want {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+}
+
+func TestLaunchersAndDaemons(t *testing.T) {
+	procs := newProcesses()
+	for _, x := range []process{{pid: 1}, {pid: 2, parent: 1}, {pid: 10, parent: 2}, {pid: 11, parent: 10}, {pid: 12, parent: 11}, {pid: 20, parent: 2}, {pid: 21, parent: 20}, {pid: 30, parent: 1}} {
+		procs.byPID[x.pid] = x
+	}
+	got := ""
+	for _, x := range procs.grouped(map[int32]bool{10: false, 11: false, 12: true, 20: true, 21: true, 30: true}, func(int32) string { return "/x" }) {
+		got += fmt.Sprintln(x.pid, x.kind == server, x.kind == daemon, x.programs)
+	}
+	if got != "10 false false [11]\n12 false true []\n20 true false [21]\n30 false true []\n" {
+		t.Fatal(got)
+	}
+}
+
 func TestNames(t *testing.T) {
 	for want, arguments := range map[string][]string{
-		"gemini":    {"node", "/usr/bin/gemini"},
-		"tool":      {"node", "--flag", "/x/node_modules/@acme/tool/dist/index.js"},
-		"kimi-code": {"kimi-code"},
-		"qwen":      {`C:\node.exe`, `C:\npm\node_modules\qwen\cli.js`},
+		"gemini":          {"node", "/usr/bin/gemini"},
+		"tool":            {"node", "--flag", "/x/node_modules/@acme/tool/dist/index.js"},
+		"kimi-code":       {"kimi-code"},
+		"pi-coding-agent": {"node", `C:\npm\node_modules\@earendil-works\pi-coding-agent\dist\bundle\cli.js`},
+		"qwen":            {`C:\node.exe`, `C:\npm\node_modules\qwen\cli.js`},
 	} {
 		if got := scriptName("node", arguments); got != want {
 			t.Errorf("%v is %q", arguments, got)

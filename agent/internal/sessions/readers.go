@@ -21,7 +21,7 @@ func readers() []reader {
 		copilot(folder("COPILOT_HOME", ".copilot")), grok(folder("GROK_HOME", ".grok")), droid(folder("", ".factory/sessions")),
 		amp(dataFolder("amp/threads")), kimi(folder("KIMI_CODE_HOME", ".kimi-code")),
 		openCode(dataFolder("opencode")), kilo(dataFolder("kilo")), goose(gooseFolder()), cline(folder("CLINE_DIR", ".cline")),
-		piFamily("pi", filepath.Join(folder("PI_CODING_AGENT_DIR", ".pi/agent"), "sessions"), "pi"),
+		piFamily("pi", filepath.Join(folder("PI_CODING_AGENT_DIR", ".pi/agent"), "sessions"), "pi", "pi-coding-agent"),
 		piFamily("oh-my-pi", folder("", ".omp/agent/sessions"), "omp"),
 		piFamily("auggie", folder("", ".augment/sessions-v2"), "auggie", "auggie-v2"),
 		devin(devinFolder()), vibe(folder("VIBE_HOME", ".vibe")),
@@ -305,8 +305,8 @@ func grok(root string) reader {
 			json.Unmarshal(data, &open)
 			for _, o := range objects(open) {
 				for i := range all {
-					if pid, _ := o["pid"].(float64); pid > 0 && all[i].id == o.str("session_id") {
-						all[i].owner = owner{int32(pid), o.time("opened_at")}
+					if pid := o.whole("pid"); pid > 0 && all[i].id == o.str("session_id") {
+						all[i].owner = owner{pid, o.time("opened_at")}
 					}
 				}
 			}

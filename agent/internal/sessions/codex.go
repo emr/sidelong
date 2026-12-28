@@ -94,17 +94,26 @@ func codex(root string) reader {
 				}
 			}
 			codexTitles(root, all)
-			var quiet []string
+			codexRunners(root, all)
+			server := readObject(filepath.Join(root, "app-server-daemon", "daemon.pid")).whole("pid")
+			var open []string
 			for _, t := range all {
-				if t.goesOn() && len(t.asked) == 0 && len(t.pending) > 0 {
-					quiet = append(quiet, t.id)
+				if t.goesOn() && server != 0 && t.runner.pid == server {
+					open = append(open, t.id)
 				}
 			}
-			waits := codexWaits(root, quiet)
+			states := codexStates(root, open)
 			for i := range all {
-				if kind := waits[all[i].id]; kind != "" {
-					call := all[i].pending[len(all[i].pending)-1]
-					all[i].ask(call.id, kind, "", call.started)
+				t := &all[i]
+				switch state := states[t.id]; {
+				case state == idle: // it was closed, or stopped without a note
+					t.endTurn(time.Time{})
+				case (state == approval || state == answer) && len(t.asked) == 0:
+					call := pendingTool{started: t.lastActivity}
+					if n := len(t.pending); n > 0 {
+						call = t.pending[n-1]
+					}
+					t.ask(call.id, state, "", call.started)
 				}
 			}
 			return all
@@ -149,7 +158,7 @@ func codexTitles(root string, all []transcript) {
 			if all[i].id != row.str("id") {
 				continue
 			}
-			all[i].title = clean(first(row.str("name"), row.str("title")), 120)
+			all[i].title = first(row.str("name"), row.str("title"))
 			if all[i].group = row.str("project"); all[i].group != "" {
 				all[i].app = chatGPT
 			}
@@ -170,16 +179,42 @@ func newestDatabase(root, name string) (newest string) {
 	return newest
 }
 
-// codexWaits asks the server that runs Codex's sessions for what its logs don't tell: which of these waits for the user, and
-// for what. It speaks JSON-RPC in WebSocket messages on a socket in Codex's folder. This only asks for the state of sessions,
-// and never loads, continues or answers one.
-func codexWaits(root string, sessions []string) map[string]string {
-	var mine []string
-	for _, id := range sessions {
-		if codexServes(root, id) {
-			mine = append(mine, id)
+// codexRunners adds the process that wrote each session's latest log line, and when. Older versions don't log that.
+func codexRunners(root string, all []transcript) {
+	file := newestDatabase(root, "logs")
+	if file == "" || len(all) == 0 {
+		return
+	}
+	db, err := openDatabase(file)
+	if err != nil {
+		return
+	}
+	defer db.Close()
+	for i := range all {
+		rows, ok := query(db, "SELECT process_uuid AS process, ts FROM logs WHERE thread_id = ? ORDER BY ts DESC, ts_nanos DESC, id DESC LIMIT 1", all[i].id)
+		if !ok {
+			return
+		}
+		if len(rows) == 0 {
+			continue
+		}
+		// "pid:4711:<a random id>"
+		if parts := strings.Split(rows[0].str("process"), ":"); len(parts) == 3 {
+			if pid, err := strconv.ParseInt(parts[1], 10, 32); err == nil {
+				all[i].runner = owner{int32(pid), rows[0].time("ts")}
+			}
 		}
 	}
+}
+
+// A state besides approval and answer. Of one that's at work there's nothing to say.
+const idle = "idle"
+
+// codexStates asks the server in the background that runs the sessions of Codex in a terminal for what the logs don't tell:
+// which of them wait for the user, and for what. It speaks JSON-RPC in WebSocket messages on a socket in Codex's folder. This
+// only asks for the state of sessions, and never loads, continues or answers one. The server's first client gives its requests
+// to OpenAI their name, so ask only for sessions that Codex itself has there.
+func codexStates(root string, mine []string) map[string]string {
 	if len(mine) == 0 {
 		return nil
 	}
@@ -221,29 +256,30 @@ func codexWaits(root string, sessions []string) map[string]string {
 	for i, id := range mine {
 		send(object{"id": i + 1, "method": "thread/read", "params": object{"threadId": id}})
 	}
-	waits, open := map[string]string{}, len(mine)
+	states, open := map[string]string{}, len(mine)
 	for open > 0 {
 		message, err := receive(in)
 		if err != nil {
 			break
 		}
-		id, isNumber := message["id"].(float64)
+		id := int(message.whole("id"))
 		// Its own requests and events have a method.
-		if message["method"] != nil || !isNumber || id < 1 || int(id) > len(mine) {
+		if message["method"] != nil || id < 1 || id > len(mine) {
 			continue
 		}
 		open--
-		if status := message.obj("result").obj("thread").obj("status"); status.str("type") == "active" {
-			flags, _ := status["activeFlags"].([]any)
-			switch {
-			case slices.Contains(flags, any("waitingOnApproval")):
-				waits[mine[int(id)-1]] = approval
-			case slices.Contains(flags, any("waitingOnUserInput")):
-				waits[mine[int(id)-1]] = answer
-			}
+		status := message.obj("result").obj("thread").obj("status")
+		flags, _ := status["activeFlags"].([]any)
+		switch kind := status.str("type"); {
+		case kind == "idle" || kind == "notLoaded" || kind == "systemError":
+			states[mine[id-1]] = idle
+		case kind == "active" && slices.Contains(flags, any("waitingOnApproval")):
+			states[mine[id-1]] = approval
+		case kind == "active" && slices.Contains(flags, any("waitingOnUserInput")):
+			states[mine[id-1]] = answer
 		}
 	}
-	return waits
+	return states
 }
 
 // receive reads the next WebSocket message.
@@ -285,21 +321,4 @@ func receive(in *bufio.Reader) (object, error) {
 			return parseObject(text), nil
 		}
 	}
-}
-
-// codexServes tells whether a session's latest log lines are the server's. Its first client gives the server's requests to
-// OpenAI their name, so nothing connects before Codex itself has.
-func codexServes(root, session string) bool {
-	pid, _ := readObject(filepath.Join(root, "app-server-daemon", "daemon.pid"))["pid"].(float64)
-	file := newestDatabase(root, "logs")
-	if pid == 0 || file == "" {
-		return false
-	}
-	db, err := openDatabase(file)
-	if err != nil {
-		return false
-	}
-	defer db.Close()
-	rows, _ := query(db, "SELECT process_uuid AS process FROM logs WHERE thread_id = ? ORDER BY ts DESC, ts_nanos DESC, id DESC LIMIT 1", session)
-	return len(rows) > 0 && strings.HasPrefix(rows[0].str("process"), fmt.Sprintf("pid:%d:", int(pid)))
 }

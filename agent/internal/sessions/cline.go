@@ -4,58 +4,50 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 )
 
 // cline, in a terminal or an editor: ~/.cline/data/db/sessions.db has its sessions with their state and process, and
 // ~/.cline/data/sessions/<session>/<session>.messages.json what was said.
 func cline(root string) reader {
+	isDatabase := hasExt(".db")
 	// It tells which sessions are open. Its background process doesn't belong to one, so there are no commands.
-	return reader{tool: "cline", companions: writeAheadLog, tellsProcess: true,
-		files: func() []string {
-			hits, _ := filepath.Glob(filepath.Join(root, "data", "db", "sessions.db"))
-			return hits
+	return reader{tool: "cline", tellsProcess: true,
+		companions: func(file string) []string {
+			if isDatabase(file) {
+				return writeAheadLog(file)
+			}
+			return nil
 		},
-		read: func(file string) (found []transcript, ok bool) {
-			db, err := openDatabase(file)
-			if err != nil {
-				return nil, false
+		files: func() []string {
+			database := filepath.Join(root, "data", "db", "sessions.db")
+			if !exists(database) {
+				return nil
 			}
-			defer db.Close()
-			rows, ok := query(db, `SELECT session_id, pid, started_at, updated_at, status, cwd, workspace_root, prompt, metadata_json AS metadata
-				FROM sessions WHERE ended_at IS NULL AND is_subagent = 0 AND parent_session_id IS NULL ORDER BY updated_at DESC LIMIT 10`)
-			for _, s := range rows {
-				pid, _ := s["pid"].(int64)
-				t := transcript{id: s.str("session_id"), cwd: first(s.str("cwd"), s.str("workspace_root")),
-					title: parseObject([]byte(s.str("metadata"))).str("title"), owner: owner{int32(pid), s.time("started_at")}}
-				at := s.time("updated_at")
-				t.prompt(clinePrompt(s.str("prompt")), s.time("started_at"))
-				switch s.str("status") {
-				case "running":
-					t.touch(at)
-				case "pending":
-					t.ask("", approval, "", at)
-				default:
-					t.endTurn(at)
-				}
-				found = append(found, t)
+			said, _ := filepath.Glob(filepath.Join(root, "data", "sessions", "*", "*.messages.json"))
+			return append(said, database)
+		},
+		read: func(file string) ([]transcript, bool) {
+			if isDatabase(file) {
+				return clineStates(file)
 			}
-			return found, ok
+			return clineMessages(file)
 		},
 		// The database doesn't change with every message.
-		complete: func(all []transcript) []transcript {
-			for i, state := range all {
-				file := filepath.Join(root, "data", "sessions", state.id, state.id+".messages.json")
-				if info, err := os.Stat(file); err != nil || info.Size() > 8<<20 {
+		complete: func(all []transcript) (open []transcript) {
+			for _, state := range all {
+				if state.owner.pid == 0 {
 					continue
 				}
-				messages := readObject(file).objs("messages")
-				if len(messages) == 0 {
+				i := slices.IndexFunc(all, func(t transcript) bool { return t.id == state.id && t.owner.pid == 0 })
+				if i < 0 {
+					open = append(open, state)
 					continue
 				}
-				t := state
-				t.pending, t.asked = nil, nil
-				for _, m := range messages[max(0, len(messages)-12):] {
-					t.addCline(m)
+				t := all[i]
+				t.cwd, t.title, t.owner, t.lastPrompt = state.cwd, state.title, state.owner, first(t.lastPrompt, state.lastPrompt)
+				if t.turnOver == nil {
+					t.turnOver = state.turnOver
 				}
 				if state.isOver() {
 					if !t.isOver() {
@@ -68,10 +60,61 @@ func cline(root string) reader {
 					}
 					t.ask(id, approval, "", state.asked[0].since)
 				}
-				all[i] = t
+				open = append(open, t)
 			}
-			return all
+			return open
 		}}
+}
+
+// clineStates reads the open sessions, with their processes.
+func clineStates(file string) (found []transcript, ok bool) {
+	db, err := openDatabase(file)
+	if err != nil {
+		return nil, false
+	}
+	defer db.Close()
+	rows, ok := query(db, `SELECT session_id, pid, started_at, updated_at, status, cwd, workspace_root, prompt, metadata_json AS metadata
+		FROM sessions WHERE ended_at IS NULL AND is_subagent = 0 AND parent_session_id IS NULL ORDER BY updated_at DESC LIMIT 10`)
+	for _, s := range rows {
+		pid := s.whole("pid")
+		if pid == 0 {
+			continue
+		}
+		t := transcript{id: s.str("session_id"), cwd: first(s.str("cwd"), s.str("workspace_root")),
+			title: parseObject([]byte(s.str("metadata"))).str("title"), owner: owner{pid, s.time("started_at")}}
+		at := s.time("updated_at")
+		t.prompt(clinePrompt(s.str("prompt")), s.time("started_at"))
+		switch s.str("status") {
+		case "running":
+			t.touch(at)
+		case "pending":
+			t.ask("", approval, "", at)
+		default:
+			t.endTurn(at)
+		}
+		found = append(found, t)
+	}
+	return found, ok
+}
+
+// clineMessages reads what was said last in a session.
+func clineMessages(file string) ([]transcript, bool) {
+	if info, err := os.Stat(file); err != nil || info.Size() > 8<<20 {
+		return nil, true
+	}
+	o := readObject(file)
+	if o == nil {
+		return nil, false // it's being written
+	}
+	messages := o.objs("messages")
+	if len(messages) == 0 {
+		return nil, true
+	}
+	t := transcript{id: filepath.Base(filepath.Dir(file))}
+	for _, m := range messages[max(0, len(messages)-12):] {
+		t.addCline(m)
+	}
+	return []transcript{t}, true
 }
 
 func (t *transcript) addCline(m object) {

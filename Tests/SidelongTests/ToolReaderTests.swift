@@ -58,11 +58,13 @@ final class ToolReaderTests: XCTestCase {
                 parent_session_id TEXT, is_subagent INTEGER, prompt TEXT, metadata_json TEXT, updated_at TEXT);
             INSERT INTO sessions VALUES ('s1', 4711, '2026-01-02T10:00:00.000Z', \(ended), '\(status)', '/Users/me/atlas-web', '/Users/me/atlas-web',
                 NULL, 0, '<user_input mode="act">Fix the map</user_input>', '{"title":"Maps"}', '2026-01-02T10:00:09.000Z');
+            INSERT INTO sessions VALUES ('s3', 1e300, '2026-01-02T10:00:00.000Z', NULL, 'running', '/x', '/x', NULL, 0, 'x', '{}', '2026-01-02T10:00:09.000Z');
             INSERT INTO sessions VALUES ('s2', 4711, '2026-01-02T10:00:00.000Z', NULL, 'running', '/x', '/x', 's1', 1, 'x', '{}', '2026-01-02T10:00:09.000Z');
             """)
+        try home.write("data/sessions/s2/s2.messages.json", #"{"messages":[{"role":"user","ts":1,"content":"Help the other one"}]}"#)
         if !messages.isEmpty { try home.write("data/sessions/s1/s1.messages.json", #"{"messages":[\#(messages.joined(separator: ","))]}"#) }
         let reader = ClineTranscripts(root: home.url)
-        return reader.complete(try XCTUnwrap(reader.read(try XCTUnwrap(reader.files().first))))
+        return reader.complete(reader.files().filter(AgentFiles.exists).flatMap { reader.read($0) ?? [] })
     }
 
     func testCline() throws {
@@ -107,7 +109,9 @@ final class ToolReaderTests: XCTestCase {
             #"{"type":"message","timestamp":"2026-01-02T10:00:02Z","message":{"role":"assistant","content":[\#(content)],"stopReason":"\#(stop)"\#(more)}}"#
         }
         let call = assistant("toolUse", #"{"type":"toolCall","id":"c","name":"bash","arguments":{"command":"make"}}"#)
-        func custom(_ type: String) -> String { #"{"type":"custom","customType":"\#(type)","data":{"toolCallId":"c","toolName":"bash"},"timestamp":"2026-01-02T10:00:03Z"}"# }
+        func custom(_ type: String, _ data: String = #""toolCallId":"c""#) -> String {
+            #"{"type":"custom","customType":"\#(type)","data":{\#(data),"toolName":"bash"},"timestamp":"2026-01-02T10:00:03Z"}"#
+        }
         let result = #"{"type":"message","timestamp":"2026-01-02T10:00:04Z","message":{"role":"toolResult","toolCallId":"c"}}"#
         var t = try pi(call)
         XCTAssertEqual([t.title, t.lastPrompt, t.cwd], ["Maps", "Fix the map", "/Users/me/atlas-web"])
@@ -116,6 +120,9 @@ final class ToolReaderTests: XCTestCase {
         t = try pi(call, custom("tool_approval_requested"), custom("tool_approval_resolved"), result)
         XCTAssertEqual(t.asked, [])
         XCTAssertEqual(t.turnOver, false)
+        let inside = custom("tool_approval_requested", #""toolCallId":"d","parentToolCallId":"c""#)
+        XCTAssertEqual(try pi(call, inside).asked.map(\.text), ["bash"])
+        XCTAssertEqual(try pi(call, inside, result).asked, [])
         XCTAssertEqual(try pi(assistant("toolUse", #"{"type":"toolCall","id":"q","name":"ask","arguments":{"questions":[{"id":"a","question":"Which map?"}]}}"#)).asked.map(\.text), ["Which map?"])
         t = try pi(call, result, assistant("stop", #"{"type":"text","text":"Done."}"#))
         XCTAssertEqual(t.turnOver, true)
