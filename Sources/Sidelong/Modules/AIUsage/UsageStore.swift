@@ -171,7 +171,7 @@ final class UsageStore: ObservableObject {
     /// Tokens a tool used on this Mac in the window its limit covers. Nil when that isn't known, or when the limit is for
     /// one model only.
     func usage(for limit: UsageLimit) -> Totals? {
-        guard let start = limit.windowStart, start < Date(), !limit.id.contains(":"), limit.tool != .gemini,   // whose limits are all for one model
+        guard let start = limit.windowStart, start < Date(), !limit.isForOneModel, limit.tool != .gemini,   // whose limits are all for one model
               entries.contains(where: { $0.tool == limit.tool }) else { return nil }
         var t = Totals()
         for e in entries.reversed() {
@@ -185,7 +185,7 @@ final class UsageStore: ObservableObject {
     var menuBarLimits: [UsageLimit] {
         let current = entries.last { e in limits.contains { $0.tool == e.tool } }?.tool
         guard let tool = limits.first(where: { $0.tool == current }) ?? limits.first else { return [] }
-        let known = tool.limits.filter { $0.usedPercent != nil && !$0.id.contains(":") }
+        let known = tool.limits.filter { $0.usedPercent != nil && !$0.isForOneModel }
         return known.count > 2 ? [known[0], known[1]] : known
     }
 

@@ -21,11 +21,6 @@ extension AIUsageModule {
     var work: WorkLog { WorkLog(logged: store.worked) }
 }
 
-extension LimitPace {
-    /// It's used up, or will be within the hour.
-    func isUrgent(now: Date) -> Bool { runsOut.map { $0.timeIntervalSince(now) < 3600 } ?? (warning != nil) }
-}
-
 /// Every plan limit as a bar that fills up. The mark on it is how much of the time has gone: past it, a limit is used faster
 /// than time passes, and coral if it would run out before the reset.
 private struct LimitsCard: View {
@@ -73,13 +68,6 @@ private struct LimitsCard: View {
         }
         .padding(18)
     }
-}
-
-extension UsageLimit {
-    var key: String { "\(tool.id):\(id)" }
-    /// The same limit is news again after each reset, which some tools give a little differently every time. Most are at a full
-    /// or half hour, so the hours that are told apart here start at another time.
-    var window: String { key + (resetsAt.map { "|\(Int((($0.timeIntervalSince1970 + 1000) / 3600).rounded(.down)))" } ?? "") }
 }
 
 private struct LimitMeter: View {
