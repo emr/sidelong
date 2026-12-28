@@ -50,9 +50,6 @@ final class DisplaysModule: MonitorModule, ObservableObject {
             .sink { [weak self] _ in self?.workspaceTurned() }.store(in: &workspaceChanges)
     }
 
-    /// What to call a computer of the workspace that this Mac joined.
-    func name(_ c: AgentMessage.Workspace.Computer) -> String { member.isThisMac(c.id) ? "This Mac" : c.name }
-
     /// The setup lies in front while the user is at it.
     var cards: [BoardCard] {
         if store.isSettingUp {
@@ -149,22 +146,8 @@ final class DisplaysModule: MonitorModule, ObservableObject {
             return levels.changeBrightness(ofAll: path.count == 2) { DeskLight.parse(path[1], from: $0) }
         }
         guard path.count == 2, path[0] == "switch" else { return false }
-        if isMember { return switchMember(to: path[1].lowercased()) }
+        if isMember { return devices.handle(path[1]) }
         if workspace.isActive { return workspace.handle(path[1]) }
         return shared.handle(path[1])
-    }
-
-    /// A computer's button while this Mac is in another one's workspace.
-    func switchMember(to computer: ComputerID) {
-        // Without the main Mac, this one can only bring the monitors here.
-        if member.isConnected { member.move(to: computer) } else if member.isThisMac(computer) { devices.take() }
-    }
-
-    private func switchMember(to name: String) -> Bool {
-        let all = member.computers
-        guard let c = name == "mac" ? all.first(where: { member.isThisMac($0.id) }) : all.first(where: { $0.name.lowercased() == name })
-            ?? (name == "pc" ? all.first { $0.os != "mac" && $0.isOn } ?? all.first { $0.os != "mac" } : nil) else { return false }
-        switchMember(to: c.id)
-        return true
     }
 }

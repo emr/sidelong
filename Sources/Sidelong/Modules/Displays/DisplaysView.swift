@@ -316,7 +316,7 @@ struct DisplaysMenuItems: View {
     var body: some View {
         if module.isMember {
             ForEach(module.member.computers) { c in
-                Button("Switch to \(module.name(c))") { module.switchMember(to: c.id) }
+                Button("Switch to \(module.member.name(of: c))") { module.devices.switchTo(c.id) }
                     .disabled(module.member.workspace?.current == c.id || !module.member.isConnected && !module.member.isThisMac(c.id))
             }
         } else if module.workspace.isActive {
