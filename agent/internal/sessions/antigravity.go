@@ -10,7 +10,7 @@ import (
 // antigravity, in a terminal: ~/.gemini/antigravity-cli/conversations/<session>.db, with a protocol buffer for each step.
 // conversation_summaries.db next to that folder has the titles. Older sessions are encrypted (.pb), so they don't show.
 func antigravity(root string) reader {
-	return reader{tool: "antigravity", commands: []string{"agy"}, server: "server", companions: writeAheadLog,
+	return reader{tool: "antigravity", commands: []string{"agy"}, servers: []string{"server"}, companions: writeAheadLog,
 		files: func() []string { hits, _ := filepath.Glob(filepath.Join(root, "conversations", "*.db")); return hits },
 		read: func(file string) ([]transcript, bool) {
 			db, err := openDatabase(file)

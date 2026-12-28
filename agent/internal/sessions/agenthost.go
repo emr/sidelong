@@ -18,8 +18,16 @@ import (
 func hostFiles(roots ...string) (found []string) {
 	for _, root := range roots {
 		for _, inside := range []string{"", "backends/*", "hosts/*"} {
-			hits, _ := filepath.Glob(filepath.Join(root, filepath.FromSlash(inside), "sessions", "*", "session.sqlite"))
-			found = append(found, hits...)
+			hosts, _ := filepath.Glob(filepath.Join(root, filepath.FromSlash(inside), "sessions"))
+			for _, sessions := range hosts {
+				helpers, _ := hostSubagents(filepath.Dir(sessions))
+				hits, _ := filepath.Glob(filepath.Join(sessions, "*", "session.sqlite"))
+				for _, file := range hits {
+					if !helpers[filepath.Base(filepath.Dir(file))] {
+						found = append(found, file)
+					}
+				}
+			}
 		}
 	}
 	return found
@@ -32,7 +40,8 @@ func hostCompanions(file string) []string {
 func readHost(file string) ([]transcript, bool) {
 	folder := filepath.Dir(file)
 	meta := readObject(filepath.Join(folder, "meta.json"))
-	if meta == nil {
+	helpers, ok := hostSubagents(filepath.Dir(filepath.Dir(folder)))
+	if meta == nil || !ok {
 		return nil, false
 	}
 	db, err := openDatabase(file)
@@ -41,7 +50,7 @@ func readHost(file string) ([]transcript, bool) {
 	}
 	defer db.Close()
 	id, root := filepath.Base(folder), meta.str("latestRootBlobIdHex")
-	if root == "" || isHostSubagent(id, folder) {
+	if root == "" || helpers[id] {
 		return nil, true
 	}
 	blobs := hostBlobs{db: db}
@@ -213,21 +222,25 @@ func (t *transcript) startHost(id, name string, input object, at time.Time) {
 	}
 }
 
-// isHostSubagent: the host has the chat that started one next to the sessions.
-func isHostSubagent(id, folder string) bool {
-	host := filepath.Join(filepath.Dir(filepath.Dir(folder)), "data.sqlite")
-	if !exists(host) {
-		return false
+// hostSubagents are the chats that another one started, which the host keeps next to the sessions. ok is false when that can't be
+// read right now.
+func hostSubagents(host string) (found map[string]bool, ok bool) {
+	file := filepath.Join(host, "data.sqlite")
+	if !exists(file) {
+		return nil, true
 	}
-	db, err := openDatabase(host)
+	db, err := openDatabase(file)
 	if err != nil {
-		return false
+		return nil, false
 	}
 	defer db.Close()
-	rows, _ := query(db, "SELECT value FROM ItemTable WHERE key = ?", "agentHostDaemon:execConfig:"+id)
+	const key = "agentHostDaemon:execConfig:"
+	rows, ok := query(db, `
+		SELECT id FROM (SELECT substr(key, length(?) + 1) AS id, CAST(value AS TEXT) AS config FROM ItemTable WHERE substr(key, 1, length(?)) = ?)
+		WHERE CASE WHEN json_valid(config) THEN json_extract(config, '$.parent.parentSessionId') NOT IN ('', id) ELSE 0 END`, key, key, key)
+	found = map[string]bool{}
 	for _, row := range rows {
-		parent := parseObject([]byte(row.str("value"))).obj("parent").str("parentSessionId")
-		return parent != "" && parent != id
+		found[row.str("id")] = true
 	}
-	return false
+	return found, ok
 }

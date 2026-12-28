@@ -43,7 +43,7 @@ func cursor(root string, hosts ...string) reader {
 				found, ok = readHost(file)
 			}
 			for i := range found {
-				found[i].app = cursorApp
+				found[i].app, found[i].asksForGood = cursorApp, true
 			}
 			return found, ok
 		},
@@ -69,20 +69,20 @@ func cursorChats(file string) (found []transcript, ok bool) {
 	}
 	rows, ok := query(db, `
 		WITH chats AS (
-			SELECT composerId, lastUpdatedAt, value, json_extract(value, '$.workspaceIdentifier') AS place,
+			SELECT composerId, lastUpdatedAt, json_extract(value, '$.name') AS name,
+				coalesce(json_extract(value, '$.workspaceIdentifier.uri.fsPath'), json_extract(value, '$.workspaceIdentifier.uri.path')) AS folder,
+				coalesce(json_extract(value, '$.workspaceIdentifier.configPath.fsPath'), json_extract(value, '$.workspaceIdentifier.configPath.path')) AS workspace,
 				json_extract(value, '$.hasBlockingPendingActions') AS blocked, json_extract(value, '$.hasPendingPlan') AS plan
 			FROM composerHeaders WHERE isArchived IS NOT 1 AND isSubagent IS NOT 1
 				AND lastUpdatedAt > (SELECT max(lastUpdatedAt) - 86400000 FROM composerHeaders)
 				AND CASE WHEN json_valid(value) THEN json_extract(value, '$.isDraft') IS NOT 1 ELSE 0 END
 			ORDER BY blocked IS 1 OR plan IS 1 DESC, lastUpdatedAt DESC LIMIT 10)
-		SELECT composerId AS id, lastUpdatedAt AS updated, blocked, plan, json_extract(chats.value, '$.name') AS name,
-			coalesce(json_extract(place, '$.uri.fsPath'), json_extract(place, '$.uri.path')) AS folder,
-			coalesce(json_extract(place, '$.configPath.fsPath'), json_extract(place, '$.configPath.path')) AS workspace,
+		SELECT composerId AS id, lastUpdatedAt AS updated, blocked, plan, name, folder, workspace,
 			json_extract(CAST(d.value AS TEXT), '$.status') AS status,
 			json_array_length(CAST(d.value AS TEXT), '$.generatingBubbleIds') AS generating
 		FROM chats JOIN cursorDiskKV d ON d.key = 'composerData:' || composerId AND json_valid(CAST(d.value AS TEXT))`)
 	for _, row := range rows {
-		t := transcript{id: row.str("id"), cwd: cursorPlace(row), title: row.str("name"), asksForGood: true}
+		t := transcript{id: row.str("id"), cwd: cursorPlace(row), title: row.str("name")}
 		messages, read := cursorMessages(db, t.id)
 		ok = ok && read
 		for _, m := range messages {
@@ -103,7 +103,7 @@ func cursorChats(file string) (found []transcript, ok bool) {
 			}
 		case row.whole("generating") > 0 || status == "generating":
 			t.turnOver = &no
-		case len(t.asked) > 0:
+		case len(t.asked) > 0 && status != "aborted":
 		default:
 			if t.endTurn(updated); status == "aborted" {
 				t.lastEvent = "interrupted"
@@ -169,9 +169,10 @@ func (t *transcript) addCursor(m object) {
 	}
 	input := parseObject([]byte(m.str("input")))
 	t.toolStarted(call, m.str("tool"), input, at)
-	if m.str("tool") == "ask_question" && m.str("answer") == "pending" {
+	status := m.str("status")
+	if m.str("tool") == "ask_question" && m.str("answer") == "pending" && status != "cancelled" && status != "error" {
 		t.ask(call, answer, askedIn(input), at)
-	} else if m.str("status") != "loading" {
+	} else if status != "loading" {
 		t.toolFinished(call, at)
 	}
 }

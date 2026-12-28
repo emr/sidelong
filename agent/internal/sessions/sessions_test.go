@@ -107,7 +107,7 @@ func TestOtherLogs(t *testing.T) {
 		`{"type":"message","timestamp":"2026-01-02T10:00:00Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"c","name":"Execute","input":{"command":"ls"}}]}}`)
 	expect(t, one(t, droid(filepath.Join(root, "droid"))), "/home/me/a", "Fix", "Bash: ls", &no)
 
-	write(t, root, "amp/T-1.json", `{"id":"T-1","title":"Boats","env":{"initial":{"trees":[{"uri":"file:///home/me/boats"}]}},"messages":[{"role":"user","content":[{"type":"text","text":"Hi"}]},{"role":"assistant","content":[{"type":"text","text":"Yes"}],"state":{"stopReason":"end_turn"}}]}`)
+	write(t, root, "amp/T-1.json", `{"id":"T-1","title":"Boats","env":{"initial":{"trees":[{"uri":"vscode-remote://ssh/home/me/boats"}]}},"messages":[{"role":"user","content":[{"type":"text","text":"Hi"}]},{"role":"assistant","content":[{"type":"text","text":"Yes"}],"state":{"stopReason":"end_turn"}}]}`)
 	expect(t, one(t, amp(filepath.Join(root, "amp"))), "/home/me/boats", "Boats", "", &yes)
 
 	write(t, root, "qwen/p/chats/1.jsonl", `{"type":"assistant","cwd":"/home/me/q","timestamp":"2026-01-02T10:00:00Z","message":{"parts":[{"text":"Done"}]}}`)

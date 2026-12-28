@@ -8,8 +8,10 @@ enum AgentHostChats {
     /// The databases of the hosts with their data in these folders. A second backend or host has a folder inside.
     static func files(_ roots: [URL]) -> [URL] {
         let more = roots.flatMap { root in ["backends", "hosts"].flatMap { folders(root.appendingPathComponent($0)) } }
-        return (roots + more).flatMap { folders($0.appendingPathComponent("sessions")) }.map { $0.appendingPathComponent("session.sqlite") }
-            .filter(AgentFiles.exists)
+        return (roots + more).flatMap { host -> [URL] in
+            let chats = folders(host.appendingPathComponent("sessions")), helpers = chats.isEmpty ? [] : subagents(host) ?? []
+            return chats.filter { !helpers.contains($0.lastPathComponent) }.map { $0.appendingPathComponent("session.sqlite") }.filter(AgentFiles.exists)
+        }
     }
 
     private static func folders(_ url: URL) -> [URL] {
@@ -22,8 +24,9 @@ enum AgentHostChats {
 
     static func read(_ file: URL) -> [Transcript]? {
         let folder = file.deletingLastPathComponent(), id = folder.lastPathComponent
-        guard let meta = JSONFile.object(folder.appendingPathComponent("meta.json")), let db = SQLiteFile(file) else { return nil }
-        guard let root = meta.string("latestRootBlobIdHex"), !isSubagent(id, folder) else { return [] }
+        guard let meta = JSONFile.object(folder.appendingPathComponent("meta.json")), let db = SQLiteFile(file),
+              let helpers = subagents(folder.deletingLastPathComponent().deletingLastPathComponent()) else { return nil }
+        guard let root = meta.string("latestRootBlobIdHex"), !helpers.contains(id) else { return [] }
         var t = Transcript(id: id)
         t.cwd = (meta["workspacePaths"] as? [String])?.first ?? AgentFiles.home.path
         t.title = meta.string("title")
@@ -107,10 +110,15 @@ enum AgentHostChats {
         if name == question { t.ask(id, .answer, Transcript.question(input), at: date) }
     }
 
-    /// The host has the chat that started one next to the sessions.
-    private static func isSubagent(_ id: String, _ folder: URL) -> Bool {
-        let host = folder.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("data.sqlite")
-        let row = SQLiteFile(host)?.query("SELECT value FROM ItemTable WHERE key = ?", ["agentHostDaemon:execConfig:" + id])?.first
-        return row?.string("value").flatMap { JSONFile.object($0)?.object("parent")?.string("parentSessionId") }.map { $0 != id } ?? false
+    /// The chats that another one started, which the host keeps next to the sessions. Nil when that can't be read right now.
+    private static func subagents(_ host: URL) -> Set<String>? {
+        let file = host.appendingPathComponent("data.sqlite")
+        guard AgentFiles.exists(file) else { return [] }
+        guard let db = SQLiteFile(file) else { return nil }
+        let rows = db.query("""
+            SELECT id FROM (SELECT substr(key, length(?) + 1) AS id, CAST(value AS TEXT) AS config FROM ItemTable WHERE substr(key, 1, length(?)) = ?)
+            WHERE CASE WHEN json_valid(config) THEN json_extract(config, '$.parent.parentSessionId') NOT IN ('', id) ELSE 0 END
+            """, Array(repeating: "agentHostDaemon:execConfig:", count: 3))
+        return db.failed ? nil : Set((rows ?? []).compactMap { $0.string("id") })
     }
 }

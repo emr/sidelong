@@ -22,7 +22,7 @@ struct CursorTranscripts: TranscriptReader {
     func read(_ file: URL) -> [Transcript]? {
         (file == database ? chats(file) : AgentHostChats.read(file))?.map { t in
             var t = t
-            t.app = Self.app
+            t.app = Self.app; t.asksForGood = true
             return t
         }
     }
@@ -38,15 +38,15 @@ struct CursorTranscripts: TranscriptReader {
         guard db.hasTable("composerHeaders") else { return db.failed ? nil : [] }
         let rows = db.query("""
             WITH chats AS (
-                SELECT composerId, lastUpdatedAt, value, json_extract(value, '$.workspaceIdentifier') AS place,
+                SELECT composerId, lastUpdatedAt, json_extract(value, '$.name') AS name,
+                       coalesce(json_extract(value, '$.workspaceIdentifier.uri.fsPath'), json_extract(value, '$.workspaceIdentifier.uri.path')) AS folder,
+                       coalesce(json_extract(value, '$.workspaceIdentifier.configPath.fsPath'), json_extract(value, '$.workspaceIdentifier.configPath.path')) AS workspace,
                        json_extract(value, '$.hasBlockingPendingActions') AS blocked, json_extract(value, '$.hasPendingPlan') AS plan
                 FROM composerHeaders WHERE isArchived IS NOT 1 AND isSubagent IS NOT 1
                     AND lastUpdatedAt > (SELECT max(lastUpdatedAt) - 86400000 FROM composerHeaders)
                     AND CASE WHEN json_valid(value) THEN json_extract(value, '$.isDraft') IS NOT 1 ELSE 0 END
                 ORDER BY blocked IS 1 OR plan IS 1 DESC, lastUpdatedAt DESC LIMIT 10)
-            SELECT composerId AS id, lastUpdatedAt AS updated, blocked, plan, json_extract(chats.value, '$.name') AS name,
-                   coalesce(json_extract(place, '$.uri.fsPath'), json_extract(place, '$.uri.path')) AS folder,
-                   coalesce(json_extract(place, '$.configPath.fsPath'), json_extract(place, '$.configPath.path')) AS workspace,
+            SELECT composerId AS id, lastUpdatedAt AS updated, blocked, plan, name, folder, workspace,
                    json_extract(CAST(d.value AS TEXT), '$.status') AS status,
                    json_array_length(CAST(d.value AS TEXT), '$.generatingBubbleIds') AS generating
             FROM chats JOIN cursorDiskKV d ON d.key = 'composerData:' || composerId AND json_valid(CAST(d.value AS TEXT))
@@ -55,15 +55,14 @@ struct CursorTranscripts: TranscriptReader {
             guard let id = row.string("id") else { return nil }
             var t = Transcript(id: id)
             t.cwd = Self.folder(row); t.title = row.string("name")
-            t.asksForGood = true
             for m in messages(of: id, db) { Self.add(m, to: &t) }
-            let updated = [row.date("updated"), t.lastActivity].compactMap { $0 }.max(), call = t.pending.last
+            let updated = [row.date("updated"), t.lastActivity].compactMap { $0 }.max(), call = t.pending.last, isStopped = row.string("status") == "aborted"
             if row.count("blocked") == 1 {
                 if t.asked.isEmpty { t.ask(call?.id, .approval, nil, at: call?.started ?? updated) }
             } else if row.count("generating") > 0 || row.string("status") == "generating" {
                 t.turnOver = false
-            } else if t.asked.isEmpty {
-                t.endTurn(row.string("status") == "aborted" ? .interrupted : .turnEnd, at: updated)
+            } else if t.asked.isEmpty || isStopped {
+                t.endTurn(isStopped ? .interrupted : .turnEnd, at: updated)
                 if row.count("plan") == 1 { t.ask(nil, .approval, "Plan", at: updated) }
             }
             t.touch(updated)
@@ -105,10 +104,10 @@ struct CursorTranscripts: TranscriptReader {
         if m.count("type") == user { return t.prompt(m.string("text"), at: at) }
         t.reply(m.string("text"), at: at)
         guard let tool = m.string("tool") else { return }
-        let input = m.string("input").flatMap(JSONFile.object) as JSONObject? ?? [:]
+        let input = m.string("input").flatMap(JSONFile.object) as JSONObject? ?? [:], status = m.string("status") ?? ""
         t.toolStarted(call, tool, input, at: at)
-        if tool == "ask_question", m.string("answer") == "pending" {
+        if tool == "ask_question", m.string("answer") == "pending", !["cancelled", "error"].contains(status) {
             t.ask(call, .answer, Transcript.question(input), at: at)
-        } else if m.string("status") != "loading" { t.toolFinished(call, at: at) }
+        } else if status != "loading" { t.toolFinished(call, at: at) }
     }
 }

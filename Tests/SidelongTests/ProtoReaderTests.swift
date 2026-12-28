@@ -143,8 +143,13 @@ final class ProtoReaderTests: XCTestCase {
             CREATE TABLE ItemTable (key TEXT, value BLOB);
             INSERT INTO ItemTable VALUES ('agentHostDaemon:execConfig:s1', '{"parent":{"parentSessionId":"\(parent)"}}');
             """)
-        let reader = GrokTranscripts(root: home.url)
-        return reader.complete(reader.files().flatMap { reader.read($0) ?? [] }).first
+        let reader = GrokTranscripts(root: home.url), file = home.folder("agent-host/sessions/s1/session.sqlite")
+        let found = try XCTUnwrap(reader.read(file))
+        XCTAssertEqual(reader.files().count, parent.isEmpty || parent == "s1" ? 1 : 0)
+        try home.write("agent-host/data.sqlite", "It is being written, so there's no telling which are of subagents.")
+        XCTAssertNil(reader.read(file))
+        XCTAssertEqual(reader.files().count, 1)
+        return reader.complete(found).first
     }
 
     private func run(_ status: Int) -> Proto { Proto().with(1, "run").with(2, status).with(3, 1_767_348_000_000).with(4, 1_767_348_009_000) }
@@ -164,6 +169,7 @@ final class ProtoReaderTests: XCTestCase {
         XCTAssertEqual(try host([said], run: run(4))?.lastEvent, .interrupted)
         XCTAssertNil(try XCTUnwrap(host([said], run: nil)).turnOver)
         XCTAssertNil(try host([said], run: run(2), parent: "s0"))
+        XCTAssertNotNil(try host([said], run: run(2), parent: "s1"))
         // One from before they had times isn't new because its file is.
         XCTAssertNil(try host([Proto().with(1, Proto().with(1, "It is red."))], run: nil, hasTimes: false))
     }
@@ -268,6 +274,11 @@ final class ProtoReaderTests: XCTestCase {
             t = try cursor("generating", call("ask_question", "completed", #"{\"questions\":[{\"prompt\":\"Which color?\"}]}"#, answer: "pending"), header: header)[0]
             XCTAssertEqual(t.asked.map(\.text), ["Which color?"])
             XCTAssertEqual(t.asked.map(\.kind), [.answer])
+        }
+        for (chat, status) in [("generating", "cancelled"), ("generating", "error"), ("aborted", "completed")] {
+            t = try cursor(chat, call("ask_question", status, #"{\"questions\":[{\"prompt\":\"Which color?\"}]}"#, answer: "pending"))[0]
+            XCTAssertEqual(t.asked, [])
+            XCTAssertEqual(t.lastEvent, chat == "aborted" ? .interrupted : .toolResult)
         }
     }
 

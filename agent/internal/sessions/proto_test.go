@@ -165,9 +165,14 @@ func TestGrokBuild2(t *testing.T) {
 			CREATE TABLE ItemTable (key TEXT, value BLOB);
 			INSERT INTO ItemTable VALUES ('agentHostDaemon:execConfig:s1', '{"parent":{"parentSessionId":"`+parent+`"}}');`)
 		r := grok(root)
-		found, ok := r.read(r.files()[0])
-		if !ok {
-			t.Fatal("can't be read")
+		file := filepath.Join(root, "agent-host/sessions/s1/session.sqlite")
+		found, ok := r.read(file)
+		if !ok || len(r.files()) > 0 != (parent == "" || parent == "s1") {
+			t.Fatal(ok, r.files())
+		}
+		write(t, root, "agent-host/data.sqlite", "It is being written, so there's no telling which are of subagents.")
+		if _, ok := r.read(file); ok || len(r.files()) != 1 {
+			t.Fatal("it was read")
 		}
 		return r.complete(found)
 	}
@@ -188,8 +193,8 @@ func TestGrokBuild2(t *testing.T) {
 		t.Fatalf("%+v %+v", a, b)
 	}
 	expect(t, read(nil, "", false, "", said)[0], "/home/me/paper-lantern", "Lanterns", "", nil)
-	if all := read(status(2), "", false, "s0", said); len(all) != 0 {
-		t.Fatalf("%+v", all)
+	if all, own := read(status(2), "", false, "s0", said), read(status(2), "", false, "s1", said); len(all) != 0 || len(own) != 1 {
+		t.Fatalf("%+v %+v", all, own)
 	}
 
 	question := proto{}.with(1, proto{}.with(2, proto{}.with(1, "q").with(2, "Which color?")))
@@ -292,6 +297,13 @@ func TestCursor(t *testing.T) {
 	const blocked = `,"hasBlockingPendingActions":true`
 	for _, header := range []string{"", blocked} {
 		asks(t, read("generating", call("ask_question", "completed", `{"questions":[{"prompt":"Which color?"}]}`, "pending"), header, ""), answer, "Which color?")
+	}
+	for _, status := range []string{"cancelled", "error"} {
+		asks(t, read("generating", call("ask_question", status, `{"questions":[{"prompt":"Which color?"}]}`, "pending"), "", ""), "", "")
+	}
+	x = read("aborted", call("ask_question", "completed", `{"questions":[{"prompt":"Which color?"}]}`, "pending"), "", "")
+	if asks(t, x, "", ""); x.lastEvent != "interrupted" {
+		t.Fatalf("%+v", x)
 	}
 
 	// Only the last few are read, but those that wait first.

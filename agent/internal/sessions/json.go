@@ -258,7 +258,7 @@ func walk(root string, include func(path string) bool) (found []string) {
 // uriPath: "file:///home/me/a%20b/" is /home/me/a b, and "file:///c:/work" is c:\work.
 func uriPath(text string) string {
 	u, err := url.Parse(text)
-	if err != nil || u.Scheme != "file" && u.Scheme != "" {
+	if err != nil {
 		return ""
 	}
 	if path := strings.TrimSuffix(u.Path, "/"); path != "" && !strings.HasSuffix(path, ":") {
