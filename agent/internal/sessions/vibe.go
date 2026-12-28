@@ -1,8 +1,8 @@
 package sessions
 
 import (
-	"bytes"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -37,21 +37,17 @@ func vibe(root string) reader {
 			}
 			lastTurn := ""
 			for _, part := range journal(file) {
-				head, tail, _ := ends(part, 256<<10, 256<<10)
-				read := func(data []byte) {
-					lines(data, func(o object) {
-						t.addVibe(o)
-						for _, d := range o.obj("payload").objs("delta") {
-							lastTurn = first(d.obj("state").obj("latestTurn").str("status"), lastTurn)
-						}
-					}, `"projection_delta"`, `"callback_re`)
+				start, tail, _ := turn(part, 256<<10, isVibePrompt, `"role":"user"`)
+				read := func(o object) {
+					t.addVibe(o)
+					for _, d := range o.obj("payload").objs("delta") {
+						lastTurn = first(d.obj("state").obj("latestTurn").str("status"), lastTurn)
+					}
 				}
-				// A part begins with the prompt of its turn. What else began before the end of a long one is over, or comes again.
-				if !bytes.Equal(head, tail) {
-					read(head)
-					t.pending, t.asked = nil, nil
+				if start != nil {
+					read(start)
 				}
-				read(tail)
+				lines(tail, read, `"projection_delta"`, `"callback_re`)
 			}
 			status, at := session.obj("status"), session.time("updatedAt")
 			switch kind := status.str("type"); {
@@ -81,6 +77,12 @@ func vibe(root string) reader {
 			}
 			return all
 		}}
+}
+
+func isVibePrompt(o object) bool {
+	return slices.ContainsFunc(o.obj("payload").objs("delta"), func(d object) bool {
+		return d.obj("entry").str("type") == "message" && d.obj("entry").str("role") == "user"
+	})
 }
 
 func (t *transcript) addVibe(o object) {

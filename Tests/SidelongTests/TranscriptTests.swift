@@ -61,11 +61,17 @@ final class TranscriptTests: XCTestCase {
         // A turn can be longer than what is read of the log.
         let step = #"{"type":"context.append_loop_event","time":1767348001000,"event":{"type":"tool.result","turnId":"1","result":{"output":"\#(String(repeating: "a", count: 100_000))"}}}"#
         let steps = Array(repeating: step, count: 9).joined(separator: "\n")
-        try home.write(path, prompt + "\n" + steps)
-        XCTAssertEqual(read(KimiTranscripts(root: home.url))?.turnOver, false)
-        try home.write(path, prompt + "\n" + steps + "\n" + #"{"type":"turn.ended","time":1767348002000,"turnId":1,"reason":"completed"}"#)
-        XCTAssertEqual(read(KimiTranscripts(root: home.url))?.turnOver, true)
-        let old = #"{"type":"turn.prompt","time":1767348000000,"input":[{"type":"text","text":"Go"}]}"#
+        let old = #"{"type":"turn.prompt","time":1767348000000,"input":[{"type":"text","text":"Go on"}]}"#
+        for start in ["", old + "\n" + steps + "\n"] {
+            try home.write(path, start + prompt + "\n" + steps)
+            XCTAssertEqual(read(KimiTranscripts(root: home.url))?.turnOver, false)
+            XCTAssertEqual(read(KimiTranscripts(root: home.url))?.lastPrompt, "Go")
+        }
+        let end = #"{"type":"turn.ended","time":1767348002000,"turnId":1,"reason":"completed"}"#
+        for log in [steps + "\n" + end, end + "\n" + steps] {
+            try home.write(path, prompt + "\n" + log)
+            XCTAssertEqual(read(KimiTranscripts(root: home.url))?.turnOver, true)
+        }
         for log in [old, old + "\n" + steps] {
             try home.write(path, log)
             XCTAssertNil(read(KimiTranscripts(root: home.url))?.turnOver)

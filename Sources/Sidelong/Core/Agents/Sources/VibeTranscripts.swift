@@ -31,18 +31,15 @@ struct VibeTranscripts: TranscriptReader {
         t.cwd = metadata.string("cwd"); t.title = session.string("title") ?? session.string("preview")
         var lastTurn: String?
         for part in companions(of: file) {
-            guard let ends = JSONFile.ends(part, head: 256 << 10, tail: 256 << 10) else { continue }
-            func read(_ data: Data) {
-                JSONFile.lines(data, containing: ["\"projection_delta\"", "\"callback_re"]) { o in
-                    add(o, to: &t)
-                    for d in o.object("payload")?.objects("delta") ?? [] {
-                        lastTurn = d.object("state")?.object("latestTurn")?.string("status") ?? lastTurn
-                    }
+            guard let log = JSONFile.turn(part, tail: 256 << 10, from: ["\"role\":\"user\""], Self.isPrompt) else { continue }
+            func read(_ o: JSONObject) {
+                add(o, to: &t)
+                for d in o.object("payload")?.objects("delta") ?? [] {
+                    lastTurn = d.object("state")?.object("latestTurn")?.string("status") ?? lastTurn
                 }
             }
-            // A part begins with the prompt of its turn. What else began before the end of a long one is over, or comes again.
-            if ends.head != ends.tail { read(ends.head); t.forgetCalls() }
-            read(ends.tail)
+            if let start = log.start { read(start) }
+            JSONFile.lines(log.tail, containing: ["\"projection_delta\"", "\"callback_re"], read)
         }
         let status = session.object("status"), at = session.date("updatedAt")
         switch status?.string("type") {
@@ -52,6 +49,10 @@ struct VibeTranscripts: TranscriptReader {
         default: t.endTurn(lastTurn == "interrupted" ? .interrupted : .turnEnd, at: at)
         }
         return [t]
+    }
+
+    private static func isPrompt(_ o: JSONObject) -> Bool {
+        (o.object("payload")?.objects("delta") ?? []).contains { $0.object("entry")?.string("type") == "message" && $0.object("entry")?.string("role") == "user" }
     }
 
     private func add(_ o: JSONObject, to t: inout Transcript) {

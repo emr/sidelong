@@ -64,6 +64,21 @@ enum JSONFile {
         return (first, last)
     }
 
+    /// The last `tail` bytes of a log, cut to whole lines, and if no turn begins in them, the last line before in which one does.
+    static func turn(_ url: URL, tail: Int, from markers: [String], _ begins: (JSONObject) -> Bool) -> (start: JSONObject?, tail: Data)? {
+        guard let end = ends(url, head: 0, tail: tail)?.tail else { return nil }
+        func start(in data: Data) -> JSONObject? {
+            var last: JSONObject?
+            lines(data, containing: markers) { if begins($0) { last = $0 } }
+            return last
+        }
+        guard start(in: end) == nil else { return (nil, end) }
+        for more in [1 << 20, 4 << 20, 16 << 20] where more > tail {
+            if let data = ends(url, head: 0, tail: more)?.tail, let start = start(in: data) { return (start, end) }
+        }
+        return (nil, end)
+    }
+
     private static func autoreleasing(_ body: () -> Void) {
         #if canImport(ObjectiveC)
         autoreleasepool(invoking: body)

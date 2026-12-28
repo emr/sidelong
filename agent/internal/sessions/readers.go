@@ -531,7 +531,8 @@ func kimi(root string) reader {
 			})
 		},
 		read: func(file string) ([]transcript, bool) {
-			head, tail, ok := ends(file, 256<<10, 256<<10)
+			start, tail, ok := turn(file, 256<<10, func(o object) bool { return o.str("type") == "turn.prompt" || o.str("type") == "turn.ended" },
+				`"turn.prompt"`, `"turn.ended"`)
 			if !ok {
 				return nil, true
 			}
@@ -539,7 +540,7 @@ func kimi(root string) reader {
 			state := readObject(filepath.Join(session, "state.json"))
 			t := transcript{id: filepath.Base(session), cwd: first(state.str("workDir"), state.str("cwd")), title: state.str("title")}
 			logsEnds := false
-			lines(tail, func(o object) {
+			read := func(o object) {
 				at := o.time("time")
 				switch kind := o.str("type"); {
 				case kind == "turn.prompt" || kind == "turn.steer":
@@ -572,14 +573,13 @@ func kimi(root string) reader {
 				case kind == "interaction.resolved":
 					t.answered(o.str("id"), at)
 				default:
-					if t.touch(at); kind == "context.append_loop_event" && t.turnOver == nil { // of a turn that began before
-						t.turnOver = &no
-					}
+					t.touch(at)
 				}
-			})
-			if !logsEnds {
-				lines(head, func(o object) { logsEnds = logsEnds || o["turnId"] != nil }, `"turn.prompt"`, `"turn.ended"`)
 			}
+			if start != nil {
+				read(start)
+			}
+			lines(tail, read)
 			if !logsEnds {
 				t.turnOver = nil
 			}

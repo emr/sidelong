@@ -288,6 +288,10 @@ final class ToolReaderTests: XCTestCase {
         XCTAssertEqual(t.lastPrompt, "Fix the map")
         XCTAssertEqual(t.pending, [])
         XCTAssertEqual(t.turnOver, false)
+        let next = prompt.replacingOccurrences(of: "Fix the map", with: "And the river").replacingOccurrences(of: "1767348005000", with: "1767348007000")
+        t = try vibe(running, prompt, step, step, next, step, step)
+        XCTAssertEqual(t.lastPrompt, "And the river")
+        XCTAssertEqual(t.turnStarted, utc("2026-01-02T10:00:07Z"))
     }
 
     func testAToolThatIsntInstalledShowsNothing() {

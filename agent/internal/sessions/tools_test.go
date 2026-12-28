@@ -213,6 +213,10 @@ func TestMistralVibe(t *testing.T) {
 	if x = read(running, prompt, effect("running", "file_system.bash", "{}"), step, step, step, step); x.lastPrompt != "Fix the map" || len(x.pending) != 0 || !x.goesOn() {
 		t.Fatalf("%+v", x)
 	}
+	next := strings.NewReplacer("Fix the map", "And the river", "1767348005000", "1767348007000").Replace(prompt)
+	if x = read(running, prompt, step, step, next, step, step); x.lastPrompt != "And the river" || x.turnStarted.UnixMilli() != 1767348007000 {
+		t.Fatalf("%+v", x)
+	}
 }
 
 func TestGrokAsksAndFails(t *testing.T) {

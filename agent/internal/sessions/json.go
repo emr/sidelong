@@ -123,6 +123,29 @@ func ends(path string, head, tail int64) (start, end []byte, ok bool) {
 	return start, end, true
 }
 
+// turn returns the last `size` bytes of a log, cut to whole lines, and if no turn begins in them, the last line before in which
+// one does.
+func turn(path string, size int64, begins func(object) bool, markers ...string) (start object, tail []byte, ok bool) {
+	_, tail, ok = ends(path, 0, size)
+	find := func(data []byte) (last object) {
+		lines(data, func(o object) {
+			if begins(o) {
+				last = o
+			}
+		}, markers...)
+		return last
+	}
+	if !ok || find(tail) != nil {
+		return nil, tail, ok
+	}
+	for _, more := range []int64{1 << 20, 4 << 20, 16 << 20} {
+		if _, data, _ := ends(path, 0, more); start == nil {
+			start = find(data)
+		}
+	}
+	return start, tail, true
+}
+
 // parseTime reads ISO 8601 text (without a zone it's UTC), or seconds or milliseconds since 1970.
 func parseTime(v any) time.Time {
 	switch v := v.(type) {

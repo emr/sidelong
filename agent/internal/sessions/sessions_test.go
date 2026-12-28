@@ -109,11 +109,18 @@ func TestOtherLogs(t *testing.T) {
 		strings.Repeat("a", 100_000) + `"}}}`}, 9)
 	write(t, root, wire, append([]string{old}, steps...)...)
 	expect(t, one(t, kimi(filepath.Join(root, "kimi"))), "", "", "", nil)
-	steps = append([]string{`{"type":"turn.prompt","time":1767348000000,"turnId":1,"input":[{"type":"text","text":"Go"}]}`}, steps...)
-	write(t, root, wire, steps...)
-	expect(t, one(t, kimi(filepath.Join(root, "kimi"))), "", "", "", &no)
-	write(t, root, wire, append(steps, `{"type":"turn.ended","time":1767348002000,"turnId":1,"reason":"completed"}`)...)
-	expect(t, one(t, kimi(filepath.Join(root, "kimi"))), "", "", "", &yes)
+	long := append([]string{`{"type":"turn.prompt","time":1767348000000,"turnId":1,"input":[{"type":"text","text":"Fix the map"}]}`}, steps...)
+	for _, start := range [][]string{nil, append([]string{old}, steps...)} {
+		write(t, root, wire, append(start, long...)...)
+		if got := one(t, kimi(filepath.Join(root, "kimi"))); !got.goesOn() || got.lastPrompt != "Fix the map" {
+			t.Fatalf("%+v", got)
+		}
+	}
+	long = append(long, `{"type":"turn.ended","time":1767348002000,"turnId":1,"reason":"completed"}`)
+	for _, after := range [][]string{nil, steps} {
+		write(t, root, wire, append(long, after...)...)
+		expect(t, one(t, kimi(filepath.Join(root, "kimi"))), "", "", "", &yes)
+	}
 
 	write(t, root, "droid/x/s1.jsonl", `{"type":"session_start","title":"Fix","cwd":"/home/me/a"}`,
 		`{"type":"message","timestamp":"2026-01-02T10:00:00Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"c","name":"Execute","input":{"command":"ls"}}]}}`)
