@@ -10,7 +10,7 @@ final class LogiReceiver: @unchecked Sendable {
     private let changed: @MainActor ([InputDevice]?) -> Void
     /// It can't be opened, because macOS doesn't allow it.
     private let refused: @MainActor () -> Void
-    private let device: IOHIDDevice
+    private let service: io_service_t
     /// Where it's plugged in, to tell its devices apart that have no number of their own.
     private let place: String
 
@@ -37,15 +37,17 @@ final class LogiReceiver: @unchecked Sendable {
 
     /// Nil if it's gone already. The closures are called on the main actor.
     init?(_ device: IOHIDDevice, changed: @escaping @MainActor ([InputDevice]?) -> Void, refused: @escaping @MainActor () -> Void) {
-        // One of its own, because the other is on the main thread's run loop.
-        guard let own = IOHIDDeviceCreate(kCFAllocatorDefault, IOHIDDeviceGetService(device)) else { return nil }
-        (self.device, self.changed, self.refused) = (own, changed, refused)
+        service = IOHIDDeviceGetService(device)
+        guard service != 0, IOObjectRetain(service) == KERN_SUCCESS else { return nil }
+        (self.changed, self.refused) = (changed, refused)
         place = String(IOHIDDeviceGetProperty(device, kIOHIDLocationIDKey as CFString) as? Int ?? 0, radix: 16)
         let thread = Thread { self.run() }
         thread.name = "workspace.receiver"
         thread.qualityOfService = .userInteractive
         thread.start()
     }
+
+    deinit { IOObjectRelease(service) }
 
     /// It was unplugged, or nobody wants to know any more.
     func stop() {
@@ -101,6 +103,8 @@ final class LogiReceiver: @unchecked Sendable {
     }
 
     private func listen(_ works: () -> Void) throws {
+        // A new one each time: it isn't the one on the main thread's run loop, and it would go on calling a channel that's closed.
+        guard let device = IOHIDDeviceCreate(kCFAllocatorDefault, service) else { throw HIDPP.Failure.gone }
         let channel = try HIDChannel(device)
         defer { channel.close() }
         let receiver = HIDPP.Receiver(channel)
@@ -109,9 +113,9 @@ final class LogiReceiver: @unchecked Sendable {
         askedAt = .distantPast
         var told: [InputDevice]?
         while !isOver {
-            // What it tells by itself can get lost.
+            // It goes silent when it was without power, or when another program wants it to.
             if Date().timeIntervalSince(askedAt) > 60 {
-                try receiver.start()
+                try receiver.start(again: askedAt == .distantPast)
                 askedAt = Date()
                 works()
             }

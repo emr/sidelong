@@ -11,6 +11,8 @@ private final class FakeReceiver: HIDPPChannel {
         var isHere = true
         /// How many orders to leave it doesn't hear.
         var ignores = 0
+        /// How many questions it has no time for.
+        var busy = 0
         var sentTo: Int?
     }
     var devices: [UInt8: Device] = [
@@ -21,6 +23,10 @@ private final class FakeReceiver: HIDPPChannel {
     /// An old mouse (4) that only speaks the first version of the protocol.
     var hasOldMouse = false { didSet { devices[4] = hasOldMouse ? .init(name: "", kind: 3, unit: 0x44) : nil } }
     var flags: [UInt8] = [0x10, 0, 0]
+    /// How many questions to the receiver itself get lost.
+    var missed = 0
+    /// How often it was asked to say who's here.
+    var announced = 0
     private var reports: [[UInt8]] = []
 
     func read(_ seconds: TimeInterval) throws -> [UInt8]? {
@@ -43,22 +49,29 @@ private final class FakeReceiver: HIDPPChannel {
     }
 
     func write(_ r: [UInt8]) throws {
-        if r[0] == 0x10 {
-            XCTAssertTrue(r.count == 7 && r[1] == 0xFF)
+        if r[0] == 0x10, r[1] == 0xFF {
+            XCTAssertEqual(r.count, 7)
+            if missed > 0 { missed -= 1; return }
             switch (r[2], r[3]) {
             case (0x81, 0x00): say([0x10, 0xFF, 0x81, 0x00] + flags)
             case (0x80, 0x00): flags = Array(r[4...]); say([0x10, 0xFF, 0x80, 0x00])
-            case (0x80, 0x02): tell(1); say([0x10, 0xFF, 0x80, 0x02]); tell(2); tell(3); tell(4)     // some come before the answer
+            case (0x80, 0x02): announced += 1; tell(1); say([0x10, 0xFF, 0x80, 0x02]); tell(2); tell(3); tell(4)     // some come before the answer
             default: break
             }
             return
         }
-        XCTAssertTrue(r.count == 20)
+        XCTAssertEqual(r.count, r[0] == 0x10 ? 7 : 20)
         guard let d = devices[r[1]], d.isHere else { return say([0x10, r[1], 0x8F, r[2], r[3], 0x09]) }
-        if d.name.isEmpty { return say([0x10, r[1], 0x8F, r[2], r[3], 0x01]) }
+        if d.busy > 0 {
+            devices[r[1]]!.busy -= 1
+            return say([0x10, r[1], 0x8F, r[2], r[3], 0x07])
+        }
+        // It doesn't hear the long ones.
+        if d.name.isEmpty { return r[0] == 0x10 ? say([0x10, r[1], 0x8F, r[2], r[3], 0x01]) : () }
         func answer(_ body: [UInt8]) { say(Array(r[..<4]) + body) }
         let info: UInt8 = 2, name: UInt8 = 3, change: UInt8 = 10, hosts: UInt8 = 11
         switch (r[2], r[3] >> 4) {
+        case (0, 1): answer([4, 5, r[6]])
         case (0, _):
             let has: [[UInt8]: UInt8] = [[0x00, 0x03]: info, [0x00, 0x05]: name, [0x18, 0x14]: d.hosts.isEmpty ? 0 : change, [0x18, 0x15]: hosts]
             answer([has[[r[4], r[5]]] ?? 0])
@@ -101,6 +114,35 @@ final class HIDPPTests: XCTestCase {
         // Without Easy-Switch.
         XCTAssertTrue(receiver.devices[3]?.name == "M185" && receiver.devices[3]?.hosts == nil && receiver.devices[3]?.unit != nil)
         XCTAssertTrue(receiver.devices[4]?.kind == .mouse && receiver.devices[4]?.product == 0xB044)
+    }
+
+    func testAReceiverIsAskedAgain() throws {
+        let fake = FakeReceiver()
+        fake.missed = 1
+        let receiver = try started(fake)
+        XCTAssertEqual(receiver.devices.count, 3)
+        // Every minute, which doesn't disturb the devices.
+        fake.missed = 1
+        try receiver.start(again: false)
+        XCTAssertEqual(fake.announced, 1)
+        XCTAssertEqual(receiver.devices.count, 3)
+        // Another program turned it off, or it had no power.
+        fake.flags = [0, 0, 0]
+        try receiver.start(again: false)
+        XCTAssertEqual(fake.announced, 2)
+        fake.missed = 3
+        XCTAssertThrowsError(try receiver.start(again: false))
+    }
+
+    func testADeviceThatIsBusyIsAskedAgain() throws {
+        let fake = FakeReceiver()
+        fake.devices[1]!.busy = 1
+        let receiver = try started(fake)
+        XCTAssertNil(receiver.devices[1])
+        XCTAssertNotNil(receiver.devices[2])
+        Thread.sleep(forTimeInterval: 1)
+        try receiver.wait(0.01)
+        XCTAssertEqual(receiver.devices[1]?.hosts, 3)
     }
 
     func testADeviceComesAndGoesWithItsButton() throws {

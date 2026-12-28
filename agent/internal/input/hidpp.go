@@ -97,10 +97,14 @@ type talk struct {
 
 // ask calls a function of a feature, and returns the 16 bytes it answers.
 func (t talk) ask(feature, function byte, body ...byte) ([]byte, error) {
-	call := function<<4 | softwareID
 	if err := t.tell(feature, function, body...); err != nil {
 		return nil, err
 	}
+	return t.answer(feature, function, longReport)
+}
+
+func (t talk) answer(feature, function, kind byte) ([]byte, error) {
+	call := function<<4 | softwareID
 	for end := time.Now().Add(time.Second); time.Now().Before(end); {
 		r, err := t.c.read(time.Until(end))
 		if err != nil {
@@ -112,16 +116,19 @@ func (t talk) ask(feature, function byte, body ...byte) ([]byte, error) {
 		// With older Bluetooth, the device number can be 0.
 		isIts := len(r) >= shortLength && (r[1] == t.device || t.device == own && r[1] == 0)
 		switch {
-		case isIts && r[0] == longReport && len(r) >= longLength && r[2] == feature && r[3] == call:
-			return r[4:longLength], nil
+		case isIts && r[2] == feature && r[3] == call && (kind == shortReport || r[0] == longReport && len(r) >= longLength):
+			return r[4:], nil
 		case isIts && r[2] == 0xFF && r[3] == feature && r[4] == call:
 			if r[5] == 8 {
 				return nil, errSilent // busy
 			}
 			return nil, errCannotMove
 		case isIts && r[2] == 0x8F && r[3] == feature && r[4] == call:
-			if r[5] == 1 {
+			switch r[5] {
+			case 1:
 				return nil, errCannotMove // it only speaks the first version
+			case 7:
+				return nil, errSilent // busy
 			}
 			return nil, errGone // says the receiver
 		case t.others != nil:
@@ -151,6 +158,15 @@ func (t talk) number(feature int) (byte, error) {
 var nameStart = regexp.MustCompile(`^Wireless (Mobile )?(Mouse|Keyboard) `)
 
 func (t talk) describe() (d description, err error) {
+	if t.device != own {
+		// Those of the first version say so, but may not even hear the long messages. Linux asks the same.
+		if err := t.c.write([]byte{shortReport, t.device, 0, 1<<4 | softwareID, 0, 0, 0x5A}); err != nil {
+			return d, err
+		}
+		if _, err := t.answer(0, 1, shortReport); err != nil {
+			return d, err
+		}
+	}
 	i, err := t.number(featureInfo)
 	if err != nil {
 		return d, err
@@ -186,7 +202,9 @@ func (t talk) describe() (d description, err error) {
 		empty := map[int]bool{}
 		for h := range d.hosts {
 			r, err := t.ask(i, 1, byte(h))
-			if err != nil {
+			if errors.Is(err, errCannotMove) {
+				continue // it can still be sent
+			} else if err != nil {
 				return d, err
 			}
 			if r[1] != 1 {

@@ -162,7 +162,7 @@ func pluggedReceivers(keys map[string]map[byte][]string) []Device {
 		}
 		i, ok := index[d.model()+place]
 		if !ok {
-			d.keysBehind = keys[place]
+			d.place, d.keysBehind = place, keys[place]
 			for _, n := range slices.Sorted(maps.Keys(d.keysBehind)) {
 				d.keys = append(d.keys, d.keysBehind[n]...)
 			}
@@ -196,18 +196,6 @@ func cleanName(name string) string {
 		}
 	}
 	return name
-}
-
-// Two of the same model get different IDs.
-func unique(all []Device) []Device {
-	count := map[string]int{}
-	for i := range all {
-		id := all[i].ID
-		if count[id]++; count[id] > 1 {
-			all[i].ID = fmt.Sprintf("%s#%d", id, count[id])
-		}
-	}
-	return all
 }
 
 // hidraw returns the node of a HID device that takes HID++.
@@ -265,7 +253,7 @@ func watchKeys(w *Watcher, wanted map[string]bool, pressed func(string), stop <-
 					continue
 				}
 				open[path] = f
-				go func(id string) {
+				go func() {
 					buf := make([]byte, 24*64) // struct input_event, on 64-bit systems
 					for {
 						n, err := f.Read(buf)
@@ -279,12 +267,14 @@ func watchKeys(w *Watcher, wanted map[string]bool, pressed func(string), stop <-
 						for e := buf[:n]; len(e) >= 24; e = e[24:] {
 							const evKey, down = 1, 1
 							if binary.NativeEndian.Uint16(e[16:]) == evKey && binary.NativeEndian.Uint32(e[20:]) == down {
-								pressed(id)
+								if id := w.keyboard(path); wanted[id] {
+									pressed(id)
+								}
 								break
 							}
 						}
 					}
-				}(d.ID)
+				}()
 			}
 		}
 		select {

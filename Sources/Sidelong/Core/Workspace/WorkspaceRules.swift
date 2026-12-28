@@ -87,6 +87,7 @@ struct WorkspaceRules: Equatable {
                 if d.isReceiver == true, isNew, !isSwitched, !known[i].isSwitchedReceiver, known[i].place != computer {
                     (known[i].place, known[i].channels) = (computer, [:])
                 }
+                arrived = arrived || isSwitched
                 // It only moved when it was elsewhere before: one that reconnects to the same computer just woke up.
                 let old = known[i].place
                 // What a computer lists when it wakes up can be from before.
@@ -130,17 +131,18 @@ struct WorkspaceRules: Equatable {
         return after.isEmpty ? nil : current.map { Move(to: $0, send: after) }
     }
 
-    /// Which of the known devices this is: the one with its number, else the one that this computer called the same (a Magic
-    /// Keyboard and a Magic Mouse look alike by name), else one that was on this computer, else one that isn't
-    /// connected anywhere now.
+    /// Which of the known devices this is: the one with its number (some makers give every receiver the same), else the one that this
+    /// computer called the same (a Magic Keyboard and a Magic Mouse look alike by name), else one that was on this computer, else
+    /// one that isn't connected anywhere now. Last a receiver that moves, because a computer that sleeps can't tell that it's gone.
     private func match(_ d: InputDevice, on computer: ComputerID, except taken: Set<UUID>) -> Int? {
         func isModel(_ i: Int) -> Bool { (known[i].device.vendor, known[i].device.product) == (d.vendor, d.product) }
         let alike = known.indices.filter { !taken.contains(known[$0].id) && known[$0].device.isSame(as: d) }
         let all = alike.filter(isModel) + alike.filter { !isModel($0) }
-        return all.first { d.unit != nil && known[$0].device.unit == d.unit }
+        return all.first { d.unit != nil && d.isReceiver != true && known[$0].device.unit == d.unit }
             ?? all.first { known[$0].place == computer && known[$0].device.id == d.id }
             ?? all.first { i in known[i].place == computer && !(here[computer] ?? []).contains { $0.id == known[i].device.id } }
             ?? all.first { [away] in known[$0].place != computer && away.contains(known[$0].id) }
+            ?? all.first { known[$0].place != computer && known[$0].isSwitchedReceiver }
     }
 
     /// If it's on another computer already, that's where it went: the answer, when that's news. If its double arrived
@@ -154,15 +156,20 @@ struct WorkspaceRules: Equatable {
         }
         guard let double = doubles.first(where: { _, x in
             now.timeIntervalSince(x.at) < 30 && known.contains { $0.id == x.original && $0.place == computer && $0.device.isSame(as: d) }
-        }), let new = known.firstIndex(where: { $0.id == double.key }) else { return nil }
-        doubles[double.key] = nil
+        }), let place = unite(double.key) else { return nil }
+        // Its arrival didn't count if that computer had just woken up. Unless the workspace moved since.
+        return double.value.at >= movedAt ? place : nil
+    }
+
+    /// A device and its double were one, which moved. The answer is where to.
+    private mutating func unite(_ double: UUID) -> ComputerID? {
+        guard let original = doubles.removeValue(forKey: double)?.original, let new = known.firstIndex(where: { $0.id == double }) else { return nil }
         let moved = known.remove(at: new)
-        guard let i = known.firstIndex(where: { $0.id == double.value.original }) else { return nil }
+        guard let i = known.firstIndex(where: { $0.id == original }) else { return nil }
         known[i].place = moved.place
         known[i].channels.merge(moved.channels) { _, new in new }
         if moved.device.unit != nil { known[i].device = moved.device }
-        // Its arrival didn't count if that computer had just woken up. Unless the workspace moved since.
-        return double.value.at >= movedAt ? moved.place : nil
+        return moved.place
     }
 
     /// A receiver was pulled out. The answer is where it's plugged in now, when it had just arrived there.
@@ -184,7 +191,7 @@ struct WorkspaceRules: Equatable {
     private mutating func change(_ d: InputDevice, isIn: Bool, _ computer: ComputerID, now: Date) -> ComputerID? {
         plugged.removeAll { now.timeIntervalSince($0.at) > Self.settling }
         // It only dropped out for a moment.
-        if let i = plugged.firstIndex(where: { $0.computer == computer && $0.receiver.isSame(as: d) }) {
+        if let i = plugged.firstIndex(where: { $0.isIn != isIn && $0.computer == computer && $0.receiver.isSame(as: d) }) {
             plugged.remove(at: i)
             return nil
         }
@@ -255,17 +262,21 @@ struct WorkspaceRules: Equatable {
         for k in known where k.device.isSame(as: d) { sent[k.id] = nil }
     }
 
-    /// A computer went away: what was connected to it isn't there to be sent.
-    mutating func offline(_ computer: ComputerID) {
+    /// A computer went away: what was connected to it isn't there to be sent. One that sleeps couldn't tell that a USB switch had taken
+    /// something elsewhere just before.
+    mutating func offline(_ computer: ComputerID, now: Date) {
         online.remove(computer)
         here[computer] = nil
+        for (id, x) in doubles where now.timeIntervalSince(x.at) < 30 && known.contains(where: { $0.id == x.original && $0.place == computer }) {
+            _ = unite(id)
+        }
     }
 
     /// Devices the user moves between computers that are still on another one than the workspace, once those that can
     /// follow had time to.
     func leftBehind(now: Date) -> [(device: InputDevice, place: ComputerID)] {
         guard let current, now.timeIntervalSince(movedAt) > Self.settling else { return [] }
-        return known.filter { $0.place != current && $0.channels.keys.contains(current) && $0.device.isReceiver != true }
+        return known.filter { $0.place != current && $0.channels.keys.contains(current) && $0.device.tells != true }
             .filter { k in here[k.place]?.contains { k.device.isSame(as: $0) } ?? false }
             .map { ($0.device, $0.place) }
     }

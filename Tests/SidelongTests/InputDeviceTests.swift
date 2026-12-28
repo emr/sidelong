@@ -49,6 +49,11 @@ final class InputDeviceTests: XCTestCase {
         // Different ones with the same chip.
         XCTAssertFalse(same("Keychron K2", "Keychron K8"))
         XCTAssertFalse(d("Kick75 IO-1").isSame(as: d("Kick75 IO-2")), "on a cable there are no slots")
+        // As Linux calls them.
+        XCTAssertTrue(same("HHKB-Studio1 Keyboard", "HHKB-Studio3"))
+        XCTAssertTrue(same("HHKB-Hybrid_1 Keyboard", "HHKB-Hybrid_2"))
+        XCTAssertTrue(same("Air75-1 Keyboard", "Air75-2 Keyboard"))
+        XCTAssertFalse(same("Air75-1 Keyboard", "Air96-1"))
     }
 
     func testReceiversAreComparedByTheirNumbers() {
@@ -109,14 +114,83 @@ final class InputDeviceTests: XCTestCase {
         XCTAssertEqual(devices([bolt], on: .mac), .mac)
         now += 60
         // The other computer may tell late that it's gone.
-        XCTAssertNil(devices([bolt], on: pc))
+        XCTAssertEqual(devices([bolt], on: pc), pc)
         now += 1
-        XCTAssertEqual(devices([], on: .mac), pc)
+        XCTAssertNil(devices([], on: .mac))
         XCTAssertEqual(rules.known.map(\.place), [pc])
-        XCTAssertEqual(rules.leftBehind(now: now + 60).count, 0)
+        // The user pressed a button instead of the one of the switch.
+        now += 60
+        XCTAssertNotNil(rules.move(to: .mac, now: now))
+        XCTAssertEqual(rules.leftBehind(now: now + 60).map(\.place), [pc])
+        rules.known[0].device.tells = true
+        XCTAssertEqual(rules.leftBehind(now: now + 60).count, 0, "what's on it is listed itself")
+    }
+
+    /// The PC sleeps and can't tell that the receiver has left.
+    func testAReceiverLeavesAPCThatSleeps() {
+        start([bolt], [])
+        XCTAssertNil(devices([], on: .mac))
+        XCTAssertEqual(devices([bolt], on: pc), pc)
+        now += 60
+        XCTAssertEqual(devices([bolt], on: .mac), .mac)
+        now += 15
+        rules.offline(pc, now: now)
+        now += 60
+        rules.online.insert(pc)
+        XCTAssertNil(devices([], on: pc, settling: true))
+        for _ in 0..<2 {
+            now += 60
+            XCTAssertNil(devices([], on: .mac))
+            now += 8
+            XCTAssertEqual(devices([bolt], on: pc), pc)
+            now += 60
+            XCTAssertNil(devices([], on: pc))
+            now += 8
+            XCTAssertEqual(devices([bolt], on: .mac), .mac)
+        }
+        XCTAssertEqual(rules.known.map(\.place), [.mac])
+    }
+
+    /// One for the keyboard and one for the mouse.
+    func testTwoReceiversOnASwitch() {
+        let other = d("USB Receiver", 0x46D, 0xC548, id: "r#2").sorted!
+        start([bolt, other], [])
+        XCTAssertNil(devices([], on: .mac))
+        now += 1
+        XCTAssertEqual(devices([bolt, other], on: pc), pc)
+        XCTAssertEqual(rules.known.map(\.isSwitchedReceiver), [true, true])
+        // One by one.
+        now += 60
+        XCTAssertNil(devices([other], on: pc))
+        XCTAssertNil(devices([], on: pc))
+        XCTAssertEqual(devices([bolt], on: .mac), .mac)
+        XCTAssertNil(devices([bolt, other], on: .mac))
+        XCTAssertEqual(rules.known.map(\.place), [.mac, .mac])
+    }
+
+    /// Some makers give each receiver the same serial number.
+    func testReceiversWithTheSameNumberThatStay() {
+        var one = bolt
+        one.unit = one.receiverUnit(serial: "000000000000")
+        start([one], [one])
+        XCTAssertEqual(rules.known.map(\.place), [.mac, pc])
+        XCTAssertNil(devices([one, d("Keychron K2")], on: .mac, settling: true))
+        for c in [pc, .mac] {
+            now += 60
+            XCTAssertNil(devices([], on: c))
+            now += 1
+            XCTAssertNil(devices([one], on: c))
+        }
+        XCTAssertFalse(rules.known.contains(where: \.isSwitchedReceiver))
     }
 
     func testAReceiverThatTheOldComputerStillLists() {
+        for serial in ["", "ab12"] { listedTwice(serial) }
+    }
+
+    private func listedTwice(_ serial: String) {
+        var bolt = bolt
+        bolt.unit = bolt.receiverUnit(serial: serial)
         start([bolt], [])
         rules.known[0].keysCount = true
         XCTAssertNil(devices([bolt], on: pc))

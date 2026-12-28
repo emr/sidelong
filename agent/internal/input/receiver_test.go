@@ -15,6 +15,8 @@ type fakeReceiver struct {
 	flags     [3]byte
 	devices   map[byte]*fakeDevice
 	unplugged bool
+	missed    int // so many questions to the receiver itself get lost
+	announced int // how often it was asked to say who's here
 }
 
 type fakeDevice struct {
@@ -25,6 +27,7 @@ type fakeDevice struct {
 	host    int
 	isHere  bool
 	ignores int // so many orders to leave
+	busy    int // so many questions it has no time for
 	sentTo  int
 }
 
@@ -87,9 +90,13 @@ func (f *fakeReceiver) write(r []byte) error {
 	if f.unplugged {
 		return errGone
 	}
-	if r[0] == shortReport {
-		if len(r) != shortLength || r[1] != own {
+	if r[0] == shortReport && r[1] == own {
+		if len(r) != shortLength {
 			return errors.New("bad report")
+		}
+		if f.missed > 0 {
+			f.missed--
+			return nil
 		}
 		switch {
 		case r[2] == 0x81 && r[3] == 0x00:
@@ -98,6 +105,7 @@ func (f *fakeReceiver) write(r []byte) error {
 			f.flags = [3]byte(r[4:7])
 			f.say(shortReport, own, 0x80, 0x00)
 		case r[2] == 0x80 && r[3] == 0x02:
+			f.announced++
 			f.tell(1) // some come before the answer
 			f.say(shortReport, own, 0x80, 0x02)
 			f.tell(2)
@@ -111,13 +119,22 @@ func (f *fakeReceiver) write(r []byte) error {
 		f.say(shortReport, number, 0x8F, feature, call, 0x09)
 		return nil
 	}
+	if d.busy > 0 {
+		d.busy--
+		f.say(shortReport, number, 0x8F, feature, call, 0x07)
+		return nil
+	}
 	if d.name == "" {
-		f.say(shortReport, number, 0x8F, feature, call, 0x01)
+		if r[0] == shortReport { // it doesn't hear the long ones
+			f.say(shortReport, number, 0x8F, feature, call, 0x01)
+		}
 		return nil
 	}
 	const info, name, change, hosts = 2, 3, 10, 11
 	answer := func(body ...byte) { f.say(longReport, append([]byte{number, feature, call}, body...)...) }
 	switch function := call >> 4; {
+	case feature == 0 && function == 1:
+		answer(4, 5, r[6])
 	case feature == 0:
 		has := map[int]byte{featureInfo: info, featureName: name, featureChangeHost: change, featureHosts: hosts}
 		if len(d.hosts) == 0 {
@@ -159,14 +176,17 @@ func settle(t *testing.T, r *receiver) {
 func TestReceiver(t *testing.T) {
 	f := newFakeReceiver()
 	r := newReceiver(f)
-	if err := r.start(); err != nil {
+	if err := r.start(true); err != nil {
 		t.Fatal(err)
 	}
 	settle(t, r)
 	if f.flags != [3]byte{0x10, 1, 0} {
 		t.Error("other programs' flags", f.flags)
 	}
-	list := r.list("/dev/hidraw7")
+	list := r.list(Device{hidpp: "/dev/hidraw7", place: "usb-1"})
+	if same := r.list(Device{hidpp: "/dev/hidraw9", place: "usb-1"}); !equal(list, same) {
+		t.Error("its number changes with each start")
+	}
 	if len(list) != 4 {
 		t.Fatalf("%+v", list)
 	}
@@ -187,16 +207,16 @@ func TestReceiver(t *testing.T) {
 	// It leaves with its own button, and comes back. Linux's driver has the receiver tell it another way.
 	f.turn(2, false)
 	settle(t, r)
-	if len(r.list("")) != 3 {
+	if len(r.list(Device{})) != 3 {
 		t.Error("it left")
 	}
 	f.turn(2, true)
 	settle(t, r)
-	if len(r.list("")) != 4 {
+	if len(r.list(Device{})) != 4 {
 		t.Error("it came back")
 	}
 	r.heard([]byte{0x20, 2, 0x42, 1, 0, 0, 0})
-	if len(r.list("")) != 3 {
+	if len(r.list(Device{})) != 3 {
 		t.Error("it left again")
 	}
 	r.heard([]byte{0x20, 2, 0x42, 0, 0, 0, 0})
@@ -204,7 +224,7 @@ func TestReceiver(t *testing.T) {
 
 	// The mouse only obeys the second time.
 	f.devices[2].ignores = 1
-	if err := r.send(2, 1); err != nil || f.devices[2].sentTo != 1 || len(r.list("")) != 3 {
+	if err := r.send(2, 1); err != nil || f.devices[2].sentTo != 1 || len(r.list(Device{})) != 3 {
 		t.Error(err, f.devices[2].sentTo)
 	}
 	if err := r.send(2, 1); !errors.Is(err, errGone) {
@@ -221,6 +241,52 @@ func TestReceiver(t *testing.T) {
 	}
 	if err := r.send(3, 1); !errors.Is(err, errCannotMove) {
 		t.Error("it has no other computer", err)
+	}
+}
+
+func TestReceiverIsAskedAgain(t *testing.T) {
+	f := newFakeReceiver()
+	f.missed = 1
+	f.devices[1].busy = 1
+	r := newReceiver(f)
+	if err := r.start(true); err != nil {
+		t.Fatal(err)
+	}
+	settle(t, r)
+	if _, ok := r.devices[1]; ok || len(r.devices) != 3 {
+		t.Errorf("%+v", r.devices)
+	}
+	time.Sleep(time.Second)
+	settle(t, r)
+	if r.devices[1].hosts != 3 {
+		t.Error("it was only busy")
+	}
+	// Every minute, which doesn't disturb the devices.
+	f.missed = 1
+	if err := r.start(false); err != nil || f.announced != 1 {
+		t.Error(err, f.announced)
+	}
+	// Another program turned it off, or it had no power.
+	f.flags = [3]byte{}
+	if err := r.start(false); err != nil || f.announced != 2 {
+		t.Error(err, f.announced)
+	}
+	f.missed = 3
+	if err := r.start(false); !errors.Is(err, errSilent) {
+		t.Error(err)
+	}
+}
+
+// Windows and some of Linux's drivers have one source of key presses for all that's on a receiver.
+func TestKeyboard(t *testing.T) {
+	on := Device{ID: "r", IsReceiver: true, keys: []string{"K"}}
+	w := &Watcher{list: []Device{on}}
+	if w.keyboard("k") != "r" || w.keyboard("x") != "" {
+		t.Error("it isn't listed yet")
+	}
+	w.list = []Device{on, {ID: "a", keys: []string{"K"}}}
+	if w.keyboard("k") != "a" {
+		t.Error("the one that's on it counts")
 	}
 }
 

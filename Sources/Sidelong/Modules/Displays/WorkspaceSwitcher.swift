@@ -196,7 +196,7 @@ final class WorkspaceSwitcher: ObservableObject {
             (sentRules[id], sentViews[id]) = (nil, nil)
             if isConnected { rules.online.insert(id) } else {
                 awaySince[id] = Date()
-                rules.offline(id)
+                rules.offline(id, now: Date())
                 for m in readings.keys { readings[m]?[id] = nil }
             }
             // The welcome goes out first.
@@ -213,7 +213,7 @@ final class WorkspaceSwitcher: ObservableObject {
         case .stayed(let id, let device): rules.stayed(device, on: id)      // `leftBehind` tells the user
         case .asked(let id): switchTo(id)
         case .removed(let id):
-            rules.offline(id)
+            rules.offline(id, now: Date())
             rules.known = store.config.devices
             if let failed, failed.target == id || !monitors.contains(where: { $0.id == failed.monitor }) { (problem, self.failed) = (nil, nil) }
         }

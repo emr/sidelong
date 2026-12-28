@@ -4,6 +4,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -13,10 +14,16 @@ type receiver struct {
 	c channel
 	// devices are those that are switched on and on this computer, by their number.
 	devices map[byte]description
-	// asked are those that still have to say what they are, and how often they were asked.
-	asked map[byte]int
+	// asked are those that still have to say what they are.
+	asked map[byte]question
 	// paired is what the receiver itself knows of them.
 	paired map[byte]pairedDevice
+}
+
+// question is how often a device was asked what it is, and when it's asked again.
+type question struct {
+	times int
+	next  time.Time
 }
 
 type pairedDevice struct {
@@ -25,24 +32,37 @@ type pairedDevice struct {
 }
 
 func newReceiver(c channel) *receiver {
-	return &receiver{c: c, devices: map[byte]description{}, asked: map[byte]int{}, paired: map[byte]pairedDevice{}}
+	return &receiver{c: c, devices: map[byte]description{}, asked: map[byte]question{}, paired: map[byte]pairedDevice{}}
 }
 
-// start has it tell which devices are here, now and each time that changes. It forgets this without power, and what it tells
-// can get lost.
-func (r *receiver) start() error {
+// start has it tell which devices are here, now and each time that changes. Not `again`: only if it forgot that, because
+// Linux's driver sets up a device anew each time, and then the user's own settings for it are gone.
+func (r *receiver) start(again bool) (err error) {
+	// It can be busy, or an answer gets lost.
+	for range 3 {
+		if err = r.askToTell(again); !errors.Is(err, errSilent) && !errors.Is(err, errCannotMove) {
+			return err
+		}
+	}
+	return err
+}
+
+func (r *receiver) askToTell(again bool) error {
 	const notifications, connection, read, write = 0x00, 0x02, 0x81, 0x80
 	flags, err := r.register(read, notifications, 0, 0, 0)
 	if err != nil {
 		return err
 	}
-	if flags[1]&1 == 0 {
+	isSilent := flags[1]&1 == 0
+	if isSilent {
 		// The others belong to other programs.
 		if _, err = r.register(write, notifications, flags[0], flags[1]|1, flags[2]); err != nil {
 			return err
 		}
 	}
-	_, err = r.register(write, connection, 2, 0, 0)
+	if again || isSilent {
+		_, err = r.register(write, connection, 2, 0, 0)
+	}
 	return err
 }
 
@@ -69,8 +89,8 @@ func (r *receiver) register(action, number byte, body ...byte) ([]byte, error) {
 
 // wait returns once it has told something, or after so long.
 func (r *receiver) wait(timeout time.Duration) error {
-	if len(r.asked) > 0 {
-		timeout = min(timeout, time.Second)
+	for _, q := range r.asked {
+		timeout = max(0, min(timeout, time.Until(q.next)))
 	}
 	report, err := r.c.read(timeout)
 	if err != nil {
@@ -78,17 +98,22 @@ func (r *receiver) wait(timeout time.Duration) error {
 	}
 	r.heard(report)
 	for _, device := range slices.Sorted(maps.Keys(r.asked)) {
+		if r.asked[device].next.After(time.Now()) {
+			continue
+		}
 		d, err := r.describe(device)
-		times, isHere := r.asked[device]
+		q, isHere := r.asked[device]
 		switch {
 		case !isHere: // it left meanwhile
 		case err == nil:
 			delete(r.asked, device)
 			r.devices[device] = d
-		case errors.Is(err, errGone) || errors.Is(err, errSilent) && times == 5:
-			delete(r.asked, device)
-		case errors.Is(err, errSilent):
-			r.asked[device]++ // it may need a moment
+		case errors.Is(err, errSilent) || errors.Is(err, errGone):
+			pause := time.Second // it may need a moment, or it's asleep
+			if q.times >= 5 {
+				pause = time.Minute
+			}
+			r.asked[device] = question{q.times + 1, time.Now().Add(pause)}
 		default:
 			return err
 		}
@@ -134,7 +159,7 @@ func (r *receiver) heard(a []byte) {
 	}
 	_, isKnown := r.devices[device]
 	if _, isAsked := r.asked[device]; !isKnown && !isAsked {
-		r.asked[device] = 0
+		r.asked[device] = question{}
 	}
 }
 
@@ -174,8 +199,8 @@ func (r *receiver) send(device byte, host int) error {
 	return errCannotMove
 }
 
-// list is what the Mac should see of its devices.
-func (r *receiver) list(path string) []Device {
+// list is what the Mac should see of the devices on this receiver.
+func (r *receiver) list(on Device) []Device {
 	all := []Device{}
 	for _, number := range slices.Sorted(maps.Keys(r.devices)) {
 		about := r.devices[number]
@@ -183,13 +208,13 @@ func (r *receiver) list(path string) []Device {
 			continue
 		}
 		d := Device{Kind: about.kind, Name: about.name, Bus: "receiver", Vendor: logitech, Product: about.product, Unit: about.unit,
-			Hosts: about.hosts, Host: about.host, receiver: path, number: number}
+			Hosts: about.hosts, Host: about.host, receiver: on.hidpp, number: number}
 		if d.Kind == "" {
 			d.Kind = "mouse"
 		}
 		d.ID = "receiver:" + d.Unit
 		if d.Unit == "" {
-			d.ID += hash(path) + ":" + string('0'+rune(number))
+			d.ID += hash(on.place) + ":" + strconv.Itoa(int(number))
 		}
 		all = append(all, d)
 	}
@@ -326,10 +351,10 @@ func (f *follower) listen(d Device, told func([]Device), works func()) error {
 	r := newReceiver(w)
 	var before []Device
 	for asked := (time.Time{}); ; {
-		// What it tells by itself can get lost, and it may have been without power while the computer slept. That's why it's the
-		// time of day.
+		// It goes silent when it was without power, or when another program wants it to. The time of day also tells that the
+		// computer slept.
 		if now := time.Now().Round(0); now.Sub(asked) > time.Minute {
-			if err := r.start(); err != nil {
+			if err := r.start(now.Sub(asked) > 2*time.Minute); err != nil {
 				return err
 			}
 			asked = now
@@ -344,7 +369,7 @@ func (f *follower) listen(d Device, told func([]Device), works func()) error {
 			j := w.waiting[0]
 			j.result <- r.send(j.device, j.host)
 		}
-		if now := r.list(d.hidpp); before == nil || !equal(now, before) {
+		if now := r.list(d); before == nil || !equal(now, before) {
 			told(now)
 			before = now
 		}

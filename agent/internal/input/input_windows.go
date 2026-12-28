@@ -218,7 +218,7 @@ func list() []Device {
 			continue
 		}
 		path := rawName(r.handle)
-		if d, group, ok := describePath(path); ok {
+		if d, group, ok := groupOf(path); ok {
 			if d.Bus == "bluetooth" && d.address == "" {
 				if d.address = addressOf(parent(instance(path))); d.address != "" {
 					if !isConnected(d.address) {
@@ -239,7 +239,7 @@ func list() []Device {
 	for _, group := range order {
 		all := parts[group]
 		sort.Slice(all, func(a, b int) bool { return strings.ToLower(all[a].path) < strings.ToLower(all[b].path) })
-		d, own, _ := describePath(all[0].path)
+		d, own, _ := groupOf(all[0].path)
 		if d.address = addresses[group]; d.address != "" {
 			d.Name = bluetoothName(d.address)
 		}
@@ -260,35 +260,43 @@ func list() []Device {
 			}
 		}
 		if d.looksLikeReceiver() {
-			d.asReceiver(usbSerial(all[0].path))
+			d.place = usbDevice(all[0].path)
+			serial, _ := serialOf(d.place)
+			d.asReceiver(serial)
 			if d.Vendor == logitech {
-				d.hidpp = vendorInterface(own, longLength, "")
-				d.hidppShort = vendorInterface(own, shortLength, d.hidpp)
+				d.hidpp, d.hidppShort = vendorInterface(own, longLength), vendorInterface(own, shortLength)
 			}
 		}
 		if d.Vendor == logitech && d.Bus == "bluetooth" {
-			d.hidpp = vendorInterface(own, longLength, "")
+			d.hidpp = vendorInterface(own, longLength)
 		}
 		found = append(found, d)
 	}
-	return found
+	return unique(found)
 }
 
-// usbSerial is the serial number of the USB device that this is a part of.
-func usbSerial(path string) string {
+// groupOf is like describePath, with the USB device in the group: two of the same model are two.
+func groupOf(path string) (d Device, group string, ok bool) {
+	if d, group, ok = describePath(path); d.Bus == "usb" {
+		group += strings.ToLower(usbDevice(path))
+	}
+	return d, group, ok
+}
+
+// usbDevice is the id of the USB device that this is a part of.
+func usbDevice(path string) string {
 	id := instance(path)
 	for range 3 { // the device, or its part and then the device
 		id = parent(id)
-		if serial, ok := serialOf(id); ok {
-			return serial
+		if _, ok := serialOf(id); ok {
+			return id
 		}
 	}
 	return ""
 }
 
-// vendorInterface finds the part of a Logitech device that takes HID++ messages of a length. `beside`: on the same interface as
-// this one, because there can be two receivers.
-func vendorInterface(group string, length uint16, beside string) string {
+// vendorInterface finds the part of a Logitech device that takes HID++ messages of a length.
+func vendorInterface(group string, length uint16) string {
 	var n uint32
 	guid := uintptr(unsafe.Pointer(&hidInterface))
 	if r, _, _ := interfaceListSize.Call(uintptr(unsafe.Pointer(&n)), guid, 0, 0); r != 0 || n < 2 {
@@ -301,7 +309,7 @@ func vendorInterface(group string, length uint16, beside string) string {
 	for len(buf) > 0 && buf[0] != 0 {
 		path := windows.UTF16ToString(buf)
 		buf = buf[min(len(buf), len(windows.StringToUTF16(path))):]
-		if _, g, ok := describePath(path); ok && strings.EqualFold(g, group) && takesReports(path, length) && (beside == "" || interfaceOf(path) == interfaceOf(beside)) {
+		if _, g, ok := groupOf(path); ok && strings.EqualFold(g, group) && takesReports(path, length) {
 			return path
 		}
 	}
@@ -389,7 +397,10 @@ func (c fileChannel) transfer(timeout time.Duration, start func(*windows.Overlap
 	var n uint32
 	if r, _ := windows.WaitForSingleObject(event, uint32(timeout.Milliseconds())+1); r != windows.WAIT_OBJECT_0 {
 		windows.CancelIoEx(c.handle, o)
-		windows.GetOverlappedResult(c.handle, o, &n, true) // the buffer is in use until it's really cancelled
+		// The buffer is in use until it's really cancelled. Or it was done just before.
+		if windows.GetOverlappedResult(c.handle, o, &n, true) == nil {
+			return n, nil
+		}
 		return 0, errTimeout
 	}
 	err = windows.GetOverlappedResult(c.handle, o, &n, false)
@@ -456,25 +467,8 @@ func watchKeys(w *Watcher, wanted map[string]bool, pressed func(string), stop <-
 	if window == 0 {
 		return
 	}
-	known := map[uintptr]string{}
 	keyDown = func(device uintptr) {
-		id, ok := known[device]
-		if !ok {
-			path := rawName(device)
-			w.mu.Lock()
-			for _, d := range w.list {
-				for _, p := range d.keys {
-					if strings.EqualFold(p, path) {
-						id = d.ID
-					}
-				}
-			}
-			w.mu.Unlock()
-			if id != "" { // it may not be listed yet
-				known[device] = id
-			}
-		}
-		if wanted[id] {
+		if id := w.keyboard(rawName(device)); wanted[id] {
 			pressed(id)
 		}
 	}

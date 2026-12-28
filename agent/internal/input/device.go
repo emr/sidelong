@@ -42,6 +42,7 @@ type Device struct {
 	hidppShort string
 	receiver   string
 	number     byte
+	place      string // where it's plugged in
 	about      description
 	// The key presses of those behind this receiver, by their number, where the system tells them apart.
 	keysBehind map[byte][]string
@@ -114,6 +115,18 @@ func hash(text string) string {
 	h := fnv.New32a()
 	h.Write([]byte(strings.ToLower(text)))
 	return fmt.Sprintf("%08x", h.Sum32())
+}
+
+// unique gives two of the same model different IDs.
+func unique(all []Device) []Device {
+	count := map[string]int{}
+	for i := range all {
+		id := all[i].ID
+		if count[id]++; count[id] > 1 {
+			all[i].ID = fmt.Sprintf("%s#%d", id, count[id])
+		}
+	}
+	return all
 }
 
 // Watcher keeps the list current. Its functions can be called from any goroutine.
@@ -292,6 +305,18 @@ func (w *Watcher) Send(id string, host int) error {
 	return f.send(d.number, host)
 }
 
+// keyboard finds the one whose key presses come from here. A receiver comes before what's on it, which counts.
+func (w *Watcher) keyboard(path string) (id string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, d := range w.list {
+		if slices.ContainsFunc(d.keys, func(p string) bool { return strings.EqualFold(p, path) }) {
+			id = d.ID
+		}
+	}
+	return id
+}
+
 // WatchKeys calls `pressed` when a key goes down on one of these keyboards, until `stop` is closed. It never tells which
 // key, and other keyboards aren't read at all.
 func (w *Watcher) WatchKeys(ids []string, pressed func(id string), stop <-chan struct{}) {
@@ -334,7 +359,7 @@ func (d Device) behind() []Device {
 	w := newWire(parts, nil)
 	defer w.close()
 	r := newReceiver(w)
-	if r.start() != nil {
+	if r.start(true) != nil {
 		return nil
 	}
 	for end := time.Now().Add(2 * time.Second); time.Now().Before(end) && (len(r.asked) > 0 || time.Until(end) > 1500*time.Millisecond); {
@@ -342,5 +367,5 @@ func (d Device) behind() []Device {
 			break
 		}
 	}
-	return r.list(d.hidpp)
+	return r.list(d)
 }

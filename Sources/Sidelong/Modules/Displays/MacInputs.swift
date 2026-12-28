@@ -271,8 +271,9 @@ final class MacInputs {
         let isMouse = page == kHIDPage_GenericDesktop && property(kIOHIDPrimaryUsageKey) == kHIDUsage_GD_Mouse
         let d = InputDevice(id: "\(bus):\(vendor):\(product):\(name):\(InputDevice.hash(own))", kind: .init(named: name) ?? (isMouse ? .mouse : .keyboard),
                             name: name, bus: bus, vendor: vendor, product: product).sorted
-        // The other parts say what it is.
-        return d?.isReceiver == true || page < 0xFF00 ? d : nil
+        // Of Logitech's other devices, such as headsets, the manager lists some too.
+        let isInput = has(kHIDPage_GenericDesktop, kHIDUsage_GD_Keyboard, device) || has(kHIDPage_GenericDesktop, kHIDUsage_GD_Mouse, device)
+        return d?.isReceiver == true || isInput ? d : nil
     }
 
     private func received(_ value: IOHIDValue) {
@@ -280,7 +281,7 @@ final class MacInputs {
         guard IOHIDElementGetUsagePage(element) == kHIDPage_KeyboardOrKeypad, (4...0xE7).contains(IOHIDElementGetUsage(element)),
               IOHIDValueGetIntegerValue(value) != 0, let d = Self.describe(IOHIDElementGetDevice(element)) else { return }
         var id = d.id
-        if d.isReceiver == true {
+        if telling.contains(id), !watched.contains(id) {
             // With two keyboards on it, it could be either.
             let behind = receivers.first { Self.describe($0.key)?.id == id }?.value.1.filter { $0.kind == .keyboard } ?? []
             guard behind.count == 1 else { return }

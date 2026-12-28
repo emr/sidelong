@@ -19,7 +19,7 @@ enum HIDPP {
     }
 
     /// Messages are 7 or 20 bytes long.
-    private static let short: UInt8 = 0x10, long: UInt8 = 0x11, longLength = 20
+    private static let short: UInt8 = 0x10, long: UInt8 = 0x11, shortLength = 7, longLength = 20
     /// The device number of one that isn't behind a receiver, and of a receiver itself.
     private static let own: UInt8 = 0xFF
     /// Goes along with each question, so an answer to another program isn't taken for ours. No other program is known to use it.
@@ -73,18 +73,18 @@ enum HIDPP {
         var others: ([UInt8]) -> Void = { _ in }
 
         /// `function` of a feature, and the 16 bytes it answers.
-        func ask(_ feature: UInt8, _ function: UInt8 = 0, _ body: [UInt8] = []) throws -> [UInt8] {
+        func ask(_ feature: UInt8, _ function: UInt8 = 0, _ body: [UInt8] = [], isShort: Bool = false) throws -> [UInt8] {
             let call = function << 4 | softwareID
-            try tell(feature, function, body)
+            try tell(feature, function, body, isShort: isShort)
             let deadline = Date().addingTimeInterval(1)
             while case let left = deadline.timeIntervalSinceNow, left > 0 {
                 guard let r = try channel.read(left) else { continue }
                 // With older Bluetooth, the device number can be 0.
                 guard r.count >= 7, r[1] == device || device == own && r[1] == 0 else { others(r); continue }
-                if r[0] == long, r.count >= longLength, r[2] == feature, r[3] == call { return Array(r[4..<longLength]) }
+                if r[2] == feature, r[3] == call, isShort || r[0] == long && r.count >= longLength { return Array(r[4...]) }
                 guard r[3] == feature, r[4] == call else { others(r); continue }
                 switch (r[2], r[5]) {
-                case (0xFF, 8): throw Failure.silent            // busy
+                case (0xFF, 8), (0x8F, 7): throw Failure.silent             // busy
                 case (0xFF, _), (0x8F, 1): throw Failure.unsupported        // the second: only speaks the first version
                 case (0x8F, _): throw Failure.gone              // says the receiver
                 default: others(r)
@@ -93,9 +93,9 @@ enum HIDPP {
             throw Failure.silent
         }
 
-        private func tell(_ feature: UInt8, _ function: UInt8, _ body: [UInt8]) throws {
-            let report = [long, device, feature, function << 4 | softwareID] + body
-            try channel.write(report + Array(repeating: 0, count: longLength - report.count))
+        private func tell(_ feature: UInt8, _ function: UInt8, _ body: [UInt8], isShort: Bool = false) throws {
+            let report = [isShort ? short : long, device, feature, function << 4 | softwareID] + body
+            try channel.write(report + Array(repeating: 0, count: (isShort ? shortLength : longLength) - report.count))
         }
 
         /// Features have a number of their own on every model.
@@ -111,6 +111,8 @@ enum HIDPP {
 
         func describe() throws -> Description {
             var d = Description()
+            // Those of the first version say so, but may not even hear the long messages.
+            if device != own { _ = try ask(0, 1, [0, 0, 0x5A], isShort: true) }
             if let i = try has(deviceInfo) {
                 let info = try ask(i)
                 func hex(_ bytes: ArraySlice<UInt8>) -> String { bytes.map { String(format: "%02x", $0) }.joined() }
@@ -122,7 +124,10 @@ enum HIDPP {
                 if (2...7).contains(hosts), host < hosts { (d.hosts, d.host, d.changer) = (hosts, host, i) }
             }
             if let hosts = d.hosts, let host = d.host, let i = try has(hostsInfo) {
-                let isPaired = try (0..<hosts).map { try ask(i, 1, [UInt8($0)])[1] == 1 }
+                // Without an answer to this, it can still be sent.
+                let isPaired = try (0..<hosts).map { h in
+                    do { return try ask(i, 1, [UInt8(h)])[1] == 1 } catch Failure.unsupported { return true }
+                }
                 // Some call even the one they're on not paired, which tells nothing.
                 if isPaired[host] { d.emptyHosts = Set((0..<hosts).filter { !isPaired[$0] }) }
             }
@@ -145,23 +150,31 @@ enum HIDPP {
         /// Those that are switched on and on this computer, by their number.
         private(set) var devices: [UInt8: Description] = [:]
         private let channel: HIDPPChannel
-        /// Devices that still have to say what they are, and how often they were asked.
-        private var asked: [UInt8: Int] = [:]
+        /// Devices that still have to say what they are, how often they were asked, and when they're asked again.
+        private var asked: [UInt8: (times: Int, next: Date)] = [:]
         /// What the receiver itself knows of them.
         private var paired: [UInt8: (kind: InputDevice.Kind?, product: Int)] = [:]
 
         init(_ channel: HIDPPChannel) { self.channel = channel }
 
-        /// Has it tell which devices are here, now and each time that changes. It forgets this without power, and what it tells can
-        /// get lost.
-        func start() throws {
+        /// Has it tell which devices are here, now and each time that changes. Not `again`: only if it forgot that, because Linux's
+        /// driver sets up a device anew each time, and then the user's own settings for it are gone.
+        func start(again: Bool = true) throws {
+            // It can be busy, or an answer gets lost.
+            for left in (0..<3).reversed() {
+                do { return try ask(again) } catch let error as Failure where error != .gone && left > 0 {}
+            }
+        }
+
+        private func ask(_ again: Bool) throws {
             let notifications: UInt8 = 0x00, connection: UInt8 = 0x02, read: UInt8 = 0x81, write: UInt8 = 0x80
             var flags = try register(read, notifications)
-            if flags[1] & 1 == 0 {
+            let isSilent = flags[1] & 1 == 0
+            if isSilent {
                 flags[1] |= 1       // the others belong to other programs
                 _ = try register(write, notifications, flags)
             }
-            _ = try register(write, connection, [2, 0, 0])
+            if again || isSilent { _ = try register(write, connection, [2, 0, 0]) }
         }
 
         private func register(_ action: UInt8, _ number: UInt8, _ body: [UInt8] = [0, 0, 0]) throws -> [UInt8] {
@@ -178,13 +191,14 @@ enum HIDPP {
 
         /// Waits until it has told something, or for so long.
         func wait(_ seconds: TimeInterval) throws {
-            if let r = try channel.read(asked.isEmpty ? seconds : min(seconds, 1)) { heard(r) }
-            for (device, times) in asked.sorted(by: { $0.key < $1.key }) {
+            let next = asked.values.map(\.next.timeIntervalSinceNow).min() ?? seconds
+            if let r = try channel.read(max(0, min(seconds, next))) { heard(r) }
+            for (device, (times, next)) in asked.sorted(by: { $0.key < $1.key }) where next <= Date() {
                 do {
                     try learn(device) { asked.removeValue(forKey: device) != nil }
-                } catch let error as Failure {
-                    // It may need a moment.
-                    if asked[device] != nil { asked[device] = error == .gone || times == 5 ? nil : times + 1 }
+                } catch is Failure {
+                    // It may need a moment, or it's asleep.
+                    if asked[device] != nil { asked[device] = (times + 1, Date() + (times < 5 ? 1 : 60)) }
                 }
             }
         }
@@ -212,7 +226,7 @@ enum HIDPP {
 
         private func isHere(_ device: UInt8, _ isHere: Bool) {
             if !isHere { (devices[device], asked[device]) = (nil, nil) }
-            else if devices[device] == nil, asked[device] == nil { asked[device] = 0 }
+            else if devices[device] == nil, asked[device] == nil { asked[device] = (0, .distantPast) }
         }
 
         /// Sends a device to another of its computers, and waits until it has left.

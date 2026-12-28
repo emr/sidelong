@@ -294,11 +294,27 @@ final class WorkspaceRulesTests: XCTestCase {
     func testAPCsOtherSystemDoesntTakeTheWorkspace() {
         let other = ComputerID("other"), wired = InputDevice(id: "w", kind: .keyboard, name: "Wired", bus: "usb", vendor: 5, product: 6)
         XCTAssertNil(devices([wired], on: pc, settling: true))
-        rules.offline(pc)
+        rules.offline(pc, now: now)
         later(60)
         rules.online.insert(other)
         XCTAssertNil(devices([wired], on: other, settling: true))
         XCTAssertEqual(rules.current, .mac)
+    }
+
+    /// Someone suspends the PC and presses the button of the USB switch.
+    func testAWiredKeyboardLeavesAPCThatSleeps() {
+        let wired = InputDevice(id: "w", kind: .keyboard, name: "Wired", bus: "usb", vendor: 5, product: 6)
+        XCTAssertEqual(devices([wired], on: pc)?.to, pc)
+        later(60)
+        XCTAssertEqual(devices([wired], on: .mac)?.to, .mac)
+        later(15)
+        rules.offline(pc, now: now)
+        XCTAssertEqual(rules.known.filter { $0.device.name == "Wired" }.map(\.place), [.mac])
+        later(60)
+        rules.online.insert(pc)
+        XCTAssertNil(devices([], on: pc, settling: true))
+        XCTAssertNil(devices([], on: .mac))
+        XCTAssertEqual(devices([wired], on: pc)?.to, pc)
     }
 
     /// Channels count from 0.
@@ -311,7 +327,7 @@ final class WorkspaceRulesTests: XCTestCase {
     }
 
     func testAMouseIsNotSentToAComputerThatIsOff() {
-        rules.offline(pc)
+        rules.offline(pc, now: now)
         XCTAssertEqual(rules.move(to: pc, now: now), .init(to: pc))
     }
 

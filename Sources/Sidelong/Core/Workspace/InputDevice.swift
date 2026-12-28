@@ -60,7 +60,7 @@ struct InputDevice: Codable, Equatable, Sendable {
     /// Some keyboards call themselves something else for each of their computers: "HHKB-Studio1", "Kick75 IO-2", "Akko 3098BT-1" and
     /// "AKKO 3098 BT3.0".
     private static func withoutSlot(_ name: String) -> String {
-        plain(name.replacingOccurrences(of: #"[ _-]?bt(\d\.\d)?([ _-]?[1-5])?$|[ _-][1-5]$|(?<=[a-z]{3})[1-5]$"#, with: "",
+        plain(name.replacingOccurrences(of: #"([ _-]?bt(\d\.\d)?([ _-]?[1-5])?|[ _-][1-5]|(?<=[a-z]{3})[1-5])( keyboard| mouse)?$"#, with: "",
                                         options: [.regularExpression, .caseInsensitive]))
     }
 }
