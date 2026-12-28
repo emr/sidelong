@@ -3,8 +3,6 @@ import XCTest
 
 /// Every service's answer, with made-up numbers.
 final class LimitsTests: XCTestCase {
-    private func json(_ text: String) -> JSONObject { JSONFile.object(text)! }
-
     func testClaude() {
         let limits = ClaudeLimits().parse(json(#"""
             {"limits":[{"kind":"session","percent":42,"severity":"normal","resets_at":"2026-01-02T15:00:00.123456+00:00"},

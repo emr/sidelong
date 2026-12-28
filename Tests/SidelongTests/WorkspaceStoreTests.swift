@@ -96,19 +96,23 @@ private final class FakeAgent {
     }
 }
 
-/// Pairing and everything after it, over a real connection on this computer.
+/// Two sides that talk over a real connection on this computer.
 @MainActor
-final class WorkspaceStoreTests: XCTestCase {
-    private let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    private let port = UInt16.random(in: 20_000...40_000)      // below those that connections get
+class WorkspaceConnectionTestCase: XCTestCase {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let port = UInt16.random(in: 20_000...40_000)      // below those that connections get
 
     override func tearDown() async throws { try? FileManager.default.removeItem(at: folder) }
 
-    private func wait(_ what: String, _ isTrue: () -> Bool) async throws {
-        for _ in 0..<1000 where !isTrue() { try await Task.sleep(for: .milliseconds(10)) }
+    func wait(_ what: String, _ isTrue: () -> Bool) async throws {
+        for _ in 0..<1500 where !isTrue() { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(isTrue(), what)
     }
+}
 
+/// Pairing and everything after it, over a real connection on this computer.
+@MainActor
+final class WorkspaceStoreTests: WorkspaceConnectionTestCase {
     private func paired() async throws -> (WorkspaceStore, FakeAgent, ComputerID) {
         let store = WorkspaceStore(folder: folder, port: port, browses: false), agent = FakeAgent()
         store.start()
@@ -288,17 +292,7 @@ final class WorkspaceStoreTests: XCTestCase {
 
 /// Another Mac's Sidelong, which joins the workspace of this one.
 @MainActor
-final class WorkspaceMemberTests: XCTestCase {
-    private let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    private let port = UInt16.random(in: 20_000...40_000)
-
-    override func tearDown() async throws { try? FileManager.default.removeItem(at: folder) }
-
-    private func wait(_ what: String, _ isTrue: () -> Bool) async throws {
-        for _ in 0..<1500 where !isTrue() { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertTrue(isTrue(), what)
-    }
-
+final class WorkspaceMemberTests: WorkspaceConnectionTestCase {
     private func mainMac() -> WorkspaceStore {
         let store = WorkspaceStore(folder: folder.appendingPathComponent("main"), port: port, browses: false)
         store.start()
