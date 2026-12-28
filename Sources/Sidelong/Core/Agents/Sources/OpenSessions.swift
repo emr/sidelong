@@ -50,7 +50,7 @@ private struct OpenSessions {
         hasServer = running.contains { $0.kind == .server }
     }
 
-    /// Those of which the tool tells the process. The others go into `left`.
+    /// Those of which the tool tells the process. The others that may be open go into `left`.
     mutating func addKnown(_ transcripts: [Transcript]) {
         for var t in transcripts where t.cwd != nil {
             // A server isn't the terminal it's in.
