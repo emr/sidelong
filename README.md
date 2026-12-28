@@ -53,7 +53,7 @@ The button at the top right has the settings. Turn modules on or off there, add 
 | Agent Runtimes | Any AI tool below with sessions. Multica and Orca are optional, and add their agents on all your machines |
 | AI Usage | Any AI tool below |
 | API Cost | An Anthropic or OpenAI admin key, or an OpenRouter management key |
-| Displays | Nothing for the built-in screen and Apple monitors, or on an Intel Mac. [`m1ddc`](https://github.com/waydabber/m1ddc) or [`betterdisplaycli`](https://github.com/waydabber/betterdisplaycli) for other monitors on Apple silicon. Can also [switch your whole desk](#several-computers-at-one-desk) |
+| Displays | Nothing. Other monitors than Apple's need DDC/CI, which most have turned on, and a cable: it doesn't work over AirPlay or a DisplayLink dock. Can also [switch your whole desk](#several-computers-at-one-desk) |
 
 Sidelong finds the AI tools you use by itself:
 
@@ -78,12 +78,12 @@ On first launch, Sidelong asks whether there are other computers at your desk an
 
 1. For each Linux or Windows computer you add, Sidelong shows one command to run there, which installs Sidelong's agent. For another Mac, open Sidelong on it too, set up the workspace there, and press Join next to your main Mac's name. The main Mac is the one you set up the rest on, and that shows everything. Check that both screens show the same code. If your Mac's firewall blocks all incoming connections, Sidelong connects to that computer instead, and the command opens a port for it in that computer's firewall (TCP 24812).
 2. Sidelong finds out which monitors are connected to both computers, and learns their inputs. Some monitors tell another code than the one that selects an input: then Sidelong tries the others once. If a monitor doesn't tell its input, or still doesn't switch, Sidelong asks which input the computer is plugged into. For LG monitors that ignore the standard command, it uses LG's own. A Windows PC can only send that with an NVIDIA or AMD graphics card.
-3. A picture of your desk shows which computer each shared monitor, keyboard and mouse is on now, and what you still have to do once. Dashed means that Sidelong can't switch it to every computer yet. Faded means that it isn't connected now. Tap a monitor, keyboard, mouse or other computer for its menu.
+3. A picture of your desk shows which computer each shared monitor, keyboard and mouse is on now, and what you still have to do once. Dashed means that Sidelong can't switch it to every computer yet. Faded means that it isn't connected now, or that you left it out. Tap a monitor, keyboard, mouse or other computer for its menu. There you can also leave a monitor out, so it stays as it is.
 4. Under the picture you see what starts a switch, what comes along, and what you have to switch yourself.
 
 From then on, everything moves together. When you switch a keyboard or mouse to another computer, switch a shared monitor, or press a computer's button in Sidelong, the shared monitors and every Logitech Easy-Switch device go to that computer. Other keyboards and mice can start a switch, but software can't move them, so Sidelong lists the ones that stayed behind. If a keyboard always stays with one computer, you can let typing on it switch the desk: tap it in the setup. Connect Easy-Switch devices over Bluetooth, not through a Logi Bolt or Unifying receiver: a receiver doesn't tell that its mouse has left.
 
-The list of agents then also shows the AI sessions on those computers. On another Mac, Sidelong shows the same buttons, so you can switch the desk from there too. With Apple silicon, that Mac needs `m1ddc` or `betterdisplaycli` too. It shows only its own AI sessions.
+The list of agents then also shows the AI sessions on those computers. On another Mac, Sidelong shows the same buttons, so you can switch the desk from there too. It shows only its own AI sessions.
 
 ## Side panel
 

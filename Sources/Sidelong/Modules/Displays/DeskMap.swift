@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// A picture of the desk: the shared monitors, the computers under them, and each keyboard and mouse on the computer it's
-/// connected to. Blue is where the workspace is. Dashed is what Sidelong can't
-/// switch yet, faded what isn't connected now. Tapping something opens its menu.
+/// connected to. Blue is where the workspace is. Dashed is what Sidelong can't switch yet. Faded is what isn't connected now, or
+/// a monitor that the user leaves out. Tapping something opens its menu.
 struct DeskMap: View {
     let desk: Desk
     @ObservedObject var workspace: WorkspaceSwitcher
@@ -61,7 +61,8 @@ struct DeskMap: View {
             if desk.monitors.count > 1 {
                 ForEach(m.cables.filter { $0.port != nil }, id: \.computer.raw) { c in Text("\(store.name(of: c.computer)): \(c.port ?? "")") }
             }
-            Button("Learn Its Inputs Again") { if let m = workspace.monitors.first(where: { $0.id == m.id }) { workspace.forgetInputs(m) } }
+            Toggle("Switch This Monitor", isOn: Binding(get: { !m.staysPut }, set: { workspace.setStaysPut(m.id, !$0) }))
+            if !m.staysPut { Button("Learn Its Inputs Again") { workspace.forgetInputs(m.id) } }
         } label: {
             VStack(spacing: 0) {
                 VStack(spacing: 6) {
@@ -74,9 +75,9 @@ struct DeskMap: View {
                 UnevenRoundedRectangle(bottomLeadingRadius: 3, bottomTrailingRadius: 3).fill(isOn ? Theme.data : Theme.surfaceRaised)
                     .frame(width: 36, height: 5)
             }
-            .contentShape(Rectangle())
+            .opacity(m.staysPut ? 0.5 : 1).contentShape(Rectangle())
         }
-        .deskMenu().accessibilityLabel(shown.map { "\(m.name) shows \($0.name)" } ?? m.name)
+        .deskMenu().accessibilityLabel(m.staysPut ? "\(m.name), not switched" : shown.map { "\(m.name) shows \($0.name)" } ?? m.name)
     }
 
     private func cables(_ m: Desk.Monitor, _ index: Int, _ columns: Columns) -> some View {

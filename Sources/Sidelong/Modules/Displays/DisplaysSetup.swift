@@ -4,7 +4,7 @@ import Foundation
 /// share, and the keyboards and mouse that move between them. Optional: without the file the Displays module only
 /// shows brightness and contrast. docs/shared-monitor.md explains every field; examples/displays.json is a template.
 struct DisplaysSetup: Decodable {
-    /// The shared monitor's product name, as `m1ddc display list` shows it.
+    /// The shared monitor's name in System Settings → Displays.
     let monitor: String
     /// What to write to the monitor's input select (VCP 0x60) to show each computer.
     let macInput: Int

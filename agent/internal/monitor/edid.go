@@ -60,7 +60,11 @@ func ParseEDID(b []byte) (m Monitor, ok bool) {
 const inputSelect = 0x60
 
 // Input is what the monitor reports as its current input. Monitors drop some requests, so this can fail now and then.
-func (m Monitor) Input() (int, error) { return getVCP(m.Handle, inputSelect) }
+// The code is one byte: what some monitors send in the other one means nothing.
+func (m Monitor) Input() (int, error) {
+	code, err := getVCP(m.Handle, inputSelect)
+	return code & 0xFF, err
+}
 
 // Switch selects an input: with LG's own command if `lg` isn't 0, else with the standard one. Writes get lost too, and
 // repeating one is harmless.

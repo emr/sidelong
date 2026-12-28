@@ -71,6 +71,14 @@ final class DeskTests: XCTestCase {
         XCTAssertTrue(desk().monitors[0].cables.allSatisfy(\.isKnown))
     }
 
+    func testAMonitorThatStaysAsItIs() {
+        config.monitors[0].staysPut = true
+        let d = desk(shows: 17)
+        XCTAssertFalse(d.starts.contains { $0.kind == .monitor })
+        XCTAssertFalse(d.comeAlong.contains { $0.kind == .monitor })
+        XCTAssertNil(desk().monitors[0].shows)
+    }
+
     func testWhatIsLeftToLearn() {
         config.monitors[0].inputs[pc] = nil
         config.devices[0].channels[pc] = nil

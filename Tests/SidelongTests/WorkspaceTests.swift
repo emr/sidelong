@@ -529,6 +529,41 @@ final class WorkspaceModelTests: XCTestCase {
         XCTAssertEqual(known.outcome(after: ways(known, pc, 4), to: pc, codes: [], isOn: true, tells: false), .unknown)
     }
 
+    /// It tells 17 and 18, the usual codes, but only takes Samsung's.
+    func testASamsungThatOnlyTakesItsOwnCodes() {
+        let pc = ComputerID("pc")
+        var m = monitor("SAM", [.mac: .init(write: 17), pc: .init(write: 18)])
+        let obeys: (WorkspaceConfig.Input) -> Int? = { [5: 17, 6: 18][$0.write] }
+        var (how, tries) = attempts(&m, to: pc, from: 17, obeys: obeys)
+        XCTAssertEqual(how, .arrived(.init(write: 6, read: 18, works: true)))
+        XCTAssertEqual(tries, 2)
+        (how, tries) = attempts(&m, to: .mac, from: 18, obeys: obeys)
+        XCTAssertEqual(how, .arrived(.init(write: 5, read: 17, works: true)))
+        XCTAssertEqual(attempts(&m, to: pc, from: 17, obeys: obeys).tries, 1, "it's known now")
+        XCTAssertEqual(MonitorPort.title(of: 6, "SAM"), "HDMI 2", "for the picture")
+        // One that's off can't tell whether it worked.
+        XCTAssertEqual(monitor("SAM", [.mac: .init(write: 17)]).otherWays(to: .mac, isOn: false), [])
+    }
+
+    func testSocketsToChooseFrom() {
+        XCTAssertEqual(MonitorPort.choices("ACM").map(\.code), [15, 16, 17, 18, 27])
+        XCTAssertEqual(MonitorPort.choices("DEL").last?.title, "USB-C, other code")
+        for maker in ["SAM", "BNQ", "LHC"] {
+            let titles = MonitorPort.choices(maker).map(\.title)
+            XCTAssertEqual(Set(titles).count, titles.count)
+        }
+        XCTAssertEqual(MonitorPort.title(of: 19, "BNQ"), "USB-C")
+        XCTAssertEqual(MonitorPort.title(of: 19, "HWP"), "DisplayPort 2")
+        XCTAssertNil(MonitorPort.title(of: 19, "ACM"))
+        XCTAssertNil(MonitorPort.title(of: 16, "MSI"), "DisplayPort 2 or USB-C")
+    }
+
+    /// Some monitors fill the other byte with something that means nothing.
+    func testOnlyOneByteOfAnInputCounts() throws {
+        let saved = try JSONDecoder().decode(WorkspaceConfig.Input.self, from: Data(#"{"write":3855,"read":3855,"works":true}"#.utf8))
+        XCTAssertEqual(saved, .init(write: 15, works: true))
+    }
+
     func testAnAgentsSessions() throws {
         let json = #"{"tools":["Codex"],"list":[{"id":"codex:a","tool":"codex","cwd":"C:\\Work\\atlas-web","status":"busy","since":1767348000000,"pendingTool":"Bash: npm test","lastEvent":"tool"},{"id":1}]}"#
         let found = try JSONDecoder().decode(AgentMessage.Sessions.self, from: Data(json.utf8))
