@@ -22,8 +22,8 @@ final class SidePanel: ObservableObject {
     private let modules: ModuleRegistry
     private var window: Panel?
     /// By number, because macOS makes new objects when the screens change.
-    private var screenNumber: NSNumber?
-    private var screen: NSScreen? { NSScreen.screens.first { $0.number == screenNumber } }
+    private var screenNumber: CGDirectDisplayID?
+    private var screen: NSScreen? { NSScreen.screens.first { $0.displayId == screenNumber } }
     private(set) var isOpen = false
     private var opened = Date.distantPast
     /// Opened by the pointer and not clicked yet, so it also closes when the pointer leaves.
@@ -102,7 +102,7 @@ final class SidePanel: ObservableObject {
             if !(w.contentView is Content) {
                 w.contentView = Content(rootView: content())
             }
-            screenNumber = Self.screenWithPointer?.number
+            screenNumber = Self.screenWithPointer?.displayId
             guard let end = frame else { return isOpen = false }
             if !w.isVisible {
                 w.alphaValue = 0
@@ -243,7 +243,7 @@ final class SidePanel: ObservableObject {
 
     private func screensChanged() {
         guard isOpen else { return }
-        if screen == nil { screenNumber = Self.screenWithPointer?.number }
+        if screen == nil { screenNumber = Self.screenWithPointer?.displayId }
         place()
     }
 
@@ -335,10 +335,6 @@ final class SidePanel: ObservableObject {
         @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     }
-}
-
-private extension NSScreen {
-    var number: NSNumber? { deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber }
 }
 
 struct SidePanelView: View {
