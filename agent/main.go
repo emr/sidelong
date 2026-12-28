@@ -126,6 +126,7 @@ func ask(question string) string {
 }
 
 func status(c *config) {
+	log.SetOutput(io.Discard)
 	if c.Mac == nil {
 		fmt.Println("Not joined. Run: sidelong-agent join")
 	} else {

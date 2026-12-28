@@ -100,7 +100,7 @@ struct WorkspaceRules {
                     // The user switched back while it was on its way.
                     astray[known[i].id] = isExpected && way?.to == computer && current != nil && current != computer ? computer : nil
                     arrived = arrived || !isExpected && (!settling || current != nil && (computer == .mac || online.contains(old)))
-                    known[i].place = computer
+                    (known[i].place, late[known[i].id]) = (computer, nil)
                 }
                 if isNew { sent[known[i].id] = nil }
             } else if d.isReceiver == true {
@@ -126,9 +126,20 @@ struct WorkspaceRules {
                 after.append(s)
             }
         }
+        findLate()
         if arrived { return move(to: computer, now: now) }
         if current != nil, let followed, let move = move(to: followed, now: now) { return move }
         return after.isEmpty ? nil : current.map { Move(to: $0, send: after) }
+    }
+
+    /// A device arrived on this Mac, but that didn't count, because the computer it came from went on listing it. Now it doesn't any more,
+    /// so the device is here. That's too long ago to move anything. This Mac's own list can be trusted, another one may be old.
+    private mutating func findLate() {
+        let away = away
+        for i in known.indices where late[known[i].id]?.to == .mac && away.contains(known[i].id) {
+            guard here[.mac]?.contains(where: known[i].device.isSame) ?? false else { continue }
+            (known[i].place, late[known[i].id]) = (.mac, nil)
+        }
     }
 
     /// Which of the known devices this is: the one with its number (some makers give every receiver the same), else the one that this
@@ -162,8 +173,9 @@ struct WorkspaceRules {
     /// elsewhere just before, it was one device that moved.
     private mutating func left(_ d: InputDevice, _ computer: ComputerID, now: Date) -> ComputerID? {
         if let i = known.firstIndex(where: { $0.place == computer && late[$0.id] != nil && $0.device.isSame(as: d) }),
-           let arrival = late.removeValue(forKey: known[i].id), now.timeIntervalSince(arrival.at) < 30,
+           let arrival = late[known[i].id], now.timeIntervalSince(arrival.at) < 30,
            here[arrival.to]?.contains(where: { $0.isSame(as: d) }) ?? false {
+            late[known[i].id] = nil
             known[i].place = arrival.to
             return arrival.to
         }

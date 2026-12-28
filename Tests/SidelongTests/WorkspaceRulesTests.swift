@@ -251,6 +251,77 @@ final class WorkspaceRulesTests: XCTestCase {
         XCTAssertEqual(devices([keychron, master(0)], on: .mac)?.to, .mac)
     }
 
+    /// The PC's agent never told that the mouse went to the Mac. Once it's updated, the next switch counts.
+    func testAMouseThatNeverLeftThePCsListIsOnTheMac() {
+        rules = WorkspaceRules(known: rules.known)
+        rules.online = [.mac, pc]
+        XCTAssertNil(devices([keychron], on: .mac, settling: true))
+        XCTAssertNil(devices([master(1)], on: pc, settling: true))
+        XCTAssertNil(devices([keychron, master(0)], on: .mac, settling: true))
+        XCTAssertNil(rules.monitorShows(.mac, now: now))
+        XCTAssertEqual(rules.known.first { $0.device.id == "m" }?.place, pc)
+        later(600)
+        rules.offline(pc, now: now)
+        rules.online.insert(pc)
+        XCTAssertNil(devices([], on: pc, settling: true))
+        XCTAssertEqual(rules.known.first { $0.device.id == "m" }?.place, .mac)
+        later(60)
+        XCTAssertEqual(devices([master(1)], on: pc)?.to, pc)
+    }
+
+    /// It's back on the Mac before the Mac noticed that it was gone.
+    func testAMouseThatIsSwitchedBackAtOnceBringsTheWorkspaceBack() {
+        XCTAssertEqual(devices([master(1)], on: pc)?.to, pc)
+        later(1.5)
+        XCTAssertNil(devices([], on: pc))
+        later(0.5)
+        XCTAssertNil(devices([keychron], on: .mac))
+        later(4)
+        XCTAssertEqual(devices([keychron, master(0)], on: .mac)?.to, .mac)
+    }
+
+    /// The same after the PC's older agent listed the mouse for good, until it was updated.
+    func testAMouseThatIsSwitchedBackAtOnceAfterAnOldList() {
+        rules = WorkspaceRules(known: rules.known)
+        rules.online = [.mac, pc]
+        XCTAssertNil(devices([keychron], on: .mac, settling: true))
+        XCTAssertNil(devices([master(1)], on: pc, settling: true))
+        XCTAssertNil(devices([keychron, master(0)], on: .mac, settling: true))
+        XCTAssertNil(rules.monitorShows(.mac, now: now))
+        later(60)
+        XCTAssertNil(devices([keychron], on: .mac))
+        later(60)
+        XCTAssertNil(devices([keychron, master(0)], on: .mac))
+        XCTAssertNil(devices([], on: pc, settling: true))
+        later(60)
+        testAMouseThatIsSwitchedBackAtOnceBringsTheWorkspaceBack()
+    }
+
+    /// The PC's agent starts, and doesn't know the number of its mouse yet. The other one of the same model sleeps on the Mac.
+    func testAMouseThatSleepsStaysWhereItIsWhenItsTwinShowsUp() {
+        func twin(_ unit: String?) -> InputDevice {
+            InputDevice(id: "m", kind: .mouse, name: "MX Master 3S", bus: "bluetooth", vendor: 0x46D, product: 0xB034, unit: unit, hosts: 3, host: 1)
+        }
+        rules.known.append(.init(device: twin("u2"), place: pc))
+        XCTAssertEqual(rules.move(to: pc, now: now)?.to, pc)
+        XCTAssertNil(devices([keychron], on: .mac))
+        later(60)
+        XCTAssertNil(devices([twin(nil)], on: pc, settling: true))
+        XCTAssertNil(devices([twin("u2")], on: pc, settling: true))
+        later(60)
+        XCTAssertNil(devices([keychron, master(0)], on: .mac), "it woke up")
+    }
+
+    /// The PC's older agent goes on listing the mouse, which sleeps on the Mac.
+    func testAnOldListDoesntTakeAMouseThatSleeps() {
+        XCTAssertNil(devices([master(1)], on: pc, settling: true))
+        later(600)
+        XCTAssertNil(devices([keychron], on: .mac))
+        XCTAssertEqual(rules.known.first { $0.device.id == "m" }?.place, .mac)
+        XCTAssertNil(devices([], on: pc, settling: true))
+        XCTAssertEqual(devices([master(1)], on: pc)?.to, pc)
+    }
+
     /// The same with a keyboard that has no number of its own to be recognised by.
     func testAKeyboardThatLeavesLateBringsEverything() {
         XCTAssertNil(devices([keychron], on: pc, settling: true))

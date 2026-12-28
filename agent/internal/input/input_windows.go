@@ -1,6 +1,7 @@
 package input
 
 import (
+	"log"
 	"sort"
 	"strconv"
 	"strings"
@@ -28,10 +29,7 @@ var (
 	getDeviceID       = cfgmgr.NewProc("CM_Get_Device_IDW")
 	deviceListSize    = cfgmgr.NewProc("CM_Get_Device_ID_List_SizeW")
 	deviceList        = cfgmgr.NewProc("CM_Get_Device_ID_ListW")
-	getProperty       = cfgmgr.NewProc("CM_Get_DevNode_PropertyW")
 	hidInterface      = windows.GUID{Data1: 0x4D1E55B2, Data2: 0xF16F, Data3: 0x11CF, Data4: [8]byte{0x88, 0xCB, 0x00, 0x11, 0x11, 0x00, 0x00, 0x30}}
-	// Whether a Bluetooth device is connected. Windows' headers don't have this one.
-	connected = windows.DEVPROPKEY{FmtID: windows.DEVPROPGUID{Data1: 0x83DA6326, Data2: 0x97A6, Data3: 0x4088, Data4: [8]byte{0x94, 0x53, 0xA1, 0x92, 0x3F, 0x57, 0x3B, 0x29}}, PID: 15}
 )
 
 type rawDevice struct {
@@ -60,8 +58,8 @@ func fingerprint() string {
 	for _, d := range rawDevices() {
 		all = append(all, strconv.FormatUint(uint64(d.handle), 16))
 	}
-	olderDevices.Range(func(address, _ any) bool {
-		all = append(all, address.(string)+strconv.FormatBool(isConnected(address.(string))))
+	bluetoothDevices.Range(func(name, _ any) bool {
+		all = append(all, name.(string)+strconv.FormatBool(isConnected(name.(string))))
 		return true
 	})
 	sort.Strings(all)
@@ -106,45 +104,41 @@ func parent(instance string) string {
 	return windows.UTF16ToString(buf)
 }
 
-// olderDevice is one that Windows goes on listing after it left (Bluetooth before LE).
-type olderDevice struct {
+// bluetoothDevice is one that Windows goes on listing after it left.
+type bluetoothDevice struct {
 	node string // the id of the node that knows better
 	isOn bool   // what that told last
 }
 
-var olderDevices sync.Map // by address
+var bluetoothDevices sync.Map // by the start of that id, with the address
 
 // isConnected goes by the last answer when Windows doesn't tell, and is true before the first.
-func isConnected(address string) bool {
-	d := olderDevice{isOn: true}
-	if known, ok := olderDevices.Load(address); ok {
-		d = known.(olderDevice)
+func isConnected(name string) bool {
+	last, isKnown := bluetoothDevices.Load(name)
+	d := bluetoothDevice{isOn: true}
+	if isKnown {
+		d = last.(bluetoothDevice)
 	}
 	node, ok := locate(d.node)
 	if d.node == "" || !ok { // new, or paired again
-		d.node, node, ok = bluetoothNode(address)
+		d.node, node, ok = nodeNamed(name)
 	}
 	if ok {
-		if on, ok := readsConnected(node); ok {
-			d.isOn = on
+		var status, problem uint32
+		if err := windows.CM_Get_DevNode_Status(&status, &problem, windows.DEVINST(node), 0); err == nil {
+			d.isOn = status&windows.DN_DEVICE_DISCONNECTED == 0
 		}
 	}
-	olderDevices.Store(address, d)
+	if !isKnown || d != last.(bluetoothDevice) {
+		log.Printf("Bluetooth device …%s: found %t, connected %t", name[max(0, len(name)-4):], ok, d.isOn)
+	}
+	bluetoothDevices.Store(name, d)
 	return d.isOn
 }
 
-func readsConnected(node uint32) (on, ok bool) {
-	var kind uint32
-	var value [1]byte
-	size := uint32(len(value))
-	r, _, _ := getProperty.Call(uintptr(node), uintptr(unsafe.Pointer(&connected)), uintptr(unsafe.Pointer(&kind)),
-		uintptr(unsafe.Pointer(&value[0])), uintptr(unsafe.Pointer(&size)), 0)
-	return value[0] != 0, r == 0 && windows.DEVPROPTYPE(kind) == windows.DEVPROP_TYPE_BOOLEAN
-}
-
-// bluetoothNode finds the one that's there now: one from another Bluetooth adapter can still be listed.
-func bluetoothNode(address string) (id string, node uint32, ok bool) {
-	filter, err := windows.UTF16PtrFromString(`BTHENUM\Dev_` + address)
+// nodeNamed finds the one that's there now: one from another Bluetooth adapter can still be listed.
+func nodeNamed(start string) (id string, node uint32, ok bool) {
+	filter, err := windows.UTF16PtrFromString(start)
 	if err != nil {
 		return "", 0, false
 	}
@@ -206,12 +200,14 @@ func list() []Device {
 		}
 		path := rawName(r.handle)
 		if d, group, ok := groupOf(path); ok {
-			if d.Bus == "bluetooth" && d.address == "" {
-				if d.address = addressOf(parent(instance(path))); d.address != "" {
-					if !isConnected(d.address) {
-						continue
-					}
+			if d.Bus == "bluetooth" {
+				node := `BTHLE\Dev_`
+				if d.address == "" { // Bluetooth before LE
+					node, d.address = `BTHENUM\Dev_`, addressOf(parent(instance(path)))
 					group += d.address
+				}
+				if d.address != "" && !isConnected(node+d.address) {
+					continue
 				}
 			}
 			addresses[group] = d.address

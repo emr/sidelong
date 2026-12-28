@@ -15,6 +15,7 @@ type Watcher struct {
 	mu         sync.Mutex
 	list       []Device
 	details    map[string]Device    // Unit, Hosts and Host by ID, so a device that comes back is known at once
+	asking     map[string]int       // tries left, by ID: two conversations with one device would take each other's answers
 	receivers  map[string]*follower // by their channel
 	settled    time.Time
 	refreshing sync.Mutex
@@ -29,7 +30,7 @@ const (
 // Run polls until the program ends. Listing the system's devices costs next to nothing; they're only looked at when the
 // list changed.
 func (w *Watcher) Run() {
-	w.details, w.receivers = map[string]Device{}, map[string]*follower{}
+	w.details, w.asking, w.receivers = map[string]Device{}, map[string]int{}, map[string]*follower{}
 	w.settled = time.Now().Add(settleAtStart)
 	last, wall := "", time.Now().Round(0)
 	for {
@@ -65,7 +66,10 @@ func (w *Watcher) refresh() {
 		} else if known, ok := w.details[d.ID]; ok {
 			list[i].Unit, list[i].Hosts, list[i].Host, list[i].about = known.Unit, known.Hosts, known.Host, known.about
 		} else if d.hidpp != "" {
-			unknown = append(unknown, d)
+			if w.asking[d.ID] == 0 {
+				unknown = append(unknown, d)
+			}
+			w.asking[d.ID] = 5 // also for one that's being asked: it may just have come back
 		}
 	}
 	for path := range w.receivers {
@@ -81,7 +85,7 @@ func (w *Watcher) refresh() {
 		w.Changed(list, settling)
 	}
 	for _, d := range unknown {
-		go w.ask(d)
+		go w.ask(d.ID)
 	}
 }
 
@@ -125,13 +129,23 @@ func (d Device) withKeys(devices []Device) []Device {
 }
 
 // ask gets a Logitech device's own number and channel. It may need a moment after connecting.
-func (w *Watcher) ask(d Device) {
-	for range 5 {
-		if err := d.describe(); err == nil {
-			w.mu.Lock()
-			w.details[d.ID] = d
-			w.mu.Unlock()
+func (w *Watcher) ask(id string) {
+	for {
+		d, isHere := w.find(id) // each time, because it can come back on another path
+		err := errGone
+		if isHere {
+			err = d.describe()
+		}
+		w.mu.Lock()
+		if w.asking[id]--; err == nil {
+			w.details[id], w.asking[id] = d, 0
+		}
+		left := w.asking[id]
+		w.mu.Unlock()
+		if err == nil {
 			w.refresh()
+		}
+		if left == 0 {
 			return
 		}
 		time.Sleep(time.Second)

@@ -81,7 +81,13 @@ func watchKeys(w *Watcher, wanted map[string]bool, pressed func(string), stop <-
 		return
 	}
 	keyDown = func(device uintptr) {
-		if id := w.keyboard(rawName(device)); wanted[id] {
+		path := rawName(device)
+		id := w.keyboard(path)
+		if d, _, _ := describePath(path); id == "" && d.Bus == "bluetooth" {
+			w.refresh() // this key woke it up, and it isn't listed again yet
+			id = w.keyboard(path)
+		}
+		if wanted[id] {
 			pressed(id)
 		}
 	}
