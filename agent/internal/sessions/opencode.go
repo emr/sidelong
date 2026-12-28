@@ -1,7 +1,6 @@
 package sessions
 
 import (
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -13,7 +12,7 @@ func kilo(root string) reader     { return openCodeLike("kilo-code", root, "kilo
 
 func openCodeLike(tool, root, name string, commands ...string) reader {
 	return reader{tool: tool, commands: commands, servers: []string{"serve", "web"}, companions: writeAheadLog,
-		files: func() []string { hits, _ := filepath.Glob(filepath.Join(root, name+"*.db")); return hits },
+		files: glob(root, name+"*.db"),
 		read: func(file string) (found []transcript, ok bool) {
 			db := openDatabase(file)
 			if db == nil {

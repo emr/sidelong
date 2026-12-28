@@ -54,3 +54,8 @@ func hasExt(ext string) func(string) bool {
 func hasName(name string) func(string) bool {
 	return func(p string) bool { return filepath.Base(p) == name }
 }
+
+// glob lists the files whose path has this pattern, for reader.files.
+func glob(parts ...string) func() []string {
+	return func() []string { hits, _ := filepath.Glob(filepath.Join(parts...)); return hits }
+}

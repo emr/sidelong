@@ -11,7 +11,7 @@ import (
 // conversation_summaries.db next to that folder has the titles. Older sessions are encrypted (.pb), so they don't show.
 func antigravity(root string) reader {
 	return reader{tool: "antigravity", commands: []string{"agy"}, servers: []string{"server"}, companions: writeAheadLog,
-		files: func() []string { hits, _ := filepath.Glob(filepath.Join(root, "conversations", "*.db")); return hits },
+		files: glob(root, "conversations", "*.db"),
 		read: func(file string) ([]transcript, bool) {
 			db := openDatabase(file)
 			if db == nil {

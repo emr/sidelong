@@ -1,7 +1,6 @@
 package sessions
 
 import (
-	"path/filepath"
 	"time"
 )
 
@@ -10,7 +9,7 @@ func devinFolder() string { return dataFolder("devin/cli") }
 // devin: its local sessions, ~/.local/share/devin/cli/sessions.db. It doesn't tell that it waits for an approval.
 func devin(root string) reader {
 	return reader{tool: "devin", commands: []string{"devin"}, companions: writeAheadLog,
-		files: func() []string { hits, _ := filepath.Glob(filepath.Join(root, "sessions.db")); return hits },
+		files: glob(root, "sessions.db"),
 		read: func(file string) (found []transcript, ok bool) {
 			db := openDatabase(file)
 			if db == nil {

@@ -324,7 +324,7 @@ func gooseFolder() string {
 // goose: ~/.local/share/goose/sessions/sessions.db.
 func goose(root string) reader {
 	return reader{tool: "goose", commands: []string{"goose", "goosed"}, companions: writeAheadLog,
-		files: func() []string { hits, _ := filepath.Glob(filepath.Join(root, "sessions.db")); return hits },
+		files: glob(root, "sessions.db"),
 		read: func(file string) (found []transcript, ok bool) {
 			db := openDatabase(file)
 			if db == nil {

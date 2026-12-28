@@ -14,7 +14,7 @@ func copilot(root string) reader {
 	sessions := filepath.Join(root, "session-state")
 	workspace := func(file string) []string { return []string{filepath.Join(filepath.Dir(file), "workspace.yaml")} }
 	return reader{tool: "copilot-cli", commands: []string{"copilot"}, companions: workspace, tellsProcess: true,
-		files: func() []string { hits, _ := filepath.Glob(filepath.Join(sessions, "*", "events.jsonl")); return hits },
+		files: glob(sessions, "*", "events.jsonl"),
 		read: func(file string) ([]transcript, bool) {
 			head, tail, ok := ends(file, 64<<10, 256<<10)
 			if !ok {

@@ -18,10 +18,7 @@ func vibe(root string) reader {
 	}
 	turns := turnLog{markers: []string{`"role":"user"`}, begins: isVibePrompt}
 	return reader{tool: "mistral-vibe", companions: journal, tellsProcess: true,
-		files: func() []string {
-			hits, _ := filepath.Glob(filepath.Join(logs, "unified", "*", "listing-summary.json"))
-			return hits
-		},
+		files: glob(logs, "unified", "*", "listing-summary.json"),
 		read: func(file string) ([]transcript, bool) {
 			entry := readObject(file).obj("entry")
 			session, metadata := entry.obj("session"), entry.obj("metadata")
