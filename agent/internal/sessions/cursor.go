@@ -167,7 +167,7 @@ func (t *transcript) addCursor(m object) {
 	t.toolStarted(call, m.str("tool"), input, at)
 	status := m.str("status")
 	if m.str("tool") == "ask_question" && m.str("answer") == "pending" && status != "cancelled" && status != "error" {
-		t.ask(call, answer, askedIn(input), at)
+		t.askQuestion(call, input, at)
 	} else if status != "loading" {
 		t.toolFinished(call, at)
 	}

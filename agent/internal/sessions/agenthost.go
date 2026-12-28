@@ -212,7 +212,7 @@ func (t *transcript) startHost(id, name string, input object, at time.Time) {
 		}
 	}
 	if t.toolStarted(id, name, input, at); name == hostQuestion {
-		t.ask(id, answer, askedIn(input), at)
+		t.askQuestion(id, input, at)
 	}
 }
 

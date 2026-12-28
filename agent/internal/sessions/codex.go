@@ -67,7 +67,7 @@ func codex(root string) reader {
 					}
 					t.toolStarted(p.str("call_id"), p.str("name"), input, at)
 					if p.str("name") == "request_user_input" {
-						t.ask(p.str("call_id"), answer, askedIn(input), at)
+						t.askQuestion(p.str("call_id"), input, at)
 					}
 				case "response_item/function_call_output", "response_item/custom_tool_call_output":
 					t.toolFinished(p.str("call_id"), at)

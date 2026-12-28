@@ -110,7 +110,7 @@ func (t *transcript) addAntigravity(step, about message, kind, status int32) {
 			t.toolFinished(id, at)
 		}
 		if waits := step.in(56); status == 9 && (waits.has(22) || waits.has(20)) {
-			t.ask(id, answer, askedIn(input), at)
+			t.askQuestion(id, input, at)
 		} else if status == 9 {
 			t.ask(id, approval, "", at)
 		}

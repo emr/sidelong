@@ -296,7 +296,7 @@ func kimi(root string) reader {
 					}
 					t.ask(o.str("id"), approval, callSummary(first(request.str("toolName"), "tool"), input), at)
 				case kind == "interaction.request" && o.str("kind") == "question":
-					t.ask(o.str("id"), answer, askedIn(o.obj("request")), at)
+					t.askQuestion(o.str("id"), o.obj("request"), at)
 				case kind == "interaction.resolved":
 					t.answered(o.str("id"), at)
 				default:

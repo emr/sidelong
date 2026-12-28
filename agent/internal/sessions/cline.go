@@ -146,7 +146,7 @@ func (t *transcript) addCline(m object) {
 		calls = true
 		t.toolStarted(b.str("id"), b.str("name"), b.obj("input"), at)
 		if b.str("name") == "ask_question" {
-			t.ask(b.str("id"), answer, askedIn(b.obj("input")), at)
+			t.askQuestion(b.str("id"), b.obj("input"), at)
 		}
 	}
 	if !calls && text != "" {

@@ -70,7 +70,7 @@ func grok(root string) reader {
 					t.toolStarted(id, u.str("title"), input, at)
 					switch first(u.obj("_meta").obj("x.ai/tool").str("name"), u.str("title")) {
 					case "ask_user_question":
-						t.ask(id, answer, askedIn(input), at)
+						t.askQuestion(id, input, at)
 					case "exit_plan_mode":
 						t.ask(id, approval, "Plan", at)
 					}

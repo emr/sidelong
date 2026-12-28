@@ -104,7 +104,7 @@ func (t *transcript) addVibe(o object) {
 		if p.str("kind") == "approval" {
 			t.ask(p.str("callback_id"), approval, callSummary(name(detail.obj("effect")), detail.obj("effect").obj("input")), at)
 		} else {
-			t.ask(p.str("callback_id"), answer, askedIn(detail), at)
+			t.askQuestion(p.str("callback_id"), detail, at)
 		}
 	case "callback_resolved":
 		t.answered(p.str("callback_id"), time.Time{})
@@ -124,7 +124,7 @@ func (t *transcript) addVibe(o object) {
 				}
 				t.toolStarted(id, name(detail), detail.obj("input"), at)
 				if name(detail) == "ask_user_question" {
-					t.ask(id, answer, askedIn(detail.obj("input")), at)
+					t.askQuestion(id, detail.obj("input"), at)
 				}
 			}
 		}

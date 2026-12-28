@@ -63,7 +63,7 @@ func (t *transcript) addDevin(m object, at time.Time) {
 			}
 			t.toolStarted(call.str("id"), function.str("name"), input, at)
 			if function.str("name") == "ask_user_question" {
-				t.ask(call.str("id"), answer, askedIn(input), at)
+				t.askQuestion(call.str("id"), input, at)
 			}
 		}
 		if len(calls) == 0 {

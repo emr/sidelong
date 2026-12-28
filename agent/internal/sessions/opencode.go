@@ -101,7 +101,7 @@ func (t *transcript) addOpenCode(m object, parts []object) {
 				input, at := parseObject([]byte(p.str("input"))), p.time("time_created")
 				t.toolStarted(p.str("call"), p.str("tool"), input, at)
 				if p.str("tool") == "question" {
-					t.ask(p.str("call"), answer, askedIn(input), at)
+					t.askQuestion(p.str("call"), input, at)
 				}
 			}
 		}

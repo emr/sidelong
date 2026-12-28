@@ -75,6 +75,11 @@ func (t *transcript) ask(id, kind, text string, at time.Time) {
 	t.touch(at)
 }
 
+// askQuestion: it waits for the answer to the question in these arguments of a tool.
+func (t *transcript) askQuestion(id string, input object, at time.Time) {
+	t.ask(id, answer, askedIn(input), at)
+}
+
 // held is the call that waits for the user when the tool only tells that one does. With several there's no telling: also one that
 // asks for more rights can be next in line, or allowed already. Naming another one would have the user approve what they didn't
 // read.

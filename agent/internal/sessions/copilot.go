@@ -115,7 +115,7 @@ func copilot(root string) reader {
 					t.toolStarted(id, data.str("toolName"), input, at)
 					switch data.str("toolName") {
 					case "ask_user":
-						t.ask(id, answer, askedIn(input), at)
+						t.askQuestion(id, input, at)
 					case "exit_plan_mode":
 						t.ask(id, approval, "Plan", at)
 					}
