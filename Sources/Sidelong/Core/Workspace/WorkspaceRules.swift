@@ -91,10 +91,11 @@ struct WorkspaceRules: Equatable {
                 arrived = arrived || isSwitched
                 // It only moved when it was elsewhere before: one that reconnects to the same computer just woke up.
                 let old = known[i].place
-                // What a computer lists when it wakes up can be from before.
-                let isStale = settling && here[old]?.contains { $0.isSame(as: d) } ?? false
+                // What a computer lists when it wakes up can be from before. And a receiver that drops out for a moment is another one,
+                // when the other computer has one like it.
+                let isStale = (settling || isBack) && here[old]?.contains { $0.isSame(as: d) } ?? false
                 if isNew, old != computer, isStale { late[known[i].id] = (computer, now) }
-                if isNew, old != computer, !isStale, !isBack {
+                if isNew, old != computer, !isStale {
                     let way = sent[known[i].id]
                     // One that couldn't get through comes back to where it was.
                     let isExpected = way.map { now.timeIntervalSince($0.at) < ($0.to == computer ? 30 : Self.settling) } ?? false

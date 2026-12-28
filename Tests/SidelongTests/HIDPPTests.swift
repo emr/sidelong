@@ -35,7 +35,7 @@ private final class FakeReceiver: HIDPPChannel {
         return reports.removeFirst()
     }
 
-    private func say(_ report: [UInt8]) { reports.append(report + Array(repeating: 0, count: (report[0] == 0x10 ? 7 : 20) - report.count)) }
+    func say(_ report: [UInt8]) { reports.append(report + Array(repeating: 0, count: (report[0] == 0x10 ? 7 : 20) - report.count)) }
 
     /// Says whether a device is here, if it was asked to.
     func tell(_ number: UInt8) {
@@ -129,7 +129,8 @@ final class HIDPPTests: XCTestCase {
         XCTAssertEqual(fake.announced, 1)
         XCTAssertEqual(receiver.devices.count, 3)
         // It has no time for a moment.
-        fake.busyUntil = Date() + 0.015
+        fake.busyUntil = Date() + 0.1
+        for _ in 0..<20 { fake.say([0x20, 2, 0x02]) }       // the mouse moves meanwhile
         XCTAssertNoThrow(try receiver.start(again: false))
         // Another program turned it off, or it had no power.
         fake.flags = [0, 0, 0]

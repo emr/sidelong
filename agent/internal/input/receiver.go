@@ -43,7 +43,11 @@ func (r *receiver) start(again bool) (err error) {
 		if err = r.askToTell(again); !errors.Is(err, errSilent) && !errors.Is(err, errCannotMove) {
 			return err
 		}
-		if report, err := r.c.read(300 * time.Millisecond); err == nil {
+		for end := time.Now().Add(300 * time.Millisecond); time.Now().Before(end); {
+			report, err := r.c.read(time.Until(end))
+			if err != nil {
+				return err
+			}
 			r.heard(report)
 		}
 	}

@@ -177,6 +177,23 @@ final class InputDeviceTests: XCTestCase {
         XCTAssertTrue(rules.known[0].isSwitchedReceiver && rules.known[0].keysCount)
     }
 
+    /// The switch wakes the PC up, and its user goes back at once.
+    func testAReceiverComesBackAtOnce() {
+        start([bolt], [])
+        XCTAssertNil(devices([], on: .mac))
+        XCTAssertEqual(devices([bolt], on: pc), pc)
+        now += 60
+        XCTAssertNil(devices([], on: pc))
+        XCTAssertEqual(devices([bolt], on: .mac), .mac)
+        now += 60
+        XCTAssertNil(devices([], on: .mac))
+        now += 1
+        XCTAssertEqual(devices([bolt], on: pc, settling: true), pc)
+        now += 2
+        XCTAssertNil(devices([], on: pc))
+        XCTAssertEqual(devices([bolt], on: .mac), .mac)
+    }
+
     /// Someone plugs in another one like the one on the switch, and both stay. One that drops out for a moment moves nothing.
     func testAReceiverLikeTheOneOnTheSwitch() {
         start([bolt], [])

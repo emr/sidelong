@@ -284,6 +284,9 @@ func TestReceiverIsAskedAgain(t *testing.T) {
 		t.Error(err, f.announced)
 	}
 	f.busyUntil = time.Now().Add(100 * time.Millisecond)
+	for range 20 {
+		f.say(0x20, 2, 0x02) // the mouse moves meanwhile
+	}
 	if err := r.start(false); err != nil {
 		t.Error(err)
 	}

@@ -165,7 +165,8 @@ enum HIDPP {
             // It can be busy, or an answer gets lost.
             for left in (0..<3).reversed() {
                 do { return try ask(again) } catch let error as Failure where error != .gone && left > 0 {
-                    if let r = try channel.read(0.3) { heard(r) }
+                    let end = Date() + 0.3
+                    while case let left = end.timeIntervalSinceNow, left > 0 { if let r = try channel.read(left) { heard(r) } }
                 }
             }
         }
@@ -197,12 +198,12 @@ enum HIDPP {
         func wait(_ seconds: TimeInterval) throws {
             let next = asked.values.map(\.next.timeIntervalSinceNow).min() ?? seconds
             if let r = try channel.read(max(0, min(seconds, next))) { heard(r) }
-            for (device, (times, next)) in asked.sorted(by: { $0.key < $1.key }) where next <= Date() {
+            for (device, question) in asked.sorted(by: { $0.key < $1.key }) where question.next <= Date() {
                 do {
                     try learn(device) { asked.removeValue(forKey: device) != nil }
                 } catch is Failure {
                     // It may need a moment, or it's asleep.
-                    if asked[device] != nil { asked[device] = (times + 1, Date() + (times < 5 ? pause : 60)) }
+                    if let times = asked[device]?.times { asked[device] = (times + 1, Date() + (times < 5 ? pause : 60)) }
                 }
             }
         }
