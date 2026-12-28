@@ -96,12 +96,13 @@ final class InputDeviceTests: XCTestCase {
 
     func testAReceiverOnASwitchMovesTheWorkspace() {
         start([bolt], [])
-        XCTAssertEqual(rules.known, [], "it stays plugged in")
         XCTAssertNil(devices([], on: .mac))
         now += 1
+        XCTAssertFalse(rules.known[0].isSwitchedReceiver)
         XCTAssertEqual(devices([bolt], on: pc), pc)
         XCTAssertEqual(rules.known.map(\.place), [pc])
-        // Now it's known, and may take its time.
+        // Now it's known to move, and may take its time.
+        XCTAssertTrue(rules.known[0].isSwitchedReceiver)
         now += 60
         XCTAssertNil(devices([], on: pc))
         now += 60
@@ -117,10 +118,12 @@ final class InputDeviceTests: XCTestCase {
 
     func testAReceiverThatTheOldComputerStillLists() {
         start([bolt], [])
+        rules.known[0].keysCount = true
         XCTAssertNil(devices([bolt], on: pc))
         now += 1
         XCTAssertEqual(devices([], on: .mac), pc)
         XCTAssertEqual(rules.known.map(\.place), [pc])
+        XCTAssertTrue(rules.known[0].isSwitchedReceiver && rules.known[0].keysCount)
     }
 
     func testReceiversThatStayPluggedIn() {
@@ -133,20 +136,33 @@ final class InputDeviceTests: XCTestCase {
         XCTAssertNil(devices([], on: pc))
         now += 1
         XCTAssertNil(devices([bolt], on: pc))
-        // One is pulled out, and much later another is plugged in elsewhere.
+        XCTAssertEqual(rules.known.map(\.place), [.mac, pc])
+        // Someone plugs one in elsewhere.
         start([bolt], [])
+        rules.known[0].keysCount = true
         XCTAssertNil(devices([], on: .mac))
         now += 30
         XCTAssertNil(devices([bolt], on: pc))
+        XCTAssertEqual(rules.known.map(\.place), [pc])
+        XCTAssertTrue(rules.known[0].keysCount && !rules.known[0].isSwitchedReceiver)
         // A computer that starts lists what it has.
         start([bolt], [])
         XCTAssertNil(devices([], on: .mac))
         XCTAssertNil(devices([bolt], on: pc, settling: true))
+        XCTAssertFalse(rules.known.contains(where: \.isSwitchedReceiver))
         // Another model.
         start([bolt], [])
         XCTAssertNil(devices([], on: .mac))
         XCTAssertNil(devices([d("USB Receiver", 0x46D, 0xC547).sorted!], on: pc))
-        XCTAssertEqual(rules.known, [])
+        XCTAssertFalse(rules.known.contains(where: \.isSwitchedReceiver))
+    }
+
+    /// Typing on a keyboard with a receiver can switch, too.
+    func testTypingThroughAReceiver() {
+        start([], [bolt])
+        XCTAssertNil(rules.key(on: pc, device: "r", now: now))
+        rules.known[0].keysCount = true
+        XCTAssertEqual(rules.key(on: pc, device: "r", now: now)?.to, pc)
     }
 
     /// A Mac with an older version reads the same message, and would show receivers as keyboards.

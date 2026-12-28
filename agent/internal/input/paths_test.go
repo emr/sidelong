@@ -46,3 +46,12 @@ func TestSerialOf(t *testing.T) {
 		}
 	}
 }
+
+func TestInterfaceOf(t *testing.T) {
+	short := `\\?\HID#VID_046D&PID_C548&MI_02&Col01#8&1a2b3c&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}`
+	long := `\\?\hid#vid_046d&pid_c548&mi_02&col02#8&1a2b3c&0&0001#{4d1e55b2-f16f-11cf-88cb-001111000030}`
+	second := `\\?\hid#vid_046d&pid_c548&mi_02&col02#8&2b3c4d&0&0001#{4d1e55b2-f16f-11cf-88cb-001111000030}`
+	if interfaceOf(short) != interfaceOf(long) || interfaceOf(second) == interfaceOf(long) {
+		t.Error(interfaceOf(short), interfaceOf(long), interfaceOf(second))
+	}
+}

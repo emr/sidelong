@@ -4,8 +4,11 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -62,6 +65,14 @@ func list() []Device {
 	sort.Slice(nodes, func(a, b int) bool { return nodes[a].number < nodes[b].number })
 	var found []Device
 	index := map[string]int{}
+	// The key presses that come through receivers, by the receiver's place and the device's number there (0: from any of them).
+	onReceivers := map[string]map[byte][]string{}
+	press := func(place string, device int, n node) {
+		if onReceivers[place] == nil {
+			onReceivers[place] = map[byte][]string{}
+		}
+		onReceivers[place][byte(device)] = append(onReceivers[place][byte(device)], "/dev/input/"+filepath.Base(n.folder))
+	}
 	for _, n := range nodes {
 		in := n.folder + "/device"
 		bus := number(in + "/id/bustype")
@@ -91,6 +102,15 @@ func list() []Device {
 		if place == "" || d.Bus == "usb" {
 			place, _, _ = strings.Cut(text(in+"/phys"), "/")
 		}
+		// Linux's driver makes one for each device on a Logitech receiver, which stays when the device goes to another
+		// computer. The receiver itself tells more.
+		if m := onReceiver.FindStringSubmatch(text(in + "/phys")); m != nil && d.Bus == "usb" && d.Vendor == logitech {
+			if kind == "keyboard" {
+				i, _ := strconv.Atoi(m[1])
+				press(place, i, n)
+			}
+			continue
+		}
 		group := fmt.Sprint(bus, d.Vendor, d.Product, place)
 		i, ok := index[group]
 		if !ok {
@@ -99,6 +119,9 @@ func list() []Device {
 				d.address = text(in + "/uniq")
 			}
 			d.finish(kind)
+			if d.looksLikeReceiver() && kind == "keyboard" {
+				press(place, 0, n)
+			}
 			if d.looksLikeReceiver() || notInput.MatchString(d.Name) {
 				continue
 			}
@@ -113,14 +136,14 @@ func list() []Device {
 			found[i].hidpp = hidraw(in + "/device")
 		}
 	}
-	return unique(append(found, pluggedReceivers()...))
+	return unique(append(found, pluggedReceivers(onReceivers)...))
 }
 
 // pluggedReceivers looks at the raw devices: Linux makes no keyboard or mouse for a Logitech receiver, only for what's paired
-// with it.
-func pluggedReceivers() []Device {
+// with it, whose key presses these are.
+func pluggedReceivers(keys map[string]map[byte][]string) []Device {
 	var found []Device
-	seen := map[string]bool{}
+	index := map[string]int{}
 	hits, _ := filepath.Glob(sysClass + "/hidraw/hidraw*")
 	for _, h := range hits {
 		about := map[string]string{}
@@ -134,15 +157,35 @@ func pluggedReceivers() []Device {
 		}
 		d := Device{Vendor: vendor, Product: product, Bus: "usb", Name: about["HID_NAME"]}
 		place, _, _ := strings.Cut(about["HID_PHYS"], "/")
-		if !d.looksLikeReceiver() || seen[d.model()+place] {
+		if !d.looksLikeReceiver() || onReceiver.MatchString(about["HID_PHYS"]) {
 			continue
 		}
-		seen[d.model()+place] = true
-		d.finish("mouse")
-		d.asReceiver(about["HID_UNIQ"])
-		found = append(found, d)
+		i, ok := index[d.model()+place]
+		if !ok {
+			d.keysBehind = keys[place]
+			for _, n := range slices.Sorted(maps.Keys(d.keysBehind)) {
+				d.keys = append(d.keys, d.keysBehind[n]...)
+			}
+			d.finish("mouse")
+			d.asReceiver(about["HID_UNIQ"])
+			i = len(found)
+			index[d.model()+place] = i
+			found = append(found, d)
+		}
+		if d.Vendor == logitech && found[i].hidpp == "" {
+			found[i].hidpp = hidraw(h + "/device")
+		}
 	}
 	return found
+}
+
+// A device on a Logitech receiver ends with its number there: "usb-0000:00:14.0-2/input2:1".
+var onReceiver = regexp.MustCompile(`/input\d+:(\d+)$`)
+
+// openReceiver opens what carries a receiver's messages.
+func openReceiver(d Device) ([]channel, error) {
+	c, err := open(d.hidpp)
+	return []channel{c}, err
 }
 
 // cleanName drops what Linux adds for a device's parts: "MX Master 3S Mouse" is "MX Master 3S" elsewhere.

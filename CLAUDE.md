@@ -69,6 +69,8 @@ Sources/Sidelong/
                     The monitor follows the keyboards and a Logitech mouse follows the monitor (HID++ CHANGE_HOST); which OS
                     the PC runs is told by ping TTL. DDC talks to the monitors: DDCMessage has the messages, AppleDDC sends
                     them through macOS's private IOAVService, on an Intel Mac IntelDDC does.
+                    HIDPP is how Logitech's devices and receivers talk: LogiHost does it over Bluetooth, LogiReceiver keeps a
+                    plugged-in receiver open.
                     Links: sidelong://<module id>/<path> (App/URLRouter.swift)
     Runtimes/       which agents work where: one row per user account per machine, with its live sessions: this
                     account's from AgentStore, the rest read-only through the CLIs inside Multica.app (its server

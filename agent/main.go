@@ -311,7 +311,11 @@ func status(c *config) {
 			fmt.Printf("Receiver: %s\n", d.Name)
 			continue
 		}
-		fmt.Printf("%s%s: %s (%s%s)\n", strings.ToUpper(d.Kind[:1]), d.Kind[1:], d.Name, d.Bus, easy)
+		name := d.Name
+		if name == "" {
+			name = "without a name"
+		}
+		fmt.Printf("%s%s: %s (%s%s)\n", strings.ToUpper(d.Kind[:1]), d.Kind[1:], name, d.Bus, easy)
 	}
 	fmt.Println("AI tools:", strings.Join(sessions.Installed(), ", "))
 }

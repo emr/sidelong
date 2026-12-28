@@ -254,16 +254,20 @@ func list() []Device {
 		if notInput.MatchString(d.Name) {
 			continue
 		}
-		if d.looksLikeReceiver() {
-			d.asReceiver(usbSerial(all[0].path))
-		}
 		for _, p := range all {
 			if p.kind == 1 {
 				d.keys = append(d.keys, p.path)
 			}
 		}
+		if d.looksLikeReceiver() {
+			d.asReceiver(usbSerial(all[0].path))
+			if d.Vendor == logitech {
+				d.hidpp = vendorInterface(own, longLength, "")
+				d.hidppShort = vendorInterface(own, shortLength, d.hidpp)
+			}
+		}
 		if d.Vendor == logitech && d.Bus == "bluetooth" {
-			d.hidpp = vendorInterface(own)
+			d.hidpp = vendorInterface(own, longLength, "")
 		}
 		found = append(found, d)
 	}
@@ -282,8 +286,9 @@ func usbSerial(path string) string {
 	return ""
 }
 
-// vendorInterface finds the part of a Logitech device that takes HID++.
-func vendorInterface(group string) string {
+// vendorInterface finds the part of a Logitech device that takes HID++ messages of a length. `beside`: on the same interface as
+// this one, because there can be two receivers.
+func vendorInterface(group string, length uint16, beside string) string {
 	var n uint32
 	guid := uintptr(unsafe.Pointer(&hidInterface))
 	if r, _, _ := interfaceListSize.Call(uintptr(unsafe.Pointer(&n)), guid, 0, 0); r != 0 || n < 2 {
@@ -296,15 +301,15 @@ func vendorInterface(group string) string {
 	for len(buf) > 0 && buf[0] != 0 {
 		path := windows.UTF16ToString(buf)
 		buf = buf[min(len(buf), len(windows.StringToUTF16(path))):]
-		if _, g, ok := describePath(path); ok && strings.EqualFold(g, group) && takesLongReports(path) {
+		if _, g, ok := describePath(path); ok && strings.EqualFold(g, group) && takesReports(path, length) && (beside == "" || interfaceOf(path) == interfaceOf(beside)) {
 			return path
 		}
 	}
 	return ""
 }
 
-// takesLongReports goes by their length, because the page differs: it's 0xFF43 with Bluetooth LE.
-func takesLongReports(path string) bool {
+// takesReports goes by their length, because the page differs: it's 0xFF43 with Bluetooth LE.
+func takesReports(path string, length uint16) bool {
 	h, err := openFile(path, 0)
 	if err != nil {
 		return false
@@ -317,7 +322,7 @@ func takesLongReports(path string) bool {
 	defer freePreparsedData.Call(data)
 	var caps [32]uint16 // HIDP_CAPS: usage, usage page, longest input, longest output, …
 	getCaps.Call(data, uintptr(unsafe.Pointer(&caps[0])))
-	return caps[1] == 0xFF43 || caps[1] >= 0xFF00 && caps[2] == longLength && caps[3] == longLength
+	return caps[1] == 0xFF43 || caps[1] >= 0xFF00 && caps[2] == length && caps[3] == length
 }
 
 func openFile(path string, access uint32) (windows.Handle, error) {
@@ -337,6 +342,20 @@ func open(path string) (channel, error) {
 		return nil, err
 	}
 	return fileChannel{h}, nil
+}
+
+// openReceiver opens what carries a receiver's messages. Windows only lets each part have its own.
+func openReceiver(d Device) ([]channel, error) {
+	short, err := open(d.hidppShort)
+	if err != nil {
+		return nil, err
+	}
+	long, err := open(d.hidpp)
+	if err != nil {
+		short.close()
+		return nil, err
+	}
+	return []channel{short, long}, nil
 }
 
 func (c fileChannel) close() { windows.CloseHandle(c.handle) }

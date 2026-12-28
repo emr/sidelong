@@ -28,6 +28,8 @@ struct InputDevice: Codable, Equatable, Sendable {
     /// A wireless receiver. Its keyboard or mouse comes and goes without it, so it only tells something when it moves itself, with a
     /// USB switch.
     var isReceiver: Bool? = nil
+    /// A receiver that tells what's on it. Those are listed as devices of their own.
+    var tells: Bool? = nil
 
     var canMove: Bool { (2...7).contains(hosts ?? 0) }
 
@@ -68,7 +70,7 @@ extension InputDevice {
     /// points with. Agents do the same, but one from before may not.
     var sorted: InputDevice? {
         var d = self
-        if isReceiver != true, looksLikeReceiver { (d.isReceiver, d.kind) = (true, .mouse) }
+        if isReceiver != true, looksLikeReceiver { d.isReceiver = true }
         return d.isReceiver != true && name.matches("touch ?screen|yubikey|security key|fido|barcode|scanner|card reader") ? nil : d
     }
 

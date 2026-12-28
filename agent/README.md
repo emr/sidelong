@@ -20,7 +20,7 @@ The agent connects to Sidelong on TCP port 24811, which it finds as `_sidelong._
 | agent | `confirm` | The person said yes on this side |
 | Mac | `welcome` | Paired. Both sides keep the other's key |
 | Mac | `closed`, `refuse` | Sidelong isn't adding computers now, or the person said no |
-| agent | `monitors`, `devices`, `sessions` | What this computer has, each time it changes. Wireless receivers are in a list of their own (`receivers`) |
+| agent | `monitors`, `devices`, `sessions` | What this computer has, each time it changes. Wireless receivers are in a list of their own (`receivers`). Logitech's tell what's on them (`tells`), and those devices are in `list` |
 | agent | `key` | A key was pressed on a keyboard in `rules` |
 | agent | `stayed` | A device couldn't be sent away |
 | Mac | `rules` | This computer's input on each shared monitor, the keyboards whose key presses count, and the receivers that move between the computers |

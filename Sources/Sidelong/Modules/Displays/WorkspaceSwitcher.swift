@@ -346,7 +346,7 @@ final class WorkspaceSwitcher: ObservableObject {
     }
 
     private func sendRules() {
-        let receivers = rules.known.map(\.device).filter { $0.isReceiver == true }.map(\.receiverUnit).sorted()
+        let receivers = rules.known.filter(\.isSwitchedReceiver).map(\.device.receiverUnit).sorted()
         for c in store.config.computers where store.isConnected(c.id) {
             var codes: [String: [String: Int]] = [:]
             for m in monitors { if let key = m.keys[c.id], let i = m.inputs[c.id] { codes[key] = ["write": i.write, "read": i.read, "lg": i.lg ?? 0] } }

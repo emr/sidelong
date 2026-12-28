@@ -17,7 +17,7 @@ type Device struct {
 	ID   string `json:"id"`
 	Kind string `json:"kind"` // "keyboard" or "mouse"
 	Name string `json:"name"`
-	Bus  string `json:"bus"` // "usb" or "bluetooth"
+	Bus  string `json:"bus"` // "usb", "bluetooth" or, behind a Logitech one, "receiver"
 	// Vendor and product, as on the USB or Bluetooth it's connected with.
 	Vendor  int `json:"vendor"`
 	Product int `json:"product"`
@@ -30,12 +30,21 @@ type Device struct {
 
 	// IsReceiver: a wireless receiver, whose keyboard or mouse comes and goes without it.
 	IsReceiver bool `json:"-"`
+	// Tells: a receiver that tells what's on it. Those are listed as devices of their own.
+	Tells bool `json:"tells,omitempty"`
 
 	// The Bluetooth address, where the system tells it. It never leaves the agent.
 	address string
-	// How this system reaches it: its key presses and its HID++ channel. They never leave the agent.
-	keys  []string
-	hidpp string
+	// How this system reaches it: its key presses and its HID++ channel, on Windows a second one for a receiver's short
+	// messages. Or the receiver it's behind, and its number there. They never leave the agent.
+	keys       []string
+	hidpp      string
+	hidppShort string
+	receiver   string
+	number     byte
+	about      description
+	// The key presses of those behind this receiver, by their number, where the system tells them apart.
+	keysBehind map[byte][]string
 }
 
 const logitech = 0x046D
@@ -43,7 +52,7 @@ const logitech = 0x046D
 // What isn't a keyboard or mouse that a person types on or points with, though it calls itself one.
 var notInput = regexp.MustCompile(`(?i)touch ?screen|yubikey|security key|fido|barcode|scanner|card reader`)
 
-var receiver = regexp.MustCompile(`(?i)receiver|transceiver|dongle|\bbridge\b`)
+var receiverName = regexp.MustCompile(`(?i)receiver|transceiver|dongle|\bbridge\b`)
 
 // Receivers whose name doesn't say so, by vendor and product. InputDevice.swift has the same list.
 var receivers = strings.Fields(`
@@ -58,7 +67,7 @@ var receivers = strings.Fields(`
 `)
 
 func (d Device) looksLikeReceiver() bool {
-	return d.Bus == "usb" && (d.Vendor == logitech && d.Product>>8 == 0xC5 || receiver.MatchString(d.Name) || slices.Contains(receivers, d.model()))
+	return d.Bus == "usb" && (d.Vendor == logitech && d.Product>>8 == 0xC5 || receiverName.MatchString(d.Name) || slices.Contains(receivers, d.model()))
 }
 
 var mouseName = regexp.MustCompile(`(?i)mouse|trackpad|trackball|touchpad|mx master|mx anywhere|mx vertical|mx ergo|keychron (m|g|bm|lm)\d`)
@@ -82,6 +91,13 @@ func (d *Device) finish(first string) {
 // asReceiver marks a receiver, with the serial number that its maker may have given it.
 func (d *Device) asReceiver(serial string) {
 	d.IsReceiver = true
+	// A keyboard may be on it, when it has a part for one.
+	if !mouseName.MatchString(d.Name) && !keyboardName.MatchString(d.Name) {
+		d.Kind = "mouse"
+		if len(d.keys) > 0 {
+			d.Kind = "keyboard"
+		}
+	}
 	if serial != "" {
 		d.Unit = d.model() + ":" + hash(serial) // the Mac makes the same
 	}
@@ -107,7 +123,8 @@ type Watcher struct {
 
 	mu         sync.Mutex
 	list       []Device
-	details    map[string]Device // Unit, Hosts and Host by ID, so a device that comes back is known at once
+	details    map[string]Device    // Unit, Hosts and Host by ID, so a device that comes back is known at once
+	receivers  map[string]*follower // by their channel
 	settled    time.Time
 	refreshing sync.Mutex
 }
@@ -121,7 +138,7 @@ const (
 // Run polls until the program ends. Listing the system's devices costs next to nothing; they're only looked at when the
 // list changed.
 func (w *Watcher) Run() {
-	w.details = map[string]Device{}
+	w.details, w.receivers = map[string]Device{}, map[string]*follower{}
 	w.settled = time.Now().Add(settleAtStart)
 	last, wall := "", time.Now().Round(0)
 	for {
@@ -145,11 +162,24 @@ func (w *Watcher) refresh() {
 	list := list()
 	w.mu.Lock()
 	var unknown []Device
-	for i := range list {
-		if known, ok := w.details[list[i].ID]; ok {
-			list[i].Unit, list[i].Hosts, list[i].Host = known.Unit, known.Hosts, known.Host
-		} else if list[i].hidpp != "" {
-			unknown = append(unknown, list[i])
+	plugged := map[string]bool{}
+	for i, d := range list {
+		if d.IsReceiver {
+			if d.hidpp != "" {
+				plugged[d.hidpp] = true
+				devices, tells := w.behind(d)
+				list = append(list, devices...)
+				list[i].Tells = tells
+			}
+		} else if known, ok := w.details[d.ID]; ok {
+			list[i].Unit, list[i].Hosts, list[i].Host, list[i].about = known.Unit, known.Hosts, known.Host, known.about
+		} else if d.hidpp != "" {
+			unknown = append(unknown, d)
+		}
+	}
+	for path := range w.receivers {
+		if !plugged[path] {
+			delete(w.receivers, path) // its follower notices
 		}
 	}
 	same := equal(list, w.list)
@@ -162,6 +192,45 @@ func (w *Watcher) refresh() {
 	for _, d := range unknown {
 		go w.ask(d)
 	}
+}
+
+// behind returns the devices on a receiver, as far as it has told. The caller has the lock.
+func (w *Watcher) behind(d Device) (devices []Device, tells bool) {
+	if f := w.receivers[d.hidpp]; f != nil {
+		return d.withKeys(f.devices), f.tells
+	}
+	f := newFollower()
+	w.receivers[d.hidpp] = f
+	isPlugged := func() bool {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return w.receivers[d.hidpp] == f
+	}
+	go f.follow(d, isPlugged, func(devices []Device) {
+		w.mu.Lock()
+		f.devices, f.tells = devices, f.tells || devices != nil
+		w.mu.Unlock()
+		w.refresh()
+	})
+	return nil, false
+}
+
+// withKeys adds how to notice key presses on what's behind this receiver.
+func (d Device) withKeys(devices []Device) []Device {
+	devices = slices.Clone(devices)
+	keyboards := 0
+	for i, x := range devices {
+		if x.Kind == "keyboard" {
+			keyboards++
+			devices[i].keys = d.keysBehind[x.number]
+		}
+	}
+	for i, x := range devices {
+		if x.Kind == "keyboard" && x.keys == nil && keyboards == 1 {
+			devices[i].keys = d.keys
+		}
+	}
+	return devices
 }
 
 // ask gets a Logitech device's own number and channel. It may need a moment after connecting.
@@ -184,7 +253,7 @@ func equal(a, b []Device) bool {
 	}
 	for i := range a {
 		x, y := a[i], b[i]
-		if x.ID != y.ID || x.Unit != y.Unit || x.Hosts != y.Hosts || x.Host != y.Host {
+		if x.ID != y.ID || x.Name != y.Name || x.Unit != y.Unit || x.Hosts != y.Hosts || x.Host != y.Host || x.Tells != y.Tells {
 			return false
 		}
 	}
@@ -211,7 +280,16 @@ func (w *Watcher) Send(id string, host int) error {
 	if host < 0 || host >= d.Hosts {
 		return errCannotMove
 	}
-	return d.send(host)
+	if d.receiver == "" {
+		return d.send(host)
+	}
+	w.mu.Lock()
+	f := w.receivers[d.receiver]
+	w.mu.Unlock()
+	if f == nil {
+		return errGone
+	}
+	return f.send(d.number, host)
 }
 
 // WatchKeys calls `pressed` when a key goes down on one of these keyboards, until `stop` is closed. It never tells which
@@ -237,10 +315,32 @@ func (w *Watcher) WatchKeys(ids []string, pressed func(id string), stop <-chan s
 // List returns the devices once, with all that can be known of them.
 func List() []Device {
 	all := list()
-	for i := range all {
-		if all[i].hidpp != "" {
+	for i, d := range all {
+		if d.IsReceiver && d.hidpp != "" {
+			all = append(all, d.behind()...)
+		} else if d.hidpp != "" {
 			all[i].describe()
 		}
 	}
 	return all
+}
+
+// behind returns the devices on a receiver once.
+func (d Device) behind() []Device {
+	parts, err := openParts(d)
+	if err != nil {
+		return nil
+	}
+	w := newWire(parts, nil)
+	defer w.close()
+	r := newReceiver(w)
+	if r.start() != nil {
+		return nil
+	}
+	for end := time.Now().Add(2 * time.Second); time.Now().Before(end) && (len(r.asked) > 0 || time.Until(end) > 1500*time.Millisecond); {
+		if r.wait(300*time.Millisecond) != nil {
+			break
+		}
+	}
+	return r.list(d.hidpp)
 }

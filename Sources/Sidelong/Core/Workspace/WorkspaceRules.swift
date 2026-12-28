@@ -79,9 +79,14 @@ struct WorkspaceRules: Equatable {
         var after: [Move.Send] = []
         for d in list {
             let isNew = !before.contains { $0.id == d.id }
+            let isSwitched = d.isReceiver == true && isNew && !settling && change(d, isIn: true, computer, now: now) != nil
             let i: Int
             if let found = match(d, on: computer, except: taken) {
                 i = found
+                // Someone plugged a receiver in elsewhere, and there it stays.
+                if d.isReceiver == true, isNew, !isSwitched, !known[i].isSwitchedReceiver, known[i].place != computer {
+                    (known[i].place, known[i].channels) = (computer, [:])
+                }
                 // It only moved when it was elsewhere before: one that reconnects to the same computer just woke up.
                 let old = known[i].place
                 // What a computer lists when it wakes up can be from before.
@@ -98,11 +103,10 @@ struct WorkspaceRules: Equatable {
                 }
                 if isNew { sent[known[i].id] = nil }
             } else if d.isReceiver == true {
-                // Usually one stays plugged in, whatever its keyboard or mouse does.
-                guard isNew, !settling, change(d, isIn: true, computer, now: now) != nil else { continue }
+                // It only moved here if the other computer lost one just before, or will just after.
                 i = known.count
                 known.append(.init(device: d, place: computer))
-                arrived = true
+                arrived = arrived || isSwitched
             } else {
                 i = known.count
                 known.append(.init(device: d, place: computer))
@@ -164,15 +168,26 @@ struct WorkspaceRules: Equatable {
     /// A receiver was pulled out. The answer is where it's plugged in now, when it had just arrived there.
     private mutating func pulledOut(_ d: InputDevice, _ computer: ComputerID, settling: Bool, now: Date) -> ComputerID? {
         guard !settling, let to = change(d, isIn: false, computer, now: now) else { return nil }
-        if let i = known.firstIndex(where: { $0.place == computer && $0.device.isSame(as: d) }) { known[i].place = to }
-        else if let there = here[to]?.first(where: { $0.isSame(as: d) }) { known.append(.init(device: there, place: to, channels: [to: nil])) }
+        // It was taken for another one there.
+        let there = known.last { $0.place == to && $0.device.isSame(as: d) }
+        guard let i = known.firstIndex(where: { $0.place == computer && $0.device.isSame(as: d) }) else { return to }
+        (known[i].place, known[i].channels[to]) = (to, .some(nil))
+        if let there {
+            (known[i].device, known[i].keysCount) = (there.device, known[i].keysCount || there.keysCount)
+            known.removeAll { $0.id == there.id }
+        }
         return to
     }
 
     /// A receiver that leaves one computer and comes to another at once is on a USB switch: the answer is the other computer. From
     /// then on it counts like any device.
     private mutating func change(_ d: InputDevice, isIn: Bool, _ computer: ComputerID, now: Date) -> ComputerID? {
-        plugged.removeAll { now.timeIntervalSince($0.at) > Self.settling || $0.computer == computer && $0.receiver.isSame(as: d) }
+        plugged.removeAll { now.timeIntervalSince($0.at) > Self.settling }
+        // It only dropped out for a moment.
+        if let i = plugged.firstIndex(where: { $0.computer == computer && $0.receiver.isSame(as: d) }) {
+            plugged.remove(at: i)
+            return nil
+        }
         if let i = plugged.firstIndex(where: { $0.isIn != isIn && $0.receiver.isSame(as: d) }) { return plugged.remove(at: i).computer }
         plugged.append((d, isIn, computer, now))
         return nil

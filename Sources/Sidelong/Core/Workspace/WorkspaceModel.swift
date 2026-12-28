@@ -237,6 +237,9 @@ struct WorkspaceConfig: Codable, Equatable, Sendable {
         var channels: [ComputerID: Int?] = [:]
         /// A key press on it brings the workspace: for a keyboard that stays with one computer.
         var keysCount = false
+
+        /// It's a wireless receiver that a USB switch takes to other computers. Most stay plugged in.
+        var isSwitchedReceiver: Bool { device.isReceiver == true && channels.count > 1 }
     }
 
     var computers: [Computer] = []

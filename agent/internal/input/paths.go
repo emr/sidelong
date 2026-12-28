@@ -65,3 +65,15 @@ func serialOf(id string) (serial string, ok bool) {
 	}
 	return parts[2], true
 }
+
+// interfaceOf is what the paths of one interface's parts have in common: \\?\hid#vid_046d&pid_c548&mi_02&col01#8&1a2b3c&0&0000#{…}
+// and …&col02#8&1a2b3c&0&0001#{…}.
+func interfaceOf(path string) string {
+	path = strings.ToLower(instance(path))
+	if i := strings.LastIndex(path, "&"); i > 0 {
+		path = path[:i]
+	}
+	return column.ReplaceAllString(path, "")
+}
+
+var column = regexp.MustCompile(`&col[0-9a-f]+`)

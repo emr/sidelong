@@ -37,6 +37,23 @@ final class DeskTests: XCTestCase {
         XCTAssertTrue((d.starts + d.comeAlong + d.byHand).allSatisfy(\.isLearned))
     }
 
+    func testReceivers() {
+        func receiver(_ name: String, _ kind: InputDevice.Kind, channels: [ComputerID: Int?] = [:]) -> WorkspaceConfig.Device {
+            var d = device(name, kind, bus: "usb", on: pc, channels: channels)
+            d.device.isReceiver = true
+            return d
+        }
+        // A keyboard may be on one, which can count. A mouse has nothing to choose, until a USB switch takes it along.
+        config.devices = [receiver("Keyboard Dongle", .keyboard), receiver("Mouse Dongle", .mouse),
+                          receiver("Switched Dongle", .mouse, channels: [.mac: nil, pc: nil])]
+        XCTAssertEqual(desk().devices.map(\.name), ["Keyboard Dongle", "Switched Dongle"])
+        XCTAssertEqual(desk().starts.map(\.name), ["Switched Dongle", "A button here"])
+        // Logitech's tell what's on them.
+        config.devices = [receiver("USB Receiver", .keyboard), device("MX Keys", bus: "receiver", hosts: 3)]
+        config.devices[0].device.tells = true
+        XCTAssertEqual(desk().devices.map(\.name), ["MX Keys"])
+    }
+
     func testKeyboardsThatStay() {
         config.monitors = []
         config.devices = [device("Magic Keyboard", vendor: 0x4C), device("Keychron K2", keysCount: true)]
