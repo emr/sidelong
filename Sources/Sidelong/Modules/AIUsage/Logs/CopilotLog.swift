@@ -3,7 +3,7 @@ import Foundation
 /// GitHub Copilot CLI: one row per request in ~/.copilot/session-store.db.
 struct CopilotLog: UsageLog {
     let tool = AITool.copilot
-    var root = AgentFiles.folder("COPILOT_HOME", ".copilot")
+    var root = CopilotTranscripts().root
 
     func files() -> [URL] { [root.appendingPathComponent("session-store.db")].filter(AgentFiles.exists) }
     func companions(of file: URL) -> [URL] { [URL(fileURLWithPath: file.path + "-wal")] }

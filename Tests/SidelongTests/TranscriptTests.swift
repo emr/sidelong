@@ -156,7 +156,7 @@ final class TranscriptTests: XCTestCase {
             INSERT INTO message VALUES ('m1', 's1', 1767348000000, '{"role":"user"}');
             INSERT INTO message VALUES ('m2', 's1', 1767348001000, '{"role":"assistant","finish":"tool-calls","time":{"completed":1767348002000}}');
             """)
-        var t = read(OpenCodeTranscripts(log: OpenCodeLog(root: home.url)))
+        var t = read(OpenCodeTranscripts(root: home.url))
         XCTAssertEqual(t?.title, "Paint it")
         XCTAssertEqual(t?.turnOver, false)
         XCTAssertEqual(t?.lastActivity, utc("2026-01-02T10:00:02Z"))
@@ -166,7 +166,7 @@ final class TranscriptTests: XCTestCase {
             INSERT INTO session VALUES ('s1', NULL, 'Paint it', '/Users/me/paper-lantern', 2);
             INSERT INTO message VALUES ('m2', 's1', 1767348001000, '{"role":"assistant","finish":"stop","time":{"completed":1767348002000}}');
             """)
-        t = OpenCodeTranscripts(log: OpenCodeLog(root: home.url)).read(home.folder("opencode-2.db"))?.first
+        t = OpenCodeTranscripts(root: home.url).read(home.folder("opencode-2.db"))?.first
         XCTAssertEqual(t?.turnOver, true)
     }
 

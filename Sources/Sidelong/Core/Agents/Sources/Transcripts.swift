@@ -19,9 +19,9 @@ enum AgentSources {
         let known: [(AITool, URL)] = [
             (.claudeCode, AgentFiles.folder("CLAUDE_CONFIG_DIR", ".claude").appendingPathComponent("projects")),
             (.codex, CodexTranscripts().root), (.gemini, GeminiTranscripts().root), (.copilot, CopilotTranscripts().root),
-            (.cursor, apps.appendingPathComponent("Cursor")), (.openCode, OpenCodeLog().root), (.grok, GrokTranscripts().root),
+            (.cursor, apps.appendingPathComponent("Cursor")), (.openCode, OpenCodeTranscripts().root), (.grok, GrokTranscripts().root),
             (.qwen, QwenTranscripts().root), (.amp, AmpTranscripts().root), (.droid, DroidTranscripts().root), (.goose, GooseTranscripts().root),
-            (.kimi, KimiTranscripts().root), (.kilo, OpenCodeLog.kilo.root), (.cline, ClineTranscripts().root),
+            (.kimi, KimiTranscripts().root), (.kilo, OpenCodeTranscripts.kilo.root), (.cline, ClineTranscripts().root),
             (.pi, PiTranscripts.pi.root), (.ohMyPi, PiTranscripts.ohMyPi.root), (.auggie, PiTranscripts.auggie.root),
             (.devin, DevinTranscripts().root), (.vibe, VibeTranscripts().root), (.antigravity, AntigravityTranscripts().root),
         ]
@@ -46,7 +46,7 @@ struct GeminiTranscripts: TranscriptReader {
         var id: String?
         JSONFile.lines(ends.head, containing: ["\"sessionId\""]) { id = id ?? $0.string("sessionId") }
         var t = Transcript(id: id ?? file.lastPathComponent)
-        t.cwd = GeminiLog.cwd(file)
+        t.cwd = Self.cwd(file)
         JSONFile.lines(ends.tail) { o in
             let at = o.date("timestamp")
             switch o.string("type") {
@@ -67,6 +67,15 @@ struct GeminiTranscripts: TranscriptReader {
         }
         return [t]
     }
+
+    /// The project's folder, which Gemini CLI writes next to its chats.
+    static func cwd(_ file: URL) -> String? {
+        var folder = file.deletingLastPathComponent()
+        while folder.lastPathComponent != "chats", folder.pathComponents.count > 2 { folder.deleteLastPathComponent() }
+        let root = folder.deletingLastPathComponent().appendingPathComponent(".project_root")
+        let path = (try? String(contentsOf: root, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return path.flatMap { $0.isEmpty ? nil : $0 }
+    }
 }
 
 /// Qwen Code: ~/.qwen/projects/<escaped folder>/chats/*.jsonl.
@@ -75,7 +84,7 @@ struct QwenTranscripts: TranscriptReader {
     let commands: Set<String> = ["qwen", "qwen-code"]
     var root = AgentFiles.home.appendingPathComponent(".qwen/projects")
 
-    func files() -> [URL] { QwenLog(root: root).files() }
+    func files() -> [URL] { AgentFiles.list(root) { $0.pathExtension == "jsonl" && $0.pathComponents.contains("chats") } }
 
     func read(_ file: URL) -> [Transcript]? {
         guard let ends = JSONFile.ends(file, head: 0, tail: 512 << 10) else { return [] }
@@ -110,10 +119,12 @@ struct GrokTranscripts: TranscriptReader {
     var root = AgentFiles.folder("GROK_HOME", ".grok")
     private let log = Log()
 
-    func files() -> [URL] {
+    /// The logs of all sessions but version 2's.
+    static func logs(in root: URL) -> [URL] {
         AgentFiles.list(root.appendingPathComponent("sessions")) { $0.lastPathComponent == "updates.jsonl" }
-            + AgentHostChats.files([root.appendingPathComponent("agent-host")])
     }
+
+    func files() -> [URL] { Self.logs(in: root) + AgentHostChats.files([root.appendingPathComponent("agent-host")]) }
 
     func companions(of file: URL) -> [URL] {
         file.pathExtension == "sqlite" ? AgentHostChats.companions(of: file) : [file.deletingLastPathComponent().appendingPathComponent("events.jsonl")]
@@ -125,7 +136,7 @@ struct GrokTranscripts: TranscriptReader {
         let summary = JSONFile.object(folder.appendingPathComponent("summary.json")) ?? [:]
         guard let ends = JSONFile.ends(file, head: 0, tail: 256 << 10) else { return [] }
         var t = Transcript(id: summary.object("info")?.string("id") ?? folder.lastPathComponent)
-        t.cwd = summary.object("info")?.string("cwd") ?? folder.deletingLastPathComponent().lastPathComponent.removingPercentEncoding
+        t.cwd = Self.cwd(of: folder, summary)
         t.title = summary.string("generated_title") ?? summary.string("session_summary")
         var words = "", speaker = ""   // messages come in chunks
         JSONFile.lines(ends.tail) { o in
@@ -156,6 +167,11 @@ struct GrokTranscripts: TranscriptReader {
         // It writes down a call right before it asks for it, and the next one after the answer.
         if t.turnOver == false, t.asked.isEmpty, let since = approval(in: companions(of: file)[0]) { t.ask(t.pending.last?.id, .approval, nil, at: since) }
         return [t]
+    }
+
+    /// The folder a session works in, as its summary says; else the one that the folder around it is named after.
+    static func cwd(of folder: URL, _ summary: JSONObject) -> String? {
+        summary.object("info")?.string("cwd") ?? folder.deletingLastPathComponent().lastPathComponent.removingPercentEncoding
     }
 
     /// Since when a tool call waits for an approval. The requests have no id, but come one after the other.
@@ -216,7 +232,7 @@ struct DroidTranscripts: TranscriptReader {
     let commands: Set<String> = ["droid"]
     var root = AgentFiles.home.appendingPathComponent(".factory/sessions")
 
-    func files() -> [URL] { DroidLog(root: root).files() }
+    func files() -> [URL] { AgentFiles.list(root) { $0.pathExtension == "jsonl" } }
 
     func read(_ file: URL) -> [Transcript]? {
         guard let ends = JSONFile.ends(file, head: 64 << 10, tail: 256 << 10) else { return [] }
@@ -246,8 +262,8 @@ struct GooseTranscripts: TranscriptReader {
     let commands: Set<String> = ["goose", "goosed"]
     var root = AgentFiles.data("goose/sessions")
 
-    func files() -> [URL] { GooseLog(root: root).files() }
-    func companions(of file: URL) -> [URL] { GooseLog(root: root).companions(of: file) }
+    func files() -> [URL] { [root.appendingPathComponent("sessions.db")].filter(AgentFiles.exists) }
+    func companions(of file: URL) -> [URL] { [URL(fileURLWithPath: file.path + "-wal")] }
 
     func read(_ file: URL) -> [Transcript]? {
         guard let db = SQLiteFile(file) else { return nil }
@@ -285,12 +301,12 @@ struct AmpTranscripts: TranscriptReader {
     let commands: Set<String> = ["amp"]
     var root = AgentFiles.data("amp/threads")
 
-    func files() -> [URL] { AmpLog(root: root).files() }
+    func files() -> [URL] { AgentFiles.list(root) { $0.pathExtension == "json" } }
 
     func read(_ file: URL) -> [Transcript]? {
         guard let thread = JSONFile.object(file) else { return [] }
         var t = Transcript(id: thread.string("id") ?? file.lastPathComponent)
-        t.cwd = AmpLog.cwd(thread); t.title = thread.string("title")
+        t.cwd = Self.cwd(thread); t.title = thread.string("title")
         for m in thread.objects("messages").suffix(10) {
             let words = text(m["content"]), at = m.date("timestamp") ?? m.object("usage")?.date("timestamp")
             if m.string("role") == "assistant" {
@@ -304,6 +320,11 @@ struct AmpTranscripts: TranscriptReader {
         }
         return [t]
     }
+
+    /// The folder the thread was started in.
+    static func cwd(_ thread: JSONObject) -> String? {
+        thread.object("env")?.object("initial")?.objects("trees").first?.string("uri").flatMap { URL(string: $0)?.path }
+    }
 }
 
 /// Kimi Code: ~/.kimi-code/sessions/<folder>/<session>/agents/main/wire.jsonl and state.json. Older versions don't log
@@ -314,7 +335,10 @@ struct KimiTranscripts: TranscriptReader {
     var root = AgentFiles.folder("KIMI_CODE_HOME", ".kimi-code")
     private let wire = TurnLog(["\"turn.prompt\"", "\"turn.ended\""], begins: { $0.string("type") == "turn.prompt" }, ends: { $0.string("type") == "turn.ended" })
 
-    func files() -> [URL] { KimiLog(root: root).files().filter { $0.deletingLastPathComponent().lastPathComponent == "main" } }
+    /// The logs of all agents. A session is told by its main one's.
+    static func logs(in root: URL) -> [URL] { AgentFiles.list(root.appendingPathComponent("sessions")) { $0.lastPathComponent == "wire.jsonl" } }
+
+    func files() -> [URL] { Self.logs(in: root).filter { $0.deletingLastPathComponent().lastPathComponent == "main" } }
 
     func read(_ file: URL) -> [Transcript]? {
         guard let end = wire.end(of: file) else { return [] }

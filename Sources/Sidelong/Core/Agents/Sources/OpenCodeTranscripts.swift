@@ -3,15 +3,20 @@ import Foundation
 /// OpenCode: ~/.local/share/opencode/opencode*.db. Version 2 has tables of its own. Kilo Code is made from it. Neither writes
 /// down that it waits for an approval.
 struct OpenCodeTranscripts: TranscriptReader {
-    var log = OpenCodeLog()
+    var tool = AITool.openCode
     var commands: Set<String> = ["opencode"]
     let servers: Set<String> = ["serve", "web"]
+    /// What the files' names start with.
+    var name = "opencode"
+    var root = AgentFiles.data("opencode")
 
-    static let kilo = OpenCodeTranscripts(log: .kilo, commands: ["kilo", "kilocode"])
+    static let kilo = OpenCodeTranscripts(tool: .kilo, commands: ["kilo", "kilocode"], name: "kilo", root: AgentFiles.data("kilo"))
 
-    var tool: AITool { log.tool }
-    func files() -> [URL] { log.files() }
-    func companions(of file: URL) -> [URL] { log.companions(of: file) }
+    func files() -> [URL] {
+        let all = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+        return all.filter { $0.pathExtension == "db" && $0.lastPathComponent.hasPrefix(name) }
+    }
+    func companions(of file: URL) -> [URL] { [URL(fileURLWithPath: file.path + "-wal")] }
 
     func read(_ file: URL) -> [Transcript]? {
         guard let db = SQLiteFile(file) else { return nil }

@@ -3,10 +3,10 @@ import Foundation
 /// Goose: ~/.local/share/goose/sessions/sessions.db, one row per request since 1.42 and totals per session before.
 struct GooseLog: UsageLog {
     let tool = AITool.goose
-    var root = AgentFiles.data("goose/sessions")
+    var root = GooseTranscripts().root
 
-    func files() -> [URL] { [root.appendingPathComponent("sessions.db")].filter(AgentFiles.exists) }
-    func companions(of file: URL) -> [URL] { [URL(fileURLWithPath: file.path + "-wal")] }
+    func files() -> [URL] { GooseTranscripts(root: root).files() }
+    func companions(of file: URL) -> [URL] { GooseTranscripts(root: root).companions(of: file) }
 
     func parse(_ file: URL) -> [UsageEntry]? {
         guard let db = SQLiteFile(file) else { return nil }
