@@ -120,7 +120,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     var machines: [RuntimeHost] { hosts.filter { !$0.isCloud } }
     /// Agents waiting for you, so they're seen from anywhere.
     var menuBarText: String? {
-        let waiting = needYou.count
+        let waiting = questions.reduce(0) { $0 + $1.sessions.count }
         return waiting > 0 ? "✋\(waiting)" : nil
     }
     func makeSettings() -> AnyView? { AnyView(RuntimesSettings(module: self)) }
@@ -155,12 +155,6 @@ final class RuntimesModule: ObservableObject, MonitorModule {
 
     /// Whether the user has opened or read a session that needs them. Its card is then no longer yellow, nor in front.
     func isSeen(_ s: RuntimeSession) -> Bool { inbox.isSeen(s, projects: readings.projectAlerts, now: Date()) }
-
-    /// Sessions that need the user and that they haven't opened yet, longest wait first.
-    var needYou: [RuntimeSession] {
-        hosts.flatMap(\.sessions).filter { $0.state == .needsYou && !isSeen($0) }
-            .sorted { ($0.since ?? .distantPast) < ($1.since ?? .distantPast) }
-    }
 
     /// The user will see to it later: like one that was opened, it's no longer a yellow card until it needs them again, or
     /// until some time has passed.

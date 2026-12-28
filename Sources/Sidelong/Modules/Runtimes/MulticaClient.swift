@@ -6,7 +6,7 @@ import Foundation
 actor MulticaClient {
     struct Runtime: Decodable, Sendable {
         let id: String, name: String, status: String
-        let customName: String?, provider: String?, deviceInfo: String?, daemonId: String?, lastSeenAt: String?
+        let customName: String?, deviceInfo: String?, daemonId: String?, lastSeenAt: String?
         /// The part of "my-mac · 2.1.356 (Claude Code)" that names the machine.
         var device: String? { deviceInfo?.components(separatedBy: " · ").first }
         /// The daemon that runs it, or itself when that isn't told.
@@ -18,7 +18,7 @@ actor MulticaClient {
     }
     struct Run: Decodable, Sendable {
         let id: String, agentId: String, status: String
-        let runtimeId: String?, kind: String?, issueId: String?, triggerSummary: String?, workDir: String?
+        let runtimeId: String?, issueId: String?, triggerSummary: String?, workDir: String?
         let createdAt: String?, startedAt: String?, completedAt: String?
         var isActive: Bool { completedAt == nil && !["completed", "failed", "cancelled"].contains(status) }
     }

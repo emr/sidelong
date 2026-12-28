@@ -71,8 +71,7 @@ struct RuntimeRows {
             let home = readings.homes[s.id].flatMap(HomeFolder.init(in:))
             let os = home?.os ?? HostOS(mentionedIn: s.name), user = home?.user ?? NSUserName()
             let i = rows.firstIndex { !$0.isCurrent && $0.os != nil && $0.os == os && $0.user == user } ?? {
-                rows.append(RuntimeHost(id: s.id, name: os.map { "\($0.name) (\(user))" } ?? s.name, os: os, user: user,
-                                        device: s.name, isOnline: false))
+                rows.append(RuntimeHost(id: s.id, name: os.map { "\($0.name) (\(user))" } ?? s.name, os: os, user: user, isOnline: false))
                 return rows.count - 1
             }()
             if case .agents(let agents) = state {
@@ -86,12 +85,11 @@ struct RuntimeRows {
             guard !agent.tools.isEmpty || !agent.sessions.isEmpty else { continue }
             let os = HostOS(rawValue: c.os), user = HomeFolder(in: c.home)?.user ?? c.user
             let i = rows.firstIndex { !$0.isCurrent && !taken.contains($0.id) && $0.os != nil && $0.os == os && $0.user == user } ?? {
-                rows.append(RuntimeHost(id: c.id.raw, name: "\(c.name) (\(user))", os: os, user: user, device: c.name, isOnline: false,
+                rows.append(RuntimeHost(id: c.id.raw, name: "\(c.name) (\(user))", os: os, user: user, isOnline: false,
                                         lastSeen: agent.lastSeen))
                 return rows.count - 1
             }()
             taken.insert(rows[i].id)
-            rows[i].tools = Set(rows[i].tools + agent.tools).sorted()
             guard agent.isConnected else { continue }
             rows[i].isOnline = true
             rows[i].lastSeen = nil
@@ -158,9 +156,8 @@ struct RuntimeRows {
             let online = runtimes.contains { $0.status == "online" }
             var row = RuntimeHost(
                 id: daemon, name: custom ?? os.map { "\($0.name) (\(user ?? "?"))" } ?? device ?? runtimes[0].name,
-                os: os, user: user, device: device, isCurrent: daemon == current, isOnline: online,
-                lastSeen: online ? nil : runtimes.compactMap { MulticaClient.date($0.lastSeenAt) }.max(),
-                tools: runtimes.compactMap { $0.provider?.capitalized }.sorted())
+                os: os, user: user, isCurrent: daemon == current, isOnline: online,
+                lastSeen: online ? nil : runtimes.compactMap { MulticaClient.date($0.lastSeenAt) }.max())
             // An agent can have been moved since: its runs count where they run.
             let active = snapshot.active.filter { $0.run.runtimeId.flatMap { daemonOf[$0] } == daemon }
             row.sessions = active.map { a in

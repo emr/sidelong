@@ -209,7 +209,6 @@ struct RuntimeHost: Identifiable, Equatable, Sendable {
     var name: String
     var os: HostOS?
     var user: String?
-    var device: String?
     /// The account this app runs in.
     var isCurrent = false
     /// Not a machine of the user's: Claude's or GitHub's cloud.
@@ -219,8 +218,6 @@ struct RuntimeHost: Identifiable, Equatable, Sendable {
     var isOnline: Bool
     /// When it was last online; nil while it is.
     var lastSeen: Date?
-    /// The agent CLIs Multica can start there.
-    var tools: [String] = []
     var sessions: [RuntimeSession] = []
     var idle: [IdleAgent] = []
 
