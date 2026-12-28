@@ -19,20 +19,6 @@ struct PieceList: View {
     }
 }
 
-/// Shows the rest of a list.
-struct MoreButton: View {
-    let count: Int
-    let action: () -> Void
-
-    var body: some View {
-        Button { withAnimation(.snappy, action) } label: {
-            Label("\(count)", systemImage: "chevron.down").font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Theme.secondary).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).opensOnFirstClick().accessibilityLabel("\(count) more")
-    }
-}
-
 /// A piece of work, on a bar that's longer the longer it took: what it was, what the agent said at the end, and how long it
 /// worked and waited.
 struct PieceRow: View {
