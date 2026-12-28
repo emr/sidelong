@@ -64,10 +64,7 @@ struct DisplaysView: View {
             if module.canFollow, module.followKeyboard, !module.keyboardPermission {
                 HStack(spacing: 6) {
                     ProblemLine(text: "Needs Input Monitoring to see key presses.")
-                    Button("Open Settings") {
-                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")!)
-                    }
-                    .buttonStyle(.link).font(.boardSmall)
+                    Button("Open Settings") { InputMonitoring.openSettings() }.buttonStyle(.link).font(.boardSmall)
                 }
                 .besideDockKeys()
             }
@@ -301,7 +298,7 @@ struct DisplaysSettings: View {
             if module.canFollowMac { Toggle("Other screens follow this Mac's", isOn: $module.followsMac) }
             if keys.areFree {
                 Toggle("The keyboard's brightness keys", isOn: $keys.usesBrightnessKeys)
-                if keys.usesBrightnessKeys, !MacInputs.hasPermission { InputMonitoringProblem(text: "Needs Input Monitoring.") }
+                if keys.usesBrightnessKeys, !InputMonitoring.isAllowed { InputMonitoringProblem(text: "Needs Input Monitoring.") }
             }
             Toggle("Brightness with \(keys.down) and \(keys.up) (⇧ for all)", isOn: $keys.hasShortcuts)
         }

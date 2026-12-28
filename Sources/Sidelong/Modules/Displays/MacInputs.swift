@@ -20,7 +20,7 @@ final class MacInputs {
     }
 
     /// A Logitech device is here, but macOS doesn't let Sidelong talk to it.
-    var isBlocked: Bool { cannotAsk || cannotOpenReceiver || cannotSend && !Self.hasPermission }
+    var isBlocked: Bool { cannotAsk || cannotOpenReceiver || cannotSend && !InputMonitoring.isAllowed }
     private var cannotAsk = false
     private var cannotSend = false
     private var cannotOpenReceiver = false
@@ -42,9 +42,6 @@ final class MacInputs {
     private var unreachable: Set<String> = []
     private var isUpdating = false
     private let queue = DispatchQueue(label: "workspace.logitech", qos: .userInteractive)
-
-    static var hasPermission: Bool { IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted }
-    static func requestPermission() { _ = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent) }
 
     func start() {
         guard manager == nil else { return }
@@ -276,10 +273,15 @@ final class MacInputs {
         return d?.isReceiver == true || isInput ? d : nil
     }
 
-    private func received(_ value: IOHIDValue) {
+    /// A key went down. The numbers below 4 aren't keys.
+    static func isKeyPress(_ value: IOHIDValue) -> Bool {
         let element = IOHIDValueGetElement(value)
-        guard IOHIDElementGetUsagePage(element) == kHIDPage_KeyboardOrKeypad, (4...0xE7).contains(IOHIDElementGetUsage(element)),
-              IOHIDValueGetIntegerValue(value) != 0, let d = Self.describe(IOHIDElementGetDevice(element)) else { return }
+        return IOHIDElementGetUsagePage(element) == kHIDPage_KeyboardOrKeypad && (4...0xE7).contains(IOHIDElementGetUsage(element))
+            && IOHIDValueGetIntegerValue(value) != 0
+    }
+
+    private func received(_ value: IOHIDValue) {
+        guard Self.isKeyPress(value), let d = Self.describe(IOHIDElementGetDevice(IOHIDValueGetElement(value))) else { return }
         var id = d.id
         if telling.contains(id), !watched.contains(id) {
             // With two keyboards on it, it could be either.

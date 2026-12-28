@@ -773,7 +773,7 @@ final class DisplaysModule: MonitorModule, ObservableObject {
         pcLink.onPCTakesMonitor = { [weak self] in self?.pcTookMonitor() }
         pcLink.onConnectedChange = { [weak self] in self?.pcLinked = $0 }
         pcLink.start()
-        if !KeyboardWatcher.hasPermission { KeyboardWatcher.requestPermission() }
+        if !KeyboardWatcher.hasPermission { InputMonitoring.request() }
         keyboardPermission = KeyboardWatcher.hasPermission
     }
 

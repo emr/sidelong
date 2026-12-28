@@ -89,7 +89,7 @@ final class MemberDevices: ObservableObject {
 
     private func tick() {
         readInputs()
-        let blocked = inputs.isBlocked || !inputs.watched.isEmpty && !MacInputs.hasPermission
+        let blocked = inputs.isBlocked || !inputs.watched.isEmpty && !InputMonitoring.isAllowed
         if needsPermission != blocked { needsPermission = blocked }
     }
 
