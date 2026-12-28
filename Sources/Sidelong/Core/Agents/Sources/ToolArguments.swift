@@ -23,7 +23,7 @@ extension Transcript {
         let choices = (first["options"] as? [Any] ?? first["choices"] as? [Any] ?? field(input)).compactMap { c -> String? in
             c as? String ?? (c as? JSONObject).flatMap { $0.string("label") ?? $0.string("title") ?? $0.string("text") }
         }
-        return choices.isEmpty ? nil : AgentAsk(choices: choices.prefix(6).map { AgentText.clean($0, max: 80) }, more: max(questions.count - 1, 0))
+        return AgentAsk(choices: choices, questions: questions.count)
     }
 
     /// The answers of a form with one field, which is how Copilot asks. The order of several isn't known here.
