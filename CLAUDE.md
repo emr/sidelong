@@ -47,7 +47,7 @@ Sources/Sidelong/
              them what's over, which StackHistory makes from their `work`.
              SidePanel shows the same DashboardView at the screen's edge, on a sheet of glass; StatusItem is the menu-bar icon that opens it; AlertCenter shows the
              modules' `alerts` as notifications, each once (AlertLog), unless another app has told the user: no app may ask macOS
-             whether another one is allowed to notify, so ShownNotifications reads in the system's log what was shown. Updater installs new releases with Sparkle, only in release builds
+             whether another one is allowed to notify, so ShownNotification reads in the system's log what was shown. Updater installs new releases with Sparkle, only in release builds
              (docs/releasing.md); UpdateFlow is its logic. NewCopy restarts the app when another account of the Mac
              installed a new version over it
   Core/      MonitorModule protocol, shared helpers (Fmt, AgentText), the look (Theme, Components, Glass, DayBars) — no

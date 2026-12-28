@@ -47,8 +47,6 @@ struct AlertLog {
     static func pause(_ kind: ModuleAlert.Kind) -> TimeInterval { kind == .news ? 75 : 10 }
     /// Who does nothing for this long may not have been told after all, or has another part of the app in front.
     static let patience: TimeInterval = 120
-    /// News that nobody looked at isn't over when the module drops it because of its age.
-    private static let newsAge: TimeInterval = 20 * 60
 
     /// What came up before Sidelong started is on the dashboard, but isn't news.
     let started: Date
@@ -75,7 +73,8 @@ struct AlertLog {
                 // A second question takes the place of the first.
                 if let old = entry.notification { update.gone.append(old) }
                 entry.notification = nil
-                entry.step = .new(until: (alert.since ?? now) + Self.pause(alert.kind))
+                // The clock of another computer can be ahead.
+                entry.step = .new(until: min(alert.since ?? now, now) + Self.pause(alert.kind))
             }
             if isLater || entry.since == nil { entry.since = alert.since }
             advance(&entry, now: now, isInView: isInView, &update)
@@ -85,7 +84,8 @@ struct AlertLog {
         for old in entries where !current.contains(where: { $0.id == old.id }) {
             // It's new again if it comes back, because nobody heard of it.
             if old.step != nil { for id in old.alert.ids { seen[id] = nil } }
-            if let id = old.notification, old.alert.kind != .news || now.timeIntervalSince(old.since ?? now) < Self.newsAge { update.gone.append(id) }
+            // It may only be too old for the module, and the user hasn't looked yet.
+            if let id = old.notification, old.alert.until.map({ now < $0 }) ?? true { update.gone.append(id) }
         }
         entries = current
         return update
@@ -103,6 +103,8 @@ struct AlertLog {
 
     private func advance(_ entry: inout Entry, now: Date, isInView: (ModuleAlert) -> Bool, _ update: inout Update) {
         func wait(_ until: Date) { update.next = min(update.next ?? until, until) }
+        // They saw that it's done, whatever they do next.
+        if entry.step != nil, entry.alert.kind == .news, isInView(entry.alert) { entry.step = nil }
         switch entry.step {
         case .new(let until):
             guard now >= until else { return wait(until) }
@@ -113,10 +115,7 @@ struct AlertLog {
             entry.step = .inView(until: now + Self.patience)
             advance(&entry, now: now, isInView: isInView, &update)
         case .inView(let until):
-            if now < until, isInView(entry.alert) {
-                if entry.alert.kind == .news { entry.step = nil } else { wait(until) }
-                return
-            }
+            if now < until, isInView(entry.alert) { return wait(until) }
             entry.step = nil
             entry.notification = UUID().uuidString
             update.new.append(entry)

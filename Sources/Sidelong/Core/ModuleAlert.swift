@@ -25,8 +25,9 @@ struct ModuleAlert: Equatable {
         var apps: Set<String>
         /// One of them does, unless the user has turned that off.
         var isUsual = false
-        /// How much earlier than `since` they may have done it, because Sidelong heard of it later.
-        var headStart: TimeInterval = 0
+        /// How much earlier than `since` they may have done it: a tool's own scripts run before it says that it's done, and
+        /// Sidelong may hear of it later.
+        var headStart: TimeInterval = 10
     }
 
     /// Everything it's known by. It stays the same alert as long as one of them does.
@@ -38,6 +39,8 @@ struct ModuleAlert: Equatable {
     let body: String
     /// When it came up. A later time means that it came up again.
     var since: Date? = nil
+    /// When the module stops listing it, although the user may not know of it yet. Nil when it's only gone once it's over.
+    var until: Date? = nil
     /// The bundle id of the app where the user sees it too, such as the terminal it runs in.
     var app: String? = nil
     var tellers: Tellers? = nil

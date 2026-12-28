@@ -20,7 +20,11 @@ struct AgentSession: Identifiable, Equatable, Sendable {
     }
 
     /// What the transcript says happened last.
-    enum LastEvent: Sendable { case prompt, thinking, text, tool, toolResult, turnEnd }
+    enum LastEvent: Sendable {
+        case prompt, thinking, text, tool, toolResult, turnEnd
+        /// The turn ended with an error, or the user stopped it. Only Claude Code's logs are read for that.
+        case failed, interrupted
+    }
 
     /// A shell command the session is running right now (foreground or background).
     struct Command: Identifiable, Equatable, Sendable {
@@ -92,6 +96,8 @@ struct AgentSession: Identifiable, Equatable, Sendable {
 
     /// Running or needing you (not idle): these highlight their project.
     var isActive: Bool { status != .idle }
+    /// It stopped with an error, which is the last thing it said.
+    var hasFailed: Bool { status == .idle && lastEvent == .failed }
 }
 
 enum ProjectName {

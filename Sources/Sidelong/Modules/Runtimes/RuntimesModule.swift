@@ -114,16 +114,17 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         let windowed = SessionWindow.windowedApps
         return hosts.flatMap { h in
             h.sessions.filter { !isSeen($0) && !isPutAway($0) }.compactMap { s in
-                s.alert(since: s.state == .needsYou ? s.needsYouSince(projects: projectAlerts) : s.since,
-                        worked: history.all(of: s, on: h).last?.length, isHere: h.isCurrent, windowed: windowed)
+                s.alert(since: s.state == .needsYou ? s.needsYouSince(projects: projectAlerts) : s.since, delay: projectAlerts.delay[s.id] ?? 0,
+                        worked: history.worked(s, on: h), isHere: h.isCurrent, windowed: windowed)
             }
         }
     }
 
     var alertSources: [ModuleAlert.Source] { platforms(now: Date()).map { .init($0.platform) } }
 
+    /// Who was away may answer a notification about one that's idle by now.
     private func session(_ ids: Set<String>) -> RuntimeSession? {
-        hosts.lazy.flatMap(\.sessions).first { !$0.alertIds.isDisjoint(with: ids) }
+        (hosts.flatMap(\.sessions) + hosts.flatMap(\.idle).map(\.session)).first { !$0.alertIds.isDisjoint(with: ids) }
     }
 
     func openAlert(_ ids: Set<String>) async -> Bool {
@@ -363,7 +364,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         projectsTask = nil
         let step = ClaudeCloud.next(projectThreads, result)
         projectThreads = step.threads
-        if case .success = result { projectAlerts.update(step.threads, now: Date()) }
+        if case .success = result { projectAlerts.update(step.threads, isWhole: step.problem == nil, now: Date()) }
         failures[Self.projectsName] = step.problem
         if step.isBreak { projectsBreak = Date().addingTimeInterval(step.wait) }
         return step.problem == nil && hasNewCloudQuestion ? min(step.wait, ClaudeCloud.activeWait) : step.wait
@@ -610,5 +611,6 @@ final class RuntimesModule: ObservableObject, MonitorModule {
                                           local: s))
             }
         }
+        for i in row.sessions.indices where row.sessions[i].state == .done && row.sessions[i].local?.hasFailed == true { row.sessions[i].isFailed = true }
     }
 }

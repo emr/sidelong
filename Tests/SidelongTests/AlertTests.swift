@@ -7,8 +7,9 @@ final class AlertTests: XCTestCase {
 
     private func at(_ seconds: TimeInterval) -> Date { started + seconds }
 
-    private func alert(_ ids: Set<String>, at seconds: TimeInterval?, _ kind: ModuleAlert.Kind = .question) -> (module: String, alert: ModuleAlert) {
-        ("runtimes", ModuleAlert(ids: ids, kind: kind, title: "Agent", body: "Approve", since: seconds.map(at)))
+    private func alert(_ ids: Set<String>, at seconds: TimeInterval?, _ kind: ModuleAlert.Kind = .question,
+                       until: TimeInterval? = nil) -> (module: String, alert: ModuleAlert) {
+        ("runtimes", ModuleAlert(ids: ids, kind: kind, title: "Agent", body: "Approve", since: seconds.map(at), until: until.map(at)))
     }
 
     /// Updates until the alerts are announced, or not, when nobody else tells.
@@ -79,6 +80,9 @@ final class AlertTests: XCTestCase {
         XCTAssertEqual(log.update([alert(["1"], at: 5)], now: at(5 + pause)).ask.count, 1)
         // It isn't asked twice, and nothing happens until there's an answer.
         XCTAssertEqual(log.update([alert(["1"], at: 5)], now: at(60)), AlertLog.Update())
+        // The clock of another computer is an hour ahead.
+        XCTAssertEqual(log.update([alert(["2"], at: 3700)], now: at(100)).next, at(100 + pause))
+        XCTAssertEqual(log.update([alert(["2"], at: 3700)], now: at(100 + pause)).ask.count, 1)
     }
 
     func testToldElsewhere() {
@@ -117,31 +121,40 @@ final class AlertTests: XCTestCase {
         for entry in log.update([alert(["2"], at: 100)], now: at(100 + pause)).ask { log.answer(entry, .no, now: at(100 + pause)) }
         XCTAssertEqual(log.update([alert(["2"], at: 100)], now: at(100 + pause + patience)) { _ in true }.new.count, 1)
 
-        // What's done needs nothing.
+        // They saw that this was done, also when they go to another app before it would be announced.
         let news = [alert(["3"], at: 500, .news)], due = at(500 + AlertLog.pause(.news))
-        for entry in log.update(news, now: due).ask { log.answer(entry, .no, now: due) }
-        XCTAssertEqual(log.update(news, now: due) { _ in true }, AlertLog.Update())
-        XCTAssertEqual(log.update(news, now: due + 60), AlertLog.Update())
+        XCTAssertEqual(log.update(news, now: at(501)) { _ in true }, AlertLog.Update())
+        XCTAssertEqual(log.update(news, now: due), AlertLog.Update())
+        // Or while someone finds out whether another app told them.
+        let next = [alert(["4"], at: 500, .news)], asked = log.update(next, now: due).ask
+        XCTAssertEqual(asked.count, 1)
+        _ = log.update(next, now: due) { _ in true }
+        log.answer(asked[0], .no, now: due)
+        XCTAssertEqual(log.update(next, now: due), AlertLog.Update())
     }
 
-    /// The module lists finished work only for a while. Who was away still finds it in Notification Center.
-    func testNewsStays() {
-        var log = AlertLog(started: started)
-        let early = announce(&log, [alert(["1"], at: 0, .news)], at: 0).new.compactMap(\.notification)
-        XCTAssertEqual(log.update([], now: at(120)).gone, early)
-        XCTAssertEqual(announce(&log, [alert(["2"], at: 200, .news)], at: 200).new.count, 1)
-        XCTAssertEqual(log.update([], now: at(200 + 1800)).gone, [])
+    /// The module lists finished work only for a while. Who was away still finds it in Notification Center, also when it failed.
+    func testWhatStays() {
+        for kind in [ModuleAlert.Kind.news, .problem] {
+            var log = AlertLog(started: started)
+            let early = announce(&log, [alert(["1"], at: 0, kind, until: 1800)], at: 0).new.compactMap(\.notification)
+            XCTAssertEqual(early.count, 1)
+            XCTAssertEqual(log.update([], now: at(1700)).gone, early, "the user has seen it")
+            XCTAssertEqual(announce(&log, [alert(["2"], at: 1900, kind, until: 3700)], at: 1900).new.count, 1)
+            XCTAssertEqual(log.update([], now: at(3700)).gone, [])
+        }
     }
 
     // MARK: About agents
 
     private func session(_ state: RuntimeSession.State, _ source: RuntimeSession.Source = .local, isFailed: Bool = false,
-                         apps: [String] = []) -> RuntimeSession {
-        var local = AgentSession(id: "claude-code:1", tool: .claudeCode, cwd: "/tmp/shop", project: "shop", status: .waiting)
+                         apps: [String] = [], tool: AITool = .claudeCode, last: AgentSession.LastEvent = .text) -> RuntimeSession {
+        var local = AgentSession(id: "claude-code:1", tool: tool, cwd: "/tmp/shop", project: "shop", status: state == .done ? .idle : .waiting)
         local.ancestors = apps.map { $0 + "/Contents/MacOS/app" }
         local.lastReply = "All tests pass."
-        return RuntimeSession(id: "1", source: source, agent: "shop", title: "Fix the cart", state: state, activity: "Approve", folder: nil,
-                              local: source == .local ? local : nil, isFailed: isFailed)
+        local.lastEvent = last
+        return RuntimeSession(id: "1", source: source, agent: "shop", title: "Fix the cart", state: state, since: started, activity: "Approve", folder: nil,
+                              local: source == .local ? local : nil, isFailed: isFailed || local.hasFailed)
     }
 
     private let terminal = SessionWindow.App(path: "/Applications/Terminal.app", id: "com.example.terminal")
@@ -154,10 +167,20 @@ final class AlertTests: XCTestCase {
     func testWhatIsTold() {
         XCTAssertEqual(made(session(.needsYou)).map { [$0.title, $0.subtitle, $0.body] }, ["shop", "Fix the cart", "Approve"])
         XCTAssertEqual(made(session(.needsYou))?.kind, .question)
-        XCTAssertEqual(made(session(.needsYou, isFailed: true))?.kind, .problem)
-        XCTAssertEqual(made(session(.done, isFailed: true), worked: 10)?.kind, .problem)
+        XCTAssertEqual(made(session(.done, .multica, isFailed: true)).map { [$0.body] }, ["Stopped with an error"])
+        XCTAssertEqual(made(session(.done, .multica, isFailed: true))?.kind, .problem)
+        // The tool says what it was. Later its time only changes because of a dialog.
+        XCTAssertEqual(made(session(.done, last: .failed), worked: 10).map { [$0.body] }, ["All tests pass."])
+        XCTAssertEqual(made(session(.done, last: .failed), worked: 10)?.kind, .problem)
+        XCTAssertNil(made(session(.done, last: .failed)))
         XCTAssertEqual(made(session(.done), worked: 24 * 60).map { [$0.body] }, ["Done after 24m: All tests pass."])
         XCTAssertEqual(made(session(.done), worked: 24 * 60)?.kind, .news)
+        XCTAssertEqual(made(session(.done), worked: 24 * 60)?.until, started + 1800)
+        XCTAssertNil(made(session(.needsYou))?.until)
+        XCTAssertNil(made(session(.done, last: .interrupted), worked: 24 * 60), "the user stopped it")
+        // A tool whose log doesn't say that it's done may only be at a long build.
+        XCTAssertNil(made(session(.done, tool: .codex), worked: 24 * 60))
+        XCTAssertNotNil(made(session(.done, tool: .codex, last: .turnEnd), worked: 24 * 60))
         XCTAssertNil(made(session(.done), worked: 60))
         XCTAssertNil(made(session(.done)))
         for state in [RuntimeSession.State.running, .background, .queued] { XCTAssertNil(made(session(state), worked: 3600)) }
@@ -177,12 +200,60 @@ final class AlertTests: XCTestCase {
         XCTAssertEqual(elsewhere?.tellers?.apps, [])
         // Orca's app also tells about the agents on its servers.
         XCTAssertEqual(made(session(.needsYou, .orca), isHere: false)?.tellers, .init(apps: [SessionWindow.orcaApp], isUsual: true))
-        XCTAssertEqual(made(session(.needsYou, .claudeProjects), isHere: false)?.app, SessionWindow.claudeApp)
+        var thread = session(.needsYou, .claudeProjects)
+        XCTAssertEqual(made(thread, isHere: false)?.app, SessionWindow.claudeApp)
+        XCTAssertEqual(made(thread, isHere: false)?.tellers, .init(apps: [SessionWindow.claudeApp], isUsual: true, headStart: 90))
+        // It wasn't read for a while.
+        XCTAssertEqual(thread.alert(since: started, delay: 300, worked: nil, isHere: false, windowed: [])?.tellers?.headStart, 330)
+        // It goes on in a terminal of this Mac.
+        thread.local = session(.needsYou, apps: [terminal.path]).local
+        XCTAssertEqual(made(thread, isHere: false)?.app, terminal.id)
+        XCTAssertEqual(made(thread, isHere: false)?.tellers?.apps, [terminal.id, SessionWindow.claudeApp])
+        // Of what's done, the Claude app shows no banner.
+        let done = made(session(.done, apps: [claude.path]), worked: 24 * 60)
+        XCTAssertEqual(done?.app, claude.id)
+        XCTAssertEqual(done?.tellers?.apps.contains(claude.id), false)
+        XCTAssertEqual(done?.tellers?.isUsual, false)
+    }
+
+    /// "Done after 24m" is only said of the work that took that long.
+    func testHowLongItWorked() {
+        var history = AgentHistory(), host = RuntimeHost(id: "mac", name: "Mac", isOnline: true)
+        func worked(_ state: RuntimeSession.State, since: TimeInterval, now: TimeInterval) -> TimeInterval? {
+            let s = RuntimeSession(id: "a", source: .local, agent: "shop", title: nil, state: state, since: at(since), folder: nil)
+            host.sessions = [s]
+            history.update([host], now: at(now))
+            return history.worked(s, on: host)
+        }
+        XCTAssertNil(worked(.running, since: 0, now: 10))
+        XCTAssertEqual(worked(.done, since: 1440, now: 1441), 1440)
+        XCTAssertEqual(worked(.done, since: 1440, now: 1500), 1440)
+        // An answer that took seconds, or a dialog that was opened and closed.
+        XCTAssertNil(worked(.done, since: 1800, now: 1801))
+        XCTAssertNil(worked(.running, since: 2000, now: 2001))
+        _ = worked(.needsYou, since: 3000, now: 3001)
+        // The user refused what it asked.
+        XCTAssertNil(worked(.done, since: 3010, now: 3011))
+        XCTAssertNil(worked(.running, since: 4000, now: 4001))
+        XCTAssertEqual(worked(.done, since: 5000, now: 5001), 1000)
+    }
+
+    func testHowClaudeCodeStopped() {
+        func last(_ lines: String...) -> AgentSession.LastEvent? { ClaudeCodeSource.parse(Data(lines.joined(separator: "\n").utf8)).lastEvent }
+        let prompt = #"{"type":"user","message":{"content":"Fix the cart"}}"#, end = #"{"type":"system","subtype":"turn_duration"}"#
+        let error = #"{"type":"assistant","isApiErrorMessage":true,"message":{"content":[{"type":"text","text":"API Error: Overloaded"}]}}"#
+        let stopped = #"{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}}"#
+        let reply = #"{"type":"assistant","message":{"content":[{"type":"text","text":"All tests pass."}]}}"#
+        XCTAssertEqual(last(prompt, error), .failed)
+        XCTAssertEqual(last(prompt, error, end), .failed)
+        XCTAssertEqual(last(prompt, stopped), .interrupted)
+        XCTAssertEqual(last(prompt, error, prompt), .prompt)
+        XCTAssertEqual(last(prompt, error, prompt, reply, end), .turnEnd)
     }
 
     // MARK: Other apps' notifications
 
-    func testShownNotifications() {
+    func testShownNotification() {
         func line(_ message: String, at time: String = "2026-01-02 12:00:10.250000+0200", user: Int = 501) -> String {
             let o: JSONObject = ["eventMessage": message, "timestamp": time, "userID": user, "messageType": "Default"]
             return String(decoding: try! JSONSerialization.data(withJSONObject: o), as: UTF8.self)
@@ -190,17 +261,13 @@ final class AlertTests: XCTestCase {
         func shown(_ app: String, _ rest: String = "> as banner ([\"sound\", \"alert\"])") -> String {
             "Presenting <NotificationRecord app:\"\(app)\" ident:\"0A1B-2C3D\" req:\"0A1B-2C3D\" uuid:\"1\" source:\"2\"" + rest
         }
-        func times(_ lines: [String]) -> [TimeInterval] {
-            ShownNotifications.times(of: ["com.example.one", "com.example.two"], since: started, in: Data(lines.joined(separator: "\n").utf8), user: 501)
-                .map { $0.timeIntervalSince(started) }
-        }
-        XCTAssertEqual(times([line(shown("com.example.two"), at: "2026-01-02 13:00:00.000000+0200"), line(shown("com.example.one"))]), [10.25, 3600])
-        XCTAssertEqual(times([line(shown("com.example.other")), line(shown("com.example.one.helper"))]), [], "other apps")
-        XCTAssertEqual(times([line(shown("com.example.one"), user: 502)]), [], "another account")
-        XCTAssertEqual(times([line(shown("com.example.one"), at: "2026-01-02 11:59:59.000000+0200")]), [], "earlier")
-        XCTAssertEqual(times([line("Presenting deferred" + shown("com.example.one").dropFirst(10))]), [], "not yet")
-        XCTAssertEqual(times([line(shown("com.example.one", " alertStyle:\"none\">"))]), [], "not on the screen")
-        XCTAssertEqual(times(["{\"count\":1,\"finished\":1}", "", "log: nothing"]), [])
+        func all(_ lines: [String]) -> [ShownNotification] { ShownNotification.all(in: Data(lines.joined(separator: "\n").utf8), user: 501) }
+        XCTAssertEqual(all([line(shown("com.example.two"), at: "2026-01-02 13:00:00.000000+0200"), line(shown("com.example.one"))]),
+                       [.init(app: "com.example.one", time: at(10.25)), .init(app: "com.example.two", time: at(3600))])
+        XCTAssertEqual(all([line(shown("com.example.one"), user: 502)]), [], "another account")
+        XCTAssertEqual(all([line("Presenting deferred" + shown("com.example.one").dropFirst(10))]), [], "not yet")
+        XCTAssertEqual(all([line(shown("com.example.one", " alertStyle:\"none\">"))]), [], "not on the screen")
+        XCTAssertEqual(all(["{\"count\":1,\"finished\":1}", "", "log: nothing"]), [])
     }
 
     // MARK: About limits
@@ -220,9 +287,17 @@ final class AlertTests: XCTestCase {
         let now = start + 2 * 3600
         alerts.update([limit(85)], now: now)
         XCTAssertEqual(alerts.warnings["claude-code:session"]?.since, now)
-        // Slower, then faster again, then used up: it was said.
-        for (i, percent) in [80.0, 86, 100].enumerated() { alerts.update([limit(percent)], now: now + Double(i + 1) * 1800) }
-        XCTAssertEqual(alerts.warnings["claude-code:session"]?.since, now)
+        // Now it would last, then not again, then it's used up: it was said.
+        XCTAssertFalse(LimitAlerts.isNews(limit(85), now: now + 9000))
+        for (percent, later) in [(85.0, 9000.0), (95, 9600), (100, 10000)] {
+            alerts.update([limit(percent)], now: now + later)
+            XCTAssertEqual(alerts.warnings["claude-code:session"]?.since, now)
+        }
+        // A bigger plan, which runs out too.
+        alerts.update([limit(10)], now: now + 10100)
+        XCTAssertTrue(alerts.warnings.isEmpty)
+        alerts.update([limit(100)], now: now + 10200)
+        XCTAssertEqual(alerts.warnings["claude-code:session"]?.since, now + 10200)
         // The next window.
         alerts.update([limit(1, resets: end + 5 * 3600)], now: end + 60)
         XCTAssertTrue(alerts.warnings.isEmpty)

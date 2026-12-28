@@ -165,7 +165,10 @@ func parseClaude(data []byte) claudeTail {
 			t.lastPrompt = first(clean(o.str("lastPrompt"), 200), t.lastPrompt)
 		case "system":
 			if s := o.str("subtype"); s == "turn_duration" || s == "compact_boundary" {
-				t.lastEvent, pending = "turnEnd", nil
+				if t.lastEvent != "failed" && t.lastEvent != "interrupted" {
+					t.lastEvent = "turnEnd"
+				}
+				pending = nil
 			}
 		case "user", "assistant":
 			if o.boolean("isSidechain") {
@@ -189,7 +192,7 @@ func parseClaude(data []byte) claudeTail {
 					t.lastEvent = "toolResult"
 				case "user/text":
 					if text := b.str("text"); strings.HasPrefix(text, "[Request interrupted") {
-						t.lastEvent, pending = "turnEnd", nil
+						t.lastEvent, pending = "interrupted", nil
 					} else if !o.boolean("isMeta") && !strings.HasPrefix(text, "<") {
 						t.lastEvent = "prompt"
 					}
@@ -213,6 +216,9 @@ func parseClaude(data []byte) claudeTail {
 					}
 					t.lastEvent = "tool"
 				}
+			}
+			if o.boolean("isApiErrorMessage") {
+				t.lastEvent = "failed"
 			}
 		}
 	}

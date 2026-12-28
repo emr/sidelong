@@ -284,5 +284,11 @@ final class ClaudeCloudTests: XCTestCase {
         XCTAssertEqual(alerts.since["t"], now)
         alerts.update([thread(.needsYou, reply: later)], now: later)
         XCTAssertEqual(alerts.since["t"], later, "it asks again")
+        XCTAssertEqual(alerts.delay["t"], 0)
+        // A project that couldn't be read, or an expired login: it may have asked long before.
+        alerts.update([thread(.working, reply: later)], now: later)
+        alerts.update([thread(.working, reply: later)], isWhole: false, now: later.addingTimeInterval(100))
+        alerts.update([thread(.needsYou, reply: later)], now: later.addingTimeInterval(300))
+        XCTAssertEqual(alerts.delay["t"], 300)
     }
 }

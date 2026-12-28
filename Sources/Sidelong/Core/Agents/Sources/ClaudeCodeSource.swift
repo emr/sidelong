@@ -4,7 +4,7 @@ import Foundation
 /// one's transcript. Transcripts are only re-read when their size or date changes.
 final class ClaudeCodeSource: AgentSessionSource, @unchecked Sendable {
     let tool = AITool.claudeCode
-    private struct Tail {
+    struct Tail {
         var title: String?, lastPrompt: String?, permissionMode: String?
         var pendingTool: String?, background: String?
         var lastEvent: AgentSession.LastEvent?, lastReply: String?, lastActivity: Date?
@@ -122,7 +122,7 @@ final class ClaudeCodeSource: AgentSessionSource, @unchecked Sendable {
 
     private static let skipMarker = Data("\"data-flow-records\"".utf8)
 
-    private static func parse(_ data: Data, partialFirstLine: Bool) -> Tail {
+    static func parse(_ data: Data, partialFirstLine: Bool = false) -> Tail {
         var t = Tail()
         var pending: [(id: String, summary: String)] = []
         let iso = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
@@ -142,7 +142,8 @@ final class ClaudeCodeSource: AgentSessionSource, @unchecked Sendable {
             case "system":
                 switch o["subtype"] as? String {
                 case "turn_duration", "compact_boundary":
-                    t.lastEvent = .turnEnd; pending.removeAll()
+                    if t.lastEvent != .failed, t.lastEvent != .interrupted { t.lastEvent = .turnEnd }
+                    pending.removeAll()
                 default: break
                 }
             case "user", "assistant":
@@ -164,7 +165,7 @@ final class ClaudeCodeSource: AgentSessionSource, @unchecked Sendable {
                             t.lastEvent = .toolResult
                         case "text":
                             let s = b["text"] as? String ?? ""
-                            if s.hasPrefix("[Request interrupted") { t.lastEvent = .turnEnd; pending.removeAll() }
+                            if s.hasPrefix("[Request interrupted") { t.lastEvent = .interrupted; pending.removeAll() }
                             else if o["isMeta"] as? Bool != true, !s.hasPrefix("<") { t.lastEvent = .prompt }
                         default: break
                         }
@@ -191,6 +192,7 @@ final class ClaudeCodeSource: AgentSessionSource, @unchecked Sendable {
                         default: break
                         }
                     }
+                    if o["isApiErrorMessage"] as? Bool == true { t.lastEvent = .failed }
                 }
             default: break
             }

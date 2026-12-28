@@ -51,11 +51,16 @@ enum SessionWindow {
     /// The app where the user sees a session, by bundle id. `isHere`: it runs on this Mac.
     static func app(of s: RuntimeSession, isHere: Bool, windowed: [App]) -> String? {
         switch s.platform {
-        case .claudeProjects: claudeApp
+        // It can go on in a terminal of this Mac, and what it asks there isn't in the Claude app.
+        case .claudeProjects: s.isAtLocal ? app(around: s.local, windowed: windowed) ?? claudeApp : claudeApp
         case .multica: multicaApp
         case .orca: orcaApp
-        case .tool: isHere ? app(around: (s.local?.ancestors ?? []).compactMap(app(in:)), windowed: windowed)?.id : nil
+        case .tool: isHere ? app(around: s.local, windowed: windowed) : nil
         }
+    }
+
+    private static func app(around s: AgentSession?, windowed: [App]) -> String? {
+        app(around: (s?.ancestors ?? []).compactMap(app(in:)), windowed: windowed)?.id
     }
 
     /// What to open for a session without a link of its own.
@@ -111,4 +116,9 @@ enum SessionWindow {
     static func warpLink(_ text: String) -> URL? {
         text.wholeMatch(of: #/warp(preview|dev|oss)?://session/[0-9a-f]{32}/#) == nil ? nil : URL(string: text)
     }
+}
+
+private extension RuntimeSession {
+    /// What it's at is what the coding tool's session behind it does.
+    var isAtLocal: Bool { local.map { $0.status == .waiting || $0.since != nil && $0.since == since } ?? false }
 }

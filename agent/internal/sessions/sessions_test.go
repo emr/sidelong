@@ -166,6 +166,23 @@ func TestClaudeCode(t *testing.T) {
 	}
 }
 
+func TestHowClaudeCodeStopped(t *testing.T) {
+	prompt, end := `{"type":"user","message":{"content":"Fix the map"}}`, `{"type":"system","subtype":"turn_duration"}`
+	failed := `{"type":"assistant","isApiErrorMessage":true,"message":{"content":[{"type":"text","text":"API Error: Overloaded"}]}}`
+	stopped := `{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}}`
+	reply := `{"type":"assistant","message":{"content":[{"type":"text","text":"The map works."}]}}`
+	for want, lines := range map[string][]string{
+		"failed":      {prompt, failed, end},
+		"interrupted": {prompt, stopped},
+		"prompt":      {prompt, failed, prompt},
+		"turnEnd":     {prompt, failed, prompt, reply, end},
+	} {
+		if got := parseClaude([]byte(strings.Join(lines, "\n"))).lastEvent; got != want {
+			t.Errorf("%s, not %s", got, want)
+		}
+	}
+}
+
 func TestWhichTranscriptsAreOpen(t *testing.T) {
 	now := time.Now()
 	made := func(id, cwd string, ago time.Duration) transcript {

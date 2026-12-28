@@ -90,6 +90,7 @@ enum AgentMessage {
 
         private static let events: [String: AgentSession.LastEvent] = [
             "prompt": .prompt, "thinking": .thinking, "text": .text, "tool": .tool, "toolResult": .toolResult, "turnEnd": .turnEnd,
+            "failed": .failed, "interrupted": .interrupted,
         ]
     }
 }

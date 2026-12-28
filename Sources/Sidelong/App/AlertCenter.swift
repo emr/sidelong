@@ -126,9 +126,10 @@ final class AlertCenter: NSObject, ObservableObject, UNUserNotificationCenterDel
         let update = log.update(alerts, now: Date(), isInView: isInView)
         let center = UNUserNotificationCenter.current()
         if !update.gone.isEmpty { center.removeDeliveredNotifications(withIdentifiers: update.gone) }
-        update.ask.forEach(ask)
+        if !update.ask.isEmpty { ask(update.ask) }
         // One sound is enough for several at once.
-        for (i, entry) in update.new.enumerated() { post(entry, hasSound: entry.alert.kind != .news && i == 0) }
+        let loud = update.new.first { $0.alert.kind != .news }
+        for entry in update.new { post(entry, hasSound: entry.id == loud?.id) }
         timer?.invalidate()
         timer = update.next.map { next in
             Timer.scheduledTimer(withTimeInterval: max(next.timeIntervalSinceNow, 0.1), repeats: false) { [weak self] _ in
@@ -137,25 +138,38 @@ final class AlertCenter: NSObject, ObservableObject, UNUserNotificationCenterDel
         }
     }
 
-    private func ask(_ entry: AlertLog.Entry) {
-        let choice = choice(for: entry.alert.source)
-        // An open panel has it on a card.
-        guard isOn, choice != .never, showsNews || entry.alert.kind != .news, !(panel.isOpen && !panel.isPinned && isUserHere) else {
-            return log.answer(entry, .yes, now: Date())
-        }
+    /// Whether the user wants to hear of it, and doesn't have it on a card in front of them.
+    private func isWanted(_ alert: ModuleAlert) -> Bool {
+        let isOnCard = panel.isOpen && !panel.isPinned || NSApp.isActive && MainWindowController.isOpen
+        return isOn && choice(for: alert.source) != .never && (showsNews || alert.kind != .news) && !(isOnCard && isUserHere)
+    }
+
+    /// Finds out whether other apps have told the user, with one look at the log for all.
+    private func ask(_ entries: [AlertLog.Entry]) {
+        let wanted = entries.filter { isWanted($0.alert) }
+        for entry in entries where !wanted.contains(entry) { log.answer(entry, .yes, now: Date()) }
+        guard !wanted.isEmpty else { return }
+        let asked = wanted.map { (entry: $0, since: start(of: $0.alert)) }
         Task {
-            log.answer(entry, choice == .always ? .no : await isTold(entry.alert), now: Date())
+            let shown: [ShownNotification]? = if let first = asked.compactMap(\.since).min() { await ShownNotification.all(since: first) } else { [] }
+            for (entry, since) in asked { log.answer(entry, told(entry.alert, since, shown), now: Date()) }
             update()
         }
     }
 
-    /// Whether another app has shown a notification since the alert came up. One notification stands for one alert.
-    private func isTold(_ alert: ModuleAlert) async -> AlertLog.Told {
-        guard let tellers = alert.tellers, !tellers.apps.isEmpty else { return .no }
-        let since = (alert.since ?? Date() - AlertLog.pause(alert.kind)) - tellers.headStart
-        guard let shown = await ShownNotifications.times(of: tellers.apps, since: since) else { return tellers.isUsual ? .maybe : .no }
-        guard let time = shown.first(where: { !counted.contains($0) }) else { return .no }
-        counted.insert(time)
+    /// From when on another app may have told the user. Nil when none does, or when it doesn't matter.
+    private func start(of alert: ModuleAlert) -> Date? {
+        guard choice(for: alert.source) == .unlessTold, let tellers = alert.tellers, !tellers.apps.isEmpty else { return nil }
+        return min(alert.since ?? .distantFuture, Date() - AlertLog.pause(alert.kind)) - tellers.headStart
+    }
+
+    /// One notification of another app stands for one alert.
+    private func told(_ alert: ModuleAlert, _ since: Date?, _ shown: [ShownNotification]?) -> AlertLog.Told {
+        guard let since, let tellers = alert.tellers else { return .no }
+        guard let shown else { return tellers.isUsual ? .maybe : .no }
+        counted = counted.filter { $0 > Date() - ShownNotification.longest }
+        guard let found = shown.first(where: { $0.time >= since && tellers.apps.contains($0.app) && !counted.contains($0.time) }) else { return .no }
+        counted.insert(found.time)
         return .yes
     }
 
@@ -169,13 +183,15 @@ final class AlertCenter: NSObject, ObservableObject, UNUserNotificationCenterDel
     }
 
     private func post(_ entry: AlertLog.Entry, hasSound: Bool) {
-        guard isOn, let id = entry.notification else { return }
+        // It may have waited for minutes.
+        guard isWanted(entry.alert), let id = entry.notification else { return }
         let content = UNMutableNotificationContent(), alert = entry.alert
         content.title = alert.title
         content.subtitle = alert.subtitle ?? ""
         content.body = alert.body
         content.sound = hasSound ? .default : nil
         content.threadIdentifier = alert.source?.id ?? entry.module
+        content.userInfo = ["module": entry.module, "ids": Array(alert.ids)]
         if alert.kind == .question { content.categoryIdentifier = Self.category }
         Task {
             do { try await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) }
@@ -183,15 +199,12 @@ final class AlertCenter: NSObject, ObservableObject, UNUserNotificationCenterDel
         }
     }
 
-    private func respond(_ notification: String, isLater: Bool) async {
-        let entry = log.entries.first { $0.notification == notification }
-        let module = modules.enabled.first { $0.id == entry?.module }
-        if isLater {
-            if let entry { module?.putOffAlert(entry.alert.ids) }
-            return
-        }
-        if let entry, let module, await module.openAlert(entry.alert.ids) { return }
-        // It's over, or it has no window: show Sidelong itself.
+    /// Also when the alert is no longer listed.
+    private func respond(_ module: String?, _ ids: Set<String>, isLater: Bool) async {
+        let module = modules.enabled.first { $0.id == module }
+        if isLater { module?.putOffAlert(ids); return }
+        if let module, await module.openAlert(ids) { return }
+        // It has no window: show Sidelong itself.
         if panel.isEnabled { panel.open() } else { MainWindowController.show() }
     }
 
@@ -199,8 +212,9 @@ final class AlertCenter: NSObject, ObservableObject, UNUserNotificationCenterDel
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                             withCompletionHandler done: @escaping () -> Void) {
-        let id = response.notification.request.identifier, isLater = response.actionIdentifier == Self.later
-        Task { @MainActor in await self.respond(id, isLater: isLater) }
+        let info = response.notification.request.content.userInfo, isLater = response.actionIdentifier == Self.later
+        let module = info["module"] as? String, ids = Set(info["ids"] as? [String] ?? [])
+        Task { @MainActor in await self.respond(module, ids, isLater: isLater) }
         done()
     }
 
