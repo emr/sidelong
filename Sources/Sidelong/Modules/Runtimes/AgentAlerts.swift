@@ -26,7 +26,7 @@ extension RuntimeSession {
         return ModuleAlert(ids: alertIds, kind: kind, source: .init(platform), title: agent, subtitle: title, body: AgentText.clean(body),
                            since: since, until: state == .done ? self.since.map { $0 + listedFor } : nil,
                            app: app, tellers: tellers(app, isNews: kind == .news, delay: delay, isHere: isHere),
-                           isShared: hasFailed && local?.lastEvent == .limited)
+                           isShared: kind == .problem && local?.lastEvent == .limited)
     }
 
     /// The logs of some tools don't say when a turn is over. Then a minute without a word counts as done, but it may only be a

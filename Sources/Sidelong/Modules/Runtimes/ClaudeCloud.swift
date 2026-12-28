@@ -98,7 +98,7 @@ enum ClaudeCloud {
                 // It went on in the terminal after the thread's last reply. Usually a turn ends seconds after that.
                 let wentOn = (local.lastActivity ?? local.since ?? .distantPast).timeIntervalSince(t.since ?? .distantPast) > 120
                 let isLater = wentOn && own == .done && state ?? .done == .done
-                if isLater || wentOn && own == .background { isRead = false }
+                if isLater || wentOn && own == .background && state != .needsYou { isRead = false }
                 if own.rawValue < state?.rawValue ?? Int.max || isLater {
                     state = own
                     since = local.since

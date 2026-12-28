@@ -170,6 +170,7 @@ func TestHowClaudeCodeStopped(t *testing.T) {
 	prompt, end := `{"type":"user","message":{"content":"Fix the map"}}`, `{"type":"system","subtype":"turn_duration"}`
 	failed := `{"type":"assistant","isApiErrorMessage":true,"message":{"content":[{"type":"text","text":"API Error: Overloaded"}]}}`
 	limit := `{"type":"assistant","isApiErrorMessage":true,"error":"rate_limit","message":{"content":[{"type":"text","text":"You've hit your limit"}]}}`
+	busy := `{"type":"assistant","isApiErrorMessage":true,"error":"rate_limit","message":{"content":[{"type":"text","text":"API Error: Too many requests"}]}}`
 	compacted := `{"type":"system","subtype":"compact_boundary"}`
 	stopped := `{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}}`
 	reply := `{"type":"assistant","message":{"content":[{"type":"text","text":"The map works."}]}}`
@@ -179,6 +180,7 @@ func TestHowClaudeCodeStopped(t *testing.T) {
 	}{
 		{"failed", []string{prompt, failed, end}},
 		{"limited", []string{prompt, limit, end}},
+		{"failed", []string{prompt, busy, end}},
 		{"interrupted", []string{prompt, stopped}},
 		{"prompt", []string{prompt, failed, prompt}},
 		{"turnEnd", []string{prompt, failed, prompt, reply, end}},

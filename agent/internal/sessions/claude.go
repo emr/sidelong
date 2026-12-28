@@ -223,7 +223,8 @@ func parseClaude(data []byte) claudeTail {
 			}
 			if o.boolean("isApiErrorMessage") {
 				t.lastEvent = "failed"
-				if o.str("error") == "rate_limit" {
+				// The service can also ask for a break that has nothing to do with the plan.
+				if o.str("error") == "rate_limit" && !strings.HasPrefix(t.lastReply, "API Error") {
 					t.lastEvent = "limited"
 				}
 			}

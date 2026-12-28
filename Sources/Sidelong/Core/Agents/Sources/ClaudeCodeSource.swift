@@ -194,7 +194,11 @@ final class ClaudeCodeSource: AgentSessionSource, @unchecked Sendable {
                         default: break
                         }
                     }
-                    if o["isApiErrorMessage"] as? Bool == true { t.lastEvent = o["error"] as? String == "rate_limit" ? .limited : .failed }
+                    if o["isApiErrorMessage"] as? Bool == true {
+                        // The service can also ask for a break that has nothing to do with the plan.
+                        let isLimit = o["error"] as? String == "rate_limit" && t.lastReply?.hasPrefix("API Error") != true
+                        t.lastEvent = isLimit ? .limited : .failed
+                    }
                 }
             default: break
             }

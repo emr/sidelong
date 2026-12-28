@@ -258,10 +258,10 @@ final class ClaudeCloudTests: XCTestCase {
     }
 
     func testAThreadThatWentOnInTheTerminalIsNews() {
-        func row(_ state: Client.Thread.State, reply: TimeInterval, end: TimeInterval) -> RuntimeSession? {
+        func row(_ state: Client.Thread.State, reply: TimeInterval, end: TimeInterval, _ status: AgentSession.Status = .idle) -> RuntimeSession? {
             var read = thread(state, since: now.addingTimeInterval(-reply), sessions: ["01abc"])
             read.isRead = true
-            let session = AgentSession(id: "same", tool: .claudeCode, bridgeSessionId: "session_01abc", cwd: "/tmp/garden", project: "garden", status: .idle,
+            let session = AgentSession(id: "same", tool: .claudeCode, bridgeSessionId: "session_01abc", cwd: "/tmp/garden", project: "garden", status: status,
                                        since: now.addingTimeInterval(-end), lastActivity: now.addingTimeInterval(-end))
             return ClaudeCloud.row([read], sessions: [session], now: now).host?.sessions.first
         }
@@ -272,7 +272,10 @@ final class ClaudeCloudTests: XCTestCase {
             XCTAssertEqual(later?.isRead, false)
             XCTAssertEqual(row(state, reply: 70, end: 60)?.isRead, true, "the end of the turn that wrote the reply")
         }
-        XCTAssertEqual(row(.needsYou, reply: 86400, end: 60)?.isRead, true, "a question that was read stays read")
+        for status in [AgentSession.Status.idle, .shell] {
+            XCTAssertEqual(row(.needsYou, reply: 86400, end: 60, status)?.isRead, true, "a question that was read stays read")
+        }
+        XCTAssertEqual(row(.ready, reply: 86400, end: 60, .shell)?.isRead, false)
         XCTAssertNil(row(.ready, reply: 86400, end: 3600), "finished more than a day ago")
     }
 

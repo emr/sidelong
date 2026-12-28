@@ -280,12 +280,14 @@ final class AlertTests: XCTestCase {
         let prompt = #"{"type":"user","message":{"content":"Fix the cart"}}"#, end = #"{"type":"system","subtype":"turn_duration"}"#
         let error = #"{"type":"assistant","isApiErrorMessage":true,"message":{"content":[{"type":"text","text":"API Error: Overloaded"}]}}"#
         let limit = #"{"type":"assistant","isApiErrorMessage":true,"error":"rate_limit","message":{"content":[{"type":"text","text":"You've hit your limit"}]}}"#
+        let busy = #"{"type":"assistant","isApiErrorMessage":true,"error":"rate_limit","message":{"content":[{"type":"text","text":"API Error: Too many requests"}]}}"#
         let compacted = #"{"type":"system","subtype":"compact_boundary"}"#
         let stopped = #"{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}}"#
         let reply = #"{"type":"assistant","message":{"content":[{"type":"text","text":"All tests pass."}]}}"#
         XCTAssertEqual(last(prompt, error), .failed)
         XCTAssertEqual(last(prompt, error, end), .failed)
         XCTAssertEqual(last(prompt, limit, end), .limited)
+        XCTAssertEqual(last(prompt, busy, end), .failed)
         XCTAssertEqual(last(prompt, error, end, compacted), .turnEnd)
         XCTAssertEqual(last(prompt, stopped), .interrupted)
         XCTAssertEqual(last(prompt, error, prompt), .prompt)
