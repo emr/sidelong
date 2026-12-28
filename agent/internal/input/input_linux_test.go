@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -75,6 +76,11 @@ func TestList(t *testing.T) {
 	link := got[4]
 	if !link.IsReceiver || link.Unit != "3434:d030:"+hash("AB12") {
 		t.Errorf("%+v", link)
+	}
+	// Another one like it comes first, and this one keeps its ID.
+	plug("hidraw1", "HID_ID=0003:00003434:0000D030\nHID_NAME=Keychron  Keychron Link \nHID_PHYS=usb-7/input0\nHID_UNIQ=Ab13\n")
+	if two := list(); len(two) != 6 || !slices.ContainsFunc(two, func(d Device) bool { return d.ID == link.ID && d.Unit == link.Unit }) {
+		t.Errorf("%+v", two)
 	}
 	for unit, want := range map[string]bool{link.Unit: true, "3434:d030": true, "3434:d030:0": false, "3434:d031": false, "": false} {
 		if link.Is(unit) != want {

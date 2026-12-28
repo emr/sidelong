@@ -16,6 +16,7 @@ type fakeReceiver struct {
 	devices   map[byte]*fakeDevice
 	unplugged bool
 	missed    int // so many questions to the receiver itself get lost
+	busyUntil time.Time
 	announced int // how often it was asked to say who's here
 }
 
@@ -96,6 +97,10 @@ func (f *fakeReceiver) write(r []byte) error {
 		}
 		if f.missed > 0 {
 			f.missed--
+			return nil
+		}
+		if time.Now().Before(f.busyUntil) {
+			f.say(shortReport, own, 0x8F, r[2], r[3], 0x07)
 			return nil
 		}
 		switch {
@@ -261,10 +266,26 @@ func TestReceiverIsAskedAgain(t *testing.T) {
 	if r.devices[1].hosts != 3 {
 		t.Error("it was only busy")
 	}
+	// It's here but asleep, until someone uses it.
+	delete(r.devices, 1)
+	r.asked[1] = question{6, time.Now().Add(time.Minute)}
+	settle(t, r)
+	if len(r.devices) != 3 {
+		t.Error("it can't be listed yet")
+	}
+	f.turn(1, true)
+	settle(t, r)
+	if len(r.devices) != 4 {
+		t.Error("it woke up")
+	}
 	// Every minute, which doesn't disturb the devices.
 	f.missed = 1
 	if err := r.start(false); err != nil || f.announced != 1 {
 		t.Error(err, f.announced)
+	}
+	f.busyUntil = time.Now().Add(100 * time.Millisecond)
+	if err := r.start(false); err != nil {
+		t.Error(err)
 	}
 	// Another program turned it off, or it had no power.
 	f.flags = [3]byte{}

@@ -101,6 +101,7 @@ func (d *Device) asReceiver(serial string) {
 	}
 	if serial != "" {
 		d.Unit = d.model() + ":" + hash(serial) // the Mac makes the same
+		d.ID += ":" + hash(serial)              // so that it keeps it when another one leaves
 	}
 }
 

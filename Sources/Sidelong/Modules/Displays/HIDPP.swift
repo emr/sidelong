@@ -154,15 +154,19 @@ enum HIDPP {
         private var asked: [UInt8: (times: Int, next: Date)] = [:]
         /// What the receiver itself knows of them.
         private var paired: [UInt8: (kind: InputDevice.Kind?, product: Int)] = [:]
+        /// How long to wait before a device is asked again.
+        private let pause: TimeInterval
 
-        init(_ channel: HIDPPChannel) { self.channel = channel }
+        init(_ channel: HIDPPChannel, pause: TimeInterval = 1) { (self.channel, self.pause) = (channel, pause) }
 
         /// Has it tell which devices are here, now and each time that changes. Not `again`: only if it forgot that, because Linux's
         /// driver sets up a device anew each time, and then the user's own settings for it are gone.
         func start(again: Bool = true) throws {
             // It can be busy, or an answer gets lost.
             for left in (0..<3).reversed() {
-                do { return try ask(again) } catch let error as Failure where error != .gone && left > 0 {}
+                do { return try ask(again) } catch let error as Failure where error != .gone && left > 0 {
+                    if let r = try channel.read(0.3) { heard(r) }
+                }
             }
         }
 
@@ -198,7 +202,7 @@ enum HIDPP {
                     try learn(device) { asked.removeValue(forKey: device) != nil }
                 } catch is Failure {
                     // It may need a moment, or it's asleep.
-                    if asked[device] != nil { asked[device] = (times + 1, Date() + (times < 5 ? 1 : 60)) }
+                    if asked[device] != nil { asked[device] = (times + 1, Date() + (times < 5 ? pause : 60)) }
                 }
             }
         }
@@ -226,7 +230,8 @@ enum HIDPP {
 
         private func isHere(_ device: UInt8, _ isHere: Bool) {
             if !isHere { (devices[device], asked[device]) = (nil, nil) }
-            else if devices[device] == nil, asked[device] == nil { asked[device] = (0, .distantPast) }
+            // One that didn't answer for long may have been asleep until now.
+            else if devices[device] == nil, asked[device].map({ $0.times > 5 }) ?? true { asked[device] = (0, .distantPast) }
         }
 
         /// Sends a device to another of its computers, and waits until it has left.

@@ -25,6 +25,7 @@ private final class FakeReceiver: HIDPPChannel {
     var flags: [UInt8] = [0x10, 0, 0]
     /// How many questions to the receiver itself get lost.
     var missed = 0
+    var busyUntil = Date.distantPast
     /// How often it was asked to say who's here.
     var announced = 0
     private var reports: [[UInt8]] = []
@@ -52,6 +53,7 @@ private final class FakeReceiver: HIDPPChannel {
         if r[0] == 0x10, r[1] == 0xFF {
             XCTAssertEqual(r.count, 7)
             if missed > 0 { missed -= 1; return }
+            if Date() < busyUntil { return say([0x10, 0xFF, 0x8F, r[2], r[3], 0x07]) }
             switch (r[2], r[3]) {
             case (0x81, 0x00): say([0x10, 0xFF, 0x81, 0x00] + flags)
             case (0x80, 0x00): flags = Array(r[4...]); say([0x10, 0xFF, 0x80, 0x00])
@@ -94,7 +96,7 @@ final class HIDPPTests: XCTestCase {
     private func settle(_ receiver: HIDPP.Receiver) throws { for _ in 0..<10 { try receiver.wait(0.01) } }
 
     private func started(_ fake: FakeReceiver) throws -> HIDPP.Receiver {
-        let receiver = HIDPP.Receiver(fake)
+        let receiver = HIDPP.Receiver(fake, pause: 0.2)
         try receiver.start()
         try settle(receiver)
         return receiver
@@ -126,6 +128,9 @@ final class HIDPPTests: XCTestCase {
         try receiver.start(again: false)
         XCTAssertEqual(fake.announced, 1)
         XCTAssertEqual(receiver.devices.count, 3)
+        // It has no time for a moment.
+        fake.busyUntil = Date() + 0.015
+        XCTAssertNoThrow(try receiver.start(again: false))
         // Another program turned it off, or it had no power.
         fake.flags = [0, 0, 0]
         try receiver.start(again: false)
@@ -140,9 +145,24 @@ final class HIDPPTests: XCTestCase {
         let receiver = try started(fake)
         XCTAssertNil(receiver.devices[1])
         XCTAssertNotNil(receiver.devices[2])
-        Thread.sleep(forTimeInterval: 1)
+        Thread.sleep(forTimeInterval: 0.2)
         try receiver.wait(0.01)
         XCTAssertEqual(receiver.devices[1]?.hosts, 3)
+    }
+
+    /// It's on this computer, but doesn't answer before someone uses it.
+    func testADeviceThatWakesUpIsListedAtOnce() throws {
+        let fake = FakeReceiver()
+        fake.devices[1]!.busy = .max
+        let receiver = HIDPP.Receiver(fake, pause: 0)
+        try receiver.start()
+        try settle(receiver)
+        fake.devices[1]!.busy = 0
+        try settle(receiver)
+        XCTAssertNil(receiver.devices[1], "it's only asked every minute now")
+        fake.tell(1)
+        try settle(receiver)
+        XCTAssertNotNil(receiver.devices[1])
     }
 
     func testADeviceComesAndGoesWithItsButton() throws {

@@ -43,6 +43,9 @@ func (r *receiver) start(again bool) (err error) {
 		if err = r.askToTell(again); !errors.Is(err, errSilent) && !errors.Is(err, errCannotMove) {
 			return err
 		}
+		if report, err := r.c.read(300 * time.Millisecond); err == nil {
+			r.heard(report)
+		}
 	}
 	return err
 }
@@ -158,7 +161,8 @@ func (r *receiver) heard(a []byte) {
 		return
 	}
 	_, isKnown := r.devices[device]
-	if _, isAsked := r.asked[device]; !isKnown && !isAsked {
+	// One that didn't answer for long may have been asleep until now.
+	if q, isAsked := r.asked[device]; !isKnown && (!isAsked || q.times > 5) {
 		r.asked[device] = question{}
 	}
 }

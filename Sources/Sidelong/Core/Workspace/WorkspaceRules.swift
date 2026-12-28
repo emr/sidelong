@@ -79,10 +79,11 @@ struct WorkspaceRules: Equatable {
         var after: [Move.Send] = []
         for d in list {
             let isNew = !before.contains { $0.id == d.id }
-            let isSwitched = d.isReceiver == true && isNew && !settling && change(d, isIn: true, computer, now: now) != nil
+            let from = d.isReceiver == true && isNew && !settling ? change(d, isIn: true, computer, now: now) : nil
+            let isBack = from == computer, isSwitched = from != nil && !isBack
             let i: Int
             if let found = match(d, on: computer, except: taken) {
-                i = found
+                i = isSwitched ? merge(found, from: from!) : found
                 // Someone plugged a receiver in elsewhere, and there it stays.
                 if d.isReceiver == true, isNew, !isSwitched, !known[i].isSwitchedReceiver, known[i].place != computer {
                     (known[i].place, known[i].channels) = (computer, [:])
@@ -93,7 +94,7 @@ struct WorkspaceRules: Equatable {
                 // What a computer lists when it wakes up can be from before.
                 let isStale = settling && here[old]?.contains { $0.isSame(as: d) } ?? false
                 if isNew, old != computer, isStale { late[known[i].id] = (computer, now) }
-                if isNew, old != computer, !isStale {
+                if isNew, old != computer, !isStale, !isBack {
                     let way = sent[known[i].id]
                     // One that couldn't get through comes back to where it was.
                     let isExpected = way.map { now.timeIntervalSince($0.at) < ($0.to == computer ? 30 : Self.settling) } ?? false
@@ -145,6 +146,19 @@ struct WorkspaceRules: Equatable {
             ?? all.first { known[$0].place != computer && known[$0].isSwitchedReceiver }
     }
 
+    /// A receiver can be known twice, on both computers, when the first one slept as it left. Now it's clear that they are one. The
+    /// answer is its new index.
+    private mutating func merge(_ i: Int, from computer: ComputerID) -> Int {
+        let k = known[i], away = self.away
+        guard k.place != computer, let other = known.firstIndex(where: {
+            $0.place == computer && $0.device.isSame(as: k.device) && away.contains($0.id)
+        }) else { return i }
+        known[i].channels.merge(known[other].channels) { mine, _ in mine }
+        known[i].keysCount = k.keysCount || known[other].keysCount
+        known.remove(at: other)
+        return other < i ? i - 1 : i
+    }
+
     /// If it's on another computer already, that's where it went: the answer, when that's news. If its double arrived
     /// elsewhere just before, it was one device that moved.
     private mutating func left(_ d: InputDevice, _ computer: ComputerID, now: Date) -> ComputerID? {
@@ -174,7 +188,7 @@ struct WorkspaceRules: Equatable {
 
     /// A receiver was pulled out. The answer is where it's plugged in now, when it had just arrived there.
     private mutating func pulledOut(_ d: InputDevice, _ computer: ComputerID, settling: Bool, now: Date) -> ComputerID? {
-        guard !settling, let to = change(d, isIn: false, computer, now: now) else { return nil }
+        guard !settling, let to = change(d, isIn: false, computer, now: now), to != computer else { return nil }
         // It was taken for another one there.
         let there = known.last { $0.place == to && $0.device.isSame(as: d) }
         guard let i = known.firstIndex(where: { $0.place == computer && $0.device.isSame(as: d) }) else { return to }
@@ -187,15 +201,11 @@ struct WorkspaceRules: Equatable {
     }
 
     /// A receiver that leaves one computer and comes to another at once is on a USB switch: the answer is the other computer. From
-    /// then on it counts like any device.
+    /// then on it counts like any device. If the answer is the same computer, it only dropped out for a moment.
     private mutating func change(_ d: InputDevice, isIn: Bool, _ computer: ComputerID, now: Date) -> ComputerID? {
         plugged.removeAll { now.timeIntervalSince($0.at) > Self.settling }
-        // It only dropped out for a moment.
-        if let i = plugged.firstIndex(where: { $0.isIn != isIn && $0.computer == computer && $0.receiver.isSame(as: d) }) {
-            plugged.remove(at: i)
-            return nil
-        }
-        if let i = plugged.firstIndex(where: { $0.isIn != isIn && $0.receiver.isSame(as: d) }) { return plugged.remove(at: i).computer }
+        let others = plugged.indices.filter { plugged[$0].isIn != isIn && plugged[$0].receiver.isSame(as: d) }
+        if let i = others.first(where: { plugged[$0].computer == computer }) ?? others.first { return plugged.remove(at: i).computer }
         plugged.append((d, isIn, computer, now))
         return nil
     }

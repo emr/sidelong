@@ -151,6 +151,50 @@ final class InputDeviceTests: XCTestCase {
         XCTAssertEqual(rules.known.map(\.place), [.mac])
     }
 
+    /// The PC already sleeps the first time, so the receiver is known twice for a while.
+    func testAReceiverLeavesAPCThatSleepsTheFirstTime() {
+        start([], [bolt])
+        XCTAssertEqual(rules.move(to: pc, now: now)?.to, pc)
+        rules.known[0].keysCount = true
+        XCTAssertNil(devices([bolt], on: .mac))
+        now += 15
+        rules.offline(pc, now: now)
+        now += 60
+        rules.online.insert(pc)
+        XCTAssertNil(devices([], on: pc, settling: true))
+        XCTAssertEqual(rules.move(to: .mac, now: now)?.to, .mac)
+        for gap in [1.0, 8] {
+            now += 60
+            XCTAssertNil(devices([], on: .mac))
+            now += gap
+            XCTAssertEqual(devices([bolt], on: pc), pc)
+            now += 60
+            XCTAssertNil(devices([], on: pc))
+            now += gap
+            XCTAssertEqual(devices([bolt], on: .mac), .mac)
+        }
+        XCTAssertEqual(rules.known.map(\.place), [.mac])
+        XCTAssertTrue(rules.known[0].isSwitchedReceiver && rules.known[0].keysCount)
+    }
+
+    /// Someone plugs in another one like the one on the switch, and both stay. One that drops out for a moment moves nothing.
+    func testAReceiverLikeTheOneOnTheSwitch() {
+        start([bolt], [])
+        XCTAssertNil(devices([], on: .mac))
+        XCTAssertEqual(devices([bolt], on: pc), pc)
+        now += 60
+        XCTAssertNil(devices([], on: pc))
+        XCTAssertEqual(devices([bolt], on: .mac), .mac)
+        now += 60
+        XCTAssertEqual(devices([bolt], on: pc), pc)
+        for c in [.mac, pc, .mac, pc] {
+            now += 60
+            XCTAssertNil(devices([], on: c))
+            now += 1
+            XCTAssertNil(devices([bolt], on: c))
+        }
+    }
+
     /// One for the keyboard and one for the mouse.
     func testTwoReceiversOnASwitch() {
         let other = d("USB Receiver", 0x46D, 0xC548, id: "r#2").sorted!
