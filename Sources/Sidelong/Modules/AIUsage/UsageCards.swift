@@ -12,7 +12,7 @@ extension AIUsageModule {
                 AnyView(LimitsCard(store: self.store, isOpen: isOpen, now: now))
             })
         }
-        if !store.daily.isEmpty {
+        if !store.totals.daily.isEmpty {
             cards.append(BoardCard(id: "\(id).tokens", rank: .facts, swipe: .hide()) { isOpen, _ in AnyView(TokensCard(store: self.store, isOpen: isOpen)) })
         }
         return cards
@@ -98,7 +98,7 @@ private struct LimitDetails: View {
     let limit: UsageLimit
     let pace: LimitPace
     /// What this Mac used of it.
-    let usage: Totals?
+    let usage: LimitUsage?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -146,15 +146,15 @@ private struct TokensCard: View {
     @State private var list = Rows.projects
 
     var body: some View {
-        TotalsCard(today: .init(title: "Tokens today", value: Fmt.compact(store.today)), days: days,
-                   others: [.init(title: "7 days", value: Fmt.compact(store.week)), .init(title: "Month", value: Fmt.compact(store.month))],
+        TotalsCard(today: .init(title: "Tokens today", value: Fmt.compact(store.totals.today)), days: days,
+                   others: [.init(title: "7 days", value: Fmt.compact(store.totals.week)), .init(title: "Month", value: Fmt.compact(store.totals.month))],
                    isOpen: isOpen) {
-            if !store.byProject.isEmpty {
-                TabPicker(options: [(.projects, "Projects"), (.models, "Models")] + (store.byTool.count > 1 ? [(.tools, "Tools")] : []),   // one needs no list
+            if !store.totals.byProject.isEmpty {
+                TabPicker(options: [(.projects, "Projects"), (.models, "Models")] + (store.totals.byTool.count > 1 ? [(.tools, "Tools")] : []),   // one needs no list
                           selection: $list, height: 36)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 6)
             }
-            let rows = switch list { case .projects: store.byProject; case .models: store.byModel; case .tools: store.byTool }
+            let rows = switch list { case .projects: store.totals.byProject; case .models: store.totals.byModel; case .tools: store.totals.byTool }
             ForEach(rows.prefix(8)) { r in
                 ShareRow(name: r.name, color: list == .models ? color(r.name) : nil, text: Fmt.compact(r.tokens), value: Double(r.tokens), most: Double(rows[0].tokens))
             }
@@ -164,10 +164,10 @@ private struct TokensCard: View {
     /// One color, but for the list of models, which says what the colors mean.
     private var days: [DayBar] {
         let today = Calendar.current.startOfDay(for: Date()), isByModel = isOpen && list == .models
-        return DayBar.last(UsageStore.days, store.daily.map { d in
+        return DayBar.last(UsageTotals.days, store.totals.daily.map { d in
             (d.day, BarPart(value: Double(d.tokens), color: isByModel ? color(d.model) : d.day == today ? Theme.data : Theme.dataPast))
         })
     }
 
-    private func color(_ model: String) -> Color { Theme.series(model, in: store.byModel.map(\.name)) }
+    private func color(_ model: String) -> Color { Theme.series(model, in: store.totals.byModel.map(\.name)) }
 }
