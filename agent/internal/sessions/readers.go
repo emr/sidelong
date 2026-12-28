@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// The tools whose sessions can be read, as in Sidelong's Core/Agents/AgentSources.swift. It has the same readers in
+// The tools whose sessions can be read, as in Sidelong's Core/Agents/AgentSources.swift. Each has its reader there too, in
 // Core/Agents/Sources: when a tool's files change shape, change both.
 func readers() []reader {
 	return []reader{

@@ -77,7 +77,7 @@ type matching struct {
 	logs           bool // its logs tell who works on a session
 	hasServer      bool
 	taken, servers map[int32]bool       // the processes whose session the tool tells: terminals, and servers
-	left           []unmatched          // the sessions that have no process yet
+	left           []unmatched          // the sessions for the steps that follow
 	unused         []process            // the terminals without a session of their folder
 	isSure         bool                 // no other in their folders has one, so it's known which ones those are
 	anywhere, apps time.Time            // since when some run sessions of any folder, and those of an app
