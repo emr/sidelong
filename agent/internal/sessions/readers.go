@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -21,6 +22,53 @@ func readers() []reader {
 		devin(devinFolder()), vibe(folder("VIBE_HOME", ".vibe")), antigravity(folder("", ".gemini/antigravity-cli")),
 		cursor(cursorFolder(), folder("", ".grok/agent-host-daemon"), folder("", ".cursor-agents"), folder("", ".molten-glass")),
 	}
+}
+
+// Installed lists the AI tools of this user, by Sidelong's names for them.
+func Installed() []string {
+	local, roaming := os.Getenv("LOCALAPPDATA"), os.Getenv("APPDATA")
+	at := func(root string, path string) string {
+		if root == "" {
+			return ""
+		}
+		return filepath.Join(root, path)
+	}
+	h := home()
+	known := []struct {
+		name  string
+		paths []string
+	}{
+		{"Claude Code", []string{at(h, ".claude/projects")}},
+		{"Claude Desktop", []string{at(roaming, "Claude"), at(local, "AnthropicClaude"), at(h, ".config/Claude")}},
+		{"Codex", []string{at(h, ".codex/sessions")}},
+		{"Gemini CLI", []string{at(h, ".gemini/tmp")}},
+		{"Copilot", []string{at(h, ".copilot/session-state")}},
+		{"Cursor", []string{at(roaming, "Cursor"), at(h, ".config/Cursor")}},
+		{"OpenCode", []string{dataFolder("opencode")}},
+		{"Grok Build", []string{at(h, ".grok/sessions"), at(h, ".grok/agent-host")}},
+		{"Qwen Code", []string{at(h, ".qwen/projects")}},
+		{"Amp", []string{dataFolder("amp")}},
+		{"Droid", []string{at(h, ".factory/sessions")}},
+		{"Goose", []string{gooseFolder()}},
+		{"Kimi Code", []string{at(h, ".kimi-code")}},
+		{"Kilo Code", []string{dataFolder("kilo")}},
+		{"Cline", []string{at(h, ".cline/data")}},
+		{"Pi", []string{at(h, ".pi/agent")}},
+		{"Oh My Pi", []string{at(h, ".omp/agent")}},
+		{"Auggie", []string{at(h, ".augment/sessions-v2")}},
+		{"Devin", []string{devinFolder()}},
+		{"Mistral Vibe", []string{at(h, ".vibe/logs")}},
+		{"Antigravity", []string{at(h, ".gemini/antigravity-cli")}},
+		{"Multica", []string{at(h, ".multica")}},
+		{"Orca", []string{at(roaming, "Orca"), at(roaming, "orca"), at(h, ".config/Orca"), at(h, ".config/orca"), at(h, ".orca")}},
+	}
+	found := []string{}
+	for _, k := range known {
+		if slices.ContainsFunc(k.paths, func(p string) bool { return p != "" && exists(p) }) {
+			found = append(found, k.name)
+		}
+	}
+	return found
 }
 
 func hasExt(ext string) func(string) bool {
