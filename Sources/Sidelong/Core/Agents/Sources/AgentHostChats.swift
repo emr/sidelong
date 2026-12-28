@@ -7,19 +7,15 @@ import Foundation
 enum AgentHostChats {
     /// The databases of the hosts with their data in these folders. A second backend or host has a folder inside.
     static func files(_ roots: [URL]) -> [URL] {
-        let more = roots.flatMap { root in ["backends", "hosts"].flatMap { folders(root.appendingPathComponent($0)) } }
+        let more = roots.flatMap { root in ["backends", "hosts"].flatMap { AgentFiles.inside(root.appendingPathComponent($0)) } }
         return (roots + more).flatMap { host -> [URL] in
-            let chats = folders(host.appendingPathComponent("sessions")), helpers = chats.isEmpty ? [] : subagents(host) ?? []
+            let chats = AgentFiles.inside(host.appendingPathComponent("sessions")), helpers = chats.isEmpty ? [] : subagents(host) ?? []
             return chats.filter { !helpers.contains($0.lastPathComponent) }.map { $0.appendingPathComponent("session.sqlite") }.filter(AgentFiles.exists)
         }
     }
 
-    private static func folders(_ url: URL) -> [URL] {
-        (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)) ?? []
-    }
-
     static func companions(of file: URL) -> [URL] {
-        [URL(fileURLWithPath: file.path + "-wal"), file.deletingLastPathComponent().appendingPathComponent("meta.json")]
+        [SQLiteFile.writeAheadLog(of: file), file.deletingLastPathComponent().appendingPathComponent("meta.json")]
     }
 
     static func read(_ file: URL) -> [Transcript]? {

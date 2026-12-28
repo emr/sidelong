@@ -16,7 +16,7 @@ struct CursorTranscripts: TranscriptReader {
     func files() -> [URL] { [database].filter(AgentFiles.exists) + AgentHostChats.files(hosts) }
 
     func companions(of file: URL) -> [URL] {
-        file == database ? [URL(fileURLWithPath: file.path + "-wal")] : AgentHostChats.companions(of: file)
+        file == database ? [SQLiteFile.writeAheadLog(of: file)] : AgentHostChats.companions(of: file)
     }
 
     func read(_ file: URL) -> [Transcript]? {

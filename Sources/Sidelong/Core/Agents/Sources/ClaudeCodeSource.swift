@@ -28,8 +28,7 @@ final class ClaudeCodeSource: AgentSessionSource, @unchecked Sendable {
 
     func scan(_ procs: ProcessTable) -> [AgentSession] {
         lock.lock(); defer { lock.unlock() }
-        let fm = FileManager.default
-        let files = (try? fm.contentsOfDirectory(at: sessionsDir, includingPropertiesForKeys: nil)) ?? []
+        let files = AgentFiles.inside(sessionsDir)
         var out: [AgentSession] = []
         var seen = Set<Int32>()
         for url in files where url.pathExtension == "json" {
@@ -82,8 +81,7 @@ final class ClaudeCodeSource: AgentSessionSource, @unchecked Sendable {
         let escaped = String(cwd.map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "-" })
         var url = projectsDir.appendingPathComponent(escaped).appendingPathComponent(sessionId + ".jsonl")
         if !FileManager.default.fileExists(atPath: url.path) {
-            let dirs = (try? FileManager.default.contentsOfDirectory(at: projectsDir, includingPropertiesForKeys: nil)) ?? []
-            guard let hit = dirs.map({ $0.appendingPathComponent(sessionId + ".jsonl") })
+            guard let hit = AgentFiles.inside(projectsDir).map({ $0.appendingPathComponent(sessionId + ".jsonl") })
                 .first(where: { FileManager.default.fileExists(atPath: $0.path) }) else { return nil }
             url = hit
         }

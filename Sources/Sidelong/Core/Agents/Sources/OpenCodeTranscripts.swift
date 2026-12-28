@@ -13,10 +13,9 @@ struct OpenCodeTranscripts: TranscriptReader {
     static let kilo = OpenCodeTranscripts(tool: .kilo, commands: ["kilo", "kilocode"], name: "kilo", root: AgentFiles.data("kilo"))
 
     func files() -> [URL] {
-        let all = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
-        return all.filter { $0.pathExtension == "db" && $0.lastPathComponent.hasPrefix(name) }
+        AgentFiles.inside(root).filter { $0.pathExtension == "db" && $0.lastPathComponent.hasPrefix(name) }
     }
-    func companions(of file: URL) -> [URL] { [URL(fileURLWithPath: file.path + "-wal")] }
+    func companions(of file: URL) -> [URL] { [SQLiteFile.writeAheadLog(of: file)] }
 
     func read(_ file: URL) -> [Transcript]? {
         guard let db = SQLiteFile(file) else { return nil }

@@ -13,13 +13,12 @@ struct VibeTranscripts: TranscriptReader {
     private var logs: URL { root.appendingPathComponent("logs/session") }
 
     func files() -> [URL] {
-        let sessions = (try? FileManager.default.contentsOfDirectory(at: logs.appendingPathComponent("unified"), includingPropertiesForKeys: nil)) ?? []
-        return sessions.map { $0.appendingPathComponent("listing-summary.json") }.filter(AgentFiles.exists)
+        AgentFiles.inside(logs.appendingPathComponent("unified")).map { $0.appendingPathComponent("listing-summary.json") }.filter(AgentFiles.exists)
     }
 
     /// The journal's newest two parts: a turn can go on in a second one.
     func companions(of file: URL) -> [URL] {
-        let parts = (try? FileManager.default.contentsOfDirectory(at: file.deletingLastPathComponent().appendingPathComponent("journal"), includingPropertiesForKeys: nil)) ?? []
+        let parts = AgentFiles.inside(file.deletingLastPathComponent().appendingPathComponent("journal"))
         return parts.filter { $0.pathExtension == "jsonl" }.sorted { $0.lastPathComponent < $1.lastPathComponent }.suffix(2)
     }
 

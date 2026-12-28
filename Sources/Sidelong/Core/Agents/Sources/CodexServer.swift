@@ -61,7 +61,7 @@ struct CodexServer {
             return full.hasPrefix("/") ? URL(fileURLWithPath: full) : root.appendingPathComponent(full)
         }
         let folders = [name == "logs" ? settings["log_dir"].map(folder) : nil, (settings["sqlite_home"] ?? home).map(folder) ?? root].compactMap { $0 }
-        return folders.flatMap { (try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)) ?? [] }.compactMap { file -> (URL, Int)? in
+        return folders.flatMap(AgentFiles.inside).compactMap { file -> (URL, Int)? in
             guard file.pathExtension == "sqlite", file.lastPathComponent.hasPrefix(name + "_") else { return nil }
             return Int(file.deletingPathExtension().lastPathComponent.dropFirst(name.count + 1)).map { (file, $0) }
         }.sorted { $0.1 > $1.1 }.map(\.0)

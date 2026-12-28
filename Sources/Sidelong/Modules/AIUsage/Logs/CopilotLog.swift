@@ -6,7 +6,7 @@ struct CopilotLog: UsageLog {
     var root = CopilotTranscripts().root
 
     func files() -> [URL] { [root.appendingPathComponent("session-store.db")].filter(AgentFiles.exists) }
-    func companions(of file: URL) -> [URL] { [URL(fileURLWithPath: file.path + "-wal")] }
+    func companions(of file: URL) -> [URL] { [SQLiteFile.writeAheadLog(of: file)] }
 
     func parse(_ file: URL) -> [UsageEntry]? {
         guard let db = SQLiteFile(file) else { return nil }

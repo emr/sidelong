@@ -7,7 +7,7 @@ struct DevinTranscripts: TranscriptReader {
     var root = AgentFiles.data("devin/cli")
 
     func files() -> [URL] { [root.appendingPathComponent("sessions.db")].filter(AgentFiles.exists) }
-    func companions(of file: URL) -> [URL] { [URL(fileURLWithPath: file.path + "-wal")] }
+    func companions(of file: URL) -> [URL] { [SQLiteFile.writeAheadLog(of: file)] }
 
     func read(_ file: URL) -> [Transcript]? {
         guard let db = SQLiteFile(file) else { return nil }

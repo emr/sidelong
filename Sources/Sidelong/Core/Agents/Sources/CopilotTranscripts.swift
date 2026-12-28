@@ -10,9 +10,7 @@ struct CopilotTranscripts: TranscriptReader {
 
     private var sessions: URL { root.appendingPathComponent("session-state") }
 
-    func files() -> [URL] {
-        ((try? FileManager.default.contentsOfDirectory(at: sessions, includingPropertiesForKeys: nil)) ?? []).map { $0.appendingPathComponent("events.jsonl") }
-    }
+    func files() -> [URL] { AgentFiles.inside(sessions).map { $0.appendingPathComponent("events.jsonl") } }
     func companions(of file: URL) -> [URL] { [file.deletingLastPathComponent().appendingPathComponent("workspace.yaml")] }
 
     func read(_ file: URL) -> [Transcript]? {
@@ -91,7 +89,7 @@ struct CopilotTranscripts: TranscriptReader {
     func complete(_ transcripts: [Transcript]) -> [Transcript] {
         transcripts.map { t in
             var t = t
-            let files = (try? FileManager.default.contentsOfDirectory(at: sessions.appendingPathComponent(t.id), includingPropertiesForKeys: nil)) ?? []
+            let files = AgentFiles.inside(sessions.appendingPathComponent(t.id))
             t.process = files.lazy.compactMap { file -> Transcript.Process? in    // "inuse.4711.lock"
                 let parts = file.lastPathComponent.split(separator: ".")
                 guard parts.count == 3, parts[0] == "inuse", parts[2] == "lock", let pid = Int32(parts[1]) else { return nil }

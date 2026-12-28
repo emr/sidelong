@@ -8,12 +8,9 @@ struct AntigravityTranscripts: TranscriptReader {
     let servers: Set<String> = ["server"]
     var root = AgentFiles.home.appendingPathComponent(".gemini/antigravity-cli")
 
-    func files() -> [URL] {
-        let all = try? FileManager.default.contentsOfDirectory(at: root.appendingPathComponent("conversations"), includingPropertiesForKeys: nil)
-        return (all ?? []).filter { $0.pathExtension == "db" }
-    }
+    func files() -> [URL] { AgentFiles.inside(root.appendingPathComponent("conversations")).filter { $0.pathExtension == "db" } }
 
-    func companions(of file: URL) -> [URL] { [URL(fileURLWithPath: file.path + "-wal")] }
+    func companions(of file: URL) -> [URL] { [SQLiteFile.writeAheadLog(of: file)] }
 
     func read(_ file: URL) -> [Transcript]? {
         guard let db = SQLiteFile(file) else { return nil }

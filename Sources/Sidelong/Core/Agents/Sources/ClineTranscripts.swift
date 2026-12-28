@@ -14,11 +14,11 @@ struct ClineTranscripts: TranscriptReader {
 
     func files() -> [URL] {
         guard AgentFiles.exists(database) else { return [] }
-        let sessions = (try? FileManager.default.contentsOfDirectory(at: root.appendingPathComponent("data/sessions"), includingPropertiesForKeys: nil)) ?? []
+        let sessions = AgentFiles.inside(root.appendingPathComponent("data/sessions"))
         return [database] + sessions.map { $0.appendingPathComponent($0.lastPathComponent + ".messages.json") }
     }
 
-    func companions(of file: URL) -> [URL] { file.pathExtension == "db" ? [URL(fileURLWithPath: file.path + "-wal")] : [] }
+    func companions(of file: URL) -> [URL] { file.pathExtension == "db" ? [SQLiteFile.writeAheadLog(of: file)] : [] }
 
     func read(_ file: URL) -> [Transcript]? { file.pathExtension == "db" ? states(file) : messages(file) }
 
