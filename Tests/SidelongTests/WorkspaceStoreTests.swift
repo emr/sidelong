@@ -497,7 +497,7 @@ final class WorkspaceMemberTests: XCTestCase {
         let list = try JSONDecoder().decode(AgentMessage.Sessions.self, from: data)
         let there = try XCTUnwrap(list.list?.first?.value?.session(on: ComputerID("air")))
         XCTAssertEqual(there, AgentSession(id: "air/codex:1", tool: .codex, sessionId: "1", cwd: session.cwd, project: session.project, group: "Tides", title: session.title,
-                                           entrypoint: "chatgpt", status: .busy, since: at, failure: "Out of credits", lastEvent: .toolResult, lastReply: "Done", commands: session.commands))
+                                           entrypoint: "chatgpt", isElsewhere: true, status: .busy, since: at, failure: "Out of credits", lastEvent: .toolResult, lastReply: "Done", commands: session.commands))
         XCTAssertEqual(list.tools, ["Codex"])
     }
 }

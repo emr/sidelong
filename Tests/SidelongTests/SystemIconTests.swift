@@ -10,7 +10,7 @@ final class SystemIconTests: XCTestCase {
         }
         let tools = ["claude": 0.398, "claude-code": 0.422, "codex": 0.701, "gemini-cli": 0.308, "copilot-cli": 0.296, "opencode": 0.389, "grok": 0.226,
                      "qwen-code": 0.498, "amp": 0.401, "goose": 0.418, "kimi-code": 0.253, "chatgpt": 0.362, "kilo-code": 0.432, "cline": 0.586, "pi": 0.525,
-                     "devin": 0.44, "mistral-vibe": 0.408]
+                     "devin": 0.44, "mistral-vibe": 0.408, "cursor": 0.477, "antigravity": 0.344]
         XCTAssertEqual(Set(ToolLogo.logos.keys), Set(tools.keys))
         for (tool, share) in tools { XCTAssertEqual(try filled(try XCTUnwrap(ToolLogo.logos[tool])), share, accuracy: 0.03, tool) }
         XCTAssertTrue(Set(tools.keys).subtracting(["claude", "chatgpt"]).isSubset(of: AITool.all.map(\.id)))
