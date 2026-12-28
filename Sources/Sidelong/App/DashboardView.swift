@@ -1,6 +1,5 @@
 import SwiftUI
 import AppKit
-import ServiceManagement
 
 /// The main window.
 struct DashboardWindow: View {
@@ -143,75 +142,5 @@ private struct UndoButton: View {
             }
         }
         .animation(.snappy, value: cleared.undo != nil)
-    }
-}
-
-/// App-wide settings: UI scale, which modules are on and what each lets the user set, side panel, notifications, launch at
-/// login, refresh, quit.
-struct SettingsButton: View {
-    @EnvironmentObject var modules: ModuleRegistry
-    @EnvironmentObject var panel: SidePanel
-    @AppStorage(UIScale.key) private var uiScale = 1.0
-    @State private var isOpen = false
-    /// The scale while the slider is dragged. Applied on release: the popover moves with the layout.
-    @State private var draft: Double?
-    @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
-    @State private var settingsHeight: CGFloat = 500
-
-    var body: some View {
-        Button { isOpen.toggle() } label: {
-            Image(systemName: "slider.horizontal.3").font(.system(size: 16)).roundButton()
-        }
-        .buttonStyle(.plain).accessibilityLabel("Settings")
-            .popover(isPresented: $isOpen, arrowEdge: .bottom) {
-                // With many tools it could be taller than a small screen.
-                let screen = NSScreen.screens.map(\.visibleFrame.height).min() ?? 800
-                ScrollView { settings.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { settingsHeight = $0 } }
-                    .scrollBounceBehavior(.basedOnSize).frame(width: 340, height: min(settingsHeight, screen - 100))
-            }
-    }
-
-    private var settings: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Image(systemName: "textformat.size").foregroundStyle(.secondary)
-                Slider(value: Binding(get: { draft ?? uiScale }, set: { draft = $0 }),
-                       in: UIScale.min...UIScale.max, step: 0.05) { editing in
-                    if !editing, let d = draft { uiScale = d.rounded(toPlaces: 2); draft = nil }
-                }
-                .frame(width: 170).help("Also: ⌘= zoom in, ⌘- zoom out, ⌘0 actual size")
-                Text("\(Int(((draft ?? uiScale) * 100).rounded()))%").monospacedDigit().foregroundStyle(.secondary)
-                    .frame(width: 42, alignment: .trailing)
-            }
-            Divider()
-            ForEach(modules.all, id: \.id) { m in
-                Toggle(isOn: Binding(get: { modules.isEnabled(m.id) }, set: { modules.setEnabled($0, m.id) })) {
-                    HStack(spacing: 6) {
-                        Image(systemName: m.symbol).frame(width: 22)
-                        Text(m.title)
-                    }
-                }
-                if modules.isEnabled(m.id), let settings = m.makeSettings() {
-                    VStack(alignment: .leading, spacing: 8) { settings }.controlSize(.regular).padding(.leading, 28)
-                }
-            }
-            Divider()
-            Toggle("Side panel at the right edge (⌃⌥S)", isOn: Binding { panel.isEnabled } set: { panel.setEnabled($0) })
-            NotificationSettings()
-            Toggle("Launch at login", isOn: $launchAtLogin)
-                .onChange(of: launchAtLogin) { _, on in
-                    do { on ? try SMAppService.mainApp.register() : try SMAppService.mainApp.unregister() }
-                    catch { launchAtLogin = SMAppService.mainApp.status == .enabled }
-                }
-            UpdateSettings()
-            HStack {
-                Button("Refresh") { modules.refreshAll(.user) }
-                let hidden = modules.enabled.flatMap(\.cards).filter { !modules.cleared.isShown($0, now: Date()) }.count
-                if hidden > 0 { Button("Show \(hidden) Hidden") { modules.cleared.showAll() } }
-                Spacer()
-                Button("Quit") { NSApp.terminate(nil) }
-            }
-        }
-        .controlSize(.large).padding(16)
     }
 }
