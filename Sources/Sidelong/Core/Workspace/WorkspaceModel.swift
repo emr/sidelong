@@ -83,7 +83,7 @@ extension MonitorIdentity {
         guard edid.count >= 128, edid.prefix(8) == [0, 255, 255, 255, 255, 255, 255, 0], edid.prefix(128).reduce(0, &+) == 0 else { return nil }
         // Its texts are in between the video modes, each up to a line break.
         let name = [54, 72, 90, 108].first { (at: Int) -> Bool in edid[at] == 0 && edid[at + 1] == 0 && edid[at + 3] == 0xFC }
-        let text = name.map { Array(edid[($0 + 5)..<($0 + 18)]).prefix { $0 != 0x0A } } ?? []
+        let text: ArraySlice<UInt8> = name.map { Array(edid[($0 + 5)..<($0 + 18)]).prefix { $0 != 0x0A } } ?? []
         self.init(maker: Self.maker(UInt32(edid[8]) << 8 | UInt32(edid[9])), product: Int(edid[11]) << 8 | Int(edid[10]),
                   serial: edid[12..<16].reversed().reduce(0) { $0 << 8 | UInt32($1) },
                   name: String(decoding: text, as: UTF8.self).trimmingCharacters(in: .whitespaces))

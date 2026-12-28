@@ -120,7 +120,7 @@ enum AppleDDC {
             var taken: Set<Int> = []
             found.ports = [:]
             for s in screens {
-                guard let i = port(to: s.identity, at: s.location, in: nodes, except: taken), let port = entries[i].port else { continue }
+                guard let i = Self.port(to: s.identity, at: s.location, in: nodes, except: taken), let port = entries[i].port else { continue }
                 taken.insert(i)
                 found.ports[s.key] = port
                 if let edid = port.edid { found.edids[s.key] = edid }
