@@ -21,8 +21,6 @@ extension RuntimeSession {
                            tellers: tellers(isHere: isHere, windowed: windowed))
     }
 
-    /// Claude's app on the iPhone, whose notifications macOS can show on the Mac too.
-    private static let claudePhoneApp = "com.anthropic.claude"
     /// What shows the notifications of the scripts that people have their tools run. Copilot CLI does it like this too.
     private static let scriptApps: Set<String> = ["com.apple.ScriptEditor2", "fr.julienxx.oss.terminal-notifier"]
 
@@ -31,10 +29,9 @@ extension RuntimeSession {
         var apps = Set([app].compactMap { $0 })
         switch platform {
         // The threads are asked about once a minute at most.
-        case .claudeProjects: return .init(apps: apps.union([Self.claudePhoneApp]), isUsual: true, headStart: 90)
+        case .claudeProjects: return .init(apps: apps, isUsual: true, headStart: 90)
         case .multica, .orca: return .init(apps: apps, isUsual: true)
-        case .tool(let tool):
-            if tool == .claudeCode { apps.insert(Self.claudePhoneApp) }
+        case .tool:
             if isHere { apps.formUnion(Self.scriptApps) }
             return .init(apps: apps, isUsual: app == SessionWindow.claudeApp)
         }

@@ -7,10 +7,9 @@ enum ShownNotifications {
     private static let line = "Presenting <NotificationRecord app:\""
 
     /// Those of any of these apps, given by bundle id, the first one first. Nil when the log can't be read: only an
-    /// administrator's account may. Takes about a second, and the log keeps these lines only for some hours, so ask soon.
+    /// administrator's account may. It looks back ten minutes at most, which takes a second: hours take several.
     static func times(of apps: Set<String>, since: Date) async -> [Date]? {
-        guard !apps.isEmpty else { return [] }
-        let start = Int(since.timeIntervalSince1970.rounded(.down))
+        let since = max(since, Date() - 600), start = Int(since.timeIntervalSince1970.rounded(.down))
         let command = ["show", "--start", "@\(start)", "--info", "--style", "ndjson",
                        "--predicate", "process == \"usernoted\" AND eventMessage BEGINSWITH \"Presenting <\""]
         guard let found = try? await CommandLineTool.run("/usr/bin/log", command) else { return nil }

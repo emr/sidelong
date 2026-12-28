@@ -15,7 +15,7 @@ final class AlertCenter: NSObject, ObservableObject, UNUserNotificationCenterDel
     }
 
     private static let key = "app.notifications", newsKey = "app.notifications.news", sourceKey = "app.notifications.source."
-    private static let later = "later", category = "alert"
+    private nonisolated static let later = "later", category = "alert"
 
     /// On with the side panel, which is usually closed when something comes up, unless the user chose otherwise.
     @Published private(set) var isOn = false
@@ -72,7 +72,8 @@ final class AlertCenter: NSObject, ObservableObject, UNUserNotificationCenterDel
 
     /// The user can change it in System Settings at any time, and nobody tells.
     func checkPermission() async {
-        let blocked = isOn && (await UNUserNotificationCenter.current().notificationSettings().authorizationStatus) == .denied
+        let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        let blocked = isOn && status == .denied
         if blocked != isBlocked { isBlocked = blocked }
     }
 
@@ -150,7 +151,7 @@ final class AlertCenter: NSObject, ObservableObject, UNUserNotificationCenterDel
 
     /// Whether another app has shown a notification since the alert came up. One notification stands for one alert.
     private func isTold(_ alert: ModuleAlert) async -> AlertLog.Told {
-        guard let tellers = alert.tellers else { return .no }
+        guard let tellers = alert.tellers, !tellers.apps.isEmpty else { return .no }
         let since = (alert.since ?? Date() - AlertLog.pause(alert.kind)) - tellers.headStart
         guard let shown = await ShownNotifications.times(of: tellers.apps, since: since) else { return tellers.isUsual ? .maybe : .no }
         guard let time = shown.first(where: { !counted.contains($0) }) else { return .no }

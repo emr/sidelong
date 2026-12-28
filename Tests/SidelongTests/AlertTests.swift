@@ -174,7 +174,7 @@ final class AlertTests: XCTestCase {
         // What an app on another computer shows, nobody sees here.
         let elsewhere = made(session(.needsYou, apps: [terminal.path]), isHere: false)
         XCTAssertNil(elsewhere?.app)
-        XCTAssertEqual(elsewhere?.tellers?.apps, ["com.anthropic.claude"])
+        XCTAssertEqual(elsewhere?.tellers?.apps, [])
         // Orca's app also tells about the agents on its servers.
         XCTAssertEqual(made(session(.needsYou, .orca), isHere: false)?.tellers, .init(apps: [SessionWindow.orcaApp], isUsual: true))
         XCTAssertEqual(made(session(.needsYou, .claudeProjects), isHere: false)?.app, SessionWindow.claudeApp)
