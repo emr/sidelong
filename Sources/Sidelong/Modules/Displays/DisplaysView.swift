@@ -17,7 +17,7 @@ struct DisplaysView: View {
                 WorkspaceButtons(workspace: module.workspace, store: module.store, agents: module.agents)
                 problem
             } else if shared.usesSetupFile {
-                sharedMonitorCard
+                SharedMonitorButtons(shared: shared) { problem }
             } else {
                 problem
             }
@@ -52,23 +52,7 @@ struct DisplaysView: View {
             // Without a bar for all, there's nothing to show them with.
             if showLevels || dimmable.isEmpty {
                 ForEach(screens.filter { !dimmable.isEmpty || !levels.controls($0).isEmpty }) { ScreenLevels(levels: levels, screen: $0) }
-                if shared.canFollow, !dimmable.isEmpty { followRow.padding(.vertical, 4).besideDockKeys() }
-            }
-        }
-    }
-
-    private var sharedMonitorCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                ForEach(SharedMonitor.inputs) { input in inputButton(input) }
-            }
-            problem
-            if shared.canFollow, shared.followKeyboard, !shared.keyboardPermission {
-                HStack(spacing: 6) {
-                    ProblemLine(text: "Needs Input Monitoring to see key presses.")
-                    Button("Open Settings") { InputMonitoring.openSettings() }.buttonStyle(.link).font(.boardSmall)
-                }
-                .besideDockKeys()
+                if shared.canFollow, !dimmable.isEmpty { FollowRow(shared: shared, showStatus: $showStatus).padding(.vertical, 4).besideDockKeys() }
             }
         }
     }
@@ -76,64 +60,6 @@ struct DisplaysView: View {
     @ViewBuilder private var problem: some View {
         if let m = shared.message { ProblemLine(text: m).besideDockKeys() }
         if let m = module.member.problem, !module.store.isSettingUp { ProblemLine(text: m).besideDockKeys() }
-    }
-
-    /// The monitor follows the keyboards and the mouse follows the monitor (SharedMonitorSwitcher, "Following the keyboards").
-    private var followRow: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Text("Follow \(DisplaysSetup.current?.travellingKeyboard ?? "keyboard and mouse")").lineLimit(1)
-                Spacer(minLength: 4)
-                if shared.followKeyboard {
-                    // Bright when linked to the PC. Tap for what that means and what it last did.
-                    Button { showStatus.toggle() } label: {
-                        Image(systemName: "link").frame(minWidth: 32, minHeight: 28).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain).foregroundStyle(shared.pcLinked ? Theme.data : Theme.secondary.opacity(0.6))
-                    .help(shared.pcLinked ? "Linked to the PC" : "Not linked to the PC")
-                }
-                Toggle("Follow the keyboard and mouse", isOn: $shared.followKeyboard).toggleStyle(.switch).labelsHidden()
-            }
-            .help("A key on the Mac's keyboard or the travelling keyboard connecting here brings the monitor to this Mac; "
-                  + "the PC takes it the same way. The mouse follows the monitor, "
-                  + "and brings it here when you switch the mouse back from the PC with the button under it.")
-            if shared.followKeyboard, showStatus {
-                Label(shared.pcLinked ? "Linked to the PC: the mouse moves instantly"
-                                      : "Not linked to the PC: the mouse follows within a second or two",
-                      systemImage: shared.pcLinked ? "link" : "link.badge.plus")
-                    .font(.boardSmall).foregroundStyle(Theme.secondary)
-            }
-            if shared.followKeyboard, showStatus, let s = shared.followStatus {
-                Text(s).font(.boardSmall).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    /// Large tap targets: the dashboard runs on a touchscreen.
-    private func inputButton(_ input: MonitorInput) -> some View {
-        let active = shared.current == input
-        // Told by the ping: which system the PC runs now, if it's on.
-        let system = input == SharedMonitor.pc ? shared.pcSystem : nil
-        return Button { shared.switchTo(input) } label: {
-            HStack(spacing: 8) {
-                Group {
-                    if let logo = system.flatMap({ SystemIcon.System(rawValue: $0.rawValue) }) {
-                        SystemIcon(system: logo, size: 20)
-                    } else {
-                        Image(systemName: input.symbol).font(.system(size: 20))
-                    }
-                }
-                .accessibilityHidden(true)
-                HStack(spacing: 5) {
-                    Text(input.name).font(.system(size: 15, weight: active ? .semibold : .medium))
-                    if let system { Text(system.name).font(.boardSmall).foregroundStyle(active ? Theme.selectedInk : Theme.secondary) }
-                }
-            }
-            .dockKey(isOn: active)
-        }
-        .buttonStyle(.plain)
-        .help((active ? "Showing \(input.name)" : "Switch \(SharedMonitor.name) to \(input.name)")
-              + (input == SharedMonitor.pc ? shared.pcSystem.map { " · running \($0.name)" } ?? "" : ""))
     }
 }
 
@@ -311,7 +237,6 @@ struct DisplaysSettings: View {
 
 struct DisplaysMenuItems: View {
     @ObservedObject var module: DisplaysModule
-    @ObservedObject var shared: SharedMonitorSwitcher
 
     var body: some View {
         if module.isMember {
@@ -324,16 +249,6 @@ struct DisplaysMenuItems: View {
                 Button("Switch to \(module.store.name(of: id))") { module.workspace.switchTo(id) }
                     .disabled(module.workspace.current == id)
             }
-        } else if shared.usesSetupFile { sharedMonitor } else { Text("Screens: \(module.levels.screens.count)") }
-    }
-
-    @ViewBuilder private var sharedMonitor: some View {
-        Text("\(SharedMonitor.name): \(shared.current?.name ?? "unknown")")
-        if let system = shared.pcSystem { Text("PC: \(system == .off ? "off" : "running \(system.name)")") }
-        ForEach(SharedMonitor.inputs) { input in
-            Button("Switch to \(input.name)") { shared.switchTo(input) }
-                .disabled(shared.current == input || shared.switching != nil)
-        }
-        if shared.canFollow { Toggle("Follow keyboard and mouse", isOn: $shared.followKeyboard) }
+        } else if module.shared.usesSetupFile { SharedMonitorMenuItems(shared: module.shared) } else { Text("Screens: \(module.levels.screens.count)") }
     }
 }

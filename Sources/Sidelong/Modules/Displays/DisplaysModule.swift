@@ -103,7 +103,7 @@ final class DisplaysModule: MonitorModule, ObservableObject {
 
     func makeDock() -> AnyView? { AnyView(DisplaysView(module: self, shared: shared, levels: levels)) }
     func makeSettings() -> AnyView? { AnyView(DisplaysSettings(module: self, shared: shared, levels: levels, keys: levels.keys)) }
-    func makeMenuItems() -> AnyView? { AnyView(DisplaysMenuItems(module: self, shared: shared)) }
+    func makeMenuItems() -> AnyView? { AnyView(DisplaysMenuItems(module: self)) }
 
     func start() {
         DDC.screensChanged()        // nobody noticed while this was off
