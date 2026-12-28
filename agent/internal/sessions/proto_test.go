@@ -341,10 +341,10 @@ func TestSessionsOfAnApp(t *testing.T) {
 	}
 	all := []transcript{made("a", cursorApp, time.Minute), made("b", cursorApp, 2*time.Hour), made("c", cursorApp, 25*time.Hour), made("d", "", time.Minute)}
 	got := ""
-	for _, s := range open("cursor", all, []process{{pid: 7, cwd: "/", started: now.Add(-time.Hour), kind: app}}, false, now, "/home/me") {
+	for _, s := range match("cursor", all, []process{{pid: 7, cwd: "/", started: now.Add(-time.Hour), kind: app}}, false, now, "/home/me") {
 		got += fmt.Sprintln(s.SessionID, s.PID, s.Entrypoint)
 	}
-	if got != "a 0 cursor\nb 0 cursor\n" || len(open("cursor", all, nil, false, now, "/home/me")) != 0 {
+	if got != "a 0 cursor\nb 0 cursor\n" || len(match("cursor", all, nil, false, now, "/home/me")) != 0 {
 		t.Fatal(got)
 	}
 }

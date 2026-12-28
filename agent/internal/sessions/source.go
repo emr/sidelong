@@ -98,7 +98,7 @@ func (s *logSource) scan(procs *processes, now time.Time) []Session {
 	if s.terminals != nil {
 		running = unlisted(running, s.terminals())
 	}
-	return open(s.tool, known, running, s.tellsProcess, now, home())
+	return match(s.tool, known, running, s.tellsProcess, now, home())
 }
 
 // unlisted drops the terminals that the tool tells of: they have the session that it says, or none yet.

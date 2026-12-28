@@ -244,17 +244,17 @@ func TestWhichTranscriptsAreOpen(t *testing.T) {
 		return x
 	}
 	all := []transcript{made("new", "/home/me/a", 5*time.Second), made("other", "/home/me/b", 60*time.Second), made("old", "/home/me/a", 900*time.Second)}
-	found := open("codex", all, []process{{pid: 7, cwd: "/home/me/a", started: now.Add(-time.Hour)}}, false, now, "/home/me")
+	found := match("codex", all, []process{{pid: 7, cwd: "/home/me/a", started: now.Add(-time.Hour)}}, false, now, "/home/me")
 	if len(found) != 1 || found[0].ID != "codex:new" || found[0].PID != 7 || found[0].Status != "busy" {
 		t.Fatalf("%+v", found)
 	}
-	if found = open("codex", all, []process{{pid: 7, cwd: "/home/me/a", started: now.Add(time.Minute)}}, false, now.Add(time.Minute), "/home/me"); len(found) != 0 {
+	if found = match("codex", all, []process{{pid: 7, cwd: "/home/me/a", started: now.Add(time.Minute)}}, false, now.Add(time.Minute), "/home/me"); len(found) != 0 {
 		t.Fatalf("an old transcript is a new process's: %+v", found)
 	}
-	if found = open("codex", all, []process{{pid: 7, cwd: "/home/me", started: now}}, false, now, "/home/me"); len(found) != 3 {
+	if found = match("codex", all, []process{{pid: 7, cwd: "/home/me", started: now}}, false, now, "/home/me"); len(found) != 3 {
 		t.Fatalf("%+v", found)
 	}
-	if found = open("copilot-cli", all, []process{{pid: 7, cwd: "/home/me", started: now}}, true, now, "/home/me"); len(found) != 0 {
+	if found = match("copilot-cli", all, []process{{pid: 7, cwd: "/home/me", started: now}}, true, now, "/home/me"); len(found) != 0 {
 		t.Fatalf("it would have told: %+v", found)
 	}
 	if !samePath(`C:\Work\App`, "c:/work/app") || samePath("/a", "/A") {
@@ -304,7 +304,7 @@ func TestSessionsByTheProcessThatRanThem(t *testing.T) {
 		"started at the top":       {[]transcript{made("a", "/", 2*time.Hour, 0, true), made("closed", "/home/me/a", 0, 0, true)}, []process{{pid: 7, cwd: "/", started: started}}, "a 7 idle,"},
 	} {
 		got := ""
-		for _, s := range open("codex", c.all, c.running, false, now, "/home/me") {
+		for _, s := range match("codex", c.all, c.running, false, now, "/home/me") {
 			got += fmt.Sprintf("%s %d %s,", s.SessionID, s.PID, s.Status)
 		}
 		if got != c.want {
@@ -324,7 +324,7 @@ func TestServersThatDontSayWhatTheyRun(t *testing.T) {
 		return x
 	}
 	list := func(tellsProcess bool, all []transcript, running ...process) (got string) {
-		for _, s := range open("opencode", all, running, tellsProcess, now, "/home/me") {
+		for _, s := range match("opencode", all, running, tellsProcess, now, "/home/me") {
 			got += fmt.Sprintf("%s %d,", s.SessionID, s.PID)
 		}
 		return got
@@ -486,7 +486,7 @@ func TestSessionsThatAnotherProcessGoesOnWith(t *testing.T) {
 		"the app isn't open":             {[]transcript{new}, []process{hub, terminal}, "new 8 busy,"},
 	} {
 		got := ""
-		for _, s := range open("codex", c.all, c.running, false, now, "/home/me") {
+		for _, s := range match("codex", c.all, c.running, false, now, "/home/me") {
 			got += fmt.Sprintf("%s %d %s,", s.SessionID, s.PID, s.Status)
 		}
 		if got != c.want {
