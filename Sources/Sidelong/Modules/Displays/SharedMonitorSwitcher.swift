@@ -147,17 +147,23 @@ final class SharedMonitorSwitcher: ObservableObject {
         mouseChanged(connected: false, initial: false)
     }
 
+    private func bringHere(_ why: String) {
+        followStatus = "\(why): switching to this Mac"
+        requestSwitch(SharedMonitor.mac)
+    }
+
+    private var keyUsed: String { "\(KeyboardWatcher.stayingName ?? "Keyboard") used" }
+    private var mouseBack: String { "\(KeyboardWatcher.mouseName ?? "Mouse") came back" }
+
     private func travellingKeyboardConnected() {
         guard switching != SharedMonitor.mac, switching != nil || current != SharedMonitor.mac else { return }
-        followStatus = "\(KeyboardWatcher.travellingName ?? "Keyboard") connected here: switching to this Mac"
-        requestSwitch(SharedMonitor.mac)
+        bringHere("\(KeyboardWatcher.travellingName ?? "Keyboard") connected here")
     }
 
     private func stayingKeyPressed() {
         guard switching != SharedMonitor.mac else { return }
         if switching != nil || current != SharedMonitor.mac {
-            followStatus = "\(KeyboardWatcher.stayingName ?? "Keyboard") used: switching to this Mac"
-            requestSwitch(SharedMonitor.mac)
+            bringHere(keyUsed)
         } else if !keyboards.mouseConnected, Date().timeIntervalSince(lastStayingCheck) > 5 {
             // The mouse is on the PC, so the PC may have taken the monitor since the last read: check first.
             lastStayingCheck = Date()
@@ -191,8 +197,7 @@ final class SharedMonitorSwitcher: ObservableObject {
     private func mouseReturned() {
         guard switching == nil, Date().timeIntervalSince(lastHandOff) > 5 else { return }
         if current != SharedMonitor.mac {
-            followStatus = "\(KeyboardWatcher.mouseName ?? "Mouse") came back: switching to this Mac"
-            requestSwitch(SharedMonitor.mac)
+            bringHere(mouseBack)
         } else {
             mouseCameBack = true
         }
@@ -312,9 +317,7 @@ final class SharedMonitorSwitcher: ObservableObject {
                     let mouseCameBack = self.mouseCameBack
                     self.mouseCameBack = false
                     if macIfPC || mouseCameBack, self.current == SharedMonitor.pc {
-                        self.followStatus = macIfPC ? "\(KeyboardWatcher.stayingName ?? "Keyboard") used: switching to this Mac"
-                            : "\(KeyboardWatcher.mouseName ?? "Mouse") came back: switching to this Mac"
-                        self.switchTo(SharedMonitor.mac)
+                        self.bringHere(macIfPC ? self.keyUsed : self.mouseBack)
                     } else if self.current == SharedMonitor.pc {
                         // The fallback for when the link didn't say so: the mouse goes there too.
                         self.sendMouseToPC(why: "Monitor is on the PC")
