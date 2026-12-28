@@ -104,7 +104,7 @@ class WorkspaceConnectionTestCase: XCTestCase {
 
     override func tearDown() async throws { try? FileManager.default.removeItem(at: folder) }
 
-    func wait(_ what: String, _ isTrue: () -> Bool) async throws {
+    fileprivate func wait(_ what: String, _ isTrue: () -> Bool) async throws {
         for _ in 0..<1500 where !isTrue() { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(isTrue(), what)
     }
