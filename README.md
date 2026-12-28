@@ -93,7 +93,7 @@ The panel doesn't replace macOS's Notification Center, which no app can. To open
 
 ## Notifications
 
-Sidelong tells you when an agent needs you, when work that took more than five minutes is done, when Claude Code, a Claude Projects thread or a Multica run stopped with an error, and when a plan limit is about to run out. Click a notification to open the agent's window, or choose Later: then its card is no longer yellow. When you've answered, the notification goes away by itself.
+Sidelong tells you when an agent needs you, when work that took more than five minutes is done, when Claude Code, a Claude Projects thread or a Multica agent stopped with an error, and when a plan limit is about to run out. Click a notification to open the agent's window, or choose Later: then its card is no longer yellow. When you've answered, the notification goes away by itself.
 
 You hear of everything once. Many of the tools have notifications of their own, but whether they show them depends on the tool, the terminal and macOS. So Sidelong waits a few seconds and looks in your Mac's log whether the agent's app or its terminal has notified you meanwhile. If so, it stays silent. In an account that isn't an administrator, macOS doesn't show the log: then Sidelong gives the apps that usually notify you, such as Claude and Orca, two minutes. Behind the button at the top right you can turn the notifications on or off, and choose for each platform whether Sidelong always notifies you, never, or only when its app doesn't. While you have the agent's app in front, a question waits for up to two minutes, and finished work isn't announced.
 

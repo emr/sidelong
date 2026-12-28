@@ -144,9 +144,10 @@ final class TranscriptSource: AgentSessionSource, @unchecked Sendable {
             out += mine.map { session(tool, $0, pid: processes.count == 1 ? processes[0].pid : nil, now: now) }
             left.removeAll { t in mine.contains { $0.id == t.id } }
         }
-        if running.contains(where: { $0.cwd == "/" || $0.cwd == home }) {
+        let outside = running.filter { $0.cwd == "/" || $0.cwd == home }
+        if !outside.isEmpty {
             out += left.filter { now.timeIntervalSince($0.lastActivity ?? .distantPast) < 30 * 60 }
-                .map { session(tool, $0, pid: nil, now: now) }
+                .map { session(tool, $0, pid: outside.count == 1 ? outside[0].pid : nil, now: now) }
         }
         return out
     }

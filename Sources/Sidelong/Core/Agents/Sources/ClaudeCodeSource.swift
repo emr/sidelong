@@ -141,9 +141,11 @@ final class ClaudeCodeSource: AgentSessionSource, @unchecked Sendable {
             case "permission-mode": t.permissionMode = o["permissionMode"] as? String ?? t.permissionMode
             case "system":
                 switch o["subtype"] as? String {
-                case "turn_duration", "compact_boundary":
-                    if t.lastEvent != .failed, t.lastEvent != .interrupted { t.lastEvent = .turnEnd }
+                case "turn_duration":
+                    // It doesn't say how the turn ended.
+                    switch t.lastEvent { case .failed, .limited, .interrupted: break; default: t.lastEvent = .turnEnd }
                     pending.removeAll()
+                case "compact_boundary": t.lastEvent = .turnEnd; pending.removeAll()
                 default: break
                 }
             case "user", "assistant":
@@ -192,7 +194,7 @@ final class ClaudeCodeSource: AgentSessionSource, @unchecked Sendable {
                         default: break
                         }
                     }
-                    if o["isApiErrorMessage"] as? Bool == true { t.lastEvent = .failed }
+                    if o["isApiErrorMessage"] as? Bool == true { t.lastEvent = o["error"] as? String == "rate_limit" ? .limited : .failed }
                 }
             default: break
             }

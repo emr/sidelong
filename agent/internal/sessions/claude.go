@@ -164,11 +164,15 @@ func parseClaude(data []byte) claudeTail {
 		case "last-prompt":
 			t.lastPrompt = first(clean(o.str("lastPrompt"), 200), t.lastPrompt)
 		case "system":
-			if s := o.str("subtype"); s == "turn_duration" || s == "compact_boundary" {
-				if t.lastEvent != "failed" && t.lastEvent != "interrupted" {
+			switch o.str("subtype") {
+			case "turn_duration":
+				// It doesn't say how the turn ended.
+				if e := t.lastEvent; e != "failed" && e != "limited" && e != "interrupted" {
 					t.lastEvent = "turnEnd"
 				}
 				pending = nil
+			case "compact_boundary":
+				t.lastEvent, pending = "turnEnd", nil
 			}
 		case "user", "assistant":
 			if o.boolean("isSidechain") {
@@ -219,6 +223,9 @@ func parseClaude(data []byte) claudeTail {
 			}
 			if o.boolean("isApiErrorMessage") {
 				t.lastEvent = "failed"
+				if o.str("error") == "rate_limit" {
+					t.lastEvent = "limited"
+				}
 			}
 		}
 	}

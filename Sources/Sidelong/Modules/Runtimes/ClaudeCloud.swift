@@ -108,11 +108,15 @@ enum ClaudeCloud {
                     activity = local.headline       // it says what for
                 }
             }
+            // An error on this Mac, unless the thread went on since then.
+            let hasFailed = state == .done && local.map { l in
+                l.hasFailed && (t.since ?? .distantPast).timeIntervalSince(l.lastActivity ?? l.since ?? .distantPast) < 120
+            } ?? false
             if let state {
                 host.sessions.append(RuntimeSession(id: t.id, source: .claudeProjects, agent: t.project, title: t.title,
                                                     state: state, since: since, activity: activity, folder: nil,
                                                     local: local, url: t.url,
-                                                    isRead: isRead, isFailed: t.state == .failed,
+                                                    isRead: isRead, isFailed: t.state == .failed || hasFailed,
                                                     listedFor: isReady ? PlatformStatus.lately : AgentSession.recentlyDoneWindow,
                                                     steps: t.steps, emoji: t.emoji))
             } else if idle[t.project, default: 0] < maxIdle {

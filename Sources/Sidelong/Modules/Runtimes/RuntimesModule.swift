@@ -611,6 +611,8 @@ final class RuntimesModule: ObservableObject, MonitorModule {
                                           local: s))
             }
         }
-        for i in row.sessions.indices where row.sessions[i].state == .done && row.sessions[i].local?.hasFailed == true { row.sessions[i].isFailed = true }
+        for (i, s) in row.sessions.enumerated() where (s.state == .done || s.state == .background) && s.local?.hasFailed == true {
+            row.sessions[i].isFailed = true
+        }
     }
 }

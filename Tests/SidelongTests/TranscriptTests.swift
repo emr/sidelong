@@ -174,7 +174,10 @@ final class TranscriptTests: XCTestCase {
         let found = sessions([transcript("a", "/Users/me/a", 60, over: true), transcript("b", "/Users/me/b", 7200, over: true)],
                              [ToolProcess(pid: 7, cwd: "/", started: now.addingTimeInterval(-90000))])
         XCTAssertEqual(found.map(\.id), ["codex:a"])
-        XCTAssertNil(found.first?.pid)
+        XCTAssertEqual(found.first?.pid, 7)
+        // Of two apps, it can be either.
+        let two = [7, 8].map { ToolProcess(pid: $0, cwd: "/", started: now.addingTimeInterval(-90000)) }
+        XCTAssertNil(sessions([transcript("a", "/Users/me/a", 60, over: true)], two).first?.pid)
     }
 
     func testASilentTurnWasStopped() {

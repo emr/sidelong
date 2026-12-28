@@ -169,16 +169,23 @@ func TestClaudeCode(t *testing.T) {
 func TestHowClaudeCodeStopped(t *testing.T) {
 	prompt, end := `{"type":"user","message":{"content":"Fix the map"}}`, `{"type":"system","subtype":"turn_duration"}`
 	failed := `{"type":"assistant","isApiErrorMessage":true,"message":{"content":[{"type":"text","text":"API Error: Overloaded"}]}}`
+	limit := `{"type":"assistant","isApiErrorMessage":true,"error":"rate_limit","message":{"content":[{"type":"text","text":"You've hit your limit"}]}}`
+	compacted := `{"type":"system","subtype":"compact_boundary"}`
 	stopped := `{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}}`
 	reply := `{"type":"assistant","message":{"content":[{"type":"text","text":"The map works."}]}}`
-	for want, lines := range map[string][]string{
-		"failed":      {prompt, failed, end},
-		"interrupted": {prompt, stopped},
-		"prompt":      {prompt, failed, prompt},
-		"turnEnd":     {prompt, failed, prompt, reply, end},
+	for _, c := range []struct {
+		want  string
+		lines []string
+	}{
+		{"failed", []string{prompt, failed, end}},
+		{"limited", []string{prompt, limit, end}},
+		{"interrupted", []string{prompt, stopped}},
+		{"prompt", []string{prompt, failed, prompt}},
+		{"turnEnd", []string{prompt, failed, prompt, reply, end}},
+		{"turnEnd", []string{prompt, failed, end, compacted}},
 	} {
-		if got := parseClaude([]byte(strings.Join(lines, "\n"))).lastEvent; got != want {
-			t.Errorf("%s, not %s", got, want)
+		if got := parseClaude([]byte(strings.Join(c.lines, "\n"))).lastEvent; got != c.want {
+			t.Errorf("%s, not %s", got, c.want)
 		}
 	}
 }

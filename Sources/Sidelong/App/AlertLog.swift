@@ -44,7 +44,12 @@ struct AlertLog {
     private static let tolerance: TimeInterval = 5
     /// Many questions are answered within seconds, and an agent often goes on right after it was done. Other apps take a
     /// moment too: in a terminal, Claude Code waits 6 seconds with a question, and a minute when it's done.
-    static func pause(_ kind: ModuleAlert.Kind) -> TimeInterval { kind == .news ? 75 : 10 }
+    static func pause(_ alert: ModuleAlert) -> TimeInterval {
+        // To a terminal, stopping with an error is the same as being done.
+        let isInTerminal = alert.tellers.map { !$0.isUsual && !$0.apps.isEmpty } ?? false
+        return alert.kind == .news || alert.kind == .problem && isInTerminal ? longPause : shortPause
+    }
+    static let shortPause: TimeInterval = 10, longPause: TimeInterval = 75
     /// Who does nothing for this long may not have been told after all, or has another part of the app in front.
     static let patience: TimeInterval = 120
 
@@ -74,7 +79,8 @@ struct AlertLog {
                 if let old = entry.notification { update.gone.append(old) }
                 entry.notification = nil
                 // The clock of another computer can be ahead.
-                entry.step = .new(until: min(alert.since ?? now, now) + Self.pause(alert.kind))
+                entry.step = .new(until: min(alert.since ?? now, now) + Self.pause(alert))
+                if (entries + current).contains(where: { $0.id != entry.id && Self.isSame($0.alert, alert) }) { entry.step = nil }
             }
             if isLater || entry.since == nil { entry.since = alert.since }
             advance(&entry, now: now, isInView: isInView, &update)
@@ -100,6 +106,8 @@ struct AlertLog {
         case .no: .inView(until: now + Self.patience)
         }
     }
+
+    private static func isSame(_ a: ModuleAlert, _ b: ModuleAlert) -> Bool { a.isShared && b.isShared && a.source == b.source && a.body == b.body }
 
     private func advance(_ entry: inout Entry, now: Date, isInView: (ModuleAlert) -> Bool, _ update: inout Update) {
         func wait(_ until: Date) { update.next = min(update.next ?? until, until) }

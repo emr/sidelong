@@ -44,4 +44,6 @@ struct ModuleAlert: Equatable {
     /// The bundle id of the app where the user sees it too, such as the terminal it runs in.
     var app: String? = nil
     var tellers: Tellers? = nil
+    /// It stops others of the same source too, which all say the same: it's told once.
+    var isShared = false
 }

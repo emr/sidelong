@@ -160,7 +160,7 @@ final class AlertCenter: NSObject, ObservableObject, UNUserNotificationCenterDel
     /// From when on another app may have told the user. Nil when none does, or when it doesn't matter.
     private func start(of alert: ModuleAlert) -> Date? {
         guard choice(for: alert.source) == .unlessTold, let tellers = alert.tellers, !tellers.apps.isEmpty else { return nil }
-        return min(alert.since ?? .distantFuture, Date() - AlertLog.pause(alert.kind)) - tellers.headStart
+        return min(alert.since ?? .distantFuture, Date() - AlertLog.pause(alert)) - tellers.headStart
     }
 
     /// One notification of another app stands for one alert.
