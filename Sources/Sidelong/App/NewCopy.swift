@@ -86,7 +86,6 @@ final class NewCopy {
 
     /// Someone is at work in Sidelong: a restart can wait. The side panel takes the keys without making the app active.
     private var isInUse: Bool {
-        (NSApp.isActive || NSApp.keyWindow != nil)
-            && CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!) < 60
+        (NSApp.isActive || NSApp.keyWindow != nil) && UserPresence.isHere
     }
 }
