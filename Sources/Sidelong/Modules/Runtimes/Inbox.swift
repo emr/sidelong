@@ -37,7 +37,7 @@ struct LastSeen {
     }
     private var all: [String: Sight] = [:]
 
-    subscript(_ s: RuntimeSession) -> Sight? { s.alertIds.compactMap { all[$0] }.max { $0.at < $1.at } }
+    subscript(_ s: RuntimeSession) -> Sight? { s.ids.compactMap { all[$0] }.max { $0.at < $1.at } }
 
     /// Call it with all rows once the inboxes have seen them. `read` is when a session was read, by its id, if that wasn't now.
     mutating func update(_ hosts: [RuntimeHost], read: [String: Date] = [:], now: Date, worked: (RuntimeSession, RuntimeHost) -> TimeInterval?) {
@@ -56,7 +56,7 @@ struct LastSeen {
                 case .asking, .atRest: false
                 }
                 let sight = Sight(what: what, at: s.isDatedByTool ? now : read[s.id] ?? now, end: s.since, owes: owes, prompt: s.local?.lastPrompt)
-                for id in s.alertIds { all[id] = sight }
+                for id in s.ids { all[id] = sight }
             }
         }
         all = all.filter { now.timeIntervalSince($0.value.at) < Inbox.remembers }
@@ -90,13 +90,13 @@ struct Inbox: Equatable {
     static let remembers: TimeInterval = 7 * 24 * 3600
 
     /// A session can go on under another id, such as its tool's own once Orca has quit.
-    private static func keys(_ s: RuntimeSession) -> [Key] { s.alertIds.map { Key(kind: s.source, id: $0) } }
-    private func later(_ s: RuntimeSession) -> Later? { later.first { s.alertIds.contains($0.key.id) }?.value }
+    private static func keys(_ s: RuntimeSession) -> [Key] { s.ids.map { Key(kind: s.source, id: $0) } }
+    private func later(_ s: RuntimeSession) -> Later? { later.first { s.ids.contains($0.key.id) }?.value }
 
     // MARK: Questions
 
     /// Whether the user knows what a session asks. After a while they may have forgotten, unless they have read it where it's from.
-    func isSeen(_ s: RuntimeSession, projects: ClaudeCloud.Alerts, now: Date) -> Bool {
+    func isSeen(_ s: RuntimeSession, projects: ClaudeCloud.Waits, now: Date) -> Bool {
         guard s.state == .needsYou else { return false }
         return s.isRead || seen.contains(s.question(projects: projects)) && !isDue(s, now)
     }
@@ -107,7 +107,7 @@ struct Inbox: Equatable {
     func due(now: Date) -> Set<Key> { Set(later.filter { $0.value.due <= now }.keys) }
 
     /// The user has opened it, or sees to it later.
-    mutating func putOff(_ s: RuntimeSession, projects: ClaudeCloud.Alerts, now: Date) {
+    mutating func putOff(_ s: RuntimeSession, projects: ClaudeCloud.Waits, now: Date) {
         let new = Later(since: now, times: isDue(s, now) ? later(s)!.times + 1 : 1)
         for key in Self.keys(s) { later[key] = new }
         seen.insert(s.question(projects: projects))
@@ -118,11 +118,11 @@ struct Inbox: Equatable {
     // MARK: Results
 
     /// Whether what a session finished is still news.
-    func isNews(_ s: RuntimeSession) -> Bool { s.isOver && results.contains { !$0.session.alertIds.isDisjoint(with: s.alertIds) } }
+    func isNews(_ s: RuntimeSession) -> Bool { s.isOver && results.contains { $0.session.isSame(as: s) } }
 
     /// The user knows that it's done.
     mutating func putAway(_ s: RuntimeSession) {
-        let end = results.filter { !$0.session.alertIds.isDisjoint(with: s.alertIds) }.map { r in
+        let end = results.filter { $0.session.isSame(as: s) }.map { r in
             for key in Self.keys(r.session) { putAway[key] = r.end }
             return r.end
         }.max() ?? s.since ?? .distantPast
@@ -130,18 +130,18 @@ struct Inbox: Equatable {
         remove(s)
     }
 
-    private mutating func remove(_ s: RuntimeSession) { results.removeAll { !$0.session.alertIds.isDisjoint(with: s.alertIds) } }
+    private mutating func remove(_ s: RuntimeSession) { results.removeAll { $0.session.isSame(as: s) } }
 
     // MARK: Rows
 
     /// Call it with all rows whenever they're made. `isComplete`: every source has been read, so what isn't there is gone.
     /// `last` is what they were like before, and `worked` how long a session took for what it finished, if that's known.
-    mutating func update(_ hosts: [RuntimeHost], last: LastSeen, projects: ClaudeCloud.Alerts, isComplete: Bool, now: Date,
+    mutating func update(_ hosts: [RuntimeHost], last: LastSeen, projects: ClaudeCloud.Waits, isComplete: Bool, now: Date,
                          worked: (RuntimeSession, RuntimeHost) -> TimeInterval?) {
         for h in hosts {
             for s in h.sessions {
                 seen.update(s, projects: projects)
-                if s.state != .needsYou { later = later.filter { !s.alertIds.contains($0.key.id) } }
+                if s.state != .needsYou { later = later.filter { !s.ids.contains($0.key.id) } }
                 if s.isOver {
                     finish(s, h, isIdle: false, last: last[s], now: now, worked: worked(s, h))
                 } else {
@@ -151,10 +151,10 @@ struct Inbox: Equatable {
             // Multica's are agents, not runs.
             for s in h.idle.map(\.session) where s.source != .multica { finish(s, h, isIdle: true, last: last[s], now: now, worked: worked(s, h)) }
         }
-        let there = Set(hosts.flatMap { h in h.sessions.flatMap(\.alertIds) + h.idle.flatMap(\.session.alertIds) })
+        let there = Set(hosts.flatMap { h in h.sessions.flatMap(\.ids) + h.idle.flatMap(\.session.ids) })
         results = results.compactMap { r in
             var r = r
-            let isListed = !r.session.alertIds.isDisjoint(with: there), source = r.session.source
+            let isListed = !r.session.ids.isDisjoint(with: there), source = r.session.source
             // Multica and Orca show what's over too.
             r.isThere = isListed || source == .multica || source == .orca
             // A terminal that was closed, a thread that's resolved, or a task that was archived: whoever did that knows.
@@ -173,7 +173,7 @@ struct Inbox: Equatable {
 
     /// It works or asks, so whatever it finished before is no longer what matters.
     private mutating func goOn(_ s: RuntimeSession, _ h: RuntimeHost) {
-        putAway = putAway.filter { !s.alertIds.contains($0.key.id) }
+        putAway = putAway.filter { !s.ids.contains($0.key.id) }
         remove(s)
         removeRuns(before: s, h, .distantFuture)
     }
@@ -191,10 +191,10 @@ struct Inbox: Equatable {
     /// It's at rest. `isIdle`: for a while, so its source no longer tells what it finished as news.
     private mutating func finish(_ s: RuntimeSession, _ h: RuntimeHost, isIdle: Bool, last: LastSeen.Sight?, now: Date, worked: TimeInterval?) {
         if let end = s.since { removeRuns(before: s, h, end) }
-        let mine = results.indices.filter { !results[$0].session.alertIds.isDisjoint(with: s.alertIds) }
+        let mine = results.indices.filter { results[$0].session.isSame(as: s) }
         let end = s.since ?? mine.first.map { results[$0].end } ?? now
         // The time of a thread that went on in the terminal goes back once that's closed, which is no news.
-        let isPutAway = s.isRead || putAway.contains { s.alertIds.contains($0.key.id) && end <= $0.value }
+        let isPutAway = s.isRead || putAway.contains { s.ids.contains($0.key.id) && end <= $0.value }
         guard !isPutAway, now.timeIntervalSince(end) < Self.waits else { return remove(s) }
         if isIdle, let i = mine.first, end <= results[i].end {
             // What was read from the disk doesn't know which window it's in.

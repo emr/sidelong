@@ -23,7 +23,7 @@ extension RuntimeSession {
             (kind, body) = (.news, "\(state == .done ? "Done" : "Turn finished") after \(Fmt.duration(worked))" + (lastWords.map { ": \($0)" } ?? ""))
         case .running, .queued: return nil
         }
-        return ModuleAlert(ids: alertIds, kind: kind, source: .init(platform), title: agent, subtitle: title, body: AgentText.clean(body),
+        return ModuleAlert(ids: ids, kind: kind, source: .init(platform), title: agent, subtitle: title, body: AgentText.clean(body),
                            since: since, until: state == .done ? self.since.map { $0 + Inbox.waits } : nil,
                            app: app, tellers: tellers(app, isNews: kind == .news, delay: delay, isHere: isHere),
                            isShared: kind == .problem && local?.lastEvent == .limited)

@@ -12,7 +12,7 @@ struct RuntimeReadings {
     /// When each server last told about its agents, and Orca on this Mac under "".
     var orcaReads: [String: Date] = [:]
     var projectThreads: [ClaudeProjectsClient.Thread] = []
-    var projectAlerts = ClaudeCloud.Alerts()
+    var projectWaits = ClaudeCloud.Waits()
     /// Claude Projects is on and could be read, so a thread that isn't there is gone.
     var isProjectsRead = false
     var copilot = CopilotCloud.Followed()
@@ -29,7 +29,7 @@ struct RuntimeReadings {
         for (server, state) in orcaServerStates {
             if case .agents(let agents) = state { for a in agents { times[a.id] = orcaReads[server] } }
         }
-        for t in projectThreads { times[t.id] = projectAlerts.read }
+        for t in projectThreads { times[t.id] = projectWaits.read }
         for t in copilot.tasks ?? [] { times[CopilotCloud.lineId(t)] = copilot.read }
         return times
     }

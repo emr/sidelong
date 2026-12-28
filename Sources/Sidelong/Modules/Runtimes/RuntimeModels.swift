@@ -85,7 +85,8 @@ struct RuntimeSession: Identifiable, Equatable, Sendable {
 
 extension RuntimeSession {
     /// A session found by its tool first gets Orca's or Multica's id once their line for it is read, and stays the same one.
-    var alertIds: Set<String> { Set([id, local?.id].compactMap { $0 }) }
+    var ids: Set<String> { Set([id, local?.id].compactMap { $0 }) }
+    func isSame(as other: RuntimeSession) -> Bool { !ids.isDisjoint(with: other.ids) }
 
     /// It's done, or it stopped with an error. What it started, such as a server, may still run then.
     var isOver: Bool { state == .done || state == .background && isFailed }
@@ -93,7 +94,7 @@ extension RuntimeSession {
     var isDatedByTool: Bool { local.map { $0.since == since } ?? false }
 
     /// The tool itself knows best when it stopped. The time of a Claude Projects thread is that of its last reply.
-    func needsYouSince(projects: ClaudeCloud.Alerts) -> Date? {
+    func needsYouSince(projects: ClaudeCloud.Waits) -> Date? {
         if let local, local.status == .waiting, let since = local.since { return since }
         return source == .claudeProjects ? projects.since[id] ?? since : since
     }
@@ -117,8 +118,8 @@ struct SeenSessions: Equatable, Codable {
     }
 
     /// Call it for every session whenever the rows are made.
-    mutating func update(_ s: RuntimeSession, projects: ClaudeCloud.Alerts) {
-        guard s.state == .needsYou else { return remove(s.alertIds) }
+    mutating func update(_ s: RuntimeSession, projects: ClaudeCloud.Waits) {
+        guard s.state == .needsYou else { return remove(s.ids) }
         let question = s.question(projects: projects)
         follow(question)
         // The tool itself has gone on, so whatever it asks from here on is new.
@@ -151,7 +152,7 @@ struct SeenSessions: Equatable, Codable {
 
 extension RuntimeSession {
     /// What it needs the user for, as told by each source that knows of it.
-    func question(projects: ClaudeCloud.Alerts) -> SeenSessions.Question {
+    func question(projects: ClaudeCloud.Waits) -> SeenSessions.Question {
         var question: SeenSessions.Question = [:]
         let waiting = local.flatMap { $0.status == .waiting ? $0 : nil }
         if let waiting { question[.init(kind: .local, id: waiting.id)] = waiting.since ?? .distantPast }

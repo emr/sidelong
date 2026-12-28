@@ -121,7 +121,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
             // A result that's still on the dashboard keeps its notification too.
             let isListed = Set(h.sessions.map(\.id)), old = inbox.results.filter { $0.host == h.id && !isListed.contains($0.id) }.map(\.session)
             return (h.sessions.filter { !isSeen($0) && !isPutAway($0) && !($0.state == .background && $0.isRead) } + old).compactMap { s in
-                s.alert(since: s.state == .needsYou ? s.needsYouSince(projects: sources.readings.projectAlerts) : s.since, delay: sources.readings.projectAlerts.delay[s.id] ?? 0,
+                s.alert(since: s.state == .needsYou ? s.needsYouSince(projects: sources.readings.projectWaits) : s.since, delay: sources.readings.projectWaits.delay[s.id] ?? 0,
                         worked: history.worked(s, on: h), isHere: h.isCurrent, windowed: windowed)
             }
         }
@@ -131,7 +131,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
 
     /// Who was away may answer a notification about one that's idle by now.
     private func session(_ ids: Set<String>) -> RuntimeSession? {
-        (hosts.flatMap(\.sessions) + hosts.flatMap(\.idle).map(\.session) + inbox.results.map(\.session)).first { !$0.alertIds.isDisjoint(with: ids) }
+        (hosts.flatMap(\.sessions) + hosts.flatMap(\.idle).map(\.session) + inbox.results.map(\.session)).first { !$0.ids.isDisjoint(with: ids) }
     }
 
     func openAlert(_ ids: Set<String>) async -> Bool {
@@ -144,11 +144,11 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     }
 
     /// Whether the user has opened or read a session that needs them. Its card is then no longer yellow, nor in front.
-    func isSeen(_ s: RuntimeSession) -> Bool { inbox.isSeen(s, projects: sources.readings.projectAlerts, now: Date()) }
+    func isSeen(_ s: RuntimeSession) -> Bool { inbox.isSeen(s, projects: sources.readings.projectWaits, now: Date()) }
 
     /// The user will see to it later: like one that was opened, it's no longer a yellow card until it needs them again, or
     /// until some time has passed.
-    func putOff(_ s: RuntimeSession) { note { $0.putOff(s, projects: sources.readings.projectAlerts, now: Date()) } }
+    func putOff(_ s: RuntimeSession) { note { $0.putOff(s, projects: sources.readings.projectWaits, now: Date()) } }
 
     /// The user knows that it's done: it's idle until it finishes something again.
     func putAway(_ s: RuntimeSession) { note { $0.putAway(s) } }
@@ -334,7 +334,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         func worked(_ s: RuntimeSession, _ h: RuntimeHost) -> TimeInterval? { history.worked(s, on: h) ?? made.worked(s.id) }
         func updated(_ inbox: Inbox) -> Inbox {
             var new = inbox
-            new.update(rows, last: lastSeen, projects: sources.readings.projectAlerts, isComplete: !isLoading && agents.hasScanned, now: now, worked: worked)
+            new.update(rows, last: lastSeen, projects: sources.readings.projectWaits, isComplete: !isLoading && agents.hasScanned, now: now, worked: worked)
             return new
         }
         beforeClear = beforeClear.map(updated)

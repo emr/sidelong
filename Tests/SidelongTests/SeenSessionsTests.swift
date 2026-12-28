@@ -4,7 +4,7 @@ import XCTest
 /// A card goes away once its session was opened, and comes back for the next question.
 final class SeenSessionsTests: XCTestCase {
     private let start = utc("2026-01-02T09:00:00Z")
-    private var alerts = ClaudeCloud.Alerts()
+    private var alerts = ClaudeCloud.Waits()
     private var seen = SeenSessions()
 
     private func session(_ source: RuntimeSession.Source, _ id: String = "line", since: Date? = nil,
@@ -35,7 +35,7 @@ final class SeenSessionsTests: XCTestCase {
         open(first)
         XCTAssertTrue(isSeen(first))
         XCTAssertFalse(isSeen(session(.local, "tool", since: start + 4, local: .waiting, start + 4)))
-        seen.remove(first.alertIds)
+        seen.remove(first.ids)
         XCTAssertFalse(isSeen(first), "it went on in between")
     }
 
@@ -69,7 +69,7 @@ final class SeenSessionsTests: XCTestCase {
     /// Between two readings it was answered, worked and stopped at a permission prompt or an error, without a new reply.
     func testStopsForAnotherReason() {
         for (isPrompt, state) in [(true, ClaudeProjectsClient.Thread.State.needsYou), (false, .failed)] {
-            alerts = ClaudeCloud.Alerts()
+            alerts = ClaudeCloud.Waits()
             seen = SeenSessions()
             read(.working, at: start)
             read(.needsYou, at: start + 20)
@@ -92,7 +92,7 @@ final class SeenSessionsTests: XCTestCase {
         read(.needsYou, at: start)
         open(session(.claudeProjects))
         seen.remove(["line"])
-        alerts = ClaudeCloud.Alerts()
+        alerts = ClaudeCloud.Waits()
         read(.needsYou, at: start + 60)
         XCTAssertFalse(isSeen(session(.claudeProjects)))
     }

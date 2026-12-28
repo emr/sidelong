@@ -54,7 +54,7 @@ final class RuntimeSources {
             if !on {
                 projectsTask?.cancel()
                 readings.projectThreads = []
-                readings.projectAlerts = ClaudeCloud.Alerts()
+                readings.projectWaits = ClaudeCloud.Waits()
                 Task { await claudeProjects.forget() }
             }
             readings.isProjectsRead = on
@@ -186,7 +186,7 @@ final class RuntimeSources {
         projectsTask = nil
         let step = ClaudeCloud.next(readings.projectThreads, result)
         readings.projectThreads = step.threads
-        if case .success = result { readings.projectAlerts.update(step.threads, isWhole: step.problem == nil, now: Date()) }
+        if case .success = result { readings.projectWaits.update(step.threads, isWhole: step.problem == nil, now: Date()) }
         failures[RuntimeSession.Source.claudeProjects.rawValue] = step.problem
         readings.isProjectsRead = step.problem == nil
         if step.isBreak { projectsBreak = Date().addingTimeInterval(step.wait) }
@@ -209,7 +209,7 @@ final class RuntimeSources {
     private var hasNewCloudQuestion: Bool {
         guard Date().timeIntervalSince(projectsBreak) > 3600 else { return false }
         return readings.projectThreads.contains { t in
-            guard t.state == .needsYou, !t.isRead, let since = readings.projectAlerts.since[t.id] else { return false }
+            guard t.state == .needsYou, !t.isRead, let since = readings.projectWaits.since[t.id] else { return false }
             return Date().timeIntervalSince(since) < ClaudeCloud.urgentFor
                 && !isSeen([.init(kind: .claudeProjects, id: t.id): since])
         }
