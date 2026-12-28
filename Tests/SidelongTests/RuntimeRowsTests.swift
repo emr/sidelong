@@ -154,7 +154,7 @@ final class RuntimeRowsTests: XCTestCase {
         XCTAssertEqual(rows.hosts, [])
         XCTAssertEqual(rows.forInbox().map(\.id), ["local"], "what runs here is always known")
         _ = readings.copilot.take(.success([]), now: now)
-        readings.isProjectsRead = true
+        readings.canReadProjects = true
         XCTAssertEqual(rows.forInbox().map(\.id), [ClaudeCloud.hostId, CopilotCloud.hostId, "local"], "there's nothing, which isn't the same as unknown")
         readings.snapshot = try snapshot(active: [run("new", "running", in: garden)], earlier: [run("old", "completed", ended: 5, in: garden)])
         let known = rows.forInbox()

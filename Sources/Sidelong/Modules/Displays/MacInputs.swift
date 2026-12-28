@@ -174,7 +174,7 @@ final class MacInputs {
         var new: [InputDevice] = [], silent: [InputDevice] = []
         for d in devices where !touchscreens.contains(Self.place(d)) {
             guard var device = Self.describe(d), !new.contains(where: { $0.id == device.id }) else { continue }
-            serials[device.id] = Self.property(d, kIOHIDSerialNumberKey)
+            serials[device.id] = d.property(kIOHIDSerialNumberKey)
             if device.isReceiver == true {
                 device.unit = device.receiverUnit(serial: serials[device.id] ?? "")
                 if telling.contains(device.id) { device.tells = true }
@@ -243,29 +243,26 @@ final class MacInputs {
         }
     }
 
-    private static func property<T>(_ device: IOHIDDevice, _ key: String) -> T? { IOHIDDeviceGetProperty(device, key as CFString) as? T }
-
     private static func has(_ page: Int, _ usage: Int, _ device: IOHIDDevice) -> Bool {
-        let usages = (property(device, kIOHIDDeviceUsagePairsKey) as [[String: Int]]?) ?? []
+        let usages: [[String: Int]] = device.property(kIOHIDDeviceUsagePairsKey) ?? []
         return usages.contains { $0[kIOHIDDeviceUsagePageKey] == page && $0[kIOHIDDeviceUsageKey] == usage }
     }
 
     /// The parts of one device have the same.
     private static func place(_ device: IOHIDDevice) -> [Int] {
-        [kIOHIDVendorIDKey, kIOHIDProductIDKey, kIOHIDLocationIDKey].map { property(device, $0) ?? 0 }
+        [kIOHIDVendorIDKey, kIOHIDProductIDKey, kIOHIDLocationIDKey].map { device.property($0) ?? 0 }
     }
 
     /// Nil for what isn't a keyboard or mouse that can change computers, such as the Mac's own.
     private static func describe(_ device: IOHIDDevice) -> InputDevice? {
-        func property<T>(_ key: String) -> T? { Self.property(device, key) }
-        let transport: String = property(kIOHIDTransportKey) ?? "", name: String = property(kIOHIDProductKey) ?? ""
+        let transport: String = device.property(kIOHIDTransportKey) ?? "", name: String = device.property(kIOHIDProductKey) ?? ""
         let isBluetooth = transport.hasPrefix("Bluetooth")
-        guard isBluetooth || transport == "USB", property("Built-In") != true, !name.contains("Internal") else { return nil }
-        let vendor: Int = property(kIOHIDVendorIDKey) ?? 0, product: Int = property(kIOHIDProductIDKey) ?? 0
-        let page: Int = property(kIOHIDPrimaryUsagePageKey) ?? 0, bus = isBluetooth ? "bluetooth" : "usb"
+        guard isBluetooth || transport == "USB", device.property("Built-In") != true, !name.contains("Internal") else { return nil }
+        let vendor: Int = device.property(kIOHIDVendorIDKey) ?? 0, product: Int = device.property(kIOHIDProductIDKey) ?? 0
+        let page: Int = device.property(kIOHIDPrimaryUsagePageKey) ?? 0, bus = isBluetooth ? "bluetooth" : "usb"
         // Two of the same model differ in their Bluetooth address, or in the port they're plugged into.
-        let own = isBluetooth ? property(kIOHIDSerialNumberKey) ?? "" : String(property(kIOHIDLocationIDKey) ?? 0)
-        let isMouse = page == kHIDPage_GenericDesktop && property(kIOHIDPrimaryUsageKey) == kHIDUsage_GD_Mouse
+        let own = isBluetooth ? device.property(kIOHIDSerialNumberKey) ?? "" : String(device.property(kIOHIDLocationIDKey) ?? 0)
+        let isMouse = page == kHIDPage_GenericDesktop && device.property(kIOHIDPrimaryUsageKey) == kHIDUsage_GD_Mouse
         let d = InputDevice(id: "\(bus):\(vendor):\(product):\(name):\(InputDevice.hash(own))", kind: .init(named: name) ?? (isMouse ? .mouse : .keyboard),
                             name: name, bus: bus, vendor: vendor, product: product).sorted
         // Of Logitech's other devices, such as headsets, the manager lists some too.

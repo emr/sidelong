@@ -13,8 +13,9 @@ struct RuntimeReadings {
     var orcaReads: [String: Date] = [:]
     var projectThreads: [ClaudeProjectsClient.Thread] = []
     var projectWaits = ClaudeCloud.Waits()
-    /// Claude Projects is on and could be read, so a thread that isn't there is gone.
-    var isProjectsRead = false
+    /// Claude Projects is on, and its last reading had no problem, if there was one yet. Once all sources have been read, a
+    /// thread that isn't there is gone.
+    var canReadProjects = false
     var copilot = CopilotCloud.Followed()
     /// Home folder by Multica daemon or Orca server id, learned from the folders their agents worked in. Kept, so
     /// a machine that's off still has its name.
@@ -120,7 +121,7 @@ struct RuntimeRows {
         }
         if let i = rows.firstIndex(where: { $0.id == ClaudeCloud.hostId }) {
             rows[i].idle += otherThreads
-        } else if readings.isProjectsRead {
+        } else if readings.canReadProjects {
             rows.append(RuntimeHost(id: ClaudeCloud.hostId, name: "", isCloud: true, isOnline: true))
         }
         if readings.copilot.tasks?.isEmpty == true { rows.append(RuntimeHost(id: CopilotCloud.hostId, name: "", isCloud: true, isOnline: true)) }

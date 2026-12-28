@@ -57,7 +57,7 @@ final class RuntimeSources {
                 readings.projectWaits = ClaudeCloud.Waits()
                 Task { await claudeProjects.forget() }
             }
-            readings.isProjectsRead = on
+            readings.canReadProjects = on
             projectsPoll.due = .distantPast
         case .copilotCloud:
             if !on { readings.copilot = CopilotCloud.Followed() }
@@ -188,7 +188,7 @@ final class RuntimeSources {
         readings.projectThreads = step.threads
         if case .success = result { readings.projectWaits.update(step.threads, isWhole: step.problem == nil, now: Date()) }
         failures[RuntimeSession.Source.claudeProjects.rawValue] = step.problem
-        readings.isProjectsRead = step.problem == nil
+        readings.canReadProjects = step.problem == nil
         if step.isBreak { projectsBreak = Date().addingTimeInterval(step.wait) }
         return step.problem == nil && hasNewCloudQuestion ? min(step.wait, ClaudeCloud.activeWait) : step.wait
     }

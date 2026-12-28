@@ -74,9 +74,9 @@ final class KeyboardWatcher {
     private enum Kind { case travelling, staying, mouse }
 
     private static func kind(_ device: IOHIDDevice) -> Kind? {
-        let transport = IOHIDDeviceGetProperty(device, kIOHIDTransportKey as CFString) as? String ?? ""
+        let transport: String = device.property(kIOHIDTransportKey) ?? ""
         guard transport.hasPrefix("Bluetooth") else { return nil }   // not the MacBook's own keyboard
-        let name = IOHIDDeviceGetProperty(device, kIOHIDProductKey as CFString) as? String ?? ""
+        let name: String = device.property(kIOHIDProductKey) ?? ""
         if let n = travellingName, name.contains(n) { return .travelling }
         if let n = stayingName, name.contains(n) { return .staying }
         if let n = mouseName, name.contains(n) { return .mouse }
