@@ -157,8 +157,15 @@ struct Inbox: Equatable {
             let isListed = !r.session.alertIds.isDisjoint(with: there), source = r.session.source
             // Multica and Orca show what's over too.
             r.isThere = isListed || source == .multica || source == .orca
-            // A terminal that was closed, or a thread that's resolved: whoever did that knows.
-            let isGone = isComplete && !isListed && hosts.contains { source == .claudeProjects ? $0.isCloud : source == .local && r.endsWithProcess && $0.isCurrent }
+            // A terminal that was closed, a thread that's resolved, or a task that was archived: whoever did that knows.
+            let isGone = isComplete && !isListed && hosts.contains { h in
+                switch source {
+                case .claudeProjects: h.id == ClaudeCloud.hostId
+                case .copilotCloud: h.id == CopilotCloud.hostId
+                case .local: r.endsWithProcess && h.isCurrent
+                case .multica, .orca: false
+                }
+            }
             return isGone || now.timeIntervalSince(r.end) >= Self.waits ? nil : r
         }
         putAway = putAway.filter { now.timeIntervalSince($0.value) < Self.remembers }
@@ -192,6 +199,7 @@ struct Inbox: Equatable {
         if isIdle, let i = mine.first, end <= results[i].end {
             // What was read from the disk doesn't know which window it's in.
             if results[i].session.local == nil { results[i].session.local = s.local }
+            if results[i].session.url == nil { results[i].session.url = s.url }
             return
         }
         // The user stopped it, or answered or closed what it asked and it did nothing more: they were there.
@@ -208,7 +216,7 @@ struct Inbox: Equatable {
         }
         var session = s
         session.state = .done
-        let result = AgentResult(session: session, host: h.id, endsWithProcess: h.isCurrent && s.local?.pid != nil, end: end, platform: s.platform)
+        let result = AgentResult(session: session, host: h.id, endsWithProcess: h.isCurrent && s.local?.pid != nil && s.local?.isShared == false, end: end, platform: s.platform)
         if let i = mine.first { results[i] = result } else { results.append(result) }
         // Until Orca had been read, its session looked like one of its own.
         for i in mine.dropFirst().reversed() { results.remove(at: i) }
@@ -221,7 +229,9 @@ struct Inbox: Equatable {
         // Another computer doesn't tell when it started. A turn ends seconds after its last word.
         if last == nil, s.isDatedByTool, let local = s.local, end.timeIntervalSince(local.lastActivity ?? .distantPast) >= short { return false }
         // A thread that waits for the user to read it tells so itself, and its turns are seen too late to know how long they took.
-        let isCloud = s.source == .claudeProjects && !s.isDatedByTool, isShort = !s.isFailed && !isCloud && worked.map { $0 < short } ?? false
+        let isCloud = s.source == .claudeProjects && !s.isDatedByTool
+        // Nobody waits in front of a cloud, and Copilot's tasks are read only once a minute.
+        let isShort = !s.isFailed && !isCloud && s.source != .copilotCloud && worked.map { $0 < short } ?? false
         switch last?.what {
         case nil: return !isIdle && !isShort
         case .atRest: return isCloud ? end > last!.end ?? .distantPast : end.timeIntervalSince(last!.at) >= short
@@ -235,8 +245,8 @@ struct Inbox: Equatable {
     /// Those that failed first, then the latest.
     var sorted: [AgentResult] { results.sorted { ($0.session.isFailed ? 1 : 0, $0.end, $0.id) > ($1.session.isFailed ? 1 : 0, $1.end, $1.id) } }
 
-    /// The user turned Claude Projects off.
-    mutating func forgetClaudeProjects() { self = kept }
+    /// The user turned this cloud off.
+    mutating func forget(_ source: RuntimeSession.Source) { self = without(source) }
 
     /// After a restart: without the questions of long ago, which nobody asks anymore.
     func pruned(now: Date) -> Inbox {
@@ -248,12 +258,14 @@ struct Inbox: Equatable {
     }
 
     /// Without what comes from Claude Projects, which never leaves the memory.
-    var kept: Inbox {
+    var kept: Inbox { without(.claudeProjects) }
+
+    private func without(_ source: RuntimeSession.Source) -> Inbox {
         var inbox = self
-        inbox.seen = seen.without(.claudeProjects)
-        inbox.later = later.filter { $0.key.kind != .claudeProjects }
-        inbox.putAway = putAway.filter { $0.key.kind != .claudeProjects }
-        inbox.results = results.filter { $0.session.source != .claudeProjects }
+        inbox.seen = seen.without(source)
+        inbox.later = later.filter { $0.key.kind != source }
+        inbox.putAway = putAway.filter { $0.key.kind != source }
+        inbox.results = results.filter { $0.session.source != source }
         return inbox
     }
 }

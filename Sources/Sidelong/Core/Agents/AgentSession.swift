@@ -22,8 +22,7 @@ struct AgentSession: Identifiable, Equatable, Sendable {
     /// What the transcript says happened last.
     enum LastEvent: Sendable {
         case prompt, thinking, text, tool, toolResult, turnEnd
-        /// The turn ended with an error, because a limit is used up, or because the user stopped it. Only Claude Code's logs
-        /// are read for that.
+        /// The turn ended with an error, because a limit is used up, or because the user stopped it. Not every tool logs that.
         case failed, limited, interrupted
     }
 
@@ -51,11 +50,15 @@ struct AgentSession: Identifiable, Equatable, Sendable {
     let id: String
     let tool: AITool
     var pid: Int32? = nil
+    /// The process has other sessions too, and goes on when this one is closed.
+    var isShared = false
     var sessionId: String? = nil
     /// The id claude.ai knows it by, when it's connected there (Remote Control).
     var bridgeSessionId: String? = nil
     let cwd: String
     let project: String
+    /// What the app that runs it calls its project.
+    var group: String? = nil
     /// The session's name, given by the user or the tool.
     var name: String? = nil
     /// The title generated for the conversation.
@@ -66,6 +69,8 @@ struct AgentSession: Identifiable, Equatable, Sendable {
     var entrypoint: String? = nil
     /// The id the app that runs it gave it, e.g. the Claude desktop app.
     var hostSessionId: String? = nil
+    /// Opens it in the app that runs it.
+    var link: URL? = nil
     /// Executables of the processes it descends from, nearest first, up to launchd or the session that started it.
     /// Empty when it outlived them or its pid isn't known. Filled in by `AgentStore`.
     var ancestors: [String] = []
@@ -73,6 +78,8 @@ struct AgentSession: Identifiable, Equatable, Sendable {
     var isNested = false
     /// When its process started, for one whose id is made from the process id.
     var started: Date? = nil
+    /// It runs on another computer of the workspace.
+    var isElsewhere = false
     let status: Status
     /// When `status` last changed.
     var since: Date? = nil
@@ -82,6 +89,8 @@ struct AgentSession: Identifiable, Equatable, Sendable {
     var needs: String? = nil
     /// The tool call that hasn't returned yet, e.g. "Bash: Build the app".
     var pendingTool: String? = nil
+    /// Why it stopped, if with an error.
+    var failure: String? = nil
     /// While it waits: what exactly it asks. Only for the screen, because a command can hold secrets: it's never saved, sent to
     /// another computer or put in a notification.
     var ask: AgentAsk? = nil

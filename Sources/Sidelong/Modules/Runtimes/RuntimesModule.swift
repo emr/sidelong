@@ -6,7 +6,8 @@ import Combine
 /// paired servers; this account's other AI coding sessions (terminal, IDE, desktop app) come from the tools
 /// themselves (`AgentStore`), and those on the other computers of the workspace from Sidelong's agent there
 /// (`WorkspaceStore`). An account on a machine is one row, whichever of them runs agents there. The threads of the
-/// user's Claude Projects, which run in the cloud, are a row of their own, once turned on.
+/// user's Claude Projects, which run in the cloud, are a row of their own, once turned on, and so are the tasks of GitHub's
+/// Copilot agent (`CopilotCloud`).
 @MainActor
 final class RuntimesModule: ObservableObject, MonitorModule {
     let id = "runtimes"
@@ -32,6 +33,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     @Published private var due: Set<Inbox.Key> = []
     /// Off unless the user turns it on: it sends Claude Code's login to a service that isn't documented.
     @Published private(set) var showsClaudeProjects = UserDefaults.standard.bool(forKey: projectsKey)
+    @Published private(set) var showsCopilotCloud = UserDefaults.standard.object(forKey: copilotKey) as? Bool ?? true
     /// Whether a card offers to turn it on: once, to who is signed in to Claude Code, until they answer.
     @Published private(set) var offersClaudeProjects = false
 
@@ -44,17 +46,18 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     /// How long the start waits for a slow source, and for the workspace's computers, which may be off.
     private static let startLimit: TimeInterval = 8, computersLimit: TimeInterval = 3
     private static let homesKey = "runtimes.homes", projectsKey = "runtimes.claudeProjects", offerKey = "runtimes.claudeProjectsOffered", historyKey = "runtimes.history", inboxKey = "runtimes.inbox"
+    private static let copilotKey = "runtimes.showsCopilotCloud", hadCopilotKey = "runtimes.copilotCloud"
     /// A server that can't be reached for a while usually can be again, without the user.
     private static let patience: TimeInterval = 10 * 60
     private static let projectsName = RuntimeSession.Source.claudeProjects.rawValue
 
-    private let multica = MulticaClient(), orca = OrcaClient(), claudeProjects = ClaudeProjectsClient()
+    private let multica = MulticaClient(), orca = OrcaClient(), claudeProjects = ClaudeProjectsClient(), copilotCloud = CopilotCloud()
     private let agents: AgentStore
     private var localSessions: [AgentSession] = []
     private var agentUpdates: [AnyCancellable] = []
     private var timer: Timer?
     private var startedAt = Date.distantPast
-    private var multicaPoll = Poll(), orcaPoll = Poll(), serverPoll = Poll(), projectsPoll = Poll()
+    private var multicaPoll = Poll(), orcaPoll = Poll(), serverPoll = Poll(), projectsPoll = Poll(), copilotPoll = Poll()
     private var lastFullRead = Date.distantPast, lastServerList = Date.distantPast
     private var snapshot: MulticaClient.Snapshot?
     private var orcaAgents: [OrcaClient.Agent] = []
@@ -66,6 +69,8 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     private var otherChats: [String: [IdleAgent]] = [:]
     private var projectThreads: [ClaudeProjectsClient.Thread] = []
     private var projectAlerts = ClaudeCloud.Alerts()
+    /// Nil until they were read once: without a plan or a login they can't be, which is no problem.
+    private var copilotTasks: [CopilotCloud.Task]?, copilotRead: Date?, copilotFailsSince: Date?
     /// Set after Claude's service asked to wait: no calls until then, not even for the refresh button.
     private var projectsBreak = Date.distantPast
     private var historySaving: Task<Void, Never>?
@@ -106,6 +111,10 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         new.update(hosts, now: Date())
         guard new != history else { return }
         history = new
+        saveHistorySoon()
+    }
+
+    private func saveHistorySoon() {
         guard historySaving == nil else { return }
         // It's a whole week, so not at every change.
         historySaving = Task { [weak self] in
@@ -123,7 +132,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
 
     // MARK: Shell
 
-    /// Without Claude's cloud.
+    /// Without the clouds of Claude and GitHub.
     var machines: [RuntimeHost] { hosts.filter { !$0.isCloud } }
     /// Agents waiting for you, so they're seen from anywhere.
     var menuBarText: String? {
@@ -269,10 +278,11 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         let minAge: TimeInterval = reason == .user ? 0 : 5
         func hurry(_ p: inout Poll) { if Date().timeIntervalSince(p.last) >= minAge { p.due = .distantPast } }
         hurry(&multicaPoll); hurry(&orcaPoll); hurry(&serverPoll)
-        // Claude's service is asked less often: a window that comes to the front doesn't shorten the wait after an error.
+        // Services in the cloud are asked less often: a window that comes to the front doesn't shorten the wait after an error.
         if reason == .user || failures[Self.projectsName] == nil && Date().timeIntervalSince(projectsPoll.last) >= 60 {
             projectsPoll.due = .distantPast
         }
+        if reason == .user || copilotTasks != nil && Date().timeIntervalSince(copilotPoll.last) >= 60 { copilotPoll.due = .distantPast }
         if timer != nil { pollIfDue(); agents.scan() }
     }
 
@@ -283,15 +293,32 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         UserDefaults.standard.set(on, forKey: Self.projectsKey)
         if !on {
             projectsTask?.cancel()
-            inbox.forgetClaudeProjects()
+            inbox.forget(.claudeProjects)
             beforeClear = nil
             projectThreads = []
             projectAlerts = ClaudeCloud.Alerts()
             failures[Self.projectsName] = nil
-            history.forgetClaudeProjects()
+            history.forget(.claudeProjects)
             Task { await claudeProjects.forget() }
         }
         projectsPoll.due = .distantPast
+        if timer != nil { pollIfDue() }
+        rebuild()
+    }
+
+    func setShowsCopilotCloud(_ on: Bool) {
+        guard on != showsCopilotCloud else { return }
+        showsCopilotCloud = on
+        UserDefaults.standard.set(on, forKey: Self.copilotKey)
+        if !on {
+            inbox.forget(.copilotCloud)
+            beforeClear = nil
+            copilotTasks = nil; copilotFailsSince = nil
+            failures[RuntimeSession.Source.copilotCloud.rawValue] = nil
+            history.forget(.copilotCloud)
+            saveHistorySoon()
+        }
+        copilotPoll.due = .distantPast
         if timer != nil { pollIfDue() }
         rebuild()
     }
@@ -317,6 +344,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         run(\.orcaPoll) { await $0.readOrca() }
         run(\.serverPoll) { await $0.readOrcaServers() }
         run(\.projectsPoll) { await $0.readProjects() }
+        run(\.copilotPoll) { await $0.readCopilotTasks() }
         updateLoading()
         let due = inbox.due(now: Date())
         if due != self.due { self.due = due }
@@ -346,6 +374,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
             workspace.agents[c.id].map { !$0.tools.isEmpty || !$0.sessions.isEmpty } ?? false
         }
         let isRead = agents.hasScanned && [multicaPoll, orcaPoll, serverPoll, projectsPoll].allSatisfy(\.hasRun)
+            && (copilotPoll.hasRun || !UserDefaults.standard.bool(forKey: Self.hadCopilotKey))
             && (haveComputersTold || age >= Self.computersLimit)
         if isRead || age >= Self.startLimit {
             isLoading = false
@@ -436,6 +465,27 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         return step.problem == nil && hasNewCloudQuestion ? min(step.wait, ClaudeCloud.activeWait) : step.wait
     }
 
+    private func readCopilotTasks() async -> TimeInterval {
+        guard showsCopilotCloud, CopilotCloud.toolPath != nil else { return 300 }
+        do {
+            let tasks = try await copilotCloud.tasks()
+            guard showsCopilotCloud else { return 300 }     // turned off meanwhile
+            copilotTasks = tasks; copilotRead = Date(); copilotFailsSince = nil
+            UserDefaults.standard.set(!tasks.isEmpty, forKey: Self.hadCopilotKey)
+            failures[RuntimeSession.Source.copilotCloud.rawValue] = nil
+            return CopilotCloud.wait(after: tasks)
+        } catch {
+            guard showsCopilotCloud else { return 300 }
+            let since = copilotFailsSince ?? Date(), problem = error.localizedDescription
+            copilotFailsSince = since
+            // What it read is too old by now.
+            if Date().timeIntervalSince(since) > 3600 { copilotTasks = nil }
+            let isShown = copilotTasks?.isEmpty == false && !problem.contains("error connecting")
+            failures[RuntimeSession.Source.copilotCloud.rawValue] = isShown ? problem : nil
+            return copilotTasks == nil && CopilotCloud.isRefused(error) ? 30 * 60 : 5 * 60
+        }
+    }
+
     /// A thread asked something in the last minutes that the user hasn't seen. Not for an hour after the service asked for a
     /// break.
     private var hasNewCloudQuestion: Bool {
@@ -504,7 +554,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
             rows[i].computer = c.id
             add(agent.sessions, to: &rows[i])
         }
-        if let host = cloud.host { rows.append(host) }
+        rows += [cloud.host, copilotTasks.flatMap { CopilotCloud.row($0, now: Date()) }].compactMap { $0 }
         for i in rows.indices {
             rows[i].sessions.sort {
                 $0.state != $1.state ? $0.state.rawValue < $1.state.rawValue
@@ -531,11 +581,12 @@ final class RuntimesModule: ObservableObject, MonitorModule {
             rows[i].sessions += earlierRuns(on: rows[i].id)
             rows[i].idle += otherChats[rows[i].id] ?? []
         }
-        if let i = rows.firstIndex(where: \.isCloud) {
+        if let i = rows.firstIndex(where: { $0.id == ClaudeCloud.hostId }) {
             rows[i].idle += otherThreads
         } else if showsClaudeProjects, failures[Self.projectsName] == nil {
-            rows.append(RuntimeHost(id: "claude-cloud", name: "", isCloud: true, isOnline: true))
+            rows.append(RuntimeHost(id: ClaudeCloud.hostId, name: "", isCloud: true, isOnline: true))
         }
+        if copilotTasks?.isEmpty == true { rows.append(RuntimeHost(id: CopilotCloud.hostId, name: "", isCloud: true, isOnline: true)) }
         if !rows.contains(where: \.isCurrent) { rows.append(RuntimeHost(id: "local", name: "", isCurrent: true, isOnline: true)) }
         let now = Date()
         let runs = snapshot.map { Dictionary(($0.ended + $0.earlier).map { ($0.run.id, $0.run) }) { a, _ in a } } ?? [:]
@@ -559,6 +610,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
             if case .agents(let agents) = state { for a in agents { times[a.id] = orcaReads[server] } }
         }
         for t in projectThreads { times[t.id] = projectAlerts.read }
+        for t in copilotTasks ?? [] { times[CopilotCloud.lineId(t)] = copilotRead }
         return times
     }
 
@@ -654,6 +706,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     private static func launcher(of s: AgentSession) -> RuntimeSession.Source? {
         if s.isNested { return .local }
         if s.entrypoint == "orca" { return .orca }
+        if [CodexTranscripts.chatGPT, CursorTranscripts.app].contains(s.entrypoint) { return .local }
         for path in s.ancestors {
             // Also on the other computers: "…\\Orca.exe", or "orca" in an AppImage.
             let name = path.split { $0 == "/" || $0 == "\\" }.last?.lowercased() ?? ""
@@ -699,6 +752,9 @@ final class RuntimesModule: ObservableObject, MonitorModule {
                 } else if state == .needsYou {
                     // Both say it needs you, but only the tool says what for.
                     row.sessions[i].activity = s.headline
+                } else if state == .done, row.sessions[i].state == .done, let failure = s.failure {
+                    // Neither tells that it stopped with an error.
+                    row.sessions[i].activity = failure
                 } else if state == .done || state == nil, row.sessions[i].state == .done, row.sessions[i].activity == nil {
                     row.sessions[i].activity = s.lastReply
                 }
@@ -716,12 +772,12 @@ final class RuntimesModule: ObservableObject, MonitorModule {
             // Multica keeps a finished run's process for a while, and lists its agent as idle itself. So does Orca with a bot's chats.
             if launcher == .multica, s.status == .idle, snapshot != nil { continue }
             if launcher == .orca, state == nil, chatFolders.contains(where: { isIn($0, s) }) { continue }
-            let title = s.title ?? s.name, starter = launcher == .local ? nil : launcher
+            let name = s.group ?? s.project, title = s.title ?? s.name, starter = launcher == .local ? nil : launcher
             if let state {
-                row.sessions.append(RuntimeSession(id: s.id, source: .local, agent: s.project, launcher: starter, title: title, state: state,
+                row.sessions.append(RuntimeSession(id: s.id, source: .local, agent: name, launcher: starter, title: title, state: state,
                                                    since: s.since, activity: s.headline, folder: s.cwd, local: s))
             } else if launcher == .local || !idleFolders.contains(where: { isIn($0, s) }) {
-                row.idle.append(IdleAgent(id: s.id, name: s.project, title: title, source: .local, launcher: starter, folder: s.cwd, lastActive: s.since,
+                row.idle.append(IdleAgent(id: s.id, name: name, title: title, source: .local, launcher: starter, folder: s.cwd, lastActive: s.since,
                                           local: s))
             }
         }

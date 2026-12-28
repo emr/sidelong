@@ -30,10 +30,12 @@ struct ProcessTable: Sendable {
     }
 
     /// The process exists and (when known) started no later than the session did, so a reused pid doesn't count.
-    func isAlive(_ pid: Int32, startedAt: Date?) -> Bool {
-        guard let p = byPid[pid] else { return false }
-        guard let startedAt else { return true }
-        return p.start <= startedAt.addingTimeInterval(5)
+    func isAlive(_ pid: Int32, startedAt: Date?) -> Bool { start(of: pid, sessionFrom: startedAt) != nil }
+
+    /// When the process started; nil when it isn't alive.
+    func start(of pid: Int32, sessionFrom: Date?) -> Date? {
+        guard let p = byPid[pid], p.start <= sessionFrom?.addingTimeInterval(5) ?? .distantFuture else { return nil }
+        return p.start
     }
 
     /// The processes `pid` started itself.

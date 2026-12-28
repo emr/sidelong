@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,10 +17,25 @@ import (
 // object is JSON whose shape other programs decide, read leniently. As in Sidelong's Core/JSON.swift.
 type object map[string]any
 
-func (o object) str(key string) string     { s, _ := o[key].(string); return s }
-func (o object) obj(key string) object     { m, _ := o[key].(map[string]any); return m }
-func (o object) boolean(key string) bool   { b, _ := o[key].(bool); return b }
-func (o object) objs(key string) []object  { return objects(o[key]) }
+func (o object) str(key string) string    { s, _ := o[key].(string); return s }
+func (o object) obj(key string) object    { m, _ := o[key].(map[string]any); return m }
+func (o object) boolean(key string) bool  { b, _ := o[key].(bool); return b }
+func (o object) objs(key string) []object { return objects(o[key]) }
+
+// whole is a whole number, such as an id; 0 when it's none or too large.
+func (o object) whole(key string) int32 {
+	switch n := o[key].(type) {
+	case float64:
+		if n == float64(int32(n)) {
+			return int32(n)
+		}
+	case int64:
+		if n == int64(int32(n)) {
+			return int32(n)
+		}
+	}
+	return 0
+}
 func (o object) time(key string) time.Time { return parseTime(o[key]) }
 
 func objects(v any) (out []object) {
@@ -76,32 +92,41 @@ func lines(data []byte, body func(object), markers ...string) {
 
 // ends returns the first `head` and last `tail` bytes of a file, cut to whole lines; all of it when it's small.
 func ends(path string, head, tail int64) (start, end []byte, ok bool) {
+	start, end, _, ok = endsFrom(path, head, tail)
+	return start, end, ok
+}
+
+// endsFrom also says where the end begins.
+func endsFrom(path string, head, tail int64) (start, end []byte, from int64, ok bool) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, nil, false
+		return nil, nil, 0, false
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return nil, nil, false
+		return nil, nil, 0, false
 	}
 	size := info.Size()
 	if size <= head+tail {
 		all, err := io.ReadAll(f)
-		return all, all, err == nil
+		return all, all, 0, err == nil
 	}
 	start, end = make([]byte, head), make([]byte, tail)
 	if _, err := f.ReadAt(start, 0); err != nil {
-		return nil, nil, false
+		return nil, nil, 0, false
 	}
 	n, err := f.ReadAt(end, size-tail)
 	if err != nil && err != io.EOF {
-		return nil, nil, false
+		return nil, nil, 0, false
 	}
 	end = end[:n]
 	start = start[:max(bytes.LastIndexByte(start, '\n'), 0)]
 	_, end, _ = bytes.Cut(end, []byte{'\n'})
-	return start, end, true
+	if len(end) == 0 && tail < 16<<20 { // the last line can be longer than that, for example with a picture in it
+		return endsFrom(path, head, tail*4)
+	}
+	return start, end, size - tail + int64(n-len(end)), true
 }
 
 // parseTime reads ISO 8601 text (without a zone it's UTC), or seconds or milliseconds since 1970.
@@ -237,6 +262,21 @@ func walk(root string, include func(path string) bool) (found []string) {
 		return nil
 	})
 	return found
+}
+
+// uriPath: "file:///home/me/a%20b/" is /home/me/a b, and "file:///c:/work" is c:\work.
+func uriPath(text string) string {
+	u, err := url.Parse(text)
+	if err != nil {
+		return ""
+	}
+	if path := strings.TrimSuffix(u.Path, "/"); path != "" && !strings.HasSuffix(path, ":") {
+		u.Path = path
+	}
+	if len(u.Path) > 2 && u.Path[2] == ':' {
+		return filepath.FromSlash(u.Path[1:])
+	}
+	return u.Path
 }
 
 func exists(path string) bool { _, err := os.Stat(path); return err == nil }

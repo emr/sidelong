@@ -303,7 +303,11 @@ final class AgentHistoryTests: XCTestCase {
         XCTAssertEqual(past(done).last?.said, "It ticks.")
         XCTAssertEqual(history.finished, AgentHistory())
         see(session(.running, since: at(7), id: "b"), now: at(8))
-        history.forgetClaudeProjects()
+        history.forget(.claudeProjects)
+        XCTAssertEqual(history.gone(besides: []).map(\.agent.ids), [["b"]], "turned off")
+        see(session(.done, since: at(9), id: "b"), session(.running, since: at(9), id: "\(CopilotCloud.hostId):t1", source: .copilotCloud), now: at(10))
+        XCTAssertEqual(history.gone(besides: []).count, 2)
+        history.forget(.copilotCloud)
         XCTAssertEqual(history.gone(besides: []).map(\.agent.ids), [["b"]], "turned off")
     }
 }

@@ -3,25 +3,29 @@ import Foundation
 /// What runs agents, as the user knows it. Each has a card of its own.
 enum AgentPlatform: Hashable, Sendable, Identifiable {
     case claudeProjects, multica, orca
+    /// The Codex and Work threads of the ChatGPT app on a computer, by project. Its chats and their projects are only on the web.
+    case chatGPT
     /// A coding tool that something else than Multica or Orca started, such as a terminal.
     case tool(AITool)
 
-    init(_ source: RuntimeSession.Source, tool: AITool?) {
+    init(_ source: RuntimeSession.Source, session: AgentSession?) {
         self = switch source {
         case .claudeProjects: .claudeProjects
         case .multica: .multica
         case .orca: .orca
-        case .local: .tool(tool ?? .claudeCode)
+        case .copilotCloud: .tool(.copilot)
+        case .local: session?.entrypoint == CodexTranscripts.chatGPT ? .chatGPT : .tool(session?.tool ?? .claudeCode)
         }
     }
 
-    static let all = [claudeProjects, multica, orca] + AITool.all.map(tool)
+    static let all = [claudeProjects, multica, orca, chatGPT] + AITool.all.map(tool)
 
     var id: String {
         switch self {
         case .claudeProjects: "claude-projects"
         case .multica: "multica"
         case .orca: "orca"
+        case .chatGPT: "chatgpt"
         case .tool(let tool): tool.id
         }
     }
@@ -31,6 +35,7 @@ enum AgentPlatform: Hashable, Sendable, Identifiable {
         case .claudeProjects: RuntimeSession.Source.claudeProjects.rawValue
         case .multica: RuntimeSession.Source.multica.rawValue
         case .orca: RuntimeSession.Source.orca.rawValue
+        case .chatGPT: "ChatGPT"
         case .tool(let tool): tool.name
         }
     }

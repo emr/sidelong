@@ -286,7 +286,7 @@ final class InboxTests: XCTestCase {
     }
 
     func testAThreadThatWasReadHasNoResult() {
-        var cloud = RuntimeHost(id: "cloud", name: "Claude cloud", isCloud: true, isOnline: true)
+        var cloud = RuntimeHost(id: ClaudeCloud.hostId, name: "Claude cloud", isCloud: true, isOnline: true)
         cloud.sessions = [session("t", .done, 1, source: .claudeProjects), session("u", .done, 1, source: .claudeProjects), session("v", .done, 1, source: .claudeProjects)]
         see([cloud], at: 2)
         XCTAssertEqual(Set(ids), ["t", "u", "v"])
@@ -296,10 +296,47 @@ final class InboxTests: XCTestCase {
         XCTAssertEqual(ids, [], "and v was resolved")
     }
 
+    func testATaskOfCopilotsCloud() throws {
+        func row(_ state: CopilotCloud.Task.State, _ minutes: Double, at now: Double) -> [RuntimeHost] {
+            [CopilotCloud.row([.init(id: "t", title: "Water it", repository: "atlas-web", state: state, started: nil, updated: start + minutes * 60,
+                                     url: URL(string: "https://github.com/me/atlas-web/tasks/t"))], now: start + now * 60)!]
+        }
+        let id = "copilot-cloud:t"
+        see(row(.working, 0, at: 1), at: 1)
+        see(row(.done, 1.5, at: 2), at: 2, worked: 30)
+        XCTAssertEqual(ids, [id], "nobody waited for it, however short it was")
+        inbox = try JSONDecoder().decode(Inbox.self, from: JSONEncoder().encode(inbox.kept))
+        see(row(.done, 1.5, at: 40), at: 40)
+        XCTAssertEqual(ids, [id], "over a restart too")
+        XCTAssertEqual(inbox.results.first?.session.url?.path, "/me/atlas-web/tasks/t", "and it can be opened")
+        // Its list was read five minutes before the dashboard was made, and the task went on in between.
+        inbox.putAway(try XCTUnwrap(inbox.results.first).session)
+        see(row(.done, 1.5, at: 50), at: 50, read: [id: start + 45 * 60])
+        see(row(.done, 48, at: 50.1), at: 50.1, read: [id: start + 50 * 60])
+        XCTAssertEqual(ids, [id])
+        // Another cloud that has been read says nothing about it.
+        see([RuntimeHost(id: ClaudeCloud.hostId, name: "", isCloud: true, isOnline: true)], at: 51)
+        XCTAssertEqual(ids, [id])
+        see([RuntimeHost(id: CopilotCloud.hostId, name: "", isCloud: true, isOnline: true)], at: 52)
+        XCTAssertEqual(ids, [], "archived")
+        see(row(.working, 60, at: 60), at: 60)
+        see(row(.stopped, 70, at: 70), at: 70)
+        XCTAssertEqual(ids, [], "the user stopped it")
+        see(row(.done, 80, at: 80), at: 80)
+        XCTAssertEqual(ids, [id])
+        see(row(.working, 90, at: 90), at: 90)
+        see(row(.failed, 91, at: 130), at: 130)
+        XCTAssertEqual(ids, [id])
+        XCTAssertEqual(inbox.results.first?.session.isFailed, true, "also when it's seen late")
+        XCTAssertEqual(inbox.results.first?.session.activity, "Stopped with an error")
+        inbox.forget(.copilotCloud)
+        XCTAssertEqual(inbox, Inbox(), "turned off")
+    }
+
     // MARK: Kept
 
     func testWhatIsKeptOverARestart() throws {
-        var cloud = RuntimeHost(id: "cloud", name: "Claude cloud", isCloud: true, isOnline: true)
+        var cloud = RuntimeHost(id: ClaudeCloud.hostId, name: "Claude cloud", isCloud: true, isOnline: true)
         cloud.sessions = [session("secret", .done, 1, source: .claudeProjects), session("asks", .needsYou, 1, source: .claudeProjects)]
         see(mac([session("a", .done, 1), session("b", .done, 2, isFailed: true), session("c", .needsYou)]) + [cloud], at: 3)
         inbox.putAway(session("a", .done, 1))
@@ -325,6 +362,20 @@ final class InboxTests: XCTestCase {
         see(mac([], idle: [IdleAgent(id: "a", name: "atlas", source: .local, lastActive: start + 60, local: local)]), at: 45)
         XCTAssertEqual(ids, ["a"])
         XCTAssertEqual(inbox.results.first?.session.local?.pid, 7)
+    }
+
+    /// An editor's server runs all its sessions: one that's no longer listed wasn't closed by the user.
+    func testASessionOfASharedProcessIsntClosedWithIt() {
+        func done(_ id: String, isShared: Bool) -> RuntimeSession {
+            var s = session(id, .done, 1)
+            s.local = AgentSession(id: id, tool: .codex, pid: 7, isShared: isShared, cwd: "", project: "", status: .idle)
+            return s
+        }
+        see(mac([session("a", .running), session("b", .running)]), at: 0)
+        see(mac([done("a", isShared: true), done("b", isShared: false)]), at: 1)
+        XCTAssertEqual(ids.sorted(), ["a", "b"])
+        see(mac([]), at: 40)
+        XCTAssertEqual(ids, ["a"])
     }
 
     func testQuestionsOfLongAgoAreForgotten() {

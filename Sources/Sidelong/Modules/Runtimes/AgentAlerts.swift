@@ -15,7 +15,7 @@ extension RuntimeSession {
         case .done where isFailed, .background where isFailed:
             // Its time changes too when the user opens and closes a dialog.
             if hasFailed, worked == nil { return nil }
-            (kind, body) = (.problem, hasFailed ? lastWords ?? "Stopped with an error" : "Stopped with an error")
+            (kind, body) = (.problem, (hasFailed ? lastWords : source == .copilotCloud ? activity : nil) ?? "Stopped with an error")
         case .done, .background:
             // Without an app it may be what the user has in front of them.
             guard let worked, worked >= Self.longWork, isSurelyDone, app != nil || !isHere else { return nil }
@@ -46,6 +46,7 @@ extension RuntimeSession {
         // The threads are read once a minute while something goes on there, unless the service has a problem.
         case .claudeProjects: return .init(apps: apps.union([SessionWindow.claudeApp]), isUsual: true, headStart: max(60, delay) + 30)
         case .multica, .orca: return .init(apps: apps, isUsual: true)
+        case .chatGPT: return .init(apps: apps, isUsual: isHere)
         case .tool:
             // What's done on this Mac, the Claude app only adds to Notification Center, without a banner.
             if isNews { apps.remove(SessionWindow.claudeApp) }

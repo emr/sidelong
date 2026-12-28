@@ -41,6 +41,7 @@ enum ClaudeCloud {
         }
     }
 
+    static let hostId = "claude-cloud"
     static let errorWait: TimeInterval = 5 * 60
     /// While a thread works, or a question just came up that the user may be reading.
     static let activeWait: TimeInterval = 20
@@ -80,7 +81,7 @@ enum ClaudeCloud {
     static func row(_ threads: [ClaudeProjectsClient.Thread], sessions: [AgentSession],
                     now: Date) -> (host: RuntimeHost?, merged: Set<String>, others: [IdleAgent]) {
         guard !threads.isEmpty else { return (nil, [], []) }
-        var host = RuntimeHost(id: "claude-cloud", name: "Claude cloud", isCloud: true, isOnline: true)
+        var host = RuntimeHost(id: hostId, name: "Claude cloud", isCloud: true, isOnline: true)
         var merged = Set<String>(), idle: [String: Int] = [:], others: [IdleAgent] = []
         for t in threads.sorted(by: { ($0.since ?? .distantPast) > ($1.since ?? .distantPast) }) {
             let local = sessions.first { s in s.bridgeSessionId.map { t.sessions.contains(ClaudeProjectsClient.bareId($0)) } ?? false }

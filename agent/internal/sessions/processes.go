@@ -17,8 +17,25 @@ type process struct {
 	name        string // what it's called: for a script, the script's name rather than that of node or python
 	exe         string
 	started     time.Time
-	cwd         string // only filled in by tools()
+	// Only filled in by tools():
+	cwd      string
+	kind     kind
+	isRun    bool    // it works on one prompt and ends, such as `codex exec`
+	programs []int32 // the programs it started, if it's their launcher
 }
+
+// kind: a process in a terminal has one session. A server has those of the app that started it, of any folder, and a daemon
+// those of whatever connects to it, such as the tool in a terminal. An app has the ones that say they're of it.
+type kind int
+
+const (
+	oneSession kind = iota
+	server
+	daemon
+	app
+)
+
+func (p process) has(pid int32) bool { return p.pid == pid || slices.Contains(p.programs, pid) }
 
 // processes is a snapshot of the running programs. What's known of a process is kept while it runs.
 type processes struct {
@@ -54,6 +71,9 @@ func look(pid int32) process {
 	out.parent, _ = h.Ppid()
 	out.exe, _ = h.Exe()
 	out.name, _ = h.Name()
+	if out.name == "MainThread" { // what newer versions of Node call themselves on Linux, also inside a program of its own
+		out.name = base(out.exe)
+	}
 	if at, err := h.CreateTime(); err == nil {
 		out.started = time.UnixMilli(at)
 	}
@@ -71,7 +91,8 @@ func interpreter(name string) bool {
 	return name == "node" || name == "bun" || name == "deno" || strings.HasPrefix(name, "python")
 }
 
-// scriptName: "/usr/bin/gemini" is "gemini", ".../node_modules/@acme/tool/dist/index.js" is "tool".
+// scriptName: "/usr/bin/gemini" is "gemini", ".../node_modules/@acme/tool/dist/index.js" is "tool". Oh My Pi's package is called
+// as Pi's is.
 func scriptName(program string, arguments []string) string {
 	if len(arguments) == 0 {
 		return program
@@ -92,6 +113,9 @@ func scriptName(program string, arguments []string) string {
 			case ".js", ".mjs", ".cjs", ".py", ".ts":
 				last = strings.TrimSuffix(last, ext)
 			}
+			if last == "pi-coding-agent" && slices.Contains(parts, "@oh-my-pi") {
+				return "omp"
+			}
 			if !slices.Contains(generic, last) || len(parts) == 1 {
 				return strings.ToLower(last)
 			}
@@ -104,31 +128,74 @@ func scriptName(program string, arguments []string) string {
 // alive: the process exists and started no later than the session did, so a reused pid doesn't count.
 func (p *processes) alive(pid int32, started time.Time) bool {
 	found, ok := p.byPID[pid]
-	return ok && (started.IsZero() || found.started.IsZero() || !found.started.After(started.Add(5*time.Second)))
+	return ok && found.runs(started)
+}
+
+func (p process) runs(session time.Time) bool {
+	return session.IsZero() || p.started.IsZero() || !p.started.After(session.Add(5*time.Second))
 }
 
 // tools returns the processes of the tool whose command is called one of `names`. A launcher and the program it starts
-// count once.
-func (p *processes) tools(names []string) (found []process) {
-	hits := map[int32]bool{}
+// count once. One with an argument of `servers` is a server, one with an argument of `runs` a single run.
+func (p *processes) tools(names, servers, runs []string) (found []process) {
+	hits, isRun := map[int32]bool{}, map[int32]bool{} // the first says whether it's a server
 	for pid, x := range p.byPID {
 		if slices.Contains(names, x.name) {
-			hits[pid] = true
+			hits[pid] = false
+			if len(servers)+len(runs) > 0 {
+				arguments, _ := (&ps.Process{Pid: pid}).CmdlineSlice()
+				if len(arguments) > 0 && base(arguments[0]) == "codex-linux-sandbox" { // Codex, for a command that it runs
+					delete(hits, pid)
+					continue
+				}
+				hits[pid] = slices.ContainsFunc(arguments, func(a string) bool { return slices.Contains(servers, a) })
+				isRun[pid] = slices.ContainsFunc(arguments, func(a string) bool { return slices.Contains(runs, a) })
+			}
 		}
 	}
-	for pid := range hits {
+	found = p.grouped(hits, func(pid int32) string {
+		cwd, _ := (&ps.Process{Pid: pid}).Cwd()
+		return trimFolder(cwd)
+	})
+	for i := range found {
+		found[i].isRun = isRun[found[i].pid]
+	}
+	return found
+}
+
+func (p *processes) grouped(hits map[int32]bool, folder func(int32) string) (found []process) {
+	for pid, serves := range hits {
 		x := p.byPID[pid]
-		if hits[x.parent] {
-			continue
+		by, started := hits[x.parent]
+		if started && by == serves {
+			continue // of a launcher
 		}
 		// Other users' processes don't tell their folder.
-		if cwd, err := (&ps.Process{Pid: pid}).Cwd(); err == nil && cwd != "" {
-			x.cwd = trimFolder(cwd)
-			found = append(found, x)
+		if x.cwd = folder(pid); x.cwd == "" {
+			continue
 		}
+		if serves {
+			x.kind = server
+			if started || p.isOrphan(x) { // the first one in a terminal starts the daemon
+				x.kind = daemon
+			}
+		}
+		for other, too := range hits {
+			if p.byPID[other].parent == pid && too == serves {
+				x.programs = append(x.programs, other)
+			}
+		}
+		found = append(found, x)
 	}
 	slices.SortFunc(found, func(a, b process) int { return int(a.pid - b.pid) })
 	return found
+}
+
+// isOrphan: what started it is gone. On Linux systemd then takes its place, and on Windows maybe a newer process with the
+// same number.
+func (p *processes) isOrphan(x process) bool {
+	parent, ok := p.byPID[x.parent]
+	return !ok || x.parent <= 1 || parent.name == "systemd" || parent.started.After(x.started)
 }
 
 // trimFolder drops the backslash that Windows adds: "C:\work\" is "C:\work".
@@ -207,15 +274,23 @@ func Installed() []string {
 		{"Claude Desktop", []string{at(roaming, "Claude"), at(local, "AnthropicClaude"), at(h, ".config/Claude")}},
 		{"Codex", []string{at(h, ".codex/sessions")}},
 		{"Gemini CLI", []string{at(h, ".gemini/tmp")}},
-		{"Copilot CLI", []string{at(h, ".copilot/session-state")}},
+		{"Copilot", []string{at(h, ".copilot/session-state")}},
 		{"Cursor", []string{at(roaming, "Cursor"), at(h, ".config/Cursor")}},
 		{"OpenCode", []string{dataFolder("opencode")}},
-		{"Grok Build", []string{at(h, ".grok/sessions")}},
+		{"Grok Build", []string{at(h, ".grok/sessions"), at(h, ".grok/agent-host")}},
 		{"Qwen Code", []string{at(h, ".qwen/projects")}},
 		{"Amp", []string{dataFolder("amp")}},
 		{"Droid", []string{at(h, ".factory/sessions")}},
 		{"Goose", []string{gooseFolder()}},
 		{"Kimi Code", []string{at(h, ".kimi-code")}},
+		{"Kilo Code", []string{dataFolder("kilo")}},
+		{"Cline", []string{at(h, ".cline/data")}},
+		{"Pi", []string{at(h, ".pi/agent")}},
+		{"Oh My Pi", []string{at(h, ".omp/agent")}},
+		{"Auggie", []string{at(h, ".augment/sessions-v2")}},
+		{"Devin", []string{devinFolder()}},
+		{"Mistral Vibe", []string{at(h, ".vibe/logs")}},
+		{"Antigravity", []string{at(h, ".gemini/antigravity-cli")}},
 		{"Multica", []string{at(h, ".multica")}},
 		{"Orca", []string{at(roaming, "Orca"), at(roaming, "orca"), at(h, ".config/Orca"), at(h, ".config/orca"), at(h, ".orca")}},
 	}

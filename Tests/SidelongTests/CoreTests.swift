@@ -28,6 +28,10 @@ final class CoreTests: XCTestCase {
         JSONFile.lines(ends.tail) { last.append($0.count("n")) }
         XCTAssertEqual(first, [0, 1, 2])
         XCTAssertEqual(last, [98, 99])
+        let end = try XCTUnwrap(JSONFile.ends(file, head: 0, tail: 25))
+        XCTAssertEqual(end.head.count, 0)
+        XCTAssertEqual(end.tail, ends.tail)
+        XCTAssertEqual(JSONFile.ends(file, head: 0, tail: 4).map { String(decoding: $0.tail, as: UTF8.self) }, #"{"n":99}"#, "at least the last line")
     }
 
     func testOpenAICost() {

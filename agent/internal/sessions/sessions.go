@@ -20,6 +20,7 @@ type Session struct {
 	Title        string    `json:"title,omitempty"`
 	Kind         string    `json:"kind,omitempty"`
 	Entrypoint   string    `json:"entrypoint,omitempty"`
+	Group        string    `json:"group,omitempty"`     // its project, as the app that runs it calls it
 	Ancestors    []string  `json:"ancestors,omitempty"` // programs it descends from, nearest first
 	Nested       bool      `json:"isNested,omitempty"`  // another session started it
 	Status       string    `json:"status"`              // waiting, busy, shell or idle
@@ -27,6 +28,7 @@ type Session struct {
 	WaitingFor   string    `json:"waitingFor,omitempty"`
 	Needs        string    `json:"needs,omitempty"`
 	PendingTool  string    `json:"pendingTool,omitempty"`
+	Failure      string    `json:"failure,omitempty"` // why it stopped, if with an error
 	Background   string    `json:"background,omitempty"`
 	LastEvent    string    `json:"lastEvent,omitempty"`
 	LastPrompt   string    `json:"lastPrompt,omitempty"`

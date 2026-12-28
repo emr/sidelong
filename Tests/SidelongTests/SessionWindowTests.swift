@@ -50,6 +50,7 @@ final class SessionWindowTests: XCTestCase {
         XCTAssertNil(target(["/Applications/Helper.app"]))
         XCTAssertEqual(target(["/Users/me/Library/Application Support/orca/Orca Agents.app"]), .appWithId("com.stablyai.orca"))
         XCTAssertEqual(target([], entrypoint: "orca"), .appWithId("com.stablyai.orca"))
+        XCTAssertEqual(target([], entrypoint: CursorTranscripts.app), .appWithId("com.todesktop.230313mzl4w4u92"))
         XCTAssertEqual(target([warp.path], source: .orca, entrypoint: nil), .appWithId("com.stablyai.orca"))
         XCTAssertEqual(target([], source: .multica), .appWithId("ai.multica.desktop"))
         XCTAssertEqual(target([editor.path], source: .multica), .app(path: editor.path))
@@ -82,6 +83,11 @@ final class SessionWindowTests: XCTestCase {
         XCTAssertTrue(SessionWindow.isKnown(for: session(.local, pid: 1)))
         XCTAssertFalse(SessionWindow.isKnown(for: session(.local)))
         XCTAssertTrue(SessionWindow.isKnown(for: session(.orca)))
+        var inCursor = session(.local)
+        inCursor.local?.entrypoint = CursorTranscripts.app
+        XCTAssertTrue(SessionWindow.isKnown(for: inCursor))
+        inCursor.local?.isElsewhere = true
+        XCTAssertFalse(SessionWindow.isKnown(for: inCursor), "it's in the Cursor of another computer")
         XCTAssertFalse(SessionWindow.isKnown(for: session(.claudeProjects)))
         XCTAssertTrue(SessionWindow.isKnown(for: session(.claudeProjects, url: URL(string: "https://claude.ai/code"))))
     }

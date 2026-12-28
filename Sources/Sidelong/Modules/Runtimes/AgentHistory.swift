@@ -127,10 +127,11 @@ struct AgentHistory: Equatable, Codable {
         return history
     }
 
-    /// The user turned Claude Projects off.
-    mutating func forgetClaudeProjects() {
-        turns = turns.filter { !$0.key.hasPrefix(Self.cloud) }
-        waits = waits.filter { !$0.key.hasPrefix(Self.cloud) }
+    /// The user turned this cloud off.
+    mutating func forget(_ source: RuntimeSession.Source) {
+        let ids = source == .copilotCloud ? CopilotCloud.hostId + ":" : Self.cloud
+        turns = turns.filter { !$0.key.hasPrefix(ids) }
+        waits = waits.filter { !$0.key.hasPrefix(ids) }
         agents = agents.filter { turns[$0.key] != nil }
     }
 
@@ -237,7 +238,7 @@ extension RuntimeSession {
     /// What the agent said when it was done.
     var lastWords: String? {
         guard state == .done || state == .background else { return nil }
-        return (local?.lastReply ?? said).map { String($0.prefix(300)) }
+        return (local?.failure ?? local?.lastReply ?? said).map { String($0.prefix(300)) }
     }
 
     /// Whatever it may have been known by before its line was complete.
@@ -248,7 +249,7 @@ extension RuntimeSession {
         switch source {
         case .multica: ["\(host.id)|\(agent)"]
         case .claudeProjects: [AgentHistory.cloud + id]
-        case .local, .orca: local == nil ? [id] : knownIds
+        case .local, .orca, .copilotCloud: local == nil ? [id] : knownIds
         }
     }
 }

@@ -189,9 +189,15 @@ final class AlertTests: XCTestCase {
         XCTAssertEqual(made(session(.needsYou))?.kind, .question)
         XCTAssertEqual(made(session(.done, .multica, isFailed: true)).map { [$0.body] }, ["Stopped with an error"])
         XCTAssertEqual(made(session(.done, .multica, isFailed: true))?.kind, .problem)
+        var late = session(.done, .copilotCloud, isFailed: true)
+        late.activity = "Took too long"
+        XCTAssertEqual(made(late).map { [$0.body] }, ["Took too long"])
         // The tool says what it was. Later its time only changes because of a dialog.
         XCTAssertEqual(made(session(.done, last: .failed), worked: 10).map { [$0.body] }, ["All tests pass."])
         XCTAssertEqual(made(session(.done, last: .failed), worked: 10)?.kind, .problem)
+        var stopped = session(.done, tool: .codex, last: .failed)
+        stopped.local?.failure = "Out of credits"
+        XCTAssertEqual(made(stopped, worked: 10).map { [$0.body] }, ["Out of credits"])
         XCTAssertNil(made(session(.done, last: .failed)))
         XCTAssertEqual(made(session(.done), worked: 24 * 60).map { [$0.body] }, ["Done after 24m: All tests pass."])
         XCTAssertEqual(made(session(.done), worked: 24 * 60)?.kind, .news)
@@ -231,6 +237,17 @@ final class AlertTests: XCTestCase {
         let inClaude = made(session(.needsYou, apps: [claude.path]))
         XCTAssertEqual(inClaude?.app, claude.id)
         XCTAssertEqual(inClaude?.tellers?.isUsual, true)
+        var inChatGPT = session(.needsYou, apps: [], tool: .codex)
+        inChatGPT.local?.entrypoint = CodexTranscripts.chatGPT
+        XCTAssertEqual(made(inChatGPT)?.app, SessionWindow.chatGPTApp)
+        XCTAssertEqual(made(inChatGPT)?.tellers?.apps.contains(SessionWindow.chatGPTApp), true)
+        XCTAssertEqual(made(inChatGPT)?.tellers?.isUsual, true)
+        XCTAssertEqual(made(inChatGPT, isHere: false)?.tellers, .init(apps: []))
+        var inCursor = session(.needsYou, apps: [], tool: .cursor)
+        inCursor.local?.entrypoint = CursorTranscripts.app
+        XCTAssertEqual(made(inCursor)?.app, "com.todesktop.230313mzl4w4u92")
+        XCTAssertEqual(made(inCursor)?.tellers?.isUsual, false)
+        XCTAssertNil(made(inCursor, isHere: false)?.app)
         // What an app on another computer shows, nobody sees here.
         let elsewhere = made(session(.needsYou, apps: [terminal.path]), isHere: false)
         XCTAssertNil(elsewhere?.app)

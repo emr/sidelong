@@ -70,7 +70,7 @@ final class UsageStore: ObservableObject {
         agents.stop()
     }
 
-    /// Tools without sessions to tell when they're used.
+    /// Tools that are also used where Sidelong sees no sessions.
     private static let unseen: Set<AITool> = [.cursor]
 
     private func tick() {

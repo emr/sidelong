@@ -497,14 +497,14 @@ final class WorkspaceMemberTests: XCTestCase {
 
     func testTellsItsSessions() throws {
         let at = Date(timeIntervalSince1970: 1_700_000_000)
-        let session = AgentSession(id: "codex:1", tool: .codex, pid: 7, sessionId: "1", cwd: "/Users/sam/tide-tables", project: "tide-tables",
-                                   title: "Fix the tides", status: .busy, since: at, lastEvent: .toolResult, lastReply: "Done",
+        let session = AgentSession(id: "codex:1", tool: .codex, pid: 7, sessionId: "1", cwd: "/Users/sam/tide-tables", project: "tide-tables", group: "Tides",
+                                   title: "Fix the tides", entrypoint: "chatgpt", status: .busy, since: at, failure: "Out of credits", lastEvent: .toolResult, lastReply: "Done",
                                    commands: [.init(pid: 8, command: "make", started: at)])
         let data = try JSONEncoder().encode(AgentMessage.SessionList(list: [.init(session)], tools: ["Codex"]))
         let list = try JSONDecoder().decode(AgentMessage.Sessions.self, from: data)
         let there = try XCTUnwrap(list.list?.first?.value?.session(on: ComputerID("air")))
-        XCTAssertEqual(there, AgentSession(id: "air/codex:1", tool: .codex, sessionId: "1", cwd: session.cwd, project: session.project, title: session.title,
-                                           status: .busy, since: at, lastEvent: .toolResult, lastReply: "Done", commands: session.commands))
+        XCTAssertEqual(there, AgentSession(id: "air/codex:1", tool: .codex, sessionId: "1", cwd: session.cwd, project: session.project, group: "Tides", title: session.title,
+                                           entrypoint: "chatgpt", isElsewhere: true, status: .busy, since: at, failure: "Out of credits", lastEvent: .toolResult, lastReply: "Done", commands: session.commands))
         XCTAssertEqual(list.tools, ["Codex"])
     }
 }

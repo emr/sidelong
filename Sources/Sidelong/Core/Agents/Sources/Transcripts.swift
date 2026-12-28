@@ -4,8 +4,10 @@ enum AgentSources {
     /// Every tool whose sessions can be read, for `AgentStore`.
     static func all() -> [any AgentSessionSource] {
         let readers: [any TranscriptReader] = [
-            CodexTranscripts(), GeminiTranscripts(), CopilotTranscripts(), OpenCodeTranscripts(), GrokTranscripts(),
-            QwenTranscripts(), AmpTranscripts(), DroidTranscripts(), GooseTranscripts(), KimiTranscripts(),
+            CodexTranscripts(), GeminiTranscripts(), CopilotTranscripts(), OpenCodeTranscripts(), OpenCodeTranscripts.kilo, GrokTranscripts(),
+            QwenTranscripts(), AmpTranscripts(), DroidTranscripts(), GooseTranscripts(), KimiTranscripts(), ClineTranscripts(),
+            PiTranscripts.pi, PiTranscripts.ohMyPi, PiTranscripts.auggie, DevinTranscripts(), VibeTranscripts(),
+            CursorTranscripts(), AntigravityTranscripts(),
         ]
         return [ClaudeCodeSource()] + readers.map(TranscriptSource.init)
     }
@@ -17,57 +19,15 @@ enum AgentSources {
         let known: [(AITool, URL)] = [
             (.claudeCode, AgentFiles.folder("CLAUDE_CONFIG_DIR", ".claude").appendingPathComponent("projects")),
             (.codex, CodexTranscripts().root), (.gemini, GeminiTranscripts().root), (.copilot, CopilotTranscripts().root),
-            (.cursor, apps.appendingPathComponent("Cursor")), (.openCode, OpenCodeTranscripts().root), (.grok, GrokTranscripts().root),
+            (.cursor, apps.appendingPathComponent("Cursor")), (.openCode, OpenCodeLog().root), (.grok, GrokTranscripts().root),
             (.qwen, QwenTranscripts().root), (.amp, AmpTranscripts().root), (.droid, DroidTranscripts().root), (.goose, GooseTranscripts().root),
-            (.kimi, KimiTranscripts().root),
+            (.kimi, KimiTranscripts().root), (.kilo, OpenCodeLog.kilo.root), (.cline, ClineTranscripts().root),
+            (.pi, PiTranscripts.pi.root), (.ohMyPi, PiTranscripts.ohMyPi.root), (.auggie, PiTranscripts.auggie.root),
+            (.devin, DevinTranscripts().root), (.vibe, VibeTranscripts().root), (.antigravity, AntigravityTranscripts().root),
         ]
         let others = [("Claude Desktop", apps.appendingPathComponent("Claude")), ("Multica", home.appendingPathComponent(".multica")),
                       ("Orca", apps.appendingPathComponent("orca"))]
         return (known.map { ($0.0.name, $0.1) } + others).filter { AgentFiles.exists($0.1) }.map(\.0)
-    }
-}
-
-/// Codex: ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl.
-struct CodexTranscripts: TranscriptReader {
-    let tool = AITool.codex
-    let commands: Set<String> = ["codex"]
-    var root = AgentFiles.folder("CODEX_HOME", ".codex")
-
-    func files() -> [URL] { AgentFiles.list(root.appendingPathComponent("sessions")) { $0.pathExtension == "jsonl" } }
-
-    func read(_ file: URL) -> [Transcript]? {
-        guard let ends = JSONFile.ends(file, head: 256 << 10, tail: 256 << 10) else { return [] }
-        var meta: JSONObject?
-        JSONFile.lines(ends.head, containing: ["\"session_meta\""]) { if meta == nil { meta = $0.object("payload") } }
-        // Subagents and Codex's own helpers aren't sessions of the user.
-        guard let meta, meta.object("source").map({ $0["subagent"] == nil && $0["internal"] == nil }) ?? true else { return [] }
-        var t = Transcript(id: meta.string("id") ?? file.lastPathComponent)
-        t.cwd = meta.string("cwd")
-        JSONFile.lines(ends.tail) { o in
-            guard let p = o.object("payload") else { return }
-            let at = o.date("timestamp")
-            switch (o.string("type"), p.string("type")) {
-            case ("turn_context", _): t.cwd = p.string("cwd") ?? t.cwd
-            case ("event_msg", "task_started"): t.prompt(nil, at: at)
-            case ("event_msg", "user_message"): t.prompt(p.string("message"), at: at)
-            case ("event_msg", "agent_message"): t.reply(p.string("message"), at: at)
-            case ("event_msg", "item_completed"):   // what newer versions write instead of the two above
-                let item = p.object("item")
-                switch item?.string("type") {
-                case "UserMessage": t.prompt(text(item?["content"]), at: at)
-                case "AgentMessage": t.reply(text(item?["content"]), at: at)
-                default: break
-                }
-            case ("event_msg", "task_complete"), ("event_msg", "turn_aborted"): t.endTurn(at: at)
-            case ("response_item", "function_call"), ("response_item", "custom_tool_call"), ("response_item", "local_shell_call"):
-                let input: JSONObject? = p.string("arguments").flatMap(JSONFile.object) ?? p.object("action")
-                t.toolStarted(p.string("call_id"), p.string("name"), input ?? [:], at: at)
-            case ("response_item", "function_call_output"), ("response_item", "custom_tool_call_output"):
-                t.toolFinished(p.string("call_id"), at: at)
-            default: break
-            }
-        }
-        return [t]
     }
 }
 
@@ -139,94 +99,28 @@ struct QwenTranscripts: TranscriptReader {
     }
 }
 
-/// GitHub Copilot CLI: ~/.copilot/session-state/<session>/events.jsonl and workspace.yaml.
-struct CopilotTranscripts: TranscriptReader {
-    let tool = AITool.copilot
-    let commands: Set<String> = ["copilot"]
-    var root = AgentFiles.folder("COPILOT_HOME", ".copilot")
-
-    func files() -> [URL] { AgentFiles.list(root.appendingPathComponent("session-state")) { $0.lastPathComponent == "events.jsonl" } }
-    func companions(of file: URL) -> [URL] { [file.deletingLastPathComponent().appendingPathComponent("workspace.yaml")] }
-
-    func read(_ file: URL) -> [Transcript]? {
-        guard let ends = JSONFile.ends(file, head: 64 << 10, tail: 256 << 10) else { return [] }
-        var t = Transcript(id: file.deletingLastPathComponent().lastPathComponent)
-        JSONFile.lines(ends.head, containing: ["\"session.start\""]) { t.cwd = $0.object("data")?.object("context")?.string("cwd") ?? t.cwd }
-        for line in ((try? String(contentsOf: companions(of: file)[0], encoding: .utf8)) ?? "").split(separator: "\n") {
-            let value = line.drop { $0 != ":" }.dropFirst().trimmingCharacters(in: CharacterSet(charactersIn: " \"'"))
-            guard !value.isEmpty else { continue }
-            if line.hasPrefix("cwd:") { t.cwd = value }
-            if line.hasPrefix("name:") { t.title = value }
-        }
-        JSONFile.lines(ends.tail) { o in
-            let at = o.date("timestamp"), data = o.object("data") ?? [:]
-            switch o.string("type") {
-            case "user.message": t.prompt(data.string("content"), at: at)
-            case "assistant.turn_start": t.turnOver = false; t.touch(at)
-            case "assistant.message": t.reply(data.string("content"), at: at)
-            case "tool.execution_start": t.toolStarted(data.string("toolCallId"), data.string("toolName"), data.object("arguments") ?? [:], at: at)
-            case "tool.execution_complete": t.toolFinished(data.string("toolCallId"), at: at)
-            case "assistant.turn_end" where t.pending.isEmpty: t.endTurn(at: at)
-            case "abort", "session.shutdown": t.endTurn(at: at)
-            default: break
-            }
-        }
-        return [t]
-    }
-}
-
-/// OpenCode: ~/.local/share/opencode/opencode*.db.
-struct OpenCodeTranscripts: TranscriptReader {
-    let tool = AITool.openCode
-    let commands: Set<String> = ["opencode"]
-    var root = AgentFiles.data("opencode")
-
-    func files() -> [URL] { OpenCodeLog(root: root).files() }
-    func companions(of file: URL) -> [URL] { OpenCodeLog(root: root).companions(of: file) }
-
-    func read(_ file: URL) -> [Transcript]? {
-        guard let db = SQLiteFile(file) else { return nil }
-        let new = db.hasTable("session_v2") && db.hasTable("session_message")
-        let role = new ? "type" : "json_extract(data, '$.role')"
-        let sessions = db.query("""
-            SELECT id, title, directory FROM \(new ? "session_v2" : "session") WHERE parent_id IS NULL
-            ORDER BY time_updated DESC LIMIT 10
-            """) ?? []
-        let found = sessions.compactMap { s -> Transcript? in
-            guard let id = s.string("id") else { return nil }
-            var t = Transcript(id: id)
-            t.cwd = s.string("directory"); t.title = s.string("title")
-            let messages = db.query("""
-                SELECT \(role) AS role, time_created, json_extract(data, '$.time.completed') AS completed,
-                       json_extract(data, '$.finish') AS finish
-                FROM \(new ? "session_message" : "message") WHERE session_id = ? ORDER BY time_created DESC LIMIT 6
-                """, [id]) ?? []
-            for m in messages.reversed() {
-                switch m.string("role") {
-                case "user": t.prompt(nil, at: m.date("time_created"))
-                case "assistant":
-                    t.lastEvent = .text
-                    t.touch(m.date("completed") ?? m.date("time_created"))
-                    // Each step of a turn is a message of its own; "tool-calls" means another one follows.
-                    if m.date("completed") != nil, m.string("finish") != "tool-calls" { t.endTurn(at: nil) } else { t.turnOver = false }
-                default: break
-                }
-            }
-            return t
-        }
-        return db.failed ? nil : found
-    }
-}
-
-/// Grok Build: ~/.grok/sessions/<escaped folder>/<session>/updates.jsonl and summary.json.
+/// Grok Build: ~/.grok/sessions/<escaped folder>/<session>/updates.jsonl, events.jsonl for the approvals, and summary.json.
+/// ~/.grok/active_sessions.json has those open in terminals with their processes. Version 2 has its sessions in ~/.grok/agent-host.
 struct GrokTranscripts: TranscriptReader {
     let tool = AITool.grok
     let commands: Set<String> = ["grok"]
+    /// An editor's `grok agent stdio` has all of its threads. `grok agent leader` runs those of the terminals.
+    let servers: Set<String> = ["agent"]
+    let tellsProcess = true
     var root = AgentFiles.folder("GROK_HOME", ".grok")
+    private let log = Log()
 
-    func files() -> [URL] { AgentFiles.list(root.appendingPathComponent("sessions")) { $0.lastPathComponent == "updates.jsonl" } }
+    func files() -> [URL] {
+        AgentFiles.list(root.appendingPathComponent("sessions")) { $0.lastPathComponent == "updates.jsonl" }
+            + AgentHostChats.files([root.appendingPathComponent("agent-host")])
+    }
+
+    func companions(of file: URL) -> [URL] {
+        file.pathExtension == "sqlite" ? AgentHostChats.companions(of: file) : [file.deletingLastPathComponent().appendingPathComponent("events.jsonl")]
+    }
 
     func read(_ file: URL) -> [Transcript]? {
+        if file.pathExtension == "sqlite" { return AgentHostChats.read(file) }
         let folder = file.deletingLastPathComponent()
         let summary = JSONFile.object(folder.appendingPathComponent("summary.json")) ?? [:]
         guard let ends = JSONFile.ends(file, head: 0, tail: 256 << 10) else { return [] }
@@ -243,14 +137,76 @@ struct GrokTranscripts: TranscriptReader {
             case "user_message_chunk": t.prompt(words, at: at)
             case "agent_message_chunk": t.reply(words, at: at); t.turnOver = false
             case "agent_thought_chunk": t.lastEvent = .thinking; t.turnOver = false; t.touch(at)
-            case "tool_call": t.toolStarted(u.string("toolCallId"), u.string("title"), u.object("rawInput") ?? [:], at: at)
+            case "tool_call":
+                let id = u.string("toolCallId"), input = u.object("rawInput") ?? [:]
+                t.toolStarted(id, u.string("title"), input, at: at)
+                switch u.object("_meta")?.object("x.ai/tool")?.string("name") ?? u.string("title") {
+                case "ask_user_question": t.ask(id, .answer, Transcript.question(input), Transcript.choices(input), at: at)
+                case "exit_plan_mode": t.ask(id, .approval, "Plan", at: at)
+                default: break
+                }
             case "tool_call_update" where ["completed", "failed"].contains(u.string("status") ?? ""):
                 t.toolFinished(u.string("toolCallId"), at: at)
-            case "turn_completed": t.endTurn(at: at)
+            case "turn_completed":
+                let reason = u.string("stop_reason")
+                t.endTurn(reason == "cancelled" ? .interrupted : .turnEnd, at: at, failure: reason == "error" ? u.string("agent_result") ?? "" : nil)
             default: break
             }
         }
+        // It writes down a call right before it asks for it, and the next one after the answer.
+        if t.turnOver == false, t.asked.isEmpty, let since = approval(in: companions(of: file)[0]) { t.ask(t.pending.last?.id, .approval, nil, at: since) }
         return [t]
+    }
+
+    /// Since when a tool call waits for an approval. The requests have no id, but come one after the other.
+    private func approval(in file: URL) -> Date? {
+        var since: Date?
+        guard let ends = JSONFile.ends(file, head: 0, tail: 32 << 10) else { return nil }
+        JSONFile.lines(ends.tail, containing: ["\"permission_re", "\"turn_"]) { since = $0.string("type") == "permission_requested" ? $0.date("ts") : nil }
+        return since
+    }
+
+    private var open: [JSONObject] {
+        let data = try? Data(contentsOf: root.appendingPathComponent("active_sessions.json"))
+        return data.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [Any] }?.compactMap { $0 as? JSONObject } ?? []
+    }
+
+    /// Every terminal is in the list. A `grok -p` or an editor's `grok agent` isn't.
+    func terminals() -> Set<Int32> { Set(open.compactMap { $0.whole("pid") }) }
+
+    func complete(_ transcripts: [Transcript]) -> [Transcript] {
+        let open = open, log = transcripts.isEmpty ? [:] : log.read(root.appendingPathComponent("logs/unified.jsonl"))
+        return transcripts.map { t in
+            var t = t
+            if let o = open.last(where: { $0.string("session_id") == t.id }), let pid: Int32 = o.whole("pid"), let since = o.date("opened_at") {
+                t.process = .init(pid: pid, since: since)
+            } else if let last = log[t.id], !AgentFiles.exists(root.appendingPathComponent("agent-host/sessions/\(t.id)")) {
+                t.runner = last.process
+                if last.isEnd { t.isOpen = false }
+            }
+            return t
+        }
+    }
+
+    /// Grok's own log. Each line has the process that wrote it and, if it's about one, the session.
+    private final class Log: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stamp = AgentFiles.Stamp([]), latest: [String: (process: Transcript.Process, isEnd: Bool)] = [:]
+
+        /// The last line of each session.
+        func read(_ file: URL) -> [String: (process: Transcript.Process, isEnd: Bool)] {
+            lock.lock(); defer { lock.unlock() }
+            let now = AgentFiles.Stamp([file])
+            guard now != stamp else { return latest }
+            // Only what's new, with a line that may have been half written.
+            let new = stamp.size > 0 && now.size >= stamp.size ? now.size - stamp.size + (8 << 10) : 1 << 20
+            stamp = now
+            JSONFile.lines(JSONFile.ends(file, head: 0, tail: min(new, 1 << 20))?.tail ?? Data(), containing: ["\"sid\""]) { o in
+                guard let id = o.string("sid"), let pid: Int32 = o.whole("pid"), let at = o.date("ts") else { return }
+                latest[id] = (.init(pid: pid, since: at), o.string("msg")?.hasPrefix("session_end") == true)
+            }
+            return latest
+        }
     }
 }
 
@@ -356,38 +312,51 @@ struct KimiTranscripts: TranscriptReader {
     let tool = AITool.kimi
     let commands: Set<String> = ["kimi", "kimi-code"]
     var root = AgentFiles.folder("KIMI_CODE_HOME", ".kimi-code")
+    private let wire = TurnLog(["\"turn.prompt\"", "\"turn.ended\""], begins: { $0.string("type") == "turn.prompt" }, ends: { $0.string("type") == "turn.ended" })
 
     func files() -> [URL] { KimiLog(root: root).files().filter { $0.deletingLastPathComponent().lastPathComponent == "main" } }
 
     func read(_ file: URL) -> [Transcript]? {
-        guard let ends = JSONFile.ends(file, head: 0, tail: 256 << 10) else { return [] }
+        guard let end = wire.end(of: file) else { return [] }
         let session = file.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let state = JSONFile.object(session.appendingPathComponent("state.json")) ?? [:]
         var t = Transcript(id: session.lastPathComponent)
         t.cwd = state.string("workDir") ?? state.string("cwd"); t.title = state.string("title")
         var logsEnds = false
-        JSONFile.lines(ends.tail) { o in
+        func read(_ o: JSONObject) {
             let at = o.date("time")
             switch o.string("type") {
             case "turn.prompt", "turn.steer":
                 t.prompt(text(o["input"]), at: at)
                 if o["turnId"] != nil { logsEnds = true }
-            case "turn.ended": t.endTurn(at: at); logsEnds = true
-            case "turn.cancel" where o.string("target") != "queued": t.endTurn(at: at)
+            case "turn.ended":
+                logsEnds = true
+                switch o.string("reason") {
+                case "failed": t.endTurn(at: at, failure: o.object("error")?.string("message") ?? "")
+                case "cancelled": t.endTurn(.interrupted, at: at)
+                default: t.endTurn(at: at)
+                }
+            case "interaction.request":
+                let request = o.object("request") ?? [:]
+                switch o.string("kind") {
+                case "approval":
+                    // What it shows the user: a command, a path, an address, or for other tools' own calls all of their input.
+                    let shown = request.object("display"), input = shown?.object("detail") ?? shown ?? request.object("input") ?? [:]
+                    t.ask(o.string("id"), .approval, Transcript.summary(request.string("toolName") ?? "tool", input), Transcript.whole(input), at: at)
+                case "question":
+                    t.ask(o.string("id"), .answer, Transcript.question(request), Transcript.choices(request), at: at)
+                default: t.touch(at)
+                }
+            case "interaction.resolved": t.answered(o.string("id"), at: at)
+            case "turn.cancel" where o.string("target") != "queued": t.endTurn(.interrupted, at: at)
             default: t.touch(at)
             }
         }
+        end.before.forEach(read)
+        JSONFile.lines(end.tail, read)
         if !logsEnds { t.turnOver = nil }
         return [t]
     }
 }
 
-/// The words of a message: plain text, or the text blocks in a list of blocks.
-private func text(_ content: Any?) -> String? {
-    let words = content as? String ?? (content as? [Any])?.compactMap { block -> String? in
-        guard let block = block as? JSONObject, block["type"] == nil || ["text", "Text", "input_text", "output_text"].contains(block.string("type") ?? "")
-        else { return nil }
-        return block.string("text")
-    }.joined(separator: "\n\n")
-    return words.flatMap { $0.isEmpty ? nil : $0 }
-}
+private func text(_ content: Any?) -> String? { Transcript.text(content) }

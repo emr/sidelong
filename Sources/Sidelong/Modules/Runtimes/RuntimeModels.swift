@@ -36,7 +36,7 @@ struct HomeFolder: Equatable, Sendable {
 /// Something an agent is working on (or just finished) in a runtime.
 struct RuntimeSession: Identifiable, Equatable, Sendable {
     enum Source: String, Codable, Sendable {
-        case multica = "Multica", orca = "Orca", local = "This account", claudeProjects = "Claude Projects"
+        case multica = "Multica", orca = "Orca", local = "This account", claudeProjects = "Claude Projects", copilotCloud = "GitHub Copilot"
     }
     enum State: Int, Sendable {
         case needsYou, running
@@ -77,7 +77,7 @@ struct RuntimeSession: Identifiable, Equatable, Sendable {
     /// A chat with one of Orca's bots, not an agent in a git worktree.
     var isBot = false
 
-    var platform: AgentPlatform { AgentPlatform(launcher ?? source, tool: local?.tool) }
+    var platform: AgentPlatform { AgentPlatform(launcher ?? source, session: local) }
 
     /// The project it works in, as the tools' logs name it.
     var project: String? { local?.project ?? folder.map(ProjectName.from(cwd:)) }
@@ -193,11 +193,13 @@ struct IdleAgent: Identifiable, Equatable, Sendable {
     var isBot = false
     var isRead = false
     var said: String? = nil
+    /// Why its last piece of work stopped, if with an error that `local` doesn't tell.
+    var failure: String? = nil
 
     /// What it did last.
     var session: RuntimeSession {
-        RuntimeSession(id: id, source: source, agent: name, launcher: launcher, title: title, state: .done, since: lastActive, activity: local?.headline,
-                       said: said, folder: folder, local: local, url: url, isRead: isRead, isFailed: local?.hasFailed == true, emoji: emoji, isBot: isBot)
+        RuntimeSession(id: id, source: source, agent: name, launcher: launcher, title: title, state: .done, since: lastActive, activity: failure ?? local?.headline,
+                       said: said, folder: folder, local: local, url: url, isRead: isRead, isFailed: failure != nil || local?.hasFailed == true, emoji: emoji, isBot: isBot)
     }
 }
 
@@ -210,7 +212,7 @@ struct RuntimeHost: Identifiable, Equatable, Sendable {
     var device: String?
     /// The account this app runs in.
     var isCurrent = false
-    /// Not a machine of the user's: Claude's cloud.
+    /// Not a machine of the user's: Claude's or GitHub's cloud.
     var isCloud = false
     /// The one of the workspace that it is. The user can switch the desk to it.
     var computer: ComputerID? = nil

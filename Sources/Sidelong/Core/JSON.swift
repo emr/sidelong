@@ -16,6 +16,8 @@ extension Dictionary where Key == String, Value == Any {
     }
     /// A count: zero when missing or negative.
     func count(_ key: String) -> Int { double(key).map { Int(Swift.min(Swift.max($0, 0), 1e15)) } ?? 0 }
+    /// A whole number, such as an id; nil when it's none or too large.
+    func whole<T: FixedWidthInteger>(_ key: String) -> T? { double(key).flatMap { T(exactly: $0) } }
     func date(_ key: String) -> Date? { Timestamp.parse(self[key]) }
 }
 
@@ -43,20 +45,31 @@ enum JSONFile {
         }
     }
 
-    /// The first `head` and last `tail` bytes of a file, cut to whole lines; all of it when it's small.
-    static func ends(_ url: URL, head: Int, tail: Int) -> (head: Data, tail: Data)? {
+    /// The first `head` and last `tail` bytes of a file, cut to whole lines, and where the tail begins; all of it when it's small.
+    static func ends(_ url: URL, head: Int, tail: Int) -> (head: Data, tail: Data, from: Int)? {
         guard let file = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? file.close() }
         guard let size = try? file.seekToEnd() else { return nil }
         guard size > UInt64(head + tail) else {
             guard (try? file.seek(toOffset: 0)) != nil, let all = try? file.readToEnd() else { return nil }
-            return (all, all)
+            return (all, all, 0)
         }
-        guard (try? file.seek(toOffset: 0)) != nil, var first = try? file.read(upToCount: head),
+        // Reading no bytes returns nil, as the end of a file does.
+        guard (try? file.seek(toOffset: 0)) != nil, var first = head == 0 ? Data() : try? file.read(upToCount: head),
               (try? file.seek(toOffset: size - UInt64(tail))) != nil, var last = try? file.readToEnd() else { return nil }
         first = first.lastIndex(of: 0x0A).map { first[..<$0] } ?? Data()
-        last = last.firstIndex(of: 0x0A).map { last[($0 + 1)...] } ?? Data()
-        return (first, last)
+        let start = last.firstIndex(of: 0x0A).map { $0 + 1 } ?? last.endIndex
+        last = last[start...]
+        // The last line can be longer than that, for example with a picture in it.
+        if last.isEmpty, tail < 16 << 20 { return ends(url, head: head, tail: tail * 4) }
+        return (first, last, Int(size) - tail + start)
+    }
+
+    static func part(_ url: URL, _ range: Range<Int>) -> Data? {
+        guard let file = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? file.close() }
+        guard (try? file.seek(toOffset: UInt64(range.lowerBound))) != nil else { return nil }
+        return try? file.read(upToCount: range.count)
     }
 
     private static func autoreleasing(_ body: () -> Void) {

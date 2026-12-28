@@ -65,7 +65,7 @@ struct SessionDetails: View {
     }
 }
 
-/// Off until the user turns it on.
+/// Which clouds are read. Claude Projects are off until the user turns them on.
 struct RuntimesSettings: View {
     @ObservedObject var module: RuntimesModule
 
@@ -73,6 +73,11 @@ struct RuntimesSettings: View {
         Toggle("Claude Projects (sends your Claude login to Anthropic)",
                isOn: Binding { module.showsClaudeProjects } set: { module.setShowsClaudeProjects($0) })
             .fixedSize(horizontal: false, vertical: true)
+        if CopilotCloud.toolPath != nil {
+            Toggle("Copilot's cloud agent (the GitHub CLI asks GitHub)",
+                   isOn: Binding { module.showsCopilotCloud } set: { module.setShowsCopilotCloud($0) })
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 
