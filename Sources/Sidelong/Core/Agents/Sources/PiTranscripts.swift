@@ -42,7 +42,7 @@ struct PiTranscripts: TranscriptReader {
                 if let call, let parent = data.string("parentToolCallId") { inside[parent, default: []].append(call) }
                 t.ask(call, .approval, t.pending.contains { $0.id == call } ? nil : data.string("toolName"), at: at)
             case ("custom", "tool_approval_resolved"): t.answered(data.string("toolCallId"), at: at)
-            case ("custom", "session_exit"): if t.turnOver != true { t.endTurn(at: at) }
+            case ("custom", "session_exit"): if t.turnOver != true { t.endTurn(.interrupted, at: at) }
             default: break
             }
         }
@@ -58,7 +58,8 @@ struct PiTranscripts: TranscriptReader {
             t.reply(text, at: at)
             switch m.string("stopReason") {
             case "error": return t.endTurn(at: at, failure: m.string("errorMessage") ?? "")
-            case "stop", "length", "aborted": return t.endTurn(at: at)
+            case "stop", "length": return t.endTurn(at: at)
+            case "aborted": return t.endTurn(.interrupted, at: at)
             default: t.turnOver = false
             }
             for call in m.objects("content") where call.string("type") == "toolCall" {

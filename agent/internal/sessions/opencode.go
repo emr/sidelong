@@ -90,7 +90,7 @@ func (t *transcript) addOpenCode(m object, parts []object) {
 		// Each step of a turn is a message of its own; "tool-calls" means another one follows.
 		switch e := m.str("error"); {
 		case e == "MessageAbortedError":
-			t.endTurn(time.Time{})
+			t.stop(time.Time{})
 		case e != "":
 			t.fail(first(m.str("reason"), e), time.Time{})
 		case !done.IsZero() && m.str("finish") != "tool-calls":

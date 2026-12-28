@@ -47,6 +47,17 @@ struct AgentHistory: Equatable, Codable {
         agents = try values.decodeIfPresent([String: Agent].self, forKey: .agents) ?? [:]
     }
 
+    /// How long the work took whose end the session is at. Nil when Sidelong didn't see that work, or when it only stopped to
+    /// ask something: then the user was there when it ended.
+    func worked(_ s: RuntimeSession, on host: RuntimeHost) -> TimeInterval? {
+        guard let since = s.since, let turn = past(of: s, on: host).last(where: { Self.isEnd($0.end, since) }), let end = turn.end,
+              waits(of: s, on: host).last.map({ $0.start < end }) ?? true else { return nil }
+        return end.timeIntervalSince(turn.start)
+    }
+
+    /// Two sources can date the same end a little differently. Later than that, there was another turn that Sidelong didn't see.
+    private static func isEnd(_ end: Date?, _ since: Date) -> Bool { end.map { abs(since.timeIntervalSince($0)) < 60 } ?? false }
+
     /// The turns that are over, oldest first.
     func past(of s: RuntimeSession, on host: RuntimeHost) -> [Turn] {
         all(of: s, on: host).filter { $0.end != nil }
@@ -218,9 +229,9 @@ struct AgentHistory: Equatable, Codable {
 
 extension RuntimeSession {
     /// What the agent said when it was done.
-    fileprivate var lastWords: String? {
+    var lastWords: String? {
         guard state == .done || state == .background else { return nil }
-        return (local?.lastReply ?? said).map { String($0.prefix(300)) }
+        return (local?.failure ?? local?.lastReply ?? said).map { String($0.prefix(300)) }
     }
 
     /// Whatever it may have been known by before its line was complete.

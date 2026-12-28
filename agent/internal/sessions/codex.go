@@ -62,11 +62,14 @@ func codex(root string) reader {
 					if e := p.obj("error"); e != nil {
 						// An error of the service comes as it was received: {"error":{"message":…}}.
 						t.fail(first(parseObject([]byte(e.str("message"))).obj("error").str("message"), e.str("message")), at)
+						if strings.Contains(e.str("codex_error_info"), "limit_exceeded") {
+							t.lastEvent = "limited"
+						}
 					} else {
 						t.endTurn(at)
 					}
 				case "event_msg/turn_aborted":
-					t.endTurn(at)
+					t.stop(at)
 				case "response_item/function_call", "response_item/custom_tool_call", "response_item/local_shell_call":
 					input := parseObject([]byte(p.str("arguments")))
 					if input == nil {
@@ -107,7 +110,7 @@ func codex(root string) reader {
 				t := &all[i]
 				switch state := states[t.id]; {
 				case state == idle: // it was closed, or stopped without a note
-					t.endTurn(time.Time{})
+					t.stop(time.Time{})
 				case (state == approval || state == answer) && len(t.asked) == 0:
 					call := pendingTool{started: t.lastActivity}
 					if n := len(t.pending); n > 0 {

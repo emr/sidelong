@@ -115,15 +115,29 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     func makeSettings() -> AnyView? { AnyView(RuntimesSettings(module: self)) }
     func makeMenuItems() -> AnyView? { AnyView(RuntimesMenuItems(module: self)) }
     var alerts: [ModuleAlert] {
-        needYou.map { s in
-            ModuleAlert(ids: s.alertIds, title: s.agent, subtitle: s.title, body: AgentText.clean(s.activity ?? "Waiting for you"),
-                        since: s.needsYouSince(projects: projectAlerts))
+        let windowed = SessionWindow.windowedApps
+        return hosts.flatMap { h in
+            h.sessions.filter { !isSeen($0) && !isPutAway($0) && !($0.state == .background && $0.isRead) }.compactMap { s in
+                s.alert(since: s.state == .needsYou ? s.needsYouSince(projects: projectAlerts) : s.since, delay: projectAlerts.delay[s.id] ?? 0,
+                        worked: history.worked(s, on: h), isHere: h.isCurrent, windowed: windowed)
+            }
         }
     }
+
+    var alertSources: [ModuleAlert.Source] { platforms(now: Date()).map { .init($0.platform) } }
+
+    /// Who was away may answer a notification about one that's idle by now.
+    private func session(_ ids: Set<String>) -> RuntimeSession? {
+        (hosts.flatMap(\.sessions) + hosts.flatMap(\.idle).map(\.session)).first { !$0.alertIds.isDisjoint(with: ids) }
+    }
+
     func openAlert(_ ids: Set<String>) async -> Bool {
-        guard let s = needYou.first(where: { !$0.alertIds.isDisjoint(with: ids) }),
-              SessionWindow.isKnown(for: s) else { return false }
+        guard let s = session(ids), SessionWindow.isKnown(for: s) else { return false }
         return await openWindow(of: s)
+    }
+
+    func putOffAlert(_ ids: Set<String>) {
+        if let s = session(ids) { putOff(s) }
     }
 
     /// Whether the user has opened or read a session that needs them. Its card is then no longer yellow, nor in front.
@@ -357,7 +371,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         projectsTask = nil
         let step = ClaudeCloud.next(projectThreads, result)
         projectThreads = step.threads
-        if case .success = result { projectAlerts.update(step.threads, now: Date()) }
+        if case .success = result { projectAlerts.update(step.threads, isWhole: step.problem == nil, now: Date()) }
         failures[Self.projectsName] = step.problem
         if step.isBreak { projectsBreak = Date().addingTimeInterval(step.wait) }
         return step.problem == nil && hasNewCloudQuestion ? min(step.wait, ClaudeCloud.activeWait) : step.wait
@@ -561,8 +575,6 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         return s.ancestors.isEmpty ? nil : .local
     }
 
-    private static func isFailed(_ s: AgentSession, _ state: RuntimeSession.State) -> Bool { state == .done && s.failure != nil }
-
     /// The AI coding sessions of an account: this one's, or one on another computer of the workspace. Multica and Orca run the same tools: a session they started adds its details
     /// to their line instead of a line of its own. Neither gives the tool's session id or pid while it runs, so the
     /// folder tells which of their lines it is; with an unknown launcher, the folder alone decides.
@@ -600,7 +612,6 @@ final class RuntimesModule: ObservableObject, MonitorModule {
                     row.sessions[i].activity = s.headline
                 } else if state == .done, row.sessions[i].state == .done, let failure = s.failure {
                     // Neither tells that it stopped with an error.
-                    row.sessions[i].isFailed = true
                     row.sessions[i].activity = failure
                 } else if state == .done || state == nil, row.sessions[i].state == .done, row.sessions[i].activity == nil {
                     row.sessions[i].activity = s.lastReply
@@ -613,7 +624,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
                 let agent = row.idle.remove(at: i)
                 row.sessions.append(RuntimeSession(id: agent.id, source: .orca, agent: agent.name, title: s.title ?? s.name,
                                                    state: state, since: s.since, activity: s.headline,
-                                                   folder: agent.folder, local: s, isFailed: Self.isFailed(s, state), isBot: agent.isBot))
+                                                   folder: agent.folder, local: s, isBot: agent.isBot))
                 continue
             }
             // Multica keeps a finished run's process for a while, and lists its agent as idle itself. So does Orca with a bot's chats.
@@ -622,11 +633,14 @@ final class RuntimesModule: ObservableObject, MonitorModule {
             let name = s.group ?? s.project, title = s.title ?? s.name, starter = launcher == .local ? nil : launcher
             if let state {
                 row.sessions.append(RuntimeSession(id: s.id, source: .local, agent: name, launcher: starter, title: title, state: state,
-                                                   since: s.since, activity: s.headline, folder: s.cwd, local: s, isFailed: Self.isFailed(s, state)))
+                                                   since: s.since, activity: s.headline, folder: s.cwd, local: s))
             } else if launcher == .local || !idleFolders.contains(where: { isIn($0, s) }) {
                 row.idle.append(IdleAgent(id: s.id, name: name, title: title, source: .local, launcher: starter, folder: s.cwd, lastActive: s.since,
                                           local: s))
             }
+        }
+        for (i, s) in row.sessions.enumerated() where (s.state == .done || s.state == .background) && s.local?.hasFailed == true {
+            row.sessions[i].isFailed = true
         }
     }
 }

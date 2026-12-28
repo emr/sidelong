@@ -61,6 +61,9 @@ final class CopilotTests: XCTestCase {
         let t = try read(start, event("assistant.turn_end", 2), event("session.error", 3, #"{"errorType":"quota","message":"Out of credits"}"#), event("session.shutdown", 4))
         XCTAssertEqual(t.turnOver, true)
         XCTAssertEqual(t.failure, "Out of credits")
+        XCTAssertEqual(t.lastEvent, .limited)
+        XCTAssertEqual(try read(start, event("session.error", 3, #"{"errorType":"query","message":"No connection"}"#), event("assistant.turn_end", 4)).lastEvent, .failed)
+        XCTAssertEqual(try read(start, event("abort", 3), event("assistant.turn_end", 4)).lastEvent, .interrupted)
     }
 
     func testSubagentsAndSkillsDontCount() throws {

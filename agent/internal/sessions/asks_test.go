@@ -41,8 +41,8 @@ func TestCodexAsksAndFails(t *testing.T) {
 		t.Fatal(got.app)
 	}
 	write(t, root, path, append(asking,
-		`{"timestamp":"2026-01-02T10:00:06Z","type":"event_msg","payload":{"type":"task_complete","error":{"message":"{\"error\":{\"message\":\"Out of credits\"}}"}}}`)...)
-	if got = one(t, codex(root)); got.failure != "Out of credits" || len(got.asked) != 0 {
+		`{"timestamp":"2026-01-02T10:00:06Z","type":"event_msg","payload":{"type":"task_complete","error":{"message":"{\"error\":{\"message\":\"Out of credits\"}}","codex_error_info":"usage_limit_exceeded"}}}`)...)
+	if got = one(t, codex(root)); got.lastEvent != "limited" || got.failure != "Out of credits" || len(got.asked) != 0 {
 		t.Fatalf("%+v", got)
 	}
 	database(t, filepath.Join(root, "state_4.sqlite"), `CREATE TABLE threads (id TEXT, title TEXT); INSERT INTO threads VALUES ('a', 'Old');`)
@@ -169,7 +169,10 @@ func TestCopilotAsks(t *testing.T) {
 		t.Fatal("a step is the end of a turn")
 	}
 	got = read(append(done, `{"type":"session.error","timestamp":"2026-01-02T10:00:06Z","data":{"message":"Out of credits"}}`)...)
-	if !got.isOver() || got.failure != "Out of credits" {
+	if !got.isOver() || got.failure != "Out of credits" || got.lastEvent != "failed" {
+		t.Fatalf("%+v", got)
+	}
+	if got = read(`{"type":"abort"}`, `{"type":"assistant.turn_end"}`); got.lastEvent != "interrupted" {
 		t.Fatalf("%+v", got)
 	}
 	write(t, root, "session-state/s1/inuse.4711.lock", "4711")
@@ -187,6 +190,12 @@ func TestKimiAsks(t *testing.T) {
 	asks(t, one(t, kimi(root)), approval, "Bash: make")
 	write(t, root, wire, append(asking, `{"type":"interaction.resolved","time":1767348002000,"id":"i"}`)...)
 	asks(t, one(t, kimi(root)), "", "")
+	for line, want := range map[string]string{`"completed"`: "turnEnd", `"cancelled"`: "interrupted", `"failed","error":{"message":"Overloaded"}`: "failed"} {
+		write(t, root, wire, append(asking, `{"type":"turn.ended","time":1767348002000,"turnId":1,"reason":`+line+`}`)...)
+		if got := one(t, kimi(root)); got.lastEvent != want || got.failure != map[bool]string{true: "Overloaded"}[want == "failed"] {
+			t.Fatalf("%s: %+v", line, got)
+		}
+	}
 }
 
 func TestWhatIsSent(t *testing.T) {

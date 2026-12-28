@@ -10,17 +10,6 @@ enum RefreshReason {
     case user
 }
 
-/// Something that needs the user now. The shell shows it as a notification, once, until the module no longer lists it.
-struct ModuleAlert: Equatable {
-    /// Everything it's known by. It stays the same alert as long as one of them does.
-    let ids: Set<String>
-    let title: String
-    var subtitle: String? = nil
-    let body: String
-    /// Since when it needs the user. A later time means that it needs the user again.
-    var since: Date? = nil
-}
-
 /// One self-contained feature of the monitor (Claude usage, and whatever comes next).
 ///
 /// A module owns its data, background work and views. For each enabled module the app shell shows its cards in the
@@ -55,10 +44,14 @@ protocol MonitorModule: AnyObject {
     func makeBanner() -> AnyView?
     /// The module's own settings, under its switch behind the settings button.
     func makeSettings() -> AnyView?
-    /// What needs the user right now, for notifications: usually the cards that are `needsYou`.
+    /// What the user should know right now, for notifications: usually what the cards in front are about.
     var alerts: [ModuleAlert] { get }
+    /// Where alerts can come from at the moment.
+    var alertSources: [ModuleAlert.Source] { get }
     /// The user clicked an alert's notification. Return false when there's nothing to open: then Sidelong itself comes up.
     func openAlert(_ ids: Set<String>) async -> Bool
+    /// The user will see to an alert later. Then it's no longer one.
+    func putOffAlert(_ ids: Set<String>)
     /// The module's items in the menu-bar dropdown (Text, Button, Toggle…).
     func makeMenuItems() -> AnyView?
 
@@ -83,7 +76,9 @@ extension MonitorModule {
     func makeBanner() -> AnyView? { nil }
     func makeSettings() -> AnyView? { nil }
     var alerts: [ModuleAlert] { [] }
+    var alertSources: [ModuleAlert.Source] { [] }
     func openAlert(_ ids: Set<String>) async -> Bool { false }
+    func putOffAlert(_ ids: Set<String>) {}
     func makeMenuItems() -> AnyView? { nil }
     func start() {}
     func stop() {}

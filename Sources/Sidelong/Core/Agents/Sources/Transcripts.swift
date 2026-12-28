@@ -283,7 +283,13 @@ struct KimiTranscripts: TranscriptReader {
             case "turn.prompt", "turn.steer":
                 t.prompt(text(o["input"]), at: at)
                 if o["turnId"] != nil { logsEnds = true }
-            case "turn.ended": t.endTurn(at: at); logsEnds = true
+            case "turn.ended":
+                logsEnds = true
+                switch o.string("reason") {
+                case "failed": t.endTurn(at: at, failure: o.object("error")?.string("message") ?? "")
+                case "cancelled": t.endTurn(.interrupted, at: at)
+                default: t.endTurn(at: at)
+                }
             case "interaction.request":
                 let request = o.object("request") ?? [:]
                 switch o.string("kind") {
@@ -294,7 +300,7 @@ struct KimiTranscripts: TranscriptReader {
                 default: t.touch(at)
                 }
             case "interaction.resolved": t.answered(o.string("id"), at: at)
-            case "turn.cancel" where o.string("target") != "queued": t.endTurn(at: at)
+            case "turn.cancel" where o.string("target") != "queued": t.endTurn(.interrupted, at: at)
             default: t.touch(at)
             }
         }

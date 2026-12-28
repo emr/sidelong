@@ -59,7 +59,7 @@ func piFamily(tool, root string, commands ...string) reader {
 					t.answered(data.str("toolCallId"), at)
 				case "custom/session_exit":
 					if !t.isOver() {
-						t.endTurn(at)
+						t.stop(at)
 					}
 				}
 			})
@@ -80,8 +80,11 @@ func (t *transcript) addPi(m object, at time.Time) {
 		case "error":
 			t.fail(m.str("errorMessage"), at)
 			return
-		case "stop", "length", "aborted":
+		case "stop", "length":
 			t.endTurn(at)
+			return
+		case "aborted":
+			t.stop(at)
 			return
 		}
 		t.turnOver = &no

@@ -70,7 +70,7 @@ private struct LimitsCard: View {
     }
 }
 
-private extension UsageLimit {
+extension UsageLimit {
     var key: String { "\(tool.id):\(id)" }
 }
 

@@ -56,7 +56,7 @@ struct OpenCodeTranscripts: TranscriptReader {
             t.reply(text, at: m.date("completed") ?? m.date("time_created"))
             // Each step of a turn is a message of its own; "tool-calls" means another one follows.
             if let error = m.string("error") {
-                t.endTurn(at: nil, failure: error == "MessageAbortedError" ? nil : m.string("reason") ?? error)
+                if error == "MessageAbortedError" { t.endTurn(.interrupted, at: nil) } else { t.endTurn(at: nil, failure: m.string("reason") ?? error) }
             } else if m.date("completed") != nil, m.string("finish") != "tool-calls" { t.endTurn(at: nil) } else { t.turnOver = false }
             guard t.turnOver == false else { return }
             for call in parts where call.string("type") == "tool" {

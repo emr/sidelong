@@ -83,15 +83,16 @@ struct Transcript: Equatable, Sendable {
     }
 
     /// `failure` is what went wrong, for a turn that stopped with an error.
-    mutating func endTurn(at date: Date?, failure: String? = nil) {
-        lastEvent = .turnEnd; turnOver = true; pending = []; asked = []
+    mutating func endTurn(_ end: AgentSession.LastEvent = .turnEnd, at date: Date?, failure: String? = nil) {
+        lastEvent = failure != nil && end == .turnEnd ? .failed : end
+        turnOver = true; pending = []; asked = []
         self.failure = failure.map { AgentText.plain($0, max: 300) }.map { $0.isEmpty ? "Stopped with an error" : $0 }
         touch(date)
     }
 
     /// Whatever went on before its process started stopped with an earlier one.
     mutating func endTurn(unlessSince start: Date) {
-        if turnOver == false, lastActivity ?? .distantPast < start.addingTimeInterval(-5) { endTurn(at: nil) }
+        if turnOver == false, lastActivity ?? .distantPast < start.addingTimeInterval(-5) { endTurn(.interrupted, at: nil) }
     }
 
     mutating func touch(_ date: Date?) { lastActivity = date ?? lastActivity }

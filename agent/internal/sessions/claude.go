@@ -164,7 +164,14 @@ func parseClaude(data []byte) claudeTail {
 		case "last-prompt":
 			t.lastPrompt = first(clean(o.str("lastPrompt"), 200), t.lastPrompt)
 		case "system":
-			if s := o.str("subtype"); s == "turn_duration" || s == "compact_boundary" {
+			switch o.str("subtype") {
+			case "turn_duration":
+				// It doesn't say how the turn ended.
+				if e := t.lastEvent; e != "failed" && e != "limited" && e != "interrupted" {
+					t.lastEvent = "turnEnd"
+				}
+				pending = nil
+			case "compact_boundary":
 				t.lastEvent, pending = "turnEnd", nil
 			}
 		case "user", "assistant":
@@ -189,7 +196,7 @@ func parseClaude(data []byte) claudeTail {
 					t.lastEvent = "toolResult"
 				case "user/text":
 					if text := b.str("text"); strings.HasPrefix(text, "[Request interrupted") {
-						t.lastEvent, pending = "turnEnd", nil
+						t.lastEvent, pending = "interrupted", nil
 					} else if !o.boolean("isMeta") && !strings.HasPrefix(text, "<") {
 						t.lastEvent = "prompt"
 					}
@@ -212,6 +219,13 @@ func parseClaude(data []byte) claudeTail {
 						t.descriptions[clean(command, 160)] = clean(d, 200)
 					}
 					t.lastEvent = "tool"
+				}
+			}
+			if o.boolean("isApiErrorMessage") {
+				t.lastEvent = "failed"
+				// The service can also ask for a break that has nothing to do with the plan.
+				if o.str("error") == "rate_limit" && !strings.HasPrefix(t.lastReply, "API Error") {
+					t.lastEvent = "limited"
 				}
 			}
 		}

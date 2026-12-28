@@ -45,6 +45,7 @@ final class ToolReaderTests: XCTestCase {
         t = try kilo(#"{"role":"assistant","error":{"name":"APIError","data":{"message":"Out of credits"}},"time":{"completed":1767348002000}}"#)
         XCTAssertEqual(t.failure, "Out of credits")
         t = try kilo(#"{"role":"assistant","error":{"name":"MessageAbortedError","data":{"message":"Aborted"}}}"#)
+        XCTAssertEqual(t.lastEvent, .interrupted)
         XCTAssertEqual(t.turnOver, true)
         XCTAssertNil(t.failure)
     }

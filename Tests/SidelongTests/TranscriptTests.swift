@@ -54,6 +54,10 @@ final class TranscriptTests: XCTestCase {
         XCTAssertEqual(read(KimiTranscripts(root: home.url))?.turnOver, false)
         try home.write(path, prompt + "\n" + #"{"type":"turn.ended","time":1767348001000,"turnId":1,"reason":"completed"}"#)
         XCTAssertEqual(read(KimiTranscripts(root: home.url))?.turnOver, true)
+        try home.write(path, prompt + "\n" + #"{"type":"turn.ended","time":1767348001000,"turnId":1,"reason":"failed","error":{"message":"Overloaded"}}"#)
+        XCTAssertEqual(read(KimiTranscripts(root: home.url))?.failure, "Overloaded")
+        try home.write(path, prompt + "\n" + #"{"type":"turn.ended","time":1767348001000,"turnId":1,"reason":"cancelled"}"#)
+        XCTAssertEqual(read(KimiTranscripts(root: home.url))?.lastEvent, .interrupted)
         try home.write(path, #"{"type":"turn.prompt","time":1767348000000,"input":[{"type":"text","text":"Go"}]}"#)
         XCTAssertNil(read(KimiTranscripts(root: home.url))?.turnOver)
     }
@@ -73,6 +77,11 @@ final class TranscriptTests: XCTestCase {
         XCTAssertEqual(t?.asked, [])
         XCTAssertEqual(t?.turnOver, true)
         XCTAssertEqual(t?.failure, "No more credits")
+        XCTAssertEqual(t?.lastEvent, .failed)
+        try home.write(path, start + #"{"timestamp":"2026-01-02T10:00:10Z","type":"event_msg","payload":{"type":"task_complete","error":{"message":"Wait","codex_error_info":"usage_limit_exceeded"}}}"#)
+        XCTAssertEqual(read(CodexTranscripts(root: home.url))?.lastEvent, .limited)
+        try home.write(path, start + #"{"timestamp":"2026-01-02T10:00:10Z","type":"event_msg","payload":{"type":"turn_aborted"}}"#)
+        XCTAssertEqual(read(CodexTranscripts(root: home.url))?.lastEvent, .interrupted)
     }
 
     func testKimiSaysWhatItAsks() throws {

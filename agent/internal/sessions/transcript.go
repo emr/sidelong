@@ -114,6 +114,12 @@ func (t *transcript) toolFinished(id string, at time.Time) {
 	t.touch(at)
 }
 
+// stop ends a turn that the user stopped, or that stopped with what ran it.
+func (t *transcript) stop(at time.Time) {
+	t.endTurn(at)
+	t.lastEvent = "interrupted"
+}
+
 func (t *transcript) endTurn(at time.Time) {
 	t.lastEvent, t.turnOver, t.pending, t.asked, t.failure = "turnEnd", &yes, nil, nil, ""
 	t.touch(at)
@@ -122,13 +128,14 @@ func (t *transcript) endTurn(at time.Time) {
 // fail ends a turn that stopped with an error.
 func (t *transcript) fail(message string, at time.Time) {
 	t.endTurn(at)
+	t.lastEvent = "failed"
 	t.failure = first(plain(message, 300), "Stopped with an error")
 }
 
 // endTurnUnlessSince: whatever went on before its process started stopped with an earlier one.
 func (t *transcript) endTurnUnlessSince(start time.Time) {
 	if t.goesOn() && t.lastActivity.Before(start.Add(-5*time.Second)) {
-		t.endTurn(time.Time{})
+		t.stop(time.Time{})
 	}
 }
 
@@ -336,7 +343,7 @@ func open(tool string, all []transcript, running []process, tellsProcess bool, n
 		if i < 0 { // it was closed; an app lists it again when it's back
 			if t.app != "" {
 				if t.goesOn() {
-					t.endTurn(time.Time{})
+					t.stop(time.Time{})
 				}
 				left = append(left, unmatched{t, nil})
 			}

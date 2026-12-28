@@ -196,14 +196,17 @@ func copilot(root string) reader {
 				case kind == "tool.execution_complete":
 					t.toolFinished(data.str("toolCallId"), at)
 				case kind == "assistant.turn_end":
-					if len(t.pending) == 0 && !goesOn {
+					if len(t.pending) == 0 && !goesOn && !t.isOver() {
 						t.endTurn(at)
 					}
 				case kind == "session.error":
 					t.fail(data.str("message"), at)
+					if data.str("errorType") == "quota" {
+						t.lastEvent = "limited"
+					}
 				case kind == "abort" || kind == "session.shutdown":
 					if !t.isOver() {
-						t.endTurn(at)
+						t.stop(at)
 					}
 				}
 			})
@@ -429,10 +432,17 @@ func kimi(root string) reader {
 					t.prompt(words(o["input"]), at)
 					logsEnds = logsEnds || o["turnId"] != nil
 				case kind == "turn.ended":
-					t.endTurn(at)
 					logsEnds = true
+					switch o.str("reason") {
+					case "failed":
+						t.fail(o.obj("error").str("message"), at)
+					case "cancelled":
+						t.stop(at)
+					default:
+						t.endTurn(at)
+					}
 				case kind == "turn.cancel" && o.str("target") != "queued":
-					t.endTurn(at)
+					t.stop(at)
 				case kind == "interaction.request" && o.str("kind") == "approval":
 					request := o.obj("request")
 					input := request.obj("input")

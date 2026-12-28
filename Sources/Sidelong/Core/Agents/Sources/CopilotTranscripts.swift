@@ -49,9 +49,9 @@ struct CopilotTranscripts: TranscriptReader {
                 if name == "ask_user" { t.ask(id, .answer, Transcript.question(input), at: at) }
                 if name == "exit_plan_mode" { t.ask(id, .approval, "Plan", at: at) }
             case "tool.execution_complete": t.toolFinished(data.string("toolCallId"), at: at)
-            case "assistant.turn_end" where t.pending.isEmpty && !goesOn: t.endTurn(at: at)
-            case "session.error": t.endTurn(at: at, failure: data.string("message") ?? "")
-            case "abort", "session.shutdown": if t.turnOver != true { t.endTurn(at: at) }
+            case "assistant.turn_end" where t.pending.isEmpty && !goesOn && t.turnOver != true: t.endTurn(at: at)
+            case "session.error": t.endTurn(data.string("errorType") == "quota" ? .limited : .failed, at: at, failure: data.string("message") ?? "")
+            case "abort", "session.shutdown": if t.turnOver != true { t.endTurn(.interrupted, at: at) }
             default: break
             }
         }

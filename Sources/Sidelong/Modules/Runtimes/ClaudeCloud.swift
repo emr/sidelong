@@ -14,23 +14,29 @@ enum ClaudeCloud {
     /// When Sidelong saw each thread begin to need the user, which the service doesn't tell.
     struct Alerts: Equatable {
         private(set) var since: [String: Date] = [:]
+        /// How much earlier it may have been, because no reading worked in between.
+        private(set) var delay: [String: TimeInterval] = [:]
+        private var read: Date?
         /// What each thread was like, to tell its next question from the last one.
         private var known: [String: Known] = [:]
         private var isFirst = true
         private struct Known: Equatable { let state: ClaudeProjectsClient.Thread.State, isPrompt: Bool, reply: Date? }
 
         /// Threads that a reading left out keep their time. What needed the user at the first reading did so before.
-        mutating func update(_ threads: [ClaudeProjectsClient.Thread], now: Date) {
+        /// `isWhole`: every project could be read.
+        mutating func update(_ threads: [ClaudeProjectsClient.Thread], isWhole: Bool = true, now: Date) {
             for t in threads {
                 let new = Known(state: t.state, isPrompt: t.isPrompt, reply: t.since)
                 if t.state != .needsYou && t.state != .failed {
-                    since[t.id] = nil
+                    (since[t.id], delay[t.id]) = (nil, nil)
                 } else if since[t.id] == nil || known[t.id] != new {
                     since[t.id] = isFirst ? .distantPast : now      // it asks again
+                    delay[t.id] = read.map { now.timeIntervalSince($0) }
                 }
                 known[t.id] = new
             }
             isFirst = false
+            if isWhole { read = now }
         }
     }
 
@@ -87,26 +93,32 @@ enum ClaudeCloud {
             }
             var since = t.since, activity = t.state == .failed ? "Stopped with an error" : nil
             // A prompt on this Mac isn't in the thread.
-            var isRead = t.isRead && local?.status != .waiting
+            var isRead = t.isRead && local?.status != .waiting, isReady = t.state == .ready
             // The more urgent of the two counts.
             if let local, let own = RuntimeSession.State(local, now: now) {
                 // It went on in the terminal after the thread's last reply. Usually a turn ends seconds after that.
-                let isLater = own == .done && state ?? .done == .done
-                    && (local.lastActivity ?? local.since ?? .distantPast).timeIntervalSince(t.since ?? .distantPast) > 120
-                if isLater { isRead = false }
+                let wentOn = (local.lastActivity ?? local.since ?? .distantPast).timeIntervalSince(t.since ?? .distantPast) > 120
+                let isLater = wentOn && own == .done && state ?? .done == .done
+                if isLater || wentOn && own == .background && state != .needsYou { isRead = false }
                 if own.rawValue < state?.rawValue ?? Int.max || isLater {
                     state = own
                     since = local.since
                     activity = local.headline
+                    isReady = false
                 } else if own == .needsYou {
                     activity = local.headline       // it says what for
                 }
             }
+            // An error on this Mac, unless the thread went on since then.
+            let hasFailed = (state == .done || state == .background) && local.map { l in
+                l.hasFailed && (t.since ?? .distantPast).timeIntervalSince(l.lastActivity ?? l.since ?? .distantPast) < 120
+            } ?? false
             if let state {
                 host.sessions.append(RuntimeSession(id: t.id, source: .claudeProjects, agent: t.project, title: t.title,
                                                     state: state, since: since, activity: activity, folder: nil,
                                                     local: local, url: t.url,
-                                                    isRead: isRead, isFailed: t.state == .failed,
+                                                    isRead: isRead, isFailed: t.state == .failed || hasFailed,
+                                                    listedFor: isReady ? PlatformStatus.lately : AgentSession.recentlyDoneWindow,
                                                     steps: t.steps, emoji: t.emoji))
             } else if idle[t.project, default: 0] < maxIdle {
                 idle[t.project, default: 0] += 1

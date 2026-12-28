@@ -24,7 +24,7 @@ final class SidePanel: ObservableObject {
     /// By number, because macOS makes new objects when the screens change.
     private var screenNumber: NSNumber?
     private var screen: NSScreen? { NSScreen.screens.first { $0.number == screenNumber } }
-    private var isOpen = false
+    private(set) var isOpen = false
     private var opened = Date.distantPast
     /// Opened by the pointer and not clicked yet, so it also closes when the pointer leaves.
     private var followsPointer = false

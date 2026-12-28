@@ -36,8 +36,10 @@ struct CodexTranscripts: TranscriptReader {
                 case "AgentMessage": t.reply(Transcript.text(item?["content"]), at: at)
                 default: break
                 }
-            case ("event_msg", "task_complete"): t.endTurn(at: at, failure: p.object("error").map(Self.message))
-            case ("event_msg", "turn_aborted"): t.endTurn(at: at)
+            case ("event_msg", "task_complete"):
+                let error = p.object("error"), isLimit = error?.string("codex_error_info")?.contains("limit_exceeded") ?? false
+                t.endTurn(isLimit ? .limited : .turnEnd, at: at, failure: error.map(Self.message))
+            case ("event_msg", "turn_aborted"): t.endTurn(.interrupted, at: at)
             case ("response_item", "function_call"), ("response_item", "custom_tool_call"), ("response_item", "local_shell_call"):
                 let input: JSONObject = p.string("arguments").flatMap(JSONFile.object) ?? p.object("action") ?? [:]
                 t.toolStarted(p.string("call_id"), p.string("name"), input, at: at)
@@ -72,7 +74,7 @@ struct CodexTranscripts: TranscriptReader {
             case .waiting(let kind) where all[i].asked.isEmpty:
                 let call = all[i].pending.last
                 all[i].ask(call?.id, kind, nil, at: call?.started ?? all[i].lastActivity)
-            case .idle: all[i].endTurn(at: nil)     // it was closed, or stopped without a note
+            case .idle: all[i].endTurn(.interrupted, at: nil)     // it was closed, or stopped without a note
             default: break
             }
         }
