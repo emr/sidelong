@@ -86,6 +86,9 @@ final class DDCTests: XCTestCase {
         XCTAssertEqual(AppleDDC.port(to: dell(0), at: location(0), in: half, hasTwin: true), 2)
         XCTAssertEqual(AppleDDC.port(to: dell(0), at: location(1), in: half, except: [2], hasTwin: true), 3)
         XCTAssertNil(AppleDDC.port(to: dell(0), at: location(0), in: half.filter { $0 != half[2] }, hasTwin: true))
+        // The other one shows another computer, so it's no screen here.
+        XCTAssertEqual(AppleDDC.port(to: dell(0), at: location(0), in: half), 2)
+        XCTAssertEqual(AppleDDC.port(to: dell(0), at: location(0), in: [node(screen: 0), node(port: 1, dell(0))]), 1, "the only one")
         XCTAssertNil(AppleDDC.port(to: dell(1), at: location(0), in: [node(screen: 0), node(port: 1, nil)]), "that port has another number")
         // One that can't be read, on a Mac whose HDMI port isn't numbered.
         let hdmi: AppleDDC.Node = .screen(path: "\(chip)/disp0@1000/AppleCLCD2")
@@ -159,6 +162,20 @@ final class DDCTests: XCTestCase {
         DDC.writeLevel(over: other, its, .brightness, 60)
         XCTAssertEqual(other.sent, [255, 100, 60])
     }
+
+    /// At 35 %, one that counts to 255 looks as if it could count to 100.
+    func testAMaximumFromBefore() {
+        var new = LevelScale(), known = LevelScale(maximum: 255)
+        new.saw(89, of: 255)
+        known.saw(89, of: 255)
+        XCTAssertEqual([new, known].map { $0.percent(89) }, [89, 35])
+        let bright = FakeMonitor(204, tells: 255, limit: 255), key = UUID().uuidString
+        _ = DDC.readLevel(over: bright, key, .brightness)
+        _ = DDC.readLevel(over: FakeMonitor(50, tells: 100, limit: 100), UUID().uuidString, .brightness)
+        XCTAssertEqual(UserDefaults.standard.dictionary(forKey: "displays.levels.maximums") as? [String: Int], ["\(key)|brightness": 255])
+    }
+
+    override func tearDown() { UserDefaults.standard.removeObject(forKey: "displays.levels.maximums") }
 
     // MARK: Saved levels
 

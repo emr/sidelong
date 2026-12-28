@@ -104,17 +104,29 @@ enum DDC {
     }
 
     /// By monitor and control, because not every monitor counts to 100.
-    private static let scales = LockedValue<[String: LevelScale]>([:])
+    private static let scales = LockedValue(savedMaximums.mapValues { LevelScale(maximum: $0) })
+    /// Above 100. Saved, because a monitor that's rather dark doesn't show again that it means it.
+    private static var savedMaximums: [String: Int] {
+        get { UserDefaults.standard.dictionary(forKey: "displays.levels.maximums") as? [String: Int] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: "displays.levels.maximums") }
+    }
+
+    /// The monitor told a value and its maximum.
+    private static func saw(_ value: Int, of maximum: Int, _ key: String) -> LevelScale {
+        scales.withLock { scales in
+            var scale = scales[key] ?? LevelScale()
+            scale.saw(value, of: maximum)
+            let isNews = scale.maximum != scales[key]?.maximum ?? 100
+            scales[key] = scale
+            if isNews { savedMaximums[key] = scale.maximum > 100 ? scale.maximum : nil }
+            return scale
+        }
+    }
 
     static func readLevel(over link: DDCLink, _ monitor: String, _ control: DDCControl) -> Level? {
         switch link.ask(control, isCancelled: { false }) {
         case .value(let value, let maximum):
-            return scales.withLock { scales in
-                var scale = scales["\(monitor)|\(control)"] ?? LevelScale()
-                scale.saw(value, of: maximum)
-                scales["\(monitor)|\(control)"] = scale
-                return .percent(scale.percent(value))
-            }
+            return .percent(saw(value, of: maximum, "\(monitor)|\(control)").percent(value))
         case .unsupported: return .unsupported
         case nil: return nil
         }
@@ -133,7 +145,7 @@ enum DDC {
             link.change(control, to: doubtful)
             if case .value(let value, let maximum) = link.ask(control, isCancelled: { false }) {
                 let isReal = value > 100
-                _ = scales.withLock { $0[key]?.saw(value, of: isReal ? maximum : 100) }
+                _ = saw(value, of: isReal ? maximum : 100, key)
                 if isReal { return }
             }
         }
@@ -194,7 +206,7 @@ enum DDC {
             ?? screens.first { $0.name.hasPrefix(monitor + " (") }
     }
 
-    /// For the name in the setup file. A part of it was enough for m1ddc, which calls a monitor "DELL U2723QE (37D8832A-…)".
+    /// For the name in the setup file. A part of it was enough for m1ddc, which calls a monitor "DELL U2723QE (AAAA0000-…)".
     static func findLoosely(_ monitor: String, in screens: [Screen]) -> Screen? {
         screens.first { !$0.key.isEmpty && monitor.contains($0.key) } ?? screens.first { isLoosely(monitor, $0.name) }
     }
