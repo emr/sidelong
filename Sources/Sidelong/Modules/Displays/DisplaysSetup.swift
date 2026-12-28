@@ -52,3 +52,32 @@ struct DisplaysSetup: Decodable {
         }
     }
 }
+
+/// One input of the shared monitor, i.e. one computer.
+struct MonitorInput: Identifiable, Equatable {
+    let id: String
+    let name: String
+    let symbol: String
+    /// What the monitor reports for this input when read (VCP 0x60).
+    let readCode: Int
+    /// What to write to select it. Not always the read code: some monitors report one code and are selected with another.
+    let writeCode: Int
+}
+
+/// The monitor shared between this Mac and a PC, from the user's setup file (DisplaysSetup).
+/// Without one, `isConfigured` is false and nothing here is used.
+enum SharedMonitor {
+    static let isConfigured = DisplaysSetup.current != nil
+    /// Its name in System Settings → Displays.
+    static let name = DisplaysSetup.current?.monitor ?? ""
+    static let mac = input(id: "mac", name: "This Mac", symbol: "apple.logo",
+                           write: DisplaysSetup.current?.macInput, read: DisplaysSetup.current?.macInputReads)
+    static let pc = input(id: "pc", name: "PC", symbol: "pc",
+                          write: DisplaysSetup.current?.pcInput, read: DisplaysSetup.current?.pcInputReads)
+    static let inputs = [mac, pc]
+
+    private static func input(id: String, name: String, symbol: String, write: Int?, read: Int?) -> MonitorInput {
+        let write = write ?? -1
+        return MonitorInput(id: id, name: name, symbol: symbol, readCode: (read ?? write) & 0xFF, writeCode: write)
+    }
+}

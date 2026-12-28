@@ -21,7 +21,6 @@ final class MemberDevices: ObservableObject {
     private var isReading = false
     private var displaysSleep = false
     private let readQueue = DispatchQueue(label: "workspace.read", qos: .utility)
-    private let writeQueue = DispatchQueue(label: "workspace.write", qos: .userInteractive)
 
     private var devices: [InputDevice] = []
     /// Came here while the main Mac couldn't be reached.
@@ -63,6 +62,22 @@ final class MemberDevices: ObservableObject {
         watch(false)
     }
 
+    /// A computer's button while this Mac is in another one's workspace.
+    func switchTo(_ computer: ComputerID) {
+        // Without the main Mac, this one can only bring the monitors here.
+        if member.isConnected { member.move(to: computer) } else if member.isThisMac(computer) { take() }
+    }
+
+    /// `sidelong://displays/switch/<mac|pc|name>`.
+    func handle(_ name: String) -> Bool {
+        let name = name.lowercased()
+        let all = member.computers
+        guard let c = name == "mac" ? all.first(where: { member.isThisMac($0.id) }) : all.first(where: { $0.name.lowercased() == name })
+            ?? (name == "pc" ? all.first { $0.os != "mac" && $0.isOn } ?? all.first { $0.os != "mac" } : nil) else { return false }
+        switchTo(c.id)
+        return true
+    }
+
     private func watch(_ on: Bool) {
         guard on != (timer != nil) else { return }
         guard on else {
@@ -89,7 +104,7 @@ final class MemberDevices: ObservableObject {
 
     private func tick() {
         readInputs()
-        let blocked = inputs.isBlocked || !inputs.watched.isEmpty && !MacInputs.hasPermission
+        let blocked = inputs.isBlocked || !inputs.watched.isEmpty && !InputMonitoring.isAllowed
         if needsPermission != blocked { needsPermission = blocked }
     }
 
@@ -136,16 +151,15 @@ final class MemberDevices: ObservableObject {
     private func key(_ m: MonitorIdentity) -> String { "\(m.maker)-\(m.product)-\(m.serial)-\(m.name)" }
 
     /// Brings the shared monitors here without the main Mac, which is asleep or gone. With it, that one decides.
-    func take(unlessHere: Bool = false) {
+    private func take(unlessHere: Bool = false) {
         for (key, input) in member.main?.rules.inputs ?? [:] where !unlessHere || readings.isElsewhere(key, here: input.read, now: Date()) {
             select(key, input)
         }
     }
 
     private func select(_ key: String, _ input: WorkspaceConfig.Input) {
-        guard let monitor = screens.all.first(where: { self.key($0) == key }), let name = screens.ddcName(monitor) else { return }
+        guard let monitor = screens.all.first(where: { self.key($0) == key }), screens.select(input, on: monitor) else { return }
         readings.asked(key, now: Date())
-        writeQueue.async { try? DDC.selectInput(name, input.lg ?? input.write, lg: input.lg != nil) }
     }
 
     /// Only the shared monitors are read, and none while the displays sleep.

@@ -14,10 +14,10 @@ final class LevelKeys: ObservableObject {
         }
     }
     /// They need Input Monitoring, so they're on by themselves only where the user has allowed that for the keyboards already.
-    @Published var usesBrightnessKeys = UserDefaults.standard.object(forKey: "displays.brightnessKeys") as? Bool ?? MacInputs.hasPermission {
+    @Published var usesBrightnessKeys = UserDefaults.standard.object(forKey: "displays.brightnessKeys") as? Bool ?? InputMonitoring.isAllowed {
         didSet {
             UserDefaults.standard.set(usesBrightnessKeys, forKey: "displays.brightnessKeys")
-            if usesBrightnessKeys, !MacInputs.hasPermission { MacInputs.requestPermission() }
+            if usesBrightnessKeys, !InputMonitoring.isAllowed { InputMonitoring.request() }
             if action != nil { listen() }
         }
     }
@@ -79,7 +79,7 @@ final class LevelKeys: ObservableObject {
 
     /// Follows a change of the permission too.
     func listen() {
-        let isWanted = action != nil && usesBrightnessKeys && areFree && MacInputs.hasPermission
+        let isWanted = action != nil && usesBrightnessKeys && areFree && InputMonitoring.isAllowed
         guard isWanted != (tap != nil) else { return }
         if let tap, let source {
             CGEvent.tapEnable(tap: tap, enable: false)
