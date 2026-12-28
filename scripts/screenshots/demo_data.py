@@ -301,7 +301,7 @@ for i, (project, folder, title, begin, last, kind) in enumerate([
     state.execute("INSERT INTO threads VALUES (?, ?, NULL, ?)", (id, title, project))
     end = {"works": ("response_item", {"type": "function_call", "name": "shell", "call_id": "c", "arguments": json.dumps({"command": ["bash", "-lc", "make"]})}),
            "asks": ("response_item", {"type": "function_call", "name": "request_user_input", "call_id": "c", "arguments": json.dumps({"questions": [{"question": "Which language are the names in?"}]})}),
-           "fails": ("event_msg", {"type": "error", "message": "You've hit your usage limit."}), "done": ("event_msg", {"type": "task_complete"})}[kind]
+           "fails": ("event_msg", {"type": "task_complete", "error": {"message": "You've hit your usage limit."}}), "done": ("event_msg", {"type": "task_complete"})}[kind]
     log = home / f".codex/sessions/2026/01/02/rollout-app{i}.jsonl"
     write(log, "\n".join(json.dumps({"timestamp": minutes(m), "type": k, "payload": what}) for m, k, what in [
         (begin, "session_meta", {"id": id, "cwd": f"/Users/me/{folder}", "originator": "Codex Desktop"}), (begin, "event_msg", {"type": "task_started"}),
