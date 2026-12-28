@@ -108,7 +108,7 @@ struct RuntimeRows {
         }
         // A fixed order, so rows stay where you expect them: this account first, then by system.
         func rank(_ h: RuntimeHost) -> Int { h.isCurrent ? -1 : h.os.flatMap(HostOS.allCases.firstIndex(of:)) ?? 9 }
-        rows.sort { rank($0) != rank($1) ? rank($0) < rank($1) : $0.name < $1.name }
+        rows.sort { rank($0) != rank($1) ? rank($0) < rank($1) : ($0.name, $0.id) < ($1.name, $1.id) }
         hosts = rows
     }
 
@@ -135,7 +135,8 @@ struct RuntimeRows {
     /// A Multica daemon is one account on one machine; each agent CLI it found there is a "runtime" of its own.
     private func multicaRows() -> [RuntimeHost] {
         guard let snapshot = readings.snapshot else { return [] }
-        let daemons = Dictionary(grouping: snapshot.runtimes, by: \.daemon), daemonOf = snapshot.daemonOf, names = snapshot.agentNames
+        // Two rows can have the same name, and the first that fits gets what others tell: the order must be the same each time.
+        let daemons = Dictionary(grouping: snapshot.runtimes, by: \.daemon).sorted { $0.key < $1.key }, daemonOf = snapshot.daemonOf, names = snapshot.agentNames
         let current = MulticaClient.localDaemonId
         func home(_ daemon: String) -> HomeFolder? {
             HomeFolder(in: daemon == current ? NSHomeDirectory() : readings.homes[daemon] ?? "")
@@ -212,8 +213,9 @@ struct RuntimeRows {
         }
         // One bot can have several chats open: it's idle only when none of them is active.
         let busy = Set(row.sessions.filter { $0.source == .orca }.map(\.agent))
-        row.idle += idle.values.filter { !busy.contains($0.name) }
-        otherChats[row.id, default: []] += idle.values.filter { busy.contains($0.name) }
+        let last = idle.values.sorted { $0.name < $1.name }
+        row.idle += last.filter { !busy.contains($0.name) }
+        otherChats[row.id, default: []] += last.filter { busy.contains($0.name) }
     }
 
     /// Who started a session: Multica or Orca, or something else (a terminal, an IDE, another session).

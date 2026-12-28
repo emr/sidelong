@@ -4,7 +4,9 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -547,6 +549,51 @@ func TestNames(t *testing.T) {
 	if got := evalCommand(`source /x/shell-snapshots/a.sh && eval 'echo '"'"'hi'"'"' there' < /dev/null`); got != "echo 'hi' there" {
 		t.Error(got)
 	}
+}
+
+func TestInstalledFollowsMovedFolders(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_DATA_HOME"} {
+		t.Setenv(name, filepath.Join(root, "home"))
+	}
+	for variable, file := range map[string]string{
+		"CLAUDE_CONFIG_DIR": "projects/x", "CODEX_HOME": "sessions/x", "COPILOT_HOME": "session-state/x", "GROK_HOME": "sessions/x",
+		"KIMI_CODE_HOME": "x", "CLINE_DIR": "data/x", "PI_CODING_AGENT_DIR": "x", "VIBE_HOME": "logs/x",
+	} {
+		t.Setenv(variable, filepath.Join(root, variable))
+		write(t, filepath.Join(root, variable), file, "")
+	}
+	want := []string{"Claude Code", "Codex", "Copilot", "Grok Build", "Kimi Code", "Cline", "Pi", "Mistral Vibe"}
+	if got := Installed(); !slices.Equal(got, want) {
+		t.Error(got)
+	}
+}
+
+func TestAShellThatBecomesAnotherProgram(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("programs there don't take another's place")
+	}
+	shell := exec.Command("bash", "-c", "read; exec sleep 30")
+	input, err := shell.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := shell.Start(); err != nil {
+		t.Skip(err)
+	}
+	defer func() { shell.Process.Kill(); shell.Wait() }()
+	pid, procs := int32(shell.Process.Pid), newProcesses()
+	name := func() string { procs.refresh(); return procs.byPID[pid].name }
+	wait := func(want string) {
+		for end := time.Now().Add(5 * time.Second); name() != want; time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("it's called %q, not %q", name(), want)
+			}
+		}
+	}
+	wait("bash")
+	input.Write([]byte("\n"))
+	wait("sleep")
 }
 
 func TestLiveScan(t *testing.T) {

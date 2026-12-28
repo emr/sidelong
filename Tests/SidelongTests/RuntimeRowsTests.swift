@@ -148,6 +148,19 @@ final class RuntimeRowsTests: XCTestCase {
         XCTAssertEqual(rows.hosts.map(\.isOnline), [true, false])
     }
 
+    func testComputersWithTheSameNameKeepTheirPlaces() throws {
+        let ids = ["d1", "d2", "d3", "d4"]
+        readings.homes = Dictionary(uniqueKeysWithValues: ids.map { ($0, "/home/anna") })
+        readings.snapshot = MulticaClient.Snapshot(
+            runtimes: try ids.map { try JSONDecoder().decode(MulticaClient.Runtime.self, from: Data(#"{"id":"r-\#($0)","name":"Claude","status":"online","daemonId":"\#($0)"}"#.utf8)) },
+            agents: [], active: [], ended: [], earlier: [])
+        addComputer([session("s", .busy, 5, in: garden)])
+        for _ in 0..<50 {
+            XCTAssertEqual(rows.hosts.map(\.id), ids)
+            XCTAssertEqual(rows.hosts.map(\.sessions.count), [1, 0, 0, 0])
+        }
+    }
+
     // MARK: The inbox
 
     func testTheInboxKnowsWhatWasRead() throws {

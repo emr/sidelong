@@ -286,7 +286,9 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         UserDefaults.standard.set(true, forKey: Self.offerKey)
         guard wasThere else { return nil }
         return { [weak self] in
-            self?.offersClaudeProjects = true
+            // It can have been turned on in the settings since.
+            guard let self, !showsClaudeProjects else { return }
+            offersClaudeProjects = true
             UserDefaults.standard.set(false, forKey: Self.offerKey)
         }
     }

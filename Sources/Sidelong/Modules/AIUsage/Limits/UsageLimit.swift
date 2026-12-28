@@ -21,8 +21,23 @@ struct UsageLimit: Identifiable, Codable, Equatable, Sendable {
     /// Worked out from local logs instead of reported by the service.
     var isEstimated = false
 
+    /// Ten years: what's further away than that is no time of a plan.
+    private static let farthest: TimeInterval = 10 * 365 * 86400
+
+    /// The numbers come from services that promise nothing, and are saved: an absurd one must not break the view.
+    func plausible(now: Date) -> UsageLimit {
+        func number(_ n: Double?, to most: Double) -> Double? { n.flatMap { $0.isFinite ? min(max($0, 0), most) : nil } }
+        func time(_ d: Date?) -> Date? { d.flatMap { abs($0.timeIntervalSince(now)) < Self.farthest ? $0 : nil } }
+        var l = self
+        l.usedPercent = number(usedPercent, to: 999)
+        (l.used, l.limit) = (number(used, to: 1e15), number(limit, to: 1e15))
+        (l.windowStart, l.resetsAt) = (time(windowStart), time(resetsAt))
+        return l
+    }
+
     /// "5h", "Day", "Week", "Month", "3 days": what a window of this length is called.
     static func label(_ length: TimeInterval) -> String {
+        let length = min(max(length, 0), farthest)
         let hours = Int((length / 3600).rounded()), days = Int((length / 86400).rounded())
         switch days {
         case 28...31: return "Month"

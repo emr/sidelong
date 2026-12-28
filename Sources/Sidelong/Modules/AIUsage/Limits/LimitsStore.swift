@@ -30,7 +30,13 @@ final class LimitsStore: ObservableObject {
     init(clients: [any LimitsClient] = LimitsClients.all) {
         self.clients = clients
         if let data = UserDefaults.standard.data(forKey: Self.key),
-           let saved = try? JSONDecoder().decode([String: State].self, from: data) { states = saved }
+           let saved = try? JSONDecoder().decode([String: State].self, from: data) {
+            states = saved.mapValues { s in
+                var s = s
+                s.limits = s.limits.map { $0.plausible(now: Date()) }
+                return s
+            }
+        }
     }
 
     /// Tools with something to show, in the order of `LimitsClients.all`.
@@ -85,13 +91,7 @@ final class LimitsStore: ObservableObject {
         let speaks = reason == .asked || state.updated != nil
         switch result {
         case .success(let reading):
-            // The numbers come from services that promise nothing, and are saved: an absurd one must not break the view.
-            let limits = reading.limits.map { l in
-                var l = l
-                l.usedPercent = l.usedPercent.flatMap { $0.isFinite ? min(max($0, 0), 999) : nil }
-                return l
-            }
-            state = State(limits: limits, plan: reading.plan, updated: now, lastFetch: state.lastFetch)
+            state = State(limits: reading.limits.map { $0.plausible(now: now) }, plan: reading.plan, updated: now, lastFetch: state.lastFetch)
         case .failure(LimitsError.notSignedIn):
             state = State(signedOut: true, lastFetch: state.lastFetch)
         case .failure(LimitsError.expired), .failure(LimitsError.expiredBefore):

@@ -50,7 +50,7 @@ func (p *processes) refresh() {
 	fresh := make(map[int32]process, len(pids))
 	for _, pid := range pids {
 		known, ok := p.byPID[pid]
-		if !ok {
+		if !ok || known.isReplaced() {
 			known = look(pid)
 		} else if runtime.GOOS != "windows" && known.parent != 1 {
 			// An orphan gets another parent.
@@ -61,6 +61,18 @@ func (p *processes) refresh() {
 		fresh[pid] = known
 	}
 	p.byPID = fresh
+}
+
+// isReplaced: another program runs under the number. On Linux a shell becomes the program that it's told to `exec`, and Windows
+// soon gives the number of one that ended to the next.
+func (p process) isReplaced() bool {
+	h := &ps.Process{Pid: p.pid}
+	if runtime.GOOS == "windows" {
+		at, err := h.CreateTime()
+		return err == nil && !time.UnixMilli(at).Equal(p.started)
+	}
+	exe, err := h.Exe()
+	return err == nil && exe != p.exe
 }
 
 func look(pid int32) process {

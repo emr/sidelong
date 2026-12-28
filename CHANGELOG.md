@@ -13,6 +13,8 @@ Each release gets a section here, newest first. The release workflow uses it as 
 - More tools: Cursor, Kilo Code, Cline, Pi, Oh My Pi, Auggie, Devin, Mistral Vibe and Antigravity's CLI, version 2 of Grok Build, Codex and Work threads of the ChatGPT app by project, and GitHub Copilot in VS Code, in its own app and in the cloud. The cloud agent's tasks come from the GitHub CLI, if it's signed in.
 - Codex, Copilot, Cursor, Grok Build, Kimi Code, Cline, Oh My Pi, Mistral Vibe and Antigravity tell when they're waiting for you, as Claude Code does. OpenCode, Kilo Code, Auggie, Devin, Cursor's new agent window and version 2 of Grok Build do when they ask a question. Sessions that stopped with an error say so, if their tool logs it.
 - Limits always say when they're fresh again, also once they're used up.
+- An odd number from a tool's service can no longer make Sidelong quit.
+- Claude Code's sessions also show if `CLAUDE_CONFIG_DIR` puts its files in another folder.
 - A server that can't be reached for a moment no longer puts a warning on the dashboard. It only does after ten minutes.
 - API keys, the AI tools that count and other options are behind the button at the top right, under their module.
 - Each kind of card has its own color, so you see from across the room what's going on: yellow needs you, violet is finished, green is at work, blue is limits and usage, and coral is a limit that's about to stop you or something that went wrong. What's over is gray and stays in the background.

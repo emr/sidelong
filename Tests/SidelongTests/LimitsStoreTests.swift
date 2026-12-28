@@ -52,6 +52,16 @@ final class LimitsStoreTests: XCTestCase {
     func testAbsurdNumbers() {
         let reading = LimitsReading(limits: [limit(1e300, resets: 1), limit(-5, resets: 1), limit(.nan, resets: 1)])
         XCTAssertEqual(LimitsStore.next(state([]), .success(reading), now: now, .background).limits.map(\.usedPercent), [999, 0, nil])
+
+        var odd = limit(50, resets: 1e25)
+        (odd.used, odd.limit) = (-3, 1e300)
+        let shown = odd.plausible(now: now)
+        XCTAssertEqual([shown.used, shown.limit], [0, 1e15])
+        XCTAssertNil(shown.resetsAt)
+        XCTAssertNil(shown.windowStart)
+        XCTAssertEqual(UsageLimit.label(1e300), "3650 days")
+        let usual = limit(40, resets: 24)
+        XCTAssertEqual(usual.plausible(now: now), usual)
     }
 
     func testAResetIsFetchedOnce() {

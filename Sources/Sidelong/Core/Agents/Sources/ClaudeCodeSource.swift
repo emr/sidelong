@@ -15,12 +15,15 @@ final class ClaudeCodeSource: AgentSessionSource, @unchecked Sendable {
     }
     private struct CachedTail { let mtime: Date; let size: Int; let tail: Tail }
 
-    private let sessionsDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/sessions")
-    private let projectsDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/projects")
+    private let sessionsDir: URL, projectsDir: URL
     private let lock = NSLock()
     private var tails: [String: CachedTail] = [:]          // by transcript path
     private var transcriptPaths: [String: URL] = [:]       // by session id
     private var lastGood: [Int32: AgentSession] = [:]      // last readable state per pid (files can be mid-write)
+
+    init(root: URL = AgentFiles.folder("CLAUDE_CONFIG_DIR", ".claude")) {
+        (sessionsDir, projectsDir) = (root.appendingPathComponent("sessions"), root.appendingPathComponent("projects"))
+    }
 
     func scan(_ procs: ProcessTable) -> [AgentSession] {
         lock.lock(); defer { lock.unlock() }
@@ -91,7 +94,7 @@ final class ClaudeCodeSource: AgentSessionSource, @unchecked Sendable {
         let mtime = v.contentModificationDate ?? .distantPast, size = v.fileSize ?? 0
         let prev = tails[url.path]
         if let prev, prev.mtime == mtime, prev.size == size { return prev.tail }
-        var tail = Self.parseTail(url, size: size)
+        var tail = Self.parseTail(url)
         // The title and last prompt are written now and then; keep the last ones seen if they fell out of the tail.
         if tail.title == nil { tail.title = prev?.tail.title }
         if tail.lastPrompt == nil { tail.lastPrompt = prev?.tail.lastPrompt }
@@ -102,29 +105,25 @@ final class ClaudeCodeSource: AgentSessionSource, @unchecked Sendable {
         return tail
     }
 
-    /// Reads the end of a transcript (growing the window until it holds a message, up to 2 MB) and works out
-    /// the last event, the tool call still running, and the latest title/prompt/reply.
-    private static func parseTail(_ url: URL, size: Int) -> Tail {
-        guard let fh = try? FileHandle(forReadingFrom: url) else { return Tail() }
-        defer { try? fh.close() }
-        var window = 128 * 1024
+    /// Reads the end of a transcript (growing the window until it holds a message, up to 2 MB, or the whole last line if that's
+    /// longer) and works out the last event, the tool call still running, and the latest title/prompt/reply.
+    static func parseTail(_ url: URL) -> Tail {
+        var window = 128 << 10
         while true {
-            let offset = max(0, size - window)
-            guard (try? fh.seek(toOffset: UInt64(offset))) != nil, let data = try? fh.readToEnd() else { return Tail() }
-            let tail = parse(data, partialFirstLine: offset > 0)
-            if tail.lastEvent != nil || offset == 0 || window >= 2 * 1024 * 1024 { return tail }
+            guard let end = JSONFile.ends(url, head: 0, tail: window) else { return Tail() }
+            let tail = parse(end.tail)
+            if tail.lastEvent != nil || end.from == 0 || window >= 2 << 20 { return tail }
             window *= 4
         }
     }
 
     private static let skipMarker = Data("\"data-flow-records\"".utf8)
 
-    static func parse(_ data: Data, partialFirstLine: Bool = false) -> Tail {
+    static func parse(_ data: Data) -> Tail {
         var t = Tail()
         var pending: [(id: String, name: String, summary: String, ask: AgentAsk?)] = []
         let iso = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
         var lineStart = data.startIndex
-        if partialFirstLine, let nl = data.firstIndex(of: 0x0A) { lineStart = nl + 1 }
         while lineStart < data.endIndex {
             let lineEnd = data[lineStart...].firstIndex(of: 0x0A) ?? data.endIndex
             let line = data[lineStart..<lineEnd]

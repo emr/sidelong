@@ -179,12 +179,19 @@ final class WorkspaceSwitcher: ObservableObject {
 
     /// `sidelong://displays/switch/<mac|pc|name>`.
     func handle(_ name: String) -> Bool {
-        let name = name.lowercased()
-        let others = store.config.computers
-        guard let id = name == "mac" ? .mac : others.first(where: { $0.name.lowercased() == name })?.id
-            ?? (name == "pc" ? (others.first { store.isConnected($0.id) } ?? others.first)?.id : nil) else { return false }
+        guard let id = Self.computer(named: name, among: store.config.computers, isConnected: { store.isConnected($0) }) else { return false }
         switchTo(id)
         return true
+    }
+
+    /// "mac" is this one and "pc" the first that's on and no Mac, unless one is called that.
+    nonisolated static func computer(named name: String, among others: [WorkspaceConfig.Computer], isConnected: (ComputerID) -> Bool) -> ComputerID? {
+        let name = name.lowercased()
+        if name == "mac" { return .mac }
+        if let called = others.first(where: { $0.name.lowercased() == name }) { return called.id }
+        guard name == "pc" else { return nil }
+        let pcs = others.filter { $0.os != "mac" }
+        return (pcs.first { isConnected($0.id) } ?? pcs.first)?.id
     }
 
     // MARK: What the computers see
