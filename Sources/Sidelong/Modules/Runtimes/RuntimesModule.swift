@@ -37,11 +37,8 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     /// Whether a card offers to turn it on: once, to who is signed in to Claude Code, until they answer.
     @Published private(set) var offersClaudeProjects = false
 
-    private enum OrcaServerState { case unreachable, agents([OrcaClient.Agent]) }
     private struct Poll { var due = Date.distantPast; var isRunning = false; var hasRun = false; var last = Date.distantPast }
 
-    /// Finished chats and sessions stay in the list this long (your turn), then count as idle.
-    private static let recentlyDone = AgentSession.recentlyDoneWindow
     private static let fullReadInterval: TimeInterval = 5 * 60
     /// How long the start waits for a slow source, and for the workspace's computers, which may be off.
     private static let startLimit: TimeInterval = 8, computersLimit: TimeInterval = 3
@@ -53,24 +50,14 @@ final class RuntimesModule: ObservableObject, MonitorModule {
 
     private let multica = MulticaClient(), orca = OrcaClient(), claudeProjects = ClaudeProjectsClient(), copilotCloud = CopilotCloud()
     private let agents: AgentStore
-    private var localSessions: [AgentSession] = []
+    /// What each of them told last.
+    private var readings = RuntimeReadings(homes: UserDefaults.standard.dictionary(forKey: homesKey) as? [String: String] ?? [:])
     private var agentUpdates: [AnyCancellable] = []
     private var timer: Timer?
     private var startedAt = Date.distantPast
     private var multicaPoll = Poll(), orcaPoll = Poll(), serverPoll = Poll(), projectsPoll = Poll(), copilotPoll = Poll()
     private var lastFullRead = Date.distantPast, lastServerList = Date.distantPast
-    private var snapshot: MulticaClient.Snapshot?
-    private var orcaAgents: [OrcaClient.Agent] = []
-    private var orcaServers: [OrcaClient.Server] = []
-    private var orcaServerStates: [String: OrcaServerState] = [:]
-    /// When each server last told about its agents, and Orca on this Mac under "".
-    private var orcaReads: [String: Date] = [:]
-    /// An agent's chats that it has no line for.
-    private var otherChats: [String: [IdleAgent]] = [:]
-    private var projectThreads: [ClaudeProjectsClient.Thread] = []
-    private var projectAlerts = ClaudeCloud.Alerts()
-    /// Nil until they were read once: without a plan or a login they can't be, which is no problem.
-    private var copilotTasks: [CopilotCloud.Task]?, copilotRead: Date?, copilotFailsSince: Date?
+    private var copilotFailsSince: Date?
     /// Set after Claude's service asked to wait: no calls until then, not even for the refresh button.
     private var projectsBreak = Date.distantPast
     private var historySaving: Task<Void, Never>?
@@ -79,9 +66,6 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         didSet { failingSince = failures.reduce(into: [:]) { $0[$1.key] = failingSince[$1.key] ?? Date() } }
     }
     private var failingSince: [String: Date] = [:]
-    /// Home folder by Multica daemon or Orca server id, learned from the folders their agents worked in. Kept, so
-    /// a machine that's off still has its name.
-    private var homes = UserDefaults.standard.dictionary(forKey: homesKey) as? [String: String] ?? [:]
 
     /// The other computers of the user's desk, whose agents tell what runs there.
     private let workspace: WorkspaceStore
@@ -147,7 +131,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
             // A result that's still on the dashboard keeps its notification too.
             let isListed = Set(h.sessions.map(\.id)), old = inbox.results.filter { $0.host == h.id && !isListed.contains($0.id) }.map(\.session)
             return (h.sessions.filter { !isSeen($0) && !isPutAway($0) && !($0.state == .background && $0.isRead) } + old).compactMap { s in
-                s.alert(since: s.state == .needsYou ? s.needsYouSince(projects: projectAlerts) : s.since, delay: projectAlerts.delay[s.id] ?? 0,
+                s.alert(since: s.state == .needsYou ? s.needsYouSince(projects: readings.projectAlerts) : s.since, delay: readings.projectAlerts.delay[s.id] ?? 0,
                         worked: history.worked(s, on: h), isHere: h.isCurrent, windowed: windowed)
             }
         }
@@ -170,7 +154,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     }
 
     /// Whether the user has opened or read a session that needs them. Its card is then no longer yellow, nor in front.
-    func isSeen(_ s: RuntimeSession) -> Bool { inbox.isSeen(s, projects: projectAlerts, now: Date()) }
+    func isSeen(_ s: RuntimeSession) -> Bool { inbox.isSeen(s, projects: readings.projectAlerts, now: Date()) }
 
     /// Sessions that need the user and that they haven't opened yet, longest wait first.
     var needYou: [RuntimeSession] {
@@ -180,7 +164,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
 
     /// The user will see to it later: like one that was opened, it's no longer a yellow card until it needs them again, or
     /// until some time has passed.
-    func putOff(_ s: RuntimeSession) { note { $0.putOff(s, projects: projectAlerts, now: Date()) } }
+    func putOff(_ s: RuntimeSession) { note { $0.putOff(s, projects: readings.projectAlerts, now: Date()) } }
 
     /// The user knows that it's done: it's idle until it finishes something again.
     func putAway(_ s: RuntimeSession) { note { $0.putAway(s) } }
@@ -224,7 +208,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         if s.state == .needsYou { putOff(s) }
         if s.isOver { putAway(s) }
         // Orca is in front by now; its CLI takes a moment to switch to the agent.
-        if s.source == .orca, s.url == nil, let agent = orcaAgents.first(where: { $0.id == s.id }) { await orca.show(agent) }
+        if s.source == .orca, s.url == nil, let agent = readings.orcaAgents.first(where: { $0.id == s.id }) { await orca.show(agent) }
         return true
     }
 
@@ -246,7 +230,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
             Task { @MainActor in self?.pollIfDue() }
         }
         agentUpdates = [agents.$sessions.sink { [weak self] in
-            self?.localSessions = $0
+            self?.readings.localSessions = $0
             self?.rebuild()
         }, agents.$hasScanned.filter { $0 }.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.updateLoading() },
             NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)
@@ -282,7 +266,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         if reason == .user || failures[Self.projectsName] == nil && Date().timeIntervalSince(projectsPoll.last) >= 60 {
             projectsPoll.due = .distantPast
         }
-        if reason == .user || copilotTasks != nil && Date().timeIntervalSince(copilotPoll.last) >= 60 { copilotPoll.due = .distantPast }
+        if reason == .user || readings.copilotTasks != nil && Date().timeIntervalSince(copilotPoll.last) >= 60 { copilotPoll.due = .distantPast }
         if timer != nil { pollIfDue(); agents.scan() }
     }
 
@@ -295,8 +279,8 @@ final class RuntimesModule: ObservableObject, MonitorModule {
             projectsTask?.cancel()
             inbox.forget(.claudeProjects)
             beforeClear = nil
-            projectThreads = []
-            projectAlerts = ClaudeCloud.Alerts()
+            readings.projectThreads = []
+            readings.projectAlerts = ClaudeCloud.Alerts()
             failures[Self.projectsName] = nil
             history.forget(.claudeProjects)
             Task { await claudeProjects.forget() }
@@ -313,7 +297,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         if !on {
             inbox.forget(.copilotCloud)
             beforeClear = nil
-            copilotTasks = nil; copilotFailsSince = nil
+            readings.copilotTasks = nil; copilotFailsSince = nil
             failures[RuntimeSession.Source.copilotCloud.rawValue] = nil
             history.forget(.copilotCloud)
             saveHistorySoon()
@@ -386,11 +370,11 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         guard MulticaClient.toolPath != nil else { return 300 }
         // The dashboard waits for the first look, so that's a quick one, with the full one right after it. Only the very first
         // time is it full, because the machines' names come from it.
-        let depth: MulticaClient.Depth = snapshot == nil && !homes.isEmpty ? .quick
+        let depth: MulticaClient.Depth = readings.snapshot == nil && !readings.homes.isEmpty ? .quick
             : Date().timeIntervalSince(lastFullRead) >= Self.fullReadInterval ? .full : .usual
         do {
             let new = try await multica.fetch(depth)
-            snapshot = new
+            readings.snapshot = new
             failures["Multica"] = nil
             if depth == .full { lastFullRead = Date() }
             learn(new.homes)
@@ -404,37 +388,37 @@ final class RuntimesModule: ObservableObject, MonitorModule {
 
     private func readOrca() async -> TimeInterval {
         guard OrcaClient.toolPath != nil, OrcaClient.isAppRunning else {
-            orcaAgents = []
+            readings.orcaAgents = []
             failures["Orca"] = nil
             return 30
         }
         do {
-            orcaAgents = try await orca.agents()
-            orcaReads[""] = Date()
+            readings.orcaAgents = try await orca.agents()
+            readings.orcaReads[""] = Date()
             failures["Orca"] = nil
         } catch {
             failures["Orca"] = error.localizedDescription
         }
-        return orcaAgents.contains { $0.state != "done" } ? 5 : 15
+        return readings.orcaAgents.contains { $0.state != "done" } ? 5 : 15
     }
 
     private func readOrcaServers() async -> TimeInterval {
         guard OrcaClient.toolPath != nil else { return 300 }
         if Date().timeIntervalSince(lastServerList) >= Self.fullReadInterval, let list = try? await orca.servers() {
-            orcaServers = list
+            readings.orcaServers = list
             lastServerList = Date()
         }
-        for s in orcaServers {
+        for s in readings.orcaServers {
             let name = "Orca on \(s.name)"
             guard await orca.isReachable(s) else {
-                orcaServerStates[s.id] = .unreachable
+                readings.orcaServerStates[s.id] = .unreachable
                 failures[name] = nil
                 continue
             }
             do {
                 let agents = try await orca.agents(on: s)
-                orcaServerStates[s.id] = .agents(agents)
-                orcaReads[s.id] = Date()
+                readings.orcaServerStates[s.id] = .agents(agents)
+                readings.orcaReads[s.id] = Date()
                 failures[name] = nil
                 if let home = agents.lazy.compactMap({ $0.folder.flatMap(HomeFolder.init(in:)) }).first {
                     learn([s.id: home.path])
@@ -443,7 +427,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
                 failures[name] = error.localizedDescription
             }
         }
-        return orcaServers.isEmpty ? 60 : 15
+        return readings.orcaServers.isEmpty ? 60 : 15
     }
 
     private func readProjects() async -> TimeInterval {
@@ -457,9 +441,9 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         // Turned off, or the module stopped: what it read doesn't count.
         guard !task.isCancelled else { return 0 }
         projectsTask = nil
-        let step = ClaudeCloud.next(projectThreads, result)
-        projectThreads = step.threads
-        if case .success = result { projectAlerts.update(step.threads, isWhole: step.problem == nil, now: Date()) }
+        let step = ClaudeCloud.next(readings.projectThreads, result)
+        readings.projectThreads = step.threads
+        if case .success = result { readings.projectAlerts.update(step.threads, isWhole: step.problem == nil, now: Date()) }
         failures[Self.projectsName] = step.problem
         if step.isBreak { projectsBreak = Date().addingTimeInterval(step.wait) }
         return step.problem == nil && hasNewCloudQuestion ? min(step.wait, ClaudeCloud.activeWait) : step.wait
@@ -470,7 +454,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         do {
             let tasks = try await copilotCloud.tasks()
             guard showsCopilotCloud else { return 300 }     // turned off meanwhile
-            copilotTasks = tasks; copilotRead = Date(); copilotFailsSince = nil
+            readings.copilotTasks = tasks; readings.copilotRead = Date(); copilotFailsSince = nil
             UserDefaults.standard.set(!tasks.isEmpty, forKey: Self.hadCopilotKey)
             failures[RuntimeSession.Source.copilotCloud.rawValue] = nil
             return CopilotCloud.wait(after: tasks)
@@ -479,10 +463,10 @@ final class RuntimesModule: ObservableObject, MonitorModule {
             let since = copilotFailsSince ?? Date(), problem = error.localizedDescription
             copilotFailsSince = since
             // What it read is too old by now.
-            if Date().timeIntervalSince(since) > 3600 { copilotTasks = nil }
-            let isShown = copilotTasks?.isEmpty == false && !problem.contains("error connecting")
+            if Date().timeIntervalSince(since) > 3600 { readings.copilotTasks = nil }
+            let isShown = readings.copilotTasks?.isEmpty == false && !problem.contains("error connecting")
             failures[RuntimeSession.Source.copilotCloud.rawValue] = isShown ? problem : nil
-            return copilotTasks == nil && CopilotCloud.isRefused(error) ? 30 * 60 : 5 * 60
+            return readings.copilotTasks == nil && CopilotCloud.isRefused(error) ? 30 * 60 : 5 * 60
         }
     }
 
@@ -490,297 +474,45 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     /// break.
     private var hasNewCloudQuestion: Bool {
         guard Date().timeIntervalSince(projectsBreak) > 3600 else { return false }
-        return projectThreads.contains { t in
-            guard t.state == .needsYou, !t.isRead, let since = projectAlerts.since[t.id] else { return false }
+        return readings.projectThreads.contains { t in
+            guard t.state == .needsYou, !t.isRead, let since = readings.projectAlerts.since[t.id] else { return false }
             return Date().timeIntervalSince(since) < ClaudeCloud.urgentFor
                 && !inbox.hasSeen([.init(kind: .claudeProjects, id: t.id): since])
         }
     }
 
     private func learn(_ new: [String: String]) {
-        let merged = homes.merging(new) { _, new in new }
-        guard merged != homes else { return }
-        homes = merged
-        UserDefaults.standard.set(homes, forKey: Self.homesKey)
+        let merged = readings.homes.merging(new) { _, new in new }
+        guard merged != readings.homes else { return }
+        readings.homes = merged
+        UserDefaults.standard.set(readings.homes, forKey: Self.homesKey)
     }
 
     // MARK: Rows
 
     private func rebuild() {
-        otherChats = [:]
-        var rows = multicaRows()
-        let cloud = ClaudeCloud.row(projectThreads, sessions: localSessions, now: Date())
-        if !orcaAgents.isEmpty || !localSessions.isEmpty {
-            let i = rows.firstIndex(where: \.isCurrent) ?? {
-                rows.append(RuntimeHost(id: "local", name: "Mac (\(NSUserName()))", os: .mac, user: NSUserName(),
-                                        isCurrent: true, isOnline: true))
-                return rows.count - 1
-            }()
-            // It has live agents, so it's on, even when its Multica daemon isn't.
-            rows[i].isOnline = true
-            rows[i].lastSeen = nil
-            add(orcaAgents, to: &rows[i])
-            add(localSessions.filter { !cloud.merged.contains($0.id) }, to: &rows[i])
-        }
-        for s in orcaServers {
-            guard let state = orcaServerStates[s.id] else { continue }
-            let home = homes[s.id].flatMap(HomeFolder.init(in:))
-            let os = home?.os ?? HostOS(mentionedIn: s.name), user = home?.user ?? NSUserName()
-            let i = rows.firstIndex { !$0.isCurrent && $0.os != nil && $0.os == os && $0.user == user } ?? {
-                rows.append(RuntimeHost(id: s.id, name: os.map { "\($0.name) (\(user))" } ?? s.name, os: os, user: user,
-                                        device: s.name, isOnline: false))
-                return rows.count - 1
-            }()
-            if case .agents(let agents) = state {
-                rows[i].isOnline = true
-                rows[i].lastSeen = nil
-                add(agents, to: &rows[i])
-            }
-        }
-        var taken: Set<String> = []     // two computers can have the same system and account name
-        for c in workspace.config.computers {
-            guard let agent = workspace.agents[c.id], !agent.tools.isEmpty || !agent.sessions.isEmpty else { continue }
-            let os = HostOS(rawValue: c.os), user = HomeFolder(in: c.home)?.user ?? c.user
-            let i = rows.firstIndex { !$0.isCurrent && !taken.contains($0.id) && $0.os != nil && $0.os == os && $0.user == user } ?? {
-                rows.append(RuntimeHost(id: c.id.raw, name: "\(c.name) (\(user))", os: os, user: user, device: c.name, isOnline: false,
-                                        lastSeen: agent.lastSeen))
-                return rows.count - 1
-            }()
-            taken.insert(rows[i].id)
-            rows[i].tools = Set(rows[i].tools + agent.tools).sorted()
-            guard agent.isConnected else { continue }
-            rows[i].isOnline = true
-            rows[i].lastSeen = nil
-            rows[i].computer = c.id
-            add(agent.sessions, to: &rows[i])
-        }
-        rows += [cloud.host, copilotTasks.flatMap { CopilotCloud.row($0, now: Date()) }].compactMap { $0 }
-        for i in rows.indices {
-            rows[i].sessions.sort {
-                $0.state != $1.state ? $0.state.rawValue < $1.state.rawValue
-                    : ($0.since ?? .distantPast) > ($1.since ?? .distantPast)
-            }
-            rows[i].idle.sort { ($0.lastActive ?? .distantPast) > ($1.lastActive ?? .distantPast) }
-        }
-        // A fixed order, so rows stay where you expect them: this account first, then by system.
-        func rank(_ h: RuntimeHost) -> Int { h.isCurrent ? -1 : h.os.flatMap(HostOS.allCases.firstIndex(of:)) ?? 9 }
-        rows.sort { rank($0) != rank($1) ? rank($0) < rank($1) : $0.name < $1.name }
+        readings.computers = workspace.config.computers.compactMap { c in workspace.agents[c.id].map { (computer: c, agent: $0) } }
+        let made = RuntimeRows(readings, now: Date()), rows = made.hosts
         if rows != hosts { hosts = rows }
         updateHistory()
         let stillWindowless = windowless.intersection(rows.flatMap { $0.sessions.map(\.id) + $0.idle.map(\.id) })
         if stillWindowless != windowless { windowless = stillWindowless }
-        updateInbox(rows, otherThreads: cloud.others)
+        updateInbox(made)
         let lines = failures.filter { Date().timeIntervalSince(failingSince[$0.key] ?? Date()) >= Self.patience }.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }
         if lines != problems { problems = lines }
     }
 
-    /// It has to know more than the dashboard has lines for.
-    private func updateInbox(_ hosts: [RuntimeHost], otherThreads: [IdleAgent]) {
-        var rows = hosts
-        for i in rows.indices {
-            rows[i].sessions += earlierRuns(on: rows[i].id)
-            rows[i].idle += otherChats[rows[i].id] ?? []
-        }
-        if let i = rows.firstIndex(where: { $0.id == ClaudeCloud.hostId }) {
-            rows[i].idle += otherThreads
-        } else if showsClaudeProjects, failures[Self.projectsName] == nil {
-            rows.append(RuntimeHost(id: ClaudeCloud.hostId, name: "", isCloud: true, isOnline: true))
-        }
-        if copilotTasks?.isEmpty == true { rows.append(RuntimeHost(id: CopilotCloud.hostId, name: "", isCloud: true, isOnline: true)) }
-        if !rows.contains(where: \.isCurrent) { rows.append(RuntimeHost(id: "local", name: "", isCurrent: true, isOnline: true)) }
-        let now = Date()
-        let runs = snapshot.map { Dictionary(($0.ended + $0.earlier).map { ($0.run.id, $0.run) }) { a, _ in a } } ?? [:]
-        func worked(_ s: RuntimeSession, _ h: RuntimeHost) -> TimeInterval? { history.worked(s, on: h) ?? runs[s.id].flatMap(MulticaClient.worked) }
+    private func updateInbox(_ made: RuntimeRows) {
+        let rows = made.forInbox(isProjectsRead: showsClaudeProjects && failures[Self.projectsName] == nil), now = Date()
+        func worked(_ s: RuntimeSession, _ h: RuntimeHost) -> TimeInterval? { history.worked(s, on: h) ?? made.worked(s.id) }
         func updated(_ inbox: Inbox) -> Inbox {
             var new = inbox
-            new.update(rows, last: lastSeen, projects: projectAlerts, isComplete: !isLoading && agents.hasScanned, now: now, worked: worked)
+            new.update(rows, last: lastSeen, projects: readings.projectAlerts, isComplete: !isLoading && agents.hasScanned, now: now, worked: worked)
             return new
         }
         beforeClear = beforeClear.map(updated)
         let new = updated(inbox)
         if new != inbox { inbox = new }
-        lastSeen.update(rows, read: readTimes, now: now, worked: worked)
-    }
-
-    /// When what's told of a session was read, by its id. After a sleep or offline that can be long ago.
-    private var readTimes: [String: Date] {
-        var times: [String: Date] = [:]
-        for a in orcaAgents { times[a.id] = orcaReads[""] }
-        for (server, state) in orcaServerStates {
-            if case .agents(let agents) = state { for a in agents { times[a.id] = orcaReads[server] } }
-        }
-        for t in projectThreads { times[t.id] = projectAlerts.read }
-        for t in copilotTasks ?? [] { times[CopilotCloud.lineId(t)] = copilotRead }
-        return times
-    }
-
-    /// A Multica daemon is one account on one machine; each agent CLI it found there is a "runtime" of its own.
-    private func multicaRows() -> [RuntimeHost] {
-        guard let snapshot else { return [] }
-        let daemons = Dictionary(grouping: snapshot.runtimes, by: \.daemon), daemonOf = snapshot.daemonOf, names = snapshot.agentNames
-        let current = MulticaClient.localDaemonId
-        func home(_ daemon: String) -> HomeFolder? {
-            HomeFolder(in: daemon == current ? NSHomeDirectory() : homes[daemon] ?? "")
-        }
-        // Accounts on the same machine and system share its device name, so one known system names the others.
-        var systems: [String: HostOS] = [:]
-        for (daemon, runtimes) in daemons {
-            guard let device = runtimes.lazy.compactMap(\.device).first else { continue }
-            systems[device] = home(daemon)?.os
-                ?? runtimes.lazy.compactMap { $0.customName.flatMap(HostOS.init(mentionedIn:)) }.first ?? systems[device]
-        }
-        return daemons.map { daemon, runtimes in
-            let device = runtimes.lazy.compactMap(\.device).first
-            let custom = runtimes.lazy.compactMap(\.customName).first { !$0.isEmpty }
-            // A machine that starts either of two systems has one device name for both, so the account's own name goes first.
-            let os = home(daemon)?.os ?? custom.flatMap(HostOS.init(mentionedIn:)) ?? device.flatMap { systems[$0] }
-            // An account that has neither a name in Multica nor any runs yet: most likely the one with your usual name.
-            let user = home(daemon)?.user ?? (custom == nil ? NSUserName() : nil)
-            let online = runtimes.contains { $0.status == "online" }
-            var row = RuntimeHost(
-                id: daemon, name: custom ?? os.map { "\($0.name) (\(user ?? "?"))" } ?? device ?? runtimes[0].name,
-                os: os, user: user, device: device, isCurrent: daemon == current, isOnline: online,
-                lastSeen: online ? nil : runtimes.compactMap { MulticaClient.date($0.lastSeenAt) }.max(),
-                tools: runtimes.compactMap { $0.provider?.capitalized }.sorted())
-            // An agent can have been moved since: its runs count where they run.
-            let active = snapshot.active.filter { $0.run.runtimeId.flatMap { daemonOf[$0] } == daemon }
-            row.sessions = active.map { a in
-                RuntimeSession(id: a.run.id, source: .multica, agent: names[a.run.agentId] ?? "Agent",
-                               key: a.subject?.key, title: a.subject?.title,
-                               state: a.run.status == "running" ? .running : .queued,
-                               since: MulticaClient.date(a.run.startedAt ?? a.run.createdAt),
-                               activity: a.activity, folder: a.run.workDir)
-            }
-            let ended = snapshot.ended.filter { MulticaClient.hasEnded($0.run, now: Date()) }
-            row.sessions += ended.filter { $0.run.runtimeId.flatMap { daemonOf[$0] } == daemon }.map { Self.session(of: $0, names) }
-            let busy = Set((snapshot.active.map(\.run) + ended.map(\.run)).map(\.agentId))
-            row.idle = snapshot.agents
-                .filter { $0.runtimeId.flatMap { daemonOf[$0] } == daemon && !busy.contains($0.id) }
-                .map { IdleAgent(id: $0.id, name: $0.name, source: .multica,
-                                 lastActive: snapshot.lastActive[$0.id]) }
-            return row
-        }
-    }
-
-    private static func session(of ended: MulticaClient.KnownRun, _ names: [String: String]) -> RuntimeSession {
-        RuntimeSession(id: ended.run.id, source: .multica, agent: names[ended.run.agentId] ?? "Agent", key: ended.subject?.key, title: ended.subject?.title,
-                       state: .done, since: MulticaClient.date(ended.run.completedAt), folder: ended.run.workDir, isFailed: ended.run.status == "failed")
-    }
-
-    /// What Multica's agents finished before what they do now.
-    private func earlierRuns(on daemon: String) -> [RuntimeSession] {
-        guard let snapshot, !snapshot.earlier.isEmpty else { return [] }
-        let runtimes = Set(snapshot.runtimes.filter { $0.daemon == daemon }.map(\.id)), names = snapshot.agentNames
-        return snapshot.earlier.filter { $0.run.runtimeId.map(runtimes.contains) ?? false }
-            .map { Self.session(of: $0, names) }
-    }
-
-    private func add(_ agents: [OrcaClient.Agent], to row: inout RuntimeHost) {
-        var idle: [String: IdleAgent] = [:]
-        for a in agents {
-            let state: RuntimeSession.State? = switch a.state {
-            case "working": .running
-            case "blocked", "waiting": .needsYou
-            default: Date().timeIntervalSince(a.since ?? .distantPast) < Self.recentlyDone ? .done : nil
-            }
-            if let state {
-                row.sessions.append(RuntimeSession(id: a.id, source: .orca, agent: a.name, title: a.title, state: state,
-                                                   since: a.since, activity: a.activity, said: a.said, folder: a.folder, isBot: a.isBot))
-            } else {
-                let chat = IdleAgent(id: a.id, name: a.name, title: a.title, source: .orca, folder: a.folder, lastActive: a.since, isBot: a.isBot, said: a.said)
-                let last = idle[a.name], isLater = (last?.lastActive ?? .distantPast) <= chat.lastActive ?? .distantPast
-                if isLater { idle[a.name] = chat }
-                if let other = isLater ? last : chat { otherChats[row.id, default: []].append(other) }
-            }
-        }
-        // One bot can have several chats open: it's idle only when none of them is active.
-        let busy = Set(row.sessions.filter { $0.source == .orca }.map(\.agent))
-        row.idle += idle.values.filter { !busy.contains($0.name) }
-        otherChats[row.id, default: []] += idle.values.filter { busy.contains($0.name) }
-    }
-
-    /// Who started a session: Multica or Orca, or something else (a terminal, an IDE, another session).
-    /// Nil when that can't be told, because the processes that started it are gone.
-    private static func launcher(of s: AgentSession) -> RuntimeSession.Source? {
-        if s.isNested { return .local }
-        if s.entrypoint == "orca" { return .orca }
-        if [CodexTranscripts.chatGPT, CursorTranscripts.app].contains(s.entrypoint) { return .local }
-        for path in s.ancestors {
-            // Also on the other computers: "…\\Orca.exe", or "orca" in an AppImage.
-            let name = path.split { $0 == "/" || $0 == "\\" }.last?.lowercased() ?? ""
-            if ["multica", "multica.exe"].contains(name) { return .multica }
-            if ["orca", "orca.exe"].contains(name) { return .orca }
-            if path.contains("/Orca.app/") || path.contains("/Orca Agents.app/") { return .orca }
-        }
-        return s.ancestors.isEmpty ? nil : .local
-    }
-
-    /// The AI coding sessions of an account: this one's, or one on another computer of the workspace. Multica and Orca run the same tools: a session they started adds its details
-    /// to their line instead of a line of its own. Neither gives the tool's session id or pid while it runs, so the
-    /// folder tells which of their lines it is; with an unknown launcher, the folder alone decides.
-    private func add(_ sessions: [AgentSession], to row: inout RuntimeHost) {
-        func isIn(_ folder: String?, _ s: AgentSession) -> Bool {
-            folder.map { s.cwd == $0 || s.cwd.hasPrefix($0 + "/") || s.cwd.hasPrefix($0 + "\\") } ?? false
-        }
-        let idleFolders = row.idle.compactMap(\.folder), chatFolders = row.sessions.filter { $0.source == .orca }.compactMap(\.folder)
-        // Sessions whose launcher is known choose their line first, and of those the ones at work.
-        let launched = sessions.sorted { $0.status.rank < $1.status.rank }.map { (session: $0, launcher: Self.launcher(of: $0)) }
-        for (s, launcher) in launched.filter({ $0.launcher != nil }) + launched.filter({ $0.launcher == nil }) {
-            let state = RuntimeSession.State(s, now: Date())
-            let lines = launcher == .local ? [] : row.sessions.indices.filter {
-                let line = row.sessions[$0]
-                return line.source != .local && launcher.map { $0 == line.source } ?? true
-                    && line.local == nil && line.state != .queued && isIn(line.folder, s)
-                    // A run that ended has no more work: what goes on in its folder is the next one.
-                    && (line.source != .multica || line.state != .done || s.status == .idle)
-            }
-            // Several chats can share a folder: take the one in the same state, then the one that changed closest to it.
-            func distance(_ i: Int) -> (Int, TimeInterval) {
-                let line = row.sessions[i]
-                return (line.state == state ? 0 : 1,
-                        abs((line.since ?? .distantPast).timeIntervalSince(s.since ?? .distantPast)))
-            }
-            if let i = lines.min(by: { distance($0) < distance($1) }) {
-                row.sessions[i].local = s
-                // The tool's own status is newer, and the more urgent one counts: it must never hide that it needs you.
-                if let state, state.rawValue < row.sessions[i].state.rawValue {
-                    row.sessions[i].state = state
-                    row.sessions[i].since = s.since
-                    row.sessions[i].activity = s.headline
-                } else if state == .needsYou {
-                    // Both say it needs you, but only the tool says what for.
-                    row.sessions[i].activity = s.headline
-                } else if state == .done, row.sessions[i].state == .done, let failure = s.failure {
-                    // Neither tells that it stopped with an error.
-                    row.sessions[i].activity = failure
-                } else if state == .done || state == nil, row.sessions[i].state == .done, row.sessions[i].activity == nil {
-                    row.sessions[i].activity = s.lastReply
-                }
-                continue
-            }
-            // An Orca agent whose last turn ended long ago counts as idle, but what it started can still be running.
-            if let state, launcher == .orca || launcher == nil,
-               let i = row.idle.firstIndex(where: { $0.source == .orca && isIn($0.folder, s) }) {
-                let agent = row.idle.remove(at: i)
-                row.sessions.append(RuntimeSession(id: agent.id, source: .orca, agent: agent.name, title: s.title ?? s.name,
-                                                   state: state, since: s.since, activity: s.headline,
-                                                   folder: agent.folder, local: s, isBot: agent.isBot))
-                continue
-            }
-            // Multica keeps a finished run's process for a while, and lists its agent as idle itself. So does Orca with a bot's chats.
-            if launcher == .multica, s.status == .idle, snapshot != nil { continue }
-            if launcher == .orca, state == nil, chatFolders.contains(where: { isIn($0, s) }) { continue }
-            let name = s.group ?? s.project, title = s.title ?? s.name, starter = launcher == .local ? nil : launcher
-            if let state {
-                row.sessions.append(RuntimeSession(id: s.id, source: .local, agent: name, launcher: starter, title: title, state: state,
-                                                   since: s.since, activity: s.headline, folder: s.cwd, local: s))
-            } else if launcher == .local || !idleFolders.contains(where: { isIn($0, s) }) {
-                row.idle.append(IdleAgent(id: s.id, name: name, title: title, source: .local, launcher: starter, folder: s.cwd, lastActive: s.since,
-                                          local: s))
-            }
-        }
-        for (i, s) in row.sessions.enumerated() where (s.state == .done || s.state == .background) && s.local?.hasFailed == true {
-            row.sessions[i].isFailed = true
-        }
+        lastSeen.update(rows, read: readings.times, now: now, worked: worked)
     }
 }
