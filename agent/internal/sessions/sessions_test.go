@@ -4,7 +4,9 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -546,6 +548,94 @@ func TestNames(t *testing.T) {
 	}
 	if got := evalCommand(`source /x/shell-snapshots/a.sh && eval 'echo '"'"'hi'"'"' there' < /dev/null`); got != "echo 'hi' there" {
 		t.Error(got)
+	}
+}
+
+func TestInstalledFollowsMovedFolders(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_DATA_HOME"} {
+		t.Setenv(name, filepath.Join(root, "home"))
+	}
+	for variable, file := range map[string]string{
+		"CLAUDE_CONFIG_DIR": "projects/x", "CODEX_HOME": "sessions/x", "COPILOT_HOME": "session-state/x", "GROK_HOME": "sessions/x",
+		"KIMI_CODE_HOME": "x", "CLINE_DIR": "data/x", "PI_CODING_AGENT_DIR": "x", "VIBE_HOME": "logs/x",
+	} {
+		t.Setenv(variable, filepath.Join(root, variable))
+		write(t, filepath.Join(root, variable), file, "")
+	}
+	want := []string{"Claude Code", "Codex", "Copilot", "Grok Build", "Kimi Code", "Cline", "Pi", "Mistral Vibe"}
+	if got := Installed(); !slices.Equal(got, want) {
+		t.Error(got)
+	}
+}
+
+func TestAShellThatBecomesAnotherProgram(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("programs there don't take another's place")
+	}
+	shell := exec.Command("bash", "-c", "read; exec sleep 30")
+	input, err := shell.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := shell.Start(); err != nil {
+		t.Skip(err)
+	}
+	defer func() { shell.Process.Kill(); shell.Wait() }()
+	pid, procs := int32(shell.Process.Pid), newProcesses()
+	name := func() string { procs.refresh(); return procs.byPID[pid].name }
+	wait := func(want string) {
+		for end := time.Now().Add(5 * time.Second); name() != want; time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("it's called %q, not %q", name(), want)
+			}
+		}
+	}
+	wait("bash")
+	input.Write([]byte("\n"))
+	wait("sleep")
+}
+
+func TestAProgramThatIsUpdatedWhileItRuns(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("only Linux says so in the path")
+	}
+	installed, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Skip(err)
+	}
+	program, err := os.ReadFile(installed)
+	if err != nil {
+		t.Skip(err)
+	}
+	file := filepath.Join(t.TempDir(), "sleep")
+	install := func() {
+		if err := os.WriteFile(file+".new", program, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(file+".new", file); err != nil {
+			t.Fatal(err)
+		}
+	}
+	install()
+	run := exec.Command(file, "30")
+	if err := run.Start(); err != nil {
+		t.Skip(err)
+	}
+	defer func() { run.Process.Kill(); run.Wait() }()
+	pid, procs := int32(run.Process.Pid), newProcesses()
+	procs.refresh()
+	before := procs.byPID[pid]
+	if before.exe != file {
+		t.Fatal(before.exe)
+	}
+	install()
+	procs.refresh()
+	if now := procs.byPID[pid]; now.exe != before.exe || now.name != before.name {
+		t.Error(now.exe, now.name)
+	}
+	if late := look(pid); late.exe != before.exe {
+		t.Error(late.exe)
 	}
 }
 

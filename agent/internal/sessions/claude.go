@@ -139,7 +139,7 @@ func (c *claude) tail(session, cwd string) claudeTail {
 			return before.tail
 		}
 		t = parseClaude(data)
-		if t.lastEvent != "" || window >= info.Size() || window >= 2<<20 {
+		if t.lastEvent != "" || window >= info.Size() || window >= 8<<20 { // a message with a picture is long
 			break
 		}
 	}

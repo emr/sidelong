@@ -125,6 +125,8 @@ func TestCodexServer(t *testing.T) {
 
 func TestWhereCodexsDatabasesAre(t *testing.T) {
 	root := t.TempDir()
+	t.Setenv("HOME", filepath.Join(root, "home"))
+	t.Setenv("USERPROFILE", filepath.Join(root, "home"))
 	t.Setenv("CODEX_SQLITE_HOME", "")
 	for settings, want := range map[string]string{
 		"": root, `sqlite_home = "db"`: filepath.Join(root, "db"), `sqlite_home='~/db' # here`: filepath.Join(home(), "db"), "[profiles.x]\nsqlite_home = \"db\"": root,

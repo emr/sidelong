@@ -50,7 +50,7 @@ func (p *processes) refresh() {
 	fresh := make(map[int32]process, len(pids))
 	for _, pid := range pids {
 		known, ok := p.byPID[pid]
-		if !ok {
+		if !ok || known.isReplaced() {
 			known = look(pid)
 		} else if runtime.GOOS != "windows" && known.parent != 1 {
 			// An orphan gets another parent.
@@ -63,11 +63,29 @@ func (p *processes) refresh() {
 	p.byPID = fresh
 }
 
+// isReplaced: another program runs under the number. On Linux a shell becomes the program that it's told to `exec`, and Windows
+// soon gives the number of one that ended to the next.
+func (p process) isReplaced() bool {
+	h := &ps.Process{Pid: p.pid}
+	if runtime.GOOS == "windows" {
+		at, err := h.CreateTime()
+		return err == nil && !time.UnixMilli(at).Equal(p.started)
+	}
+	exe, err := executable(h)
+	return err == nil && exe != p.exe
+}
+
+// executable: on Linux it says so when a newer version has taken the file's place.
+func executable(h *ps.Process) (string, error) {
+	exe, err := h.Exe()
+	return strings.TrimSuffix(exe, " (deleted)"), err
+}
+
 func look(pid int32) process {
 	h := &ps.Process{Pid: pid}
 	out := process{pid: pid}
 	out.parent, _ = h.Ppid()
-	out.exe, _ = h.Exe()
+	out.exe, _ = executable(h)
 	out.name, _ = h.Name()
 	if out.name == "MainThread" { // what newer versions of Node call themselves on Linux, also inside a program of its own
 		out.name = base(out.exe)

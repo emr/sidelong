@@ -68,11 +68,16 @@ struct RuntimeRows {
             add(readings.orcaAgents, to: &rows[i])
             add(readings.localSessions.filter { !cloud.merged.contains($0.id) }, to: &rows[i])
         }
+        /// Of several rows that fit, such as an old entry in Multica, the one that's on, or else the one that was last.
+        func row(_ fits: (RuntimeHost) -> Bool) -> Int? {
+            func seen(_ i: Int) -> Date { rows[i].isOnline ? .distantFuture : rows[i].lastSeen ?? .distantPast }
+            return rows.indices.filter { fits(rows[$0]) }.max { seen($0) < seen($1) }
+        }
         for s in readings.orcaServers {
             guard let state = readings.orcaServerStates[s.id] else { continue }
             let home = readings.homes[s.id].flatMap(HomeFolder.init(in:))
             let os = home?.os ?? HostOS(mentionedIn: s.name), user = home?.user ?? NSUserName()
-            let i = rows.firstIndex { !$0.isCurrent && $0.os != nil && $0.os == os && $0.user == user } ?? {
+            let i = row { !$0.isCurrent && $0.os != nil && $0.os == os && $0.user == user } ?? {
                 rows.append(RuntimeHost(id: s.id, name: os.map { "\($0.name) (\(user))" } ?? s.name, os: os, user: user, isOnline: false))
                 return rows.count - 1
             }()
@@ -83,10 +88,11 @@ struct RuntimeRows {
             }
         }
         var taken: Set<String> = []     // two computers can have the same system and account name
-        for (c, agent) in readings.computers {
+        // Those that are on choose first.
+        for (c, agent) in readings.computers.filter(\.agent.isConnected) + readings.computers.filter({ !$0.agent.isConnected }) {
             guard !agent.tools.isEmpty || !agent.sessions.isEmpty else { continue }
             let os = HostOS(rawValue: c.os), user = HomeFolder(in: c.home)?.user ?? c.user
-            let i = rows.firstIndex { !$0.isCurrent && !taken.contains($0.id) && $0.os != nil && $0.os == os && $0.user == user } ?? {
+            let i = row { !$0.isCurrent && !taken.contains($0.id) && $0.os != nil && $0.os == os && $0.user == user } ?? {
                 rows.append(RuntimeHost(id: c.id.raw, name: "\(c.name) (\(user))", os: os, user: user, isOnline: false,
                                         lastSeen: agent.lastSeen))
                 return rows.count - 1
@@ -108,7 +114,7 @@ struct RuntimeRows {
         }
         // A fixed order, so rows stay where you expect them: this account first, then by system.
         func rank(_ h: RuntimeHost) -> Int { h.isCurrent ? -1 : h.os.flatMap(HostOS.allCases.firstIndex(of:)) ?? 9 }
-        rows.sort { rank($0) != rank($1) ? rank($0) < rank($1) : $0.name < $1.name }
+        rows.sort { rank($0) != rank($1) ? rank($0) < rank($1) : ($0.name, $0.id) < ($1.name, $1.id) }
         hosts = rows
     }
 
@@ -135,7 +141,8 @@ struct RuntimeRows {
     /// A Multica daemon is one account on one machine; each agent CLI it found there is a "runtime" of its own.
     private func multicaRows() -> [RuntimeHost] {
         guard let snapshot = readings.snapshot else { return [] }
-        let daemons = Dictionary(grouping: snapshot.runtimes, by: \.daemon), daemonOf = snapshot.daemonOf, names = snapshot.agentNames
+        // Two rows can have the same name, and the first that fits gets what others tell: the order must be the same each time.
+        let daemons = Dictionary(grouping: snapshot.runtimes, by: \.daemon).sorted { $0.key < $1.key }, daemonOf = snapshot.daemonOf, names = snapshot.agentNames
         let current = MulticaClient.localDaemonId
         func home(_ daemon: String) -> HomeFolder? {
             HomeFolder(in: daemon == current ? NSHomeDirectory() : readings.homes[daemon] ?? "")
@@ -212,8 +219,9 @@ struct RuntimeRows {
         }
         // One bot can have several chats open: it's idle only when none of them is active.
         let busy = Set(row.sessions.filter { $0.source == .orca }.map(\.agent))
-        row.idle += idle.values.filter { !busy.contains($0.name) }
-        otherChats[row.id, default: []] += idle.values.filter { busy.contains($0.name) }
+        let last = idle.values.sorted { $0.name < $1.name }
+        row.idle += last.filter { !busy.contains($0.name) }
+        otherChats[row.id, default: []] += last.filter { busy.contains($0.name) }
     }
 
     /// Who started a session: Multica or Orca, or something else (a terminal, an IDE, another session).

@@ -148,6 +148,41 @@ final class RuntimeRowsTests: XCTestCase {
         XCTAssertEqual(rows.hosts.map(\.isOnline), [true, false])
     }
 
+    func testComputersWithTheSameNameKeepTheirPlaces() throws {
+        let ids = ["d1", "d2", "d3", "d4"]
+        readings.homes = Dictionary(uniqueKeysWithValues: ids.map { ($0, "/home/anna") })
+        readings.snapshot = MulticaClient.Snapshot(
+            runtimes: try ids.map { try JSONDecoder().decode(MulticaClient.Runtime.self, from: Data(#"{"id":"r-\#($0)","name":"Claude","status":"online","daemonId":"\#($0)"}"#.utf8)) },
+            agents: [], active: [], ended: [], earlier: [])
+        addComputer([session("s", .busy, 5, in: garden)])
+        for _ in 0..<50 {
+            XCTAssertEqual(rows.hosts.map(\.id), ids)
+            XCTAssertEqual(rows.hosts.map(\.sessions.count), [1, 0, 0, 0])
+        }
+    }
+
+    func testWhatRunsIsOnAComputerThatIsOn() throws {
+        func daemon(_ id: String, _ status: String, seen: Double = 60) throws -> MulticaClient.Runtime {
+            readings.homes[id] = "/home/anna"
+            return try JSONDecoder().decode(MulticaClient.Runtime.self, from: Data(
+                #"{"id":"r-\#(id)","name":"Claude","status":"\#(status)","daemonId":"\#(id)","lastSeenAt":"\#(ago(seen).ISO8601Format())"}"#.utf8))
+        }
+        func check(_ runtimes: [MulticaClient.Runtime], _ sessions: [Int], line: UInt = #line) {
+            readings.snapshot = MulticaClient.Snapshot(runtimes: runtimes, agents: [], active: [], ended: [], earlier: [])
+            XCTAssertEqual(rows.hosts.map(\.sessions.count), sessions, line: line)
+            XCTAssertEqual(rows.hosts.map(\.isOnline), sessions.map { $0 > 0 }, line: line)
+            XCTAssertEqual(rows.hosts.map(\.computer), sessions.map { $0 > 0 ? ComputerID("pc") : nil }, line: line)
+        }
+        addComputer([session("s", .busy, 5, in: garden)])
+        check([try daemon("d1", "offline"), try daemon("d2", "online")], [0, 1])
+        check([try daemon("d1", "offline", seen: 9000), try daemon("d2", "offline", seen: 2)], [0, 1])
+        // Also if the workspace has the one that's off, and has it first.
+        readings.computers.insert((.init(id: ComputerID("old"), name: "Old PC", os: "linux", user: "anna", home: "/home/anna", key: Data()),
+                                   .init(isConnected: false, sessions: [], tools: ["claude-code"])), at: 0)
+        check([try daemon("d1", "offline"), try daemon("d2", "online")], [0, 1])
+        check([try daemon("d1", "online"), try daemon("d2", "offline")], [1, 0])
+    }
+
     // MARK: The inbox
 
     func testTheInboxKnowsWhatWasRead() throws {
