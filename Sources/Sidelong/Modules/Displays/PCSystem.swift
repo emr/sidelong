@@ -56,10 +56,10 @@ enum PCSystem: String {
     private static func tcpOpen(_ host: String, port: UInt16, timeout: TimeInterval = 1.5) -> Bool {
         let connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
         let done = DispatchSemaphore(value: 0)
-        let result = Locked(false)
+        let result = LockedValue(false)
         connection.stateUpdateHandler = { state in
             switch state {
-            case .ready: result.set(true); done.signal()
+            case .ready: result.withLock { $0 = true }; done.signal()
             case .failed, .waiting, .cancelled: done.signal()
             default: break
             }
@@ -67,14 +67,6 @@ enum PCSystem: String {
         connection.start(queue: DispatchQueue(label: "displays.pc.probe"))
         _ = done.wait(timeout: .now() + timeout)
         connection.cancel()
-        return result.get()
-    }
-
-    private final class Locked<T>: @unchecked Sendable {
-        private var value: T
-        private let lock = NSLock()
-        init(_ v: T) { value = v }
-        func set(_ v: T) { lock.lock(); value = v; lock.unlock() }
-        func get() -> T { lock.lock(); defer { lock.unlock() }; return value }
+        return result.withLock { $0 }
     }
 }

@@ -201,11 +201,3 @@ struct LevelScale: Equatable {
     func percent(_ value: Int) -> Int { min(100, Int((Double(value) * 100 / Double(maximum)).rounded())) }
     func value(_ percent: Int) -> Int { Int((Double(percent) * Double(maximum) / 100).rounded()) }
 }
-
-/// A value shared between the main actor and the DDC queues.
-final class LockedValue<T>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value: T
-    init(_ v: T) { value = v }
-    func withLock<R>(_ body: (inout T) -> R) -> R { lock.lock(); defer { lock.unlock() }; return body(&value) }
-}
