@@ -3,6 +3,7 @@ import SwiftUI
 struct DisplaysView: View {
     @ObservedObject var module: DisplaysModule
     @ObservedObject var shared: SharedMonitorSwitcher
+    @ObservedObject var levels: LevelStore
     /// A bar for each screen, and the switch for following, are only needed now and then: hidden until opened, and remembered.
     @AppStorage("displays.showLevels") private var showLevels = false
     @State private var showStatus = false
@@ -27,21 +28,21 @@ struct DisplaysView: View {
                 }
                 .besideDockKeys()
             }
-            levels
+            bars
         }
         .padding(.bottom, 4)
     }
 
     /// One bar for all screens. A tap on it shows one for each. Next to it is the workspace.
-    private var levels: some View {
-        let screens = module.screens.filter { !$0.isAirPlay }, dimmable = module.dimmable
+    private var bars: some View {
+        let screens = levels.screens.filter { !$0.isAirPlay }, dimmable = levels.dimmable
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 if !dimmable.isEmpty {
-                    LevelBar(name: "Brightness of all screens", symbol: module.isNight ? "moon.fill" : "sun.max.fill", value: module.desk, isOpen: showLevels,
-                             tap: { withAnimation(.snappy) { showLevels.toggle() } }, ask: { module.ask(nil, .brightness, $0) }) { module.setDesk($0) }
+                    LevelBar(name: "Brightness of all screens", symbol: levels.isNight ? "moon.fill" : "sun.max.fill", value: levels.desk, isOpen: showLevels,
+                             tap: { withAnimation(.snappy) { showLevels.toggle() } }, ask: { levels.ask(nil, .brightness, $0) }) { levels.setDesk($0) }
                     if shared.switching != nil { ProgressView().controlSize(.small).accessibilityLabel("Confirming the switch") }
-                } else if screens.contains(where: { module.levelProblems[$0.key] == .silent }) {
+                } else if screens.contains(where: { levels.levelProblems[$0.key] == .silent }) {
                     SilentScreen()
                 } else {
                     Spacer(minLength: 0)
@@ -50,7 +51,7 @@ struct DisplaysView: View {
             }
             // Without a bar for all, there's nothing to show them with.
             if showLevels || dimmable.isEmpty {
-                ForEach(screens.filter { !dimmable.isEmpty || !module.controls($0).isEmpty }) { ScreenLevels(module: module, screen: $0) }
+                ForEach(screens.filter { !dimmable.isEmpty || !levels.controls($0).isEmpty }) { ScreenLevels(levels: levels, screen: $0) }
                 if shared.canFollow, !dimmable.isEmpty { followRow.padding(.vertical, 4).besideDockKeys() }
             }
         }
@@ -161,17 +162,17 @@ private struct WorkspaceButton: View {
 
 /// The brightness of one screen, and its contrast behind a button.
 private struct ScreenLevels: View {
-    @ObservedObject var module: DisplaysModule
+    @ObservedObject var levels: LevelStore
     let screen: ScreenInfo
     @State private var showsContrast = false
 
     var body: some View {
-        let controls = module.controls(screen)
+        let controls = levels.controls(screen)
         if !controls.isEmpty {
             HStack(spacing: 6) {
                 let shown = controls.contains(.brightness) && !showsContrast ? LevelControl.brightness : controls.contains(.contrast) ? .contrast : .brightness
                 LevelBar(name: "\(screen.name) \(shown.label.lowercased())", title: screen.name, symbol: shown == .contrast ? shown.symbol : icon,
-                         value: module.levels[screen.key]?[shown], ask: { module.ask(screen, shown, $0) }) { module.setLevel(screen, shown, $0) }
+                         value: levels.levels[screen.key]?[shown], ask: { levels.ask(screen, shown, $0) }) { levels.setLevel(screen, shown, $0) }
                 if controls.count > 1 {
                     Button { showsContrast.toggle() } label: {
                         Image(systemName: LevelControl.contrast.symbol).font(.system(size: 16)).levelKey(isOn: showsContrast).frame(minWidth: 52)
@@ -179,7 +180,7 @@ private struct ScreenLevels: View {
                     .buttonStyle(.plain).opensOnFirstClick().fixedSize().accessibilityLabel("Contrast").accessibilityAddTraits(showsContrast ? .isSelected : [])
                 }
             }
-        } else if module.levelProblems[screen.key] == .silent {
+        } else if levels.levelProblems[screen.key] == .silent {
             SilentScreen(name: screen.name)
         }
     }
@@ -290,14 +291,15 @@ private extension View {
 struct DisplaysSettings: View {
     @ObservedObject var module: DisplaysModule
     @ObservedObject var shared: SharedMonitorSwitcher
+    @ObservedObject var levels: LevelStore
     @ObservedObject var keys: LevelKeys
 
     var body: some View {
         Button(module.workspace.isActive || module.isMember ? "Change Workspace…" : "Set Up Workspace…") { module.setUpWorkspace(true) }
             .disabled(module.store.isUnreadable || module.store.isSettingUp)
         if shared.canFollow { Toggle("Follow keyboard and mouse", isOn: $shared.followKeyboard) }
-        if !module.dimmable.isEmpty {
-            if module.canFollowMac { Toggle("Other screens follow this Mac's", isOn: $module.followsMac) }
+        if !levels.dimmable.isEmpty {
+            if levels.canFollowMac { Toggle("Other screens follow this Mac's", isOn: $levels.followsMac) }
             if keys.areFree {
                 Toggle("The keyboard's brightness keys", isOn: $keys.usesBrightnessKeys)
                 if keys.usesBrightnessKeys, !InputMonitoring.isAllowed { InputMonitoringProblem(text: "Needs Input Monitoring.") }
@@ -322,7 +324,7 @@ struct DisplaysMenuItems: View {
                 Button("Switch to \(module.store.name(of: id))") { module.workspace.switchTo(id) }
                     .disabled(module.workspace.current == id)
             }
-        } else if shared.usesSetupFile { sharedMonitor } else { Text("Screens: \(module.screens.count)") }
+        } else if shared.usesSetupFile { sharedMonitor } else { Text("Screens: \(module.levels.screens.count)") }
     }
 
     @ViewBuilder private var sharedMonitor: some View {
