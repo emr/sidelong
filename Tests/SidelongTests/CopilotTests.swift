@@ -71,17 +71,30 @@ final class CopilotTests: XCTestCase {
 
     /// A helper in the background goes on after the turn.
     func testATurnEndsWithItsHelpers() throws {
-        let turn = start + event("subagent.started", 2, #"{"toolCallId":"h","executionMode":"background"}"#)
+        let helper = #","agentId":"h""#
+        let turn = start + event("subagent.started", 2, #"{"executionMode":"background"}"#, helper)
             + event("assistant.message", 3, #"{"content":"I'll tell you when it's done."}"#) + event("assistant.turn_end", 4)
-        var t = try read(turn, event("assistant.turn_end", 5, "{}", #","agentId":"h""#))
+        let step = event("assistant.message", 5, #"{"toolRequests":[{"toolCallId":"c"}]}"#, helper) + event("assistant.turn_end", 5, "{}", helper)
+        var t = try read(turn, step)
         XCTAssertEqual(t.turnOver, false)
         XCTAssertEqual(t.lastActivity, utc("2026-01-02T10:00:05Z"))
-        let done = event("subagent.completed", 6, #"{"toolCallId":"h"}"#)
+        let done = event("subagent.completed", 6, "{}", helper)
         t = try read(turn, done)
         XCTAssertEqual(t.lastEvent, .turnEnd)
         XCTAssertEqual(t.lastActivity, utc("2026-01-02T10:00:06Z"))
         XCTAssertEqual(try read(turn, done, event("assistant.turn_start", 7)).turnOver, false, "it tells what the helper did")
-        XCTAssertEqual(try read(start, event("subagent.started", 2, #"{"toolCallId":"h","executionMode":"sync"}"#), event("assistant.turn_end", 4)).turnOver, true)
+        XCTAssertEqual(try read(turn, step, event("subagent.completed", 6, #"{"cancelled":true}"#, helper)).lastEvent, .interrupted)
+        XCTAssertEqual(try read(start, event("subagent.started", 2, #"{"executionMode":"sync"}"#, helper), event("assistant.turn_end", 4)).turnOver, true)
+
+        // It works on when the agent writes to it, and says only with its answer that it's done.
+        let more = event("user.message", 7, #"{"source":"agent-s1"}"#, helper) + event("assistant.turn_start", 7, "{}", helper)
+        XCTAssertEqual(try read(turn, done, more).turnOver, false)
+        t = try read(turn, done, more, event("assistant.message", 9, #"{"content":"Found it."}"#, helper) + event("assistant.turn_end", 9, "{}", helper))
+        XCTAssertEqual(t.turnOver, true)
+        XCTAssertEqual(t.lastReply, "I'll tell you when it's done.")
+        // After a crash, nothing says that it's done.
+        let next = event("session.resume", 10) + event("user.message", 11, #"{"content":"Now another"}"#) + event("assistant.turn_start", 11)
+        XCTAssertEqual(try read(turn, next, event("assistant.turn_end", 12)).lastEvent, .turnEnd)
     }
 
     func testSubagentsAndSkillsDontCount() throws {

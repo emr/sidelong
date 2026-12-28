@@ -151,10 +151,25 @@ func copilot(root string) reader {
 					t.title = value
 				}
 			}
-			goesOn := false                            // the answer that just ended has tool calls, so there will be another one
-			helpers, waits := map[string]bool{}, false // subagents in the background, which can outlive the turn
+			goesOn := false // the answer that just ended has tool calls, so there will be another one
+			// Helpers in the background work on after the answer, and again when the agent writes to them.
+			isAnswered, helpers := false, map[string]bool{}
+			atWork := map[string]bool{} // those at work, with whether their answer goes on
+			helped := func(at time.Time, wasStopped bool) {
+				t.touch(at)
+				switch {
+				case !isAnswered:
+				case len(atWork) > 0:
+					t.turnOver = &no
+				case t.isOver():
+				case wasStopped:
+					t.stop(at)
+				default:
+					t.endTurn(at)
+				}
+			}
 			lines(tail, func(o object) {
-				at, data, kind := o.time("timestamp"), o.obj("data"), o.str("type")
+				at, data, kind, helper := o.time("timestamp"), o.obj("data"), o.str("type"), o.str("agentId")
 				switch {
 				case kind == "permission.requested" || kind == "program.permission_requested":
 					// The user's own hook has already decided some.
@@ -174,22 +189,41 @@ func copilot(root string) reader {
 				case kind == "permission.completed":
 					t.answered(data.str("requestId"), at)
 				case kind == "subagent.started" && data.str("executionMode") == "background":
-					helpers[data.str("toolCallId")] = true
+					if helper != "" {
+						helpers[helper], atWork[helper] = true, true
+					}
 					t.touch(at)
 				case kind == "subagent.completed" || kind == "subagent.failed":
-					delete(helpers, data.str("toolCallId"))
-					if t.touch(at); waits && len(helpers) == 0 && !t.isOver() {
-						t.endTurn(at)
+					delete(atWork, helper)
+					helped(at, data.boolean("cancelled"))
+				case helper != "":
+					goesOn, isAtWork := atWork[helper]
+					switch kind {
+					case "user.message", "assistant.turn_start":
+						if isAnswered || helpers[helper] {
+							atWork[helper] = true
+						}
+					case "assistant.message":
+						if isAtWork {
+							atWork[helper] = len(data.objs("toolRequests")) > 0
+						}
+					case "assistant.turn_end":
+						if !goesOn {
+							delete(atWork, helper)
+						}
+					case "session.error":
+						delete(atWork, helper)
 					}
-				case o.str("agentId") != "": // of a subagent
-					t.touch(at)
+					helped(at, false)
+				case kind == "session.resume":
+					clear(atWork) // none outlived the process
 				case kind == "user.message":
 					if data.str("source") == "" { // skills and other agents write in the user's name
-						waits = false
+						isAnswered = false
 						t.prompt(data.str("content"), at)
 					}
 				case kind == "assistant.turn_start":
-					t.turnOver, goesOn, waits = &no, false, false
+					t.turnOver, goesOn, isAnswered = &no, false, false
 					t.touch(at)
 				case kind == "assistant.message":
 					t.reply(data.str("content"), at)
@@ -209,19 +243,17 @@ func copilot(root string) reader {
 					if len(t.pending) > 0 || goesOn || t.isOver() {
 						return
 					}
-					if waits = len(helpers) > 0; waits {
-						t.touch(at)
-					} else {
-						t.endTurn(at)
-					}
+					isAnswered = true
+					helped(at, false)
 				case kind == "session.error":
+					isAnswered = false
 					t.fail(data.str("message"), at)
 					code := data.str("errorCode")
 					if data.str("errorType") == "quota" || code == "user_weekly_rate_limited" || code == "user_global_rate_limited" {
 						t.lastEvent = "limited"
 					}
 				case kind == "abort" || kind == "session.shutdown":
-					if !t.isOver() {
+					if isAnswered = false; !t.isOver() {
 						t.stop(at)
 					}
 				}

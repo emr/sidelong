@@ -43,7 +43,9 @@ struct VibeTranscripts: TranscriptReader {
         switch status?.string("type") {
         case "running": t.turnOver = false; t.touch(at)
         case "failed": t.endTurn(at: at, failure: status?.string("message")?.components(separatedBy: "\n").first ?? "")
-        default: t.endTurn(lastTurn == "interrupted" ? .interrupted : .turnEnd, at: at)
+        default:
+            guard lastTurn != "in_progress" else { t.turnOver = false; break }     // the entry comes a second later
+            t.endTurn(lastTurn == "interrupted" ? .interrupted : .turnEnd, at: at)
         }
         return [t]
     }

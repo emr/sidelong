@@ -26,9 +26,16 @@ struct CopilotTranscripts: TranscriptReader {
             if line.hasPrefix("name:") { t.title = value }
         }
         var goesOn = false      // the answer that just ended has tool calls, so there will be another one
-        var helpers: Set<String> = [], waits = false    // subagents in the background, which can outlive the turn
+        // Helpers in the background work on after the answer, and again when the agent writes to them.
+        var isAnswered = false, helpers: Set<String> = []
+        var atWork: [String: Bool] = [:]    // those at work, with whether their answer goes on
+        func helped(_ at: Date?, wasStopped: Bool = false) {
+            t.touch(at)
+            guard isAnswered else { return }
+            if !atWork.isEmpty { t.turnOver = false } else if t.turnOver != true { t.endTurn(wasStopped ? .interrupted : .turnEnd, at: at) }
+        }
         JSONFile.lines(ends.tail) { o in
-            let at = o.date("timestamp"), data = o.object("data") ?? [:]
+            let at = o.date("timestamp"), data = o.object("data") ?? [:], helper = o.string("agentId") ?? ""
             switch o.string("type") {
             case "permission.requested", "program.permission_requested":
                 let what = data.object("permissionRequest") ?? [:], call = what.string("toolCallId")
@@ -38,15 +45,24 @@ struct CopilotTranscripts: TranscriptReader {
                       ?? t.pending.last { $0.id == call }?.summary ?? what.string("intention"), at: at)
             case "permission.completed": t.answered(data.string("requestId"), at: at)
             case "subagent.started" where data.string("executionMode") == "background":
-                helpers.insert(data.string("toolCallId") ?? "")
+                if !helper.isEmpty { helpers.insert(helper); atWork[helper] = true }
                 t.touch(at)
             case "subagent.completed", "subagent.failed":
-                helpers.remove(data.string("toolCallId") ?? "")
-                if waits, helpers.isEmpty, t.turnOver != true { t.endTurn(at: at) } else { t.touch(at) }
-            case _ where o.string("agentId") != nil: t.touch(at)     // of a subagent
+                atWork[helper] = nil
+                helped(at, wasStopped: data.bool("cancelled") == true)
+            case let type where !helper.isEmpty:
+                switch type {
+                case "user.message", "assistant.turn_start": if isAnswered || helpers.contains(helper) { atWork[helper] = true }
+                case "assistant.message": if atWork[helper] != nil { atWork[helper] = !data.objects("toolRequests").isEmpty }
+                case "assistant.turn_end": if atWork[helper] == false { atWork[helper] = nil }
+                case "session.error": atWork[helper] = nil
+                default: break
+                }
+                helped(at)
+            case "session.resume": atWork = [:]     // none outlived the process
             // Skills and other agents write in the user's name.
-            case "user.message" where data.string("source") == nil: waits = false; t.prompt(data.string("content"), at: at)
-            case "assistant.turn_start": t.turnOver = false; goesOn = false; waits = false; t.touch(at)
+            case "user.message" where data.string("source") == nil: isAnswered = false; t.prompt(data.string("content"), at: at)
+            case "assistant.turn_start": t.turnOver = false; goesOn = false; isAnswered = false; t.touch(at)
             case "assistant.message":
                 t.reply(data.string("content"), at: at)
                 goesOn = !data.objects("toolRequests").isEmpty
@@ -57,12 +73,15 @@ struct CopilotTranscripts: TranscriptReader {
                 if name == "exit_plan_mode" { t.ask(id, .approval, "Plan", at: at) }
             case "tool.execution_complete": t.toolFinished(data.string("toolCallId"), at: at)
             case "assistant.turn_end" where t.pending.isEmpty && !goesOn && t.turnOver != true:
-                waits = !helpers.isEmpty
-                if waits { t.touch(at) } else { t.endTurn(at: at) }
+                isAnswered = true
+                helped(at)
             case "session.error":
+                isAnswered = false
                 let isLimit = data.string("errorType") == "quota" || ["user_weekly_rate_limited", "user_global_rate_limited"].contains(data.string("errorCode"))
                 t.endTurn(isLimit ? .limited : .failed, at: at, failure: data.string("message") ?? "")
-            case "abort", "session.shutdown": if t.turnOver != true { t.endTurn(.interrupted, at: at) }
+            case "abort", "session.shutdown":
+                isAnswered = false
+                if t.turnOver != true { t.endTurn(.interrupted, at: at) }
             default: break
             }
         }

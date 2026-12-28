@@ -217,9 +217,12 @@ final class ToolReaderTests: XCTestCase {
         XCTAssertEqual(t.pending, [])
         XCTAssertEqual(t.turnOver, false)
         XCTAssertEqual(try vibe(running, prompt, effect("running", "ui.ask_user_question", #"{"questions":[{"question":"Which map?"}]}"#)).asked.map(\.text), ["Which map?"])
+        func turn(_ status: String) -> String {
+            #"{"type":"projection_delta","payload":{"delta":[{"op":"set_envelope","state":{"latestTurn":{"status":"\#(status)"}}}]}}"#
+        }
+        XCTAssertEqual(try vibe(#"{"type":"idle"}"#, turn("interrupted"), prompt, turn("in_progress")).turnOver, false, "the entry comes a second later")
         for (status, end) in ["completed": AgentSession.LastEvent.turnEnd, "interrupted": .interrupted] {
-            t = try vibe(#"{"type":"idle"}"#, prompt, #"{"type":"projection_delta","payload":{"delta":[{"op":"set_envelope","state":{"latestTurn":{"status":"\#(status)"}}}]}}"#,
-                         effect("cancelled", "file_system.bash", "{}"))
+            t = try vibe(#"{"type":"idle"}"#, prompt, turn(status), effect("cancelled", "file_system.bash", "{}"))
             XCTAssertEqual(t.turnOver, true)
             XCTAssertEqual(t.lastEvent, end)
         }

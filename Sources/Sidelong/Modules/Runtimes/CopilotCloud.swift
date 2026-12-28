@@ -58,7 +58,7 @@ actor CopilotCloud {
     /// The user isn't signed in, or may not read it. Everything else can work the next time.
     static func isRefused(_ error: Error) -> Bool {
         let text = error.localizedDescription
-        return ["gh auth login", "(HTTP 401)", "(HTTP 403)", "(HTTP 404)"].contains { text.contains($0) }
+        return !text.contains("rate limit") && ["gh auth login", "(HTTP 401)", "(HTTP 403)", "(HTTP 404)"].contains { text.contains($0) }
     }
 
     /// The answer of GitHub's API, with the repository's number for a task that doesn't name it.

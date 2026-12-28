@@ -54,7 +54,9 @@ func vibe(root string) reader {
 				why, _, _ := strings.Cut(status.str("message"), "\n")
 				t.fail(why, at)
 			default:
-				if t.endTurn(at); lastTurn == "interrupted" {
+				if lastTurn == "in_progress" { // the entry comes a second later
+					t.turnOver = &no
+				} else if t.endTurn(at); lastTurn == "interrupted" {
 					t.lastEvent = lastTurn
 				}
 			}

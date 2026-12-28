@@ -183,6 +183,9 @@ func TestMistralVibe(t *testing.T) {
 		return `{"type":"projection_delta","payload":{"delta":[{"op":"set_envelope","state":{"latestTurn":{"id":"t","status":"` + status + `"}}}]}}`
 	}
 	idle := `{"type":"idle"}`
+	if x = read(idle, turn("interrupted"), prompt, turn("in_progress")); !x.goesOn() { // the entry comes a second later
+		t.Fatalf("%+v", x)
+	}
 	if x = read(idle, prompt, turn("in_progress"), turn("completed")); x.lastEvent != "turnEnd" {
 		t.Fatalf("%+v", x)
 	}

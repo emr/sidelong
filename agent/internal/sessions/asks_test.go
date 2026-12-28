@@ -203,19 +203,36 @@ func TestCopilotAsks(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	// A helper in the background goes on after the turn.
-	helped := append(done, `{"type":"subagent.started","timestamp":"2026-01-02T10:00:06Z","data":{"toolCallId":"h","executionMode":"background"}}`,
+	helped := append(done, `{"type":"subagent.started","agentId":"h","timestamp":"2026-01-02T10:00:06Z","data":{"executionMode":"background"}}`,
 		`{"type":"assistant.message","timestamp":"2026-01-02T10:00:07Z","data":{"content":"I'll tell you when it's done."}}`,
 		`{"type":"assistant.turn_end","timestamp":"2026-01-02T10:00:07Z"}`,
+		`{"type":"assistant.message","agentId":"h","timestamp":"2026-01-02T10:00:08Z","data":{"toolRequests":[{"toolCallId":"d"}]}}`,
 		`{"type":"assistant.turn_end","agentId":"h","timestamp":"2026-01-02T10:00:08Z"}`)
 	if got = read(helped...); !got.goesOn() || got.lastActivity.Second() != 8 {
 		t.Fatalf("%+v", got)
 	}
-	helped = append(helped, `{"type":"subagent.completed","timestamp":"2026-01-02T10:00:09Z","data":{"toolCallId":"h"}}`)
+	stopped := `{"type":"subagent.completed","agentId":"h","timestamp":"2026-01-02T10:00:09Z","data":{"cancelled":true}}`
+	if got = read(append(helped, stopped)...); got.lastEvent != "interrupted" {
+		t.Fatalf("%+v", got)
+	}
+	// After a crash, nothing says that it's done.
+	if got = read(append(helped, `{"type":"session.resume"}`, `{"type":"assistant.turn_start"}`, `{"type":"assistant.turn_end"}`)...); got.lastEvent != "turnEnd" {
+		t.Fatalf("%+v", got)
+	}
+	helped = append(helped, `{"type":"subagent.completed","agentId":"h","timestamp":"2026-01-02T10:00:09Z"}`)
 	if got = read(helped...); got.lastEvent != "turnEnd" || got.lastActivity.Second() != 9 {
 		t.Fatalf("%+v", got)
 	}
 	if got = read(append(helped, `{"type":"assistant.turn_start","timestamp":"2026-01-02T10:00:10Z"}`)...); !got.goesOn() {
 		t.Fatal("it tells what the helper did")
+	}
+	// It works on when the agent writes to it, and says only with its answer that it's done.
+	more := append(helped, `{"type":"user.message","agentId":"h","data":{"source":"agent-s1"}}`, `{"type":"assistant.turn_start","agentId":"h"}`)
+	if got = read(more...); !got.goesOn() {
+		t.Fatal("the helper is at work again")
+	}
+	if got = read(append(more, `{"type":"assistant.message","agentId":"h","data":{"content":"Found it."}}`, `{"type":"assistant.turn_end","agentId":"h"}`)...); !got.isOver() {
+		t.Fatalf("%+v", got)
 	}
 	write(t, root, "session-state/s1/inuse.4711.lock", "4711")
 	if all := copilot(root).complete([]transcript{got}); all[0].owner.pid != 4711 {
