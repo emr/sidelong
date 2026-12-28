@@ -287,6 +287,33 @@ case "$*" in
 esac
 """, 0o755)
 
+# TEMPORARY: ChatGPT and Copilot, to look at their cards.
+import sqlite3
+minutes = lambda m: iso(now - dt.timedelta(minutes=m))
+state = sqlite3.connect(home / ".codex/state_5.sqlite")
+state.executescript("CREATE TABLE threads (id TEXT, title TEXT, name TEXT, project_id TEXT); CREATE TABLE projects (id TEXT, name TEXT);"
+                    "INSERT INTO projects VALUES ('p1', 'Night Sky'), ('p2', 'Tea Shop'), ('p3', 'Bike Trip');")
+for i, (project, folder, title, begin, last, kind) in enumerate([
+        ("p1", "night-sky", "Draw the moon phases", 14, 1, "works"), ("p1", "night-sky", "Name every star", 25, 3, "asks"),
+        ("p1", "night-sky", "Read the star list", 60, 12, "done"), ("p2", "tea-shop", "Count the stock", 40, 6, "fails"),
+        ("p3", "bike-trip", "Plan the second day", 400, 380, "done"), (None, "poster", "Make a poster", 9, 2, "works")]):
+    id = f"00000000-0000-4000-9000-{i:012d}"
+    state.execute("INSERT INTO threads VALUES (?, ?, NULL, ?)", (id, title, project))
+    end = {"works": ("response_item", {"type": "function_call", "name": "shell", "call_id": "c", "arguments": json.dumps({"command": ["bash", "-lc", "make"]})}),
+           "asks": ("response_item", {"type": "function_call", "name": "request_user_input", "call_id": "c", "arguments": json.dumps({"questions": [{"question": "Which language are the names in?"}]})}),
+           "fails": ("event_msg", {"type": "error", "message": "You've hit your usage limit."}), "done": ("event_msg", {"type": "task_complete"})}[kind]
+    log = home / f".codex/sessions/2026/01/02/rollout-app{i}.jsonl"
+    write(log, "\n".join(json.dumps({"timestamp": minutes(m), "type": k, "payload": what}) for m, k, what in [
+        (begin, "session_meta", {"id": id, "cwd": f"/Users/me/{folder}", "originator": "Codex Desktop"}), (begin, "event_msg", {"type": "task_started"}),
+        (begin, "event_msg", {"type": "user_message", "message": title}), (last, "event_msg", {"type": "agent_message", "message": "The list has 9,110 stars."}), (last, *end)]))
+state.commit(); state.close()
+gh = pathlib.Path("/opt/homebrew/bin/gh")
+gh.unlink(missing_ok=True)
+tasks = [{"id": str(i), "name": title, "state": kind, "session_count": 1, "created_at": minutes(begin), "updated_at": minutes(last),
+          "html_url": f"https://github.com/me/{repo}/tasks/{i}"} for i, (repo, title, kind, begin, last) in enumerate([
+              ("atlas-web", "Translate the menu", "in_progress", 21, 2), ("tide-tables", "Update the libraries", "waiting_for_user", 70, 8), ("birdwatch", "Fix the build", "failed", 33, 9)])]
+write(gh, f"#!/usr/bin/python3\nprint({json.dumps(json.dumps({'tasks': tasks}))})\n", 0o755)
+
 # Settings, with plan limits as if just fetched and the agents' earlier turns.
 CLAUDE = {"id": "claude-code", "name": "Claude Code", "symbol": "sparkle"}
 CODEX = {"id": "codex", "name": "Codex", "symbol": "hexagon"}
