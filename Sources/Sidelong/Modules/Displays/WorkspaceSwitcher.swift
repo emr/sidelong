@@ -589,8 +589,7 @@ struct MacScreens {
 
     mutating func update() {
         connected = []
-        // While the displays sleep, macOS lists stand-ins for them: "(AirPlay) (1)".
-        for s in ScreenInfo.all() where !s.isBuiltIn && !s.name.contains("(AirPlay)") {
+        for s in ScreenInfo.all() where !s.isBuiltIn && !s.isAirPlay {
             let m = s.identity
             if !all.contains(m) { all.append(m) }
             if !connected.contains(m) { connected.append(m) }
