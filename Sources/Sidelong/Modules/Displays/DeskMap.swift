@@ -83,8 +83,8 @@ struct DeskMap: View {
                 }
                 .padding(.horizontal, 8).frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(RoundedRectangle(cornerRadius: 8).fill(isOn ? Theme.dataTrack : Theme.background))
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(isOn ? Theme.data : Theme.surfaceRaised, lineWidth: 2))
-                UnevenRoundedRectangle(bottomLeadingRadius: 3, bottomTrailingRadius: 3).fill(isOn ? Theme.data : Theme.surfaceRaised)
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(isOn ? Theme.data : Theme.outline, lineWidth: 2))
+                UnevenRoundedRectangle(bottomLeadingRadius: 3, bottomTrailingRadius: 3).fill(isOn ? Theme.data : Theme.outline)
                     .frame(width: 36, height: 5)
             }
             .opacity(m.staysPut ? 0.5 : 1).contentShape(Rectangle())
@@ -153,7 +153,7 @@ struct DeskMap: View {
         }
         .padding(8).frame(maxWidth: .infinity, minHeight: 112, maxHeight: .infinity, alignment: .top)
         .background(RoundedRectangle(cornerRadius: 12).fill(isCurrent ? Theme.dataTrack : .clear))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(isCurrent ? Theme.data : Theme.surfaceRaised, lineWidth: 2))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(isCurrent ? Theme.data : Theme.outline, lineWidth: 2))
         .modifier(Example(isOne: menus == nil, name: c.name, isCurrent: isCurrent) { go(c.id) })
     }
 

@@ -72,7 +72,7 @@ struct IntroductionView: View {
 
     private var place: IntroStep {
         let edge = introduction.edge(), isLying = edge.map { $0.width > $0.height } ?? false
-        let text = isLying ? "It's made for the XENEON EDGE standing upright. Turn it in macOS's settings for displays."
+        let text = isLying ? "Stand it upright, and set its rotation in macOS."
             : introduction.hasOpenedPanel ? "That's it. A click elsewhere closes it again."
             : panel.isEnabled ? "Try it: rest the pointer at the right edge of your screen, or press ⌃⌥S."
             : edge != nil ? "In full screen, always in sight." : "Put it where you like. The icon in the menu bar brings it back."
@@ -145,7 +145,8 @@ private struct IntroPage: View {
                     Text(step.title).font(.system(size: 26, weight: .bold))
                     Text(step.text).font(.system(size: 15)).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-                .multilineTextAlignment(.center).padding(.horizontal, 48).frame(height: 128)
+                // The title stays where it is, also over two lines.
+                .multilineTextAlignment(.center).padding(.horizontal, 48).padding(.top, 30).frame(height: 128, alignment: .top)
             }
         }
     }

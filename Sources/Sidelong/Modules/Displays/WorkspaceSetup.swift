@@ -240,7 +240,7 @@ private struct SetupSteps: View {
         let steps = progress.steps, next = steps.firstIndex { !$0.isDone }
         return HStack(spacing: 8) {
             ForEach(steps.indices, id: \.self) { i in
-                if i > 0 { Capsule().fill(steps[i - 1].isDone ? Theme.data : Theme.rule).frame(maxWidth: 44, maxHeight: 2) }
+                if i > 0 { Capsule().fill(steps[i - 1].isDone ? Theme.data : Theme.outline).frame(maxWidth: 44, maxHeight: 2) }
                 HStack(spacing: 5) {
                     Image(systemName: steps[i].isDone ? "checkmark.circle.fill" : "circle.dashed").font(.system(size: 15))
                         .foregroundStyle(steps[i].isDone || i == next ? Theme.data : Theme.secondary)

@@ -53,9 +53,8 @@ final class SetupPictures: XCTestCase {
         let noPanel = SidePanel(modules)
         settings.set(true, forKey: SidePanel.enabledKey)
         let hasPanel = SidePanel(modules), alerts = AlertCenter(modules, hasPanel)
-        // A tool that's off is listed also if this Mac doesn't have it. It then stays on the list.
+        // A tool that's off is listed also if this Mac doesn't have it. Turning one on would read this Mac's logs.
         for tool in [AITool.claudeCode, .codex, .gemini] { usage.store.setHidden(true, tool) }
-        settings.set(AITool.gemini.id, forKey: "usage.hiddenTools")
         func draw(_ name: String, _ width: CGFloat, _ height: CGFloat, panel: SidePanel? = nil, _ view: some View) async throws {
             try await save(name, NSSize(width: width, height: height), view.environmentObject(modules).environmentObject(panel ?? hasPanel).environmentObject(alerts))
         }

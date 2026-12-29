@@ -64,7 +64,7 @@ final class DisplaysModule: MonitorModule, ObservableObject {
         [SettingsPage(id: Self.workspacePage, title: "Workspace", symbol: "rectangle.connected.to.line.below", opened: { self.openSetup() }, closed: { self.store.endSetup() }) {
             AnyView(WorkspaceSettings(module: self, store: self.store))
         },
-         SettingsPage(id: id, title: "Displays", symbol: symbol) {
+         SettingsPage(id: id, title: "Displays", symbol: "sun.max") {
              AnyView(DisplaysSettings(shared: self.shared, levels: self.levels, keys: self.levels.keys))
          }]
     }
