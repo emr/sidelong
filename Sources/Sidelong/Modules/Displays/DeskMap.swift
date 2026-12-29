@@ -240,7 +240,7 @@ struct SwitchFlow: View {
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 Text(title).font(.boardSmall.weight(.semibold)).foregroundStyle(Theme.secondary).accessibilityAddTraits(.isHeader)
-                ForEach(items) { DeskChip(symbol: symbol($0.kind), name: $0.name, isLearned: $0.isLearned, color: Theme.rule) }
+                ForEach(items) { DeskChip(symbol: symbol($0.kind), name: $0.name, isLearned: $0.isLearned, color: Theme.control) }
             }
         }
     }

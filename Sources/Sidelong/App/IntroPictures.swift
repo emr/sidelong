@@ -55,7 +55,7 @@ struct PlacePicture: View {
             HStack(alignment: .bottom, spacing: 16) {
                 screen
                 if hasEdge {
-                    MiniPile().padding(6).frame(width: 66, height: 214).background(display(radius: 10))
+                    MiniPile().padding(6).frame(width: 66, height: 214).background(display(radius: 10, Theme.background))
                         .rotationEffect(.degrees(isLying ? 90 : 0)).padding(.horizontal, isLying ? 74 : 0)
                 }
             }
@@ -110,9 +110,9 @@ struct PlacePicture: View {
         }
     }
 
-    private func display(radius: CGFloat) -> some View {
+    private func display(radius: CGFloat, _ color: Color = Theme.dataTrack) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius)
-        return shape.fill(Theme.dataTrack).overlay(shape.strokeBorder(Theme.surfaceRaised, lineWidth: 3))
+        return shape.fill(color).overlay(shape.strokeBorder(Theme.surfaceRaised, lineWidth: 3))
     }
 }
 
@@ -123,8 +123,9 @@ private struct MiniPile: View {
             Spacer(minLength: 0)
             ForEach(0..<5, id: \.self) { i in
                 let shape = RoundedRectangle(cornerRadius: 5)
-                shape.fill([Theme.surfaceRaised, Theme.Card.usage, Theme.Card.working, Theme.Card.finished, Theme.attention][i])
-                    .overlay(shape.strokeBorder(Theme.rule, lineWidth: 1)).frame(height: i == 4 ? 36 : 18)
+                shape.fill(Theme.rule)
+                    .overlay(shape.inset(by: 1).fill([Theme.surfaceRaised, Theme.Card.usage, Theme.Card.working, Theme.Card.finished, Theme.attention][i]))
+                    .frame(height: i == 4 ? 36 : 18)
             }
             Capsule().fill(Theme.surfaceRaised).frame(height: 14).padding(.top, 2)
         }
