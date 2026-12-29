@@ -37,6 +37,12 @@ Each release gets a section here, newest first. The release workflow uses it as 
 - With a XENEON EDGE, a dashboard you never moved opens there again after a restart. It could end up on another screen.
 - While Sidelong starts, gray placeholders keep the place of what's still loading, so the dashboard no longer jumps around.
 - Agents: the threads of your Claude Projects, which run in the cloud. Off by default: a card on the dashboard offers to turn it on, and so do the settings.
+- Limits are read every quarter of an hour, also while their tool rests, and an old reading is paler. A server that doesn't answer for a while, or one project of Claude Projects, Multica or Orca that can't be read, no longer hides the rest.
+- Sessions in tmux: Open goes to the terminal that shows them. "Later" works for a second time, and a result no longer disappears because one look missed it.
+- Sessions of every tool are read with less work: only what's new in a transcript, and the newest files of tools that write many. A file that's being written keeps what was read before, so titles don't flicker, and a name you gave a Claude Code session comes first.
+- Workspace: a computer that was off or asleep when the workspace moved gets what it missed when it's back, so the mouse no longer stays behind. A Keychron K1 is no longer taken for a K10. Pairing can't be tried over and over, and the main Mac says when it needs Input Monitoring.
+- The brightness bar no longer makes the whole dashboard redraw while you drag it.
+- The dashboard fits a narrow window, a full-screen dashboard comes back to its screen when that screen does, and the side panel leaves the right edge to a Dock that's there. ⌃⌥S is left to VoiceOver while it runs.
 
 ## 1.0.0
 
