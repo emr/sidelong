@@ -11,7 +11,7 @@ struct GeminiTranscripts: TranscriptReader {
     }
 
     func read(_ file: URL) -> [Transcript]? {
-        guard let ends = JSONFile.ends(file, head: 64 << 10, tail: 512 << 10) else { return [] }
+        guard let ends = JSONFile.ends(file, head: 64 << 10, tail: 512 << 10) else { return nil }
         var id: String?
         JSONFile.lines(ends.head, containing: ["\"sessionId\""]) { id = id ?? $0.string("sessionId") }
         var t = Transcript(id: id ?? file.lastPathComponent)

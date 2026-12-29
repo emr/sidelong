@@ -8,13 +8,31 @@ struct CodexServer {
 
     /// Codex's folder.
     let root: URL
+    private let silence = Silence()
+
+    init(root: URL) { self.root = root }
 
     var pid: Int32? { JSONFile.object(root.appendingPathComponent("app-server-daemon/daemon.pid"))?.whole("pid") }
 
     /// The states of sessions that the server runs. Its first client gives the server's requests to OpenAI their name, so ask
-    /// only for sessions that Codex itself has there.
+    /// only for sessions that Codex itself has there. One that doesn't answer holds up the look at every tool's sessions, so it's left
+    /// alone for a while then.
     func states(of mine: [String]) -> [String: State] {
-        guard !mine.isEmpty, let connection = Connection(root.appendingPathComponent("app-server-control/app-server-control.sock")) else { return [:] }
+        guard !mine.isEmpty, !silence.lasts else { return [:] }
+        let asked = Date(), found = ask(mine)
+        if found.isEmpty, Date().timeIntervalSince(asked) > 0.5 { silence.begin() }
+        return found
+    }
+
+    private final class Silence: @unchecked Sendable {
+        private let lock = NSLock()
+        private var since = Date.distantPast
+        var lasts: Bool { lock.withLock { abs(since.timeIntervalSinceNow) < 30 } }
+        func begin() { lock.withLock { since = Date() } }
+    }
+
+    private func ask(_ mine: [String]) -> [String: State] {
+        guard let connection = Connection(root.appendingPathComponent("app-server-control/app-server-control.sock")) else { return [:] }
         connection.send(["id": 0, "method": "initialize", "params": ["clientInfo": ["name": "sidelong", "title": "Sidelong", "version": "1"]]])
         connection.send(["method": "initialized"])
         for (i, id) in mine.enumerated() { connection.send(["id": i + 1, "method": "thread/read", "params": ["threadId": id]]) }

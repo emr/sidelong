@@ -11,7 +11,9 @@ struct GooseTranscripts: TranscriptReader {
 
     func read(_ file: URL) -> [Transcript]? {
         guard let db = SQLiteFile(file) else { return nil }
-        let found = (db.query("SELECT * FROM sessions ORDER BY updated_at DESC LIMIT 10") ?? []).compactMap { s -> Transcript? in
+        // Those that it delegated something to are part of another one. Older versions don't have them.
+        let rows = (db.query("SELECT * FROM sessions ORDER BY updated_at DESC LIMIT 60") ?? []).filter { $0.string("session_type") != "sub_agent" }
+        let found = rows.prefix(20).compactMap { s -> Transcript? in
             guard let id = s.string("id") else { return nil }
             var t = Transcript(id: id)
             t.cwd = s.string("working_dir"); t.title = s.string("description") ?? s.string("name")

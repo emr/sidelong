@@ -16,6 +16,26 @@ final class ToolProcessTests: XCTestCase {
         XCTAssertEqual(ProcessTable.tools(hits, servers: [12, 20, 21, 30], runs: [10, 11]) { $0 == 40 ? nil : "/x" }.map(\.isRun), [true, false, false, false])
     }
 
+    /// The same as in the agent's TestNames (agent/internal/sessions/sessions_test.go).
+    func testWhatAScriptIsCalled() {
+        let modules = "/x/lib/node_modules"
+        for (name, arguments) in ["gemini": ["node", "/usr/local/bin/gemini"], "tool": ["node", "--flag", "\(modules)/@acme/tool/dist/index.js"], "kimi-code": ["kimi-code"],
+                                  "pi-coding-agent": ["node", "\(modules)/@earendil-works/pi-coding-agent/dist/bundle/cli.js"], "node": ["node"],
+                                  "omp": ["bun", "\(modules)/@oh-my-pi/pi-coding-agent/dist/cli.js"], "vibe": ["/opt/x/Python", "-u", "/opt/x/bin/vibe"]] {
+            XCTAssertEqual(ProcessNames.name(of: "node", arguments), name)
+        }
+        // Qwen Code's own installer, pnpm and npm.
+        for script in ["/Users/me/.local/lib/qwen-code/lib/cli-entry.js", "\(modules)/@qwen-code/qwen-code/cli-entry.js", "\(modules)/@qwen-code/qwen-code/dist/cli.js", "/usr/local/bin/qwen"] {
+            XCTAssertTrue(QwenTranscripts().commands.contains(ProcessNames.name(of: "node", ["/x/node", script])), script)
+        }
+    }
+
+    func testProcessesByName() {
+        let table = ProcessTable([.init(pid: 10, ppid: 1, start: Date(), comm: "codex"), .init(pid: 11, ppid: 10, start: Date(), comm: "codex"), .init(pid: 12, ppid: 1, start: Date(), comm: "zsh")])
+        XCTAssertEqual(Set(table.called("codex").map(\.pid)), [10, 11])
+        XCTAssertEqual(table.called("vibe").count, 0)
+    }
+
     func testThisProcess() {
         let processes = ProcessTable(), pid = ProcessInfo.processInfo.processIdentifier
         XCTAssertNotNil(processes.start(of: pid, sessionFrom: Date()))

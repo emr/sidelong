@@ -110,22 +110,28 @@ struct GrowingFile: Sendable {
     /// Where the last whole line that was read ends, and the bytes before that: with others there it's another file.
     private var end = 0, mark = Data()
 
+    init() {}
+    /// `lines` were read already, from `start` on.
+    init(after lines: Data, from start: Int) { note(lines, at: start) }
+
     /// What's new in it (`isMore`), or all of it: the first time, and when another file has taken its place. Nil when it can't be
     /// read.
     mutating func read(_ url: URL) -> (lines: Data, isMore: Bool)? {
-        if end > 0, let file = try? FileHandle(forReadingFrom: url) {
-            defer { try? file.close() }
-            let from = end - mark.count
-            if (try? file.seek(toOffset: UInt64(from))) != nil, let data = try? file.readToEnd(), data.starts(with: mark) {
-                let new = data.dropFirst(mark.count)
-                note(data, at: from)
-                return (new, true)
-            }
-        }
+        if let new = more(of: url) { return (new, true) }
         guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
-        (end, mark) = (0, Data())
-        note(data, at: 0)
+        self = GrowingFile(after: data, from: 0)
         return (data, false)
+    }
+
+    /// Only what's new in it. Nil when nothing was read before, or another file has taken its place.
+    mutating func more(of url: URL) -> Data? {
+        guard end > 0, let file = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? file.close() }
+        let from = end - mark.count
+        guard (try? file.seek(toOffset: UInt64(from))) != nil, let data = try? file.readToEnd(), data.starts(with: mark) else { return nil }
+        let new = data.dropFirst(mark.count)
+        note(data, at: from)
+        return new
     }
 
     /// A line that's still being written is read again.

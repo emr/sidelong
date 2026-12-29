@@ -9,12 +9,15 @@ struct CodexTranscripts: TranscriptReader {
     let commands: Set<String> = ["codex"]
     let servers: Set<String> = ["app-server"]
     let runs: Set<String> = ["exec", "e", "review"]
-    var root = AgentFiles.folder("CODEX_HOME", ".codex")
+    let root: URL
+    private let databases: CodexDatabases, server: CodexServer
+
+    init(root: URL = AgentFiles.folder("CODEX_HOME", ".codex")) { (self.root, databases, server) = (root, CodexDatabases(root: root), CodexServer(root: root)) }
 
     func files() -> [URL] { AgentFiles.list(root.appendingPathComponent("sessions")) { $0.pathExtension == "jsonl" } }
 
     func read(_ file: URL) -> [Transcript]? {
-        guard let ends = JSONFile.ends(file, head: 256 << 10, tail: 256 << 10) else { return [] }
+        guard let ends = JSONFile.ends(file, head: 256 << 10, tail: 256 << 10) else { return nil }
         var meta: JSONObject?
         JSONFile.lines(ends.head, containing: ["\"session_meta\""]) { if meta == nil { meta = $0.object("payload") } }
         // Subagents and Codex's own helpers aren't sessions of the user.
@@ -66,11 +69,15 @@ struct CodexTranscripts: TranscriptReader {
         var all: [Transcript] = []
         // A session that went on in a second file has both; they come newest first.
         for t in transcripts where !all.contains(where: { $0.id == t.id }) { all.append(t) }
-        addTitles(to: &all)
-        let runners = CodexDatabases(root: root).runners(of: all.map(\.id)), server = CodexServer(root: root), pid = server.pid
+        let names = databases.names(of: all.map(\.id)), runners = databases.runners(of: all.map(\.id)), pid = server.pid
         // While a process has a session open, there's a file for it. Older versions have none of this.
         let locks = root.appendingPathComponent("thread-writer-locks"), tells = AgentFiles.exists(locks)
         for i in all.indices {
+            if let name = names[all[i].id] {
+                (all[i].title, all[i].group) = (name.title, name.project)
+                if name.project != nil { all[i].app = Self.chatGPT }
+                if all[i].app == Self.chatGPT { all[i].link = Self.link(all[i].id) }
+            }
             all[i].runner = runners[all[i].id]
             if tells { all[i].isOpen = AgentFiles.exists(locks.appendingPathComponent(all[i].id + ".lock")) }
         }
@@ -86,27 +93,6 @@ struct CodexTranscripts: TranscriptReader {
             }
         }
         return all
-    }
-
-    /// The names of sessions and the projects that the ChatGPT app files them under are in a database. Older versions have
-    /// less in it.
-    private func addTitles(to all: inout [Transcript]) {
-        guard !all.isEmpty, let db = CodexDatabases(root: root).files("state").first.flatMap(SQLiteFile.init) else { return }
-        let columns = db.columns("threads"), hasProjects = columns.contains("project_id") && db.hasTable("projects")
-        guard columns.contains("id"), columns.contains("title") else { return }
-        let rows = db.query("""
-            SELECT t.id AS id, \(columns.contains("name") ? "t.name" : "NULL") AS name, t.title AS title,
-                   \(hasProjects ? "p.name" : "NULL") AS project
-            FROM threads t \(hasProjects ? "LEFT JOIN projects p ON p.id = t.project_id" : "")
-            WHERE t.id IN (\(all.map { _ in "?" }.joined(separator: ",")))
-            """, all.map(\.id)) ?? []
-        for row in rows {
-            guard let i = all.firstIndex(where: { $0.id == row.string("id") }) else { continue }
-            all[i].title = row.string("name") ?? row.string("title")
-            all[i].group = row.string("project")
-            if all[i].group != nil { all[i].app = Self.chatGPT }
-            if all[i].app == Self.chatGPT { all[i].link = Self.link(all[i].id) }
-        }
     }
 
     /// Opens a thread in the ChatGPT app.

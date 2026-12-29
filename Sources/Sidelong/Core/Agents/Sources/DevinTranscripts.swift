@@ -12,7 +12,7 @@ struct DevinTranscripts: TranscriptReader {
     func read(_ file: URL) -> [Transcript]? {
         guard let db = SQLiteFile(file) else { return nil }
         let rows = db.query("""
-            SELECT id, working_directory, title, last_activity_at FROM sessions WHERE hidden IS NOT 1 ORDER BY last_activity_at DESC LIMIT 10
+            SELECT id, working_directory, title, last_activity_at FROM sessions WHERE hidden IS NOT 1 ORDER BY last_activity_at DESC LIMIT 20
             """) ?? []
         let found = rows.compactMap { s -> Transcript? in
             guard let id = s.string("id") else { return nil }

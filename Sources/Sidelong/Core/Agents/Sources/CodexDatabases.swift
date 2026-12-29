@@ -2,15 +2,23 @@ import Foundation
 
 /// Codex's own databases, with what its logs of the sessions don't tell: which process works on one, and what it's called.
 struct CodexDatabases {
+    /// `project` is the one that the ChatGPT app files it under.
+    struct Name { let title: String?, project: String? }
+
     /// Codex's folder.
     let root: URL
+    private let lastRunners = LastAnswers<Transcript.Process>(), lastNames = LastAnswers<Name>()
+
+    init(root: URL) { self.root = root }
 
     /// The process that wrote each session's latest log line, and when. Older versions don't log that. The one inside an app can be
     /// of another version than the one in the terminal, with a database of its own.
     func runners(of sessions: [String]) -> [String: Transcript.Process] {
         guard !sessions.isEmpty else { return [:] }
-        var found: [String: Transcript.Process] = [:]
-        for logs in files("logs").compactMap(SQLiteFile.init) {
+        var found: [String: Transcript.Process] = [:], isComplete = true
+        for file in files("logs") {
+            guard let logs = SQLiteFile(file) else { isComplete = false; continue }
+            defer { if logs.failed { isComplete = false } }
             for id in sessions {
                 guard let rows = logs.query("SELECT process_uuid AS process, ts FROM logs WHERE thread_id = ? ORDER BY ts DESC, ts_nanos DESC, id DESC LIMIT 1", [id])
                 else { break }
@@ -20,7 +28,25 @@ struct CodexDatabases {
                 found[id] = .init(pid: pid, since: at)
             }
         }
-        return found
+        return lastRunners.filled(found, isComplete: isComplete)
+    }
+
+    /// What the sessions are called. Older versions have less in it, or no database.
+    func names(of sessions: [String]) -> [String: Name] {
+        guard !sessions.isEmpty, let file = files("state").first else { return [:] }
+        guard let db = SQLiteFile(file) else { return lastNames.filled([:], isComplete: false) }
+        let columns = db.columns("threads"), hasProjects = columns.contains("project_id") && db.hasTable("projects")
+        var found: [String: Name] = [:]
+        if columns.contains("id"), columns.contains("title") {
+            let rows = db.query("""
+                SELECT t.id AS id, \(columns.contains("name") ? "t.name" : "NULL") AS name, t.title AS title,
+                       \(hasProjects ? "p.name" : "NULL") AS project
+                FROM threads t \(hasProjects ? "LEFT JOIN projects p ON p.id = t.project_id" : "")
+                WHERE t.id IN (\(sessions.map { _ in "?" }.joined(separator: ",")))
+                """, sessions) ?? []
+            for row in rows { if let id = row.string("id") { found[id] = Name(title: row.string("name") ?? row.string("title"), project: row.string("project")) } }
+        }
+        return lastNames.filled(found, isComplete: !db.failed)
     }
 
     /// Codex's databases have a number: "state_5.sqlite". It goes up when their shape changes. The newest one comes first. The user can

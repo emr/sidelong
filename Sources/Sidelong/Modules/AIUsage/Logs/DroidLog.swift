@@ -10,7 +10,8 @@ struct DroidLog: UsageLog {
     func companions(of file: URL) -> [URL] { [file.deletingPathExtension().appendingPathExtension("settings.json")] }
 
     func parse(_ file: URL) -> [UsageEntry]? {
-        guard let settings = JSONFile.object(companions(of: file)[0]), let usage = settings.object("tokenUsage") else { return [] }
+        guard let settings = JSONFile.object(companions(of: file)[0]) else { return AgentFiles.exists(companions(of: file)[0]) ? nil : [] }
+        guard let usage = settings.object("tokenUsage") else { return [] }
         var cwd: String?
         var answers: [Date] = []
         JSONFile.lines(file, containing: ["\"session_start\"", "\"assistant\""]) { o in

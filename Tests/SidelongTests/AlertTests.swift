@@ -296,7 +296,7 @@ final class AlertTests: XCTestCase {
     }
 
     func testHowClaudeCodeStopped() {
-        func last(_ lines: String...) -> AgentSession.LastEvent? { ClaudeCodeSource.parse(Data(lines.joined(separator: "\n").utf8)).lastEvent }
+        func last(_ lines: String...) -> AgentSession.LastEvent? { ClaudeCodeTail(Data(lines.joined(separator: "\n").utf8)).lastEvent }
         let prompt = #"{"type":"user","message":{"content":"Fix the cart"}}"#, end = #"{"type":"system","subtype":"turn_duration"}"#
         let error = #"{"type":"assistant","isApiErrorMessage":true,"message":{"content":[{"type":"text","text":"API Error: Overloaded"}]}}"#
         let limit = #"{"type":"assistant","isApiErrorMessage":true,"error":"rate_limit","message":{"content":[{"type":"text","text":"You've hit your limit"}]}}"#

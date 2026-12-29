@@ -13,11 +13,14 @@ struct KimiTranscripts: TranscriptReader {
 
     func files() -> [URL] { Self.logs(in: root).filter { $0.deletingLastPathComponent().lastPathComponent == "main" } }
 
+    private static func session(_ file: URL) -> URL { file.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent() }
+
+    /// The title comes from the service, after the log's last line.
+    func companions(of file: URL) -> [URL] { [Self.session(file).appendingPathComponent("state.json")] }
+
     func read(_ file: URL) -> [Transcript]? {
-        guard let end = wire.end(of: file) else { return [] }
-        let session = file.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let state = JSONFile.object(session.appendingPathComponent("state.json")) ?? [:]
-        var t = Transcript(id: session.lastPathComponent)
+        guard let end = wire.end(of: file), let state = Self.about(companions(of: file)[0]) else { return nil }
+        var t = Transcript(id: Self.session(file).lastPathComponent)
         t.cwd = state.string("workDir") ?? state.string("cwd"); t.title = state.string("title")
         var logsEnds = false
         func read(_ o: JSONObject) {

@@ -10,12 +10,15 @@ import (
 // codex: ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl. As in Sidelong's Core/Agents/Sources/CodexTranscripts.swift,
 // CodexDatabases.swift and CodexServer.swift.
 func codex(root string) reader {
+	var runners lastAnswers[owner]
+	var names lastAnswers[codexName]
+	var daemon codexServer
 	return reader{tool: "codex", commands: []string{"codex"}, servers: []string{"app-server"}, runs: []string{"exec", "e", "review"},
 		files: func() []string { return walk(filepath.Join(root, "sessions"), hasExt(".jsonl")) },
 		read: func(file string) ([]transcript, bool) {
 			head, tail, ok := ends(file, 256<<10, 256<<10)
 			if !ok {
-				return nil, true
+				return nil, false
 			}
 			var meta object
 			lines(head, func(o object) {
@@ -86,8 +89,8 @@ func codex(root string) reader {
 					all = append(all, t)
 				}
 			}
-			codexTitles(root, all)
-			codexRunners(root, all)
+			codexTitles(root, all, &names)
+			codexRunners(root, all, &runners)
 			// While a process has a session open, there's a file for it. Older versions have none of this.
 			if locks := filepath.Join(root, "thread-writer-locks"); exists(locks) {
 				for i, t := range all {
@@ -103,7 +106,7 @@ func codex(root string) reader {
 					open = append(open, t.id)
 				}
 			}
-			states := codexStates(root, open)
+			states := daemon.states(root, open)
 			for i := range all {
 				t := &all[i]
 				switch state := states[t.id]; {
@@ -125,22 +128,39 @@ func codex(root string) reader {
 // chatGPT is transcript.app for the sessions of the ChatGPT app: its Codex and Work threads.
 const chatGPT = "chatgpt"
 
+type codexName struct{ title, project string }
+
 // codexTitles adds the names of sessions and the projects that the ChatGPT app files them under. They're in a database; older
-// versions have less in it.
-func codexTitles(root string, all []transcript) {
+// versions have less in it. While it can't be read, what it said last stays.
+func codexTitles(root string, all []transcript, last *lastAnswers[codexName]) {
 	files := codexDatabases(root, "state")
 	if len(files) == 0 || len(all) == 0 {
 		return
 	}
+	found := map[string]codexName{}
 	db := openDatabase(files[0])
-	if db == nil {
-		return
+	if db != nil {
+		readTitles(db, all, found)
+		db.close()
 	}
-	defer db.close()
-	name, project, join := "NULL", "NULL", ""
+	found = last.filled(found, db != nil && !db.failed)
+	for i := range all {
+		if n, ok := found[all[i].id]; ok {
+			all[i].title = n.title
+			if all[i].group = n.project; n.project != "" {
+				all[i].app = chatGPT
+			}
+		}
+	}
+}
+
+func readTitles(db *sqliteFile, all []transcript, found map[string]codexName) {
+	name, project, join, hasTitle := "NULL", "NULL", "", false
 	columns := db.query("SELECT name FROM pragma_table_info('threads')")
 	for _, c := range columns {
 		switch c.str("name") {
+		case "title":
+			hasTitle = true
 		case "name":
 			name = "t.name"
 		case "project_id":
@@ -149,18 +169,15 @@ func codexTitles(root string, all []transcript) {
 			}
 		}
 	}
+	if !hasTitle {
+		return
+	}
 	these, ids := among(all)
 	rows := db.query("SELECT t.id AS id, t.title AS title, "+name+" AS name, "+project+" AS project FROM threads t "+join+
 		" WHERE t.id "+these, ids...)
 	for _, row := range rows {
-		for i := range all {
-			if all[i].id != row.str("id") {
-				continue
-			}
-			all[i].title = first(row.str("name"), row.str("title"))
-			if all[i].group = row.str("project"); all[i].group != "" {
-				all[i].app = chatGPT
-			}
+		if id := row.str("id"); id != "" {
+			found[id] = codexName{first(row.str("name"), row.str("title")), row.str("project")}
 		}
 	}
 }

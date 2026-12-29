@@ -32,7 +32,7 @@ func openCodeLike(tool, root, name string, commands ...string) reader {
 			if isNew {
 				sessionTable, messageTable, role = "session_v2", "session_message", "type"
 			}
-			all := db.query("SELECT id, title, directory FROM " + sessionTable + " WHERE parent_id IS NULL ORDER BY time_updated DESC LIMIT 10")
+			all := db.query("SELECT id, title, directory FROM " + sessionTable + " WHERE parent_id IS NULL ORDER BY time_updated DESC LIMIT 20")
 			for _, s := range all {
 				t := transcript{id: s.str("id"), cwd: s.str("directory"), title: s.str("title")}
 				if strings.HasPrefix(t.title, "New session - ") {

@@ -6,14 +6,18 @@ struct ProcessTable: Sendable {
     struct Process: Sendable { let pid: Int32; let ppid: Int32; let start: Date; let comm: String }
     private var byPid: [Int32: Process] = [:]
     private var childrenByParent: [Int32: [Process]] = [:]
+    /// Each source asks for its tool's, so they're named once.
+    private var byName: [String: [Process]] = [:]
 
-    var all: [Process] { Array(byPid.values) }
+    /// The processes that are called that: of a script, the script's name rather than that of node or python.
+    func called(_ name: String) -> [Process] { byName[name] ?? [] }
     /// False when macOS didn't tell, so nothing is known of what runs.
     var isKnown: Bool { byPid[getpid()] != nil }
 
     init(_ processes: [Process]) {
         byPid = Dictionary(processes.map { ($0.pid, $0) }) { a, _ in a }
         childrenByParent = Dictionary(grouping: byPid.values, by: \.ppid)
+        byName = Dictionary(grouping: byPid.values, by: ProcessNames.shared.name(of:))
     }
 
     init() {

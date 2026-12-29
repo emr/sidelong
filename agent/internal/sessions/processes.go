@@ -15,6 +15,7 @@ type process struct {
 	name        string // what it's called: for a script, the script's name rather than that of node or python
 	exe         string
 	started     time.Time
+	isUnsure    bool // its arguments couldn't be read, as it's just starting or ending: it may be called otherwise
 	// Only filled in by tools():
 	cwd      string
 	kind     kind
@@ -50,7 +51,7 @@ func (p *processes) refresh() {
 	fresh := make(map[int32]process, len(pids))
 	for _, pid := range pids {
 		known, ok := p.byPID[pid]
-		if !ok || known.isReplaced() {
+		if !ok || known.isUnsure || known.isReplaced() {
 			known = look(pid)
 		} else if runtime.GOOS != "windows" && known.parent != 1 {
 			// An orphan gets another parent.
@@ -95,7 +96,8 @@ func look(pid int32) process {
 	}
 	name := strings.ToLower(strings.TrimSuffix(strings.ToLower(out.name), ".exe"))
 	if interpreter(name) {
-		if arguments, err := h.CmdlineSlice(); err == nil {
+		arguments, err := h.CmdlineSlice()
+		if out.isUnsure = err != nil || len(arguments) == 0; !out.isUnsure {
 			name = scriptName(name, arguments)
 		}
 	}
@@ -104,7 +106,7 @@ func look(pid int32) process {
 }
 
 func interpreter(name string) bool {
-	return name == "node" || name == "bun" || name == "deno" || strings.HasPrefix(name, "python")
+	return name == "node" || strings.HasPrefix(name, "node-") || name == "bun" || name == "deno" || strings.HasPrefix(name, "python")
 }
 
 // scriptName: "/usr/bin/gemini" is "gemini", ".../node_modules/@acme/tool/dist/index.js" is "tool". Oh My Pi's package is called
@@ -122,7 +124,7 @@ func scriptName(program string, arguments []string) string {
 			continue
 		}
 		parts := strings.FieldsFunc(a, func(r rune) bool { return r == '/' || r == '\\' })
-		generic := []string{"index", "main", "cli", "dist", "bin", "bundle", "build", "lib", "npm-loader", "__main__"}
+		generic := []string{"index", "main", "cli", "cli-entry", "dist", "bin", "bundle", "build", "lib", "npm-loader", "__main__"}
 		for len(parts) > 0 {
 			last := parts[len(parts)-1]
 			switch ext := filepath.Ext(last); ext {

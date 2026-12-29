@@ -3,13 +3,13 @@ import Foundation
 /// Qwen Code: ~/.qwen/projects/<escaped folder>/chats/*.jsonl.
 struct QwenTranscripts: TranscriptReader {
     let tool = AITool.qwen
-    let commands: Set<String> = ["qwen", "qwen-code"]
+    let commands: Set<String> = ["qwen", "qwen-code", "qwen-aot"]
     var root = AgentFiles.home.appendingPathComponent(".qwen/projects")
 
     func files() -> [URL] { AgentFiles.list(root) { $0.pathExtension == "jsonl" && $0.pathComponents.contains("chats") } }
 
     func read(_ file: URL) -> [Transcript]? {
-        guard let ends = JSONFile.ends(file, head: 0, tail: 512 << 10) else { return [] }
+        guard let ends = JSONFile.ends(file, head: 0, tail: 512 << 10) else { return nil }
         var t = Transcript(id: file.deletingPathExtension().lastPathComponent)
         JSONFile.lines(ends.tail) { o in
             t.cwd = o.string("cwd") ?? t.cwd

@@ -9,7 +9,7 @@ struct DroidTranscripts: TranscriptReader {
     func files() -> [URL] { AgentFiles.list(root) { $0.pathExtension == "jsonl" } }
 
     func read(_ file: URL) -> [Transcript]? {
-        guard let ends = JSONFile.ends(file, head: 64 << 10, tail: 256 << 10) else { return [] }
+        guard let ends = JSONFile.ends(file, head: 64 << 10, tail: 256 << 10) else { return nil }
         var t = Transcript(id: file.deletingPathExtension().lastPathComponent)
         JSONFile.lines(ends.head, containing: ["\"session_start\""]) { t.cwd = $0.string("cwd") ?? t.cwd; t.title = $0.string("title") }
         JSONFile.lines(ends.tail, containing: ["\"message\""]) { o in

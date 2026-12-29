@@ -2,7 +2,7 @@ import Foundation
 import SwiftUI
 
 /// Live list of the AI coding sessions running in this account and what each is doing, from every source.
-/// Polls every 3 s while any agent is active and every 10 s when all are idle.
+/// Polls every 3 s while any agent is at work or waits for the user, and every 10 s otherwise.
 /// One store serves every module that needs the sessions; it runs while at least one of them does.
 @MainActor
 final class AgentStore: ObservableObject {
@@ -25,7 +25,6 @@ final class AgentStore: ObservableObject {
 
     /// The tools with a turn running.
     var busyTools: Set<AITool> { Set(sessions.filter { $0.status == .busy }.map(\.tool)) }
-    private var activeCount: Int { sessions.filter(\.isActive).count }
 
     /// Call `stop()` once for every `start()`.
     func start() {
@@ -35,6 +34,7 @@ final class AgentStore: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tickIfDue() }
         }
+        timer?.tolerance = 0.5
     }
 
     func stop() {
@@ -45,8 +45,9 @@ final class AgentStore: ObservableObject {
     }
 
     private func tickIfDue() {
-        let interval: TimeInterval = activeCount > 0 ? 3 : 10
-        if Date().timeIntervalSince(lastScan) >= interval - 0.5 { scan() }
+        let interval: TimeInterval = sessions.contains { $0.status == .busy || $0.status == .waiting } ? 3 : 10
+        // Also when the clock was set back.
+        if abs(lastScan.timeIntervalSinceNow) >= interval - 1 { scan() }
     }
 
     func scan() {

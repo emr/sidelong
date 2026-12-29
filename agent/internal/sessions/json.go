@@ -124,6 +124,45 @@ func endsFrom(path string, head, tail int64) (start, end []byte, from int64, ok 
 	return start, end, size - tail + int64(n-len(end)), true
 }
 
+// growingFile goes on reading a file that grows by whole lines, such as a log, where it stopped. As in Sidelong's Core/JSON.swift.
+type growingFile struct {
+	end  int64  // of the last whole line that was read
+	mark []byte // the bytes before that: with others there it's another file
+}
+
+// note says that these lines were read, from `start` on.
+func (g *growingFile) note(lines []byte, start int64) {
+	if n := bytes.LastIndexByte(lines, '\n') + 1; n > 0 {
+		g.end, g.mark = start+int64(n), bytes.Clone(lines[max(0, n-64):n])
+	}
+}
+
+// more is what's new in it. It's false when nothing was read before, or another file has taken its place.
+func (g *growingFile) more(path string) ([]byte, bool) {
+	f, err := os.Open(path)
+	if g.end == 0 || err != nil {
+		return nil, false
+	}
+	defer f.Close()
+	from := g.end - int64(len(g.mark))
+	if _, err := f.Seek(from, io.SeekStart); err != nil {
+		return nil, false
+	}
+	data, err := io.ReadAll(f)
+	if err != nil || !bytes.HasPrefix(data, g.mark) {
+		return nil, false
+	}
+	added := data[len(g.mark):]
+	g.note(data, from)
+	return added, true
+}
+
+// about is what a file next to a transcript says: nothing when there's none. ok is false while it's being written.
+func about(path string) (o object, ok bool) {
+	o = readObject(path)
+	return o, o != nil || !exists(path)
+}
+
 func part(file string, from, to int64) ([]byte, bool) {
 	f, err := os.Open(file)
 	if err != nil {

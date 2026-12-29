@@ -41,13 +41,19 @@ type cached struct {
 	found []transcript
 }
 
+// isAtWork: one of them is in the middle of its work, or waits for the user.
+func (c cached) isAtWork() bool {
+	return slices.ContainsFunc(c.found, func(t transcript) bool { return t.goesOn() || len(t.pending)+len(t.asked) > 0 })
+}
+
 // logSource finds the sessions of a tool that logs its work but not which sessions are open: a session is, when the tool
 // runs in the folder of one of its latest transcripts. As in Sidelong's Core/Agents/Sources/TranscriptSource.swift.
 type logSource struct {
 	reader
-	recent []string
+	recent []string // the files of the last week, newest first
 	listed time.Time
 	cache  map[string]cached
+	others map[string]stamp // files without a session of the user, such as those of subagents. They're read again when they change
 }
 
 func (s *logSource) stamp(file string) (out stamp) {
@@ -76,7 +82,7 @@ func (s *logSource) scan(procs *processes, now time.Time) []Session {
 	if len(running) == 0 && !s.tellsProcess {
 		return nil // costs nothing for tools that aren't in use
 	}
-	all := s.transcripts(now)
+	all := s.transcripts(len(running), now)
 	if s.complete != nil {
 		all = s.complete(all)
 	}
@@ -106,46 +112,71 @@ func unlisted(running []process, terminals []int32) []process {
 	return slices.DeleteFunc(running, func(p process) bool { return p.kind == oneSession && slices.ContainsFunc(terminals, p.has) })
 }
 
-// transcripts returns the latest ones, newest first. The folders are listed every 20 s, the files in use looked at every
-// time.
-func (s *logSource) transcripts(now time.Time) (all []transcript) {
-	if now.Sub(s.listed) > 20*time.Second {
-		type file struct {
-			path string
-			at   time.Time
-		}
-		var files []file
-		for _, f := range s.files() {
-			if at := s.stamp(f).modified; now.Sub(at) < 7*24*time.Hour {
-				files = append(files, file{f, at})
-			}
-		}
-		sort.Slice(files, func(a, b int) bool { return files[a].at.After(files[b].at) })
-		s.recent, s.listed = nil, now
-		for _, f := range files[:min(len(files), 20)] {
-			s.recent = append(s.recent, f.path)
-		}
+// transcripts returns the latest ones, newest first: those of the 20 newest files and one more for each process, and older ones as
+// long as they're at work, because a session that waits for the user writes nothing, however many others do. The folders are listed
+// every 20 s, the files in use looked at every time.
+func (s *logSource) transcripts(processes int, now time.Time) (all []transcript) {
+	if now.Sub(s.listed).Abs() > 20*time.Second {
+		s.list(now)
 	}
-	fresh := map[string]cached{}
-	for _, f := range s.recent {
-		stamp := s.stamp(f)
-		hit, known := s.cache[f]
-		if !known || hit.stamp != stamp {
-			if found, ok := s.read(f); ok {
+	used, reads := map[string]cached{}, 0
+	look := func(file string) {
+		at := s.stamp(file)
+		if s.others[file] == at || !isRecent(at, now) {
+			return
+		}
+		known, ok := s.cache[file]
+		if known.stamp != at && reads < 60 {
+			reads++
+			if found, isReadable := s.read(file); isReadable { // what was read before stays while it can't be read
+				if len(found) == 0 {
+					s.others[file] = at
+					return
+				}
 				for i := range found {
 					if found[i].lastActivity.IsZero() {
-						found[i].lastActivity = stamp.modified
+						found[i].lastActivity = at.modified
 					}
 				}
-				hit = cached{stamp, found}
-			} else if !known {
-				continue
+				known, ok = cached{at, found}, true
 			}
 		}
-		fresh[f] = hit
-		all = append(all, hit.found...)
+		if ok {
+			used[file] = known
+			all = append(all, known.found...)
+		}
 	}
-	s.cache = fresh
+	for i, file := range s.recent {
+		if len(used) >= 20+processes {
+			break
+		}
+		if _, isOther := s.others[file]; i < 20 || !isOther { // there can be hundreds without a session
+			look(file)
+		}
+	}
+	for file, known := range s.cache {
+		if _, ok := used[file]; !ok && known.isAtWork() && len(used) < 60+processes {
+			look(file)
+		}
+	}
+	s.cache = used
 	sort.SliceStable(all, func(a, b int) bool { return all[a].lastActivity.After(all[b].lastActivity) })
 	return all
 }
+
+func (s *logSource) list(now time.Time) {
+	stamps, others := map[string]stamp{}, map[string]stamp{}
+	s.recent, s.listed = nil, now
+	for _, file := range s.files() {
+		if at := s.stamp(file); isRecent(at, now) {
+			if stamps[file] = at; s.others[file] == at {
+				others[file] = at
+			}
+			s.recent = append(s.recent, file)
+		}
+	}
+	s.others = others
+	sort.SliceStable(s.recent, func(a, b int) bool { return stamps[s.recent[a]].modified.After(stamps[s.recent[b]].modified) })
+}
+
+func isRecent(at stamp, now time.Time) bool { return now.Sub(at.modified) < 7*24*time.Hour }

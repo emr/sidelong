@@ -25,6 +25,9 @@ var markdown = regexp.MustCompile("\\*\\*|`|(?m)^#{1,6} ")
 
 func plain(s string, most int) string { return clean(markdown.ReplaceAllString(s, ""), most) }
 
+// lastWords is the last paragraph of a reply on one line, "" when it has no words.
+func lastWords(reply string) string { return plain(lastParagraph(reply), 300) }
+
 // lastParagraph is where a question or the outcome usually is.
 func lastParagraph(s string) string {
 	last := ""

@@ -165,7 +165,7 @@ func TestTwoVersionsOfCodex(t *testing.T) {
 		database(t, filepath.Join(root, file), "CREATE TABLE logs (id INTEGER PRIMARY KEY, ts INTEGER, ts_nanos INTEGER, thread_id TEXT, process_uuid TEXT); INSERT INTO logs VALUES "+rows)
 	}
 	all := []transcript{{id: "a"}, {id: "b"}}
-	if codexRunners(root, all); all[0].runner.pid != 41 || all[1].runner.pid != 5 {
+	if codexRunners(root, all, nil); all[0].runner.pid != 41 || all[1].runner.pid != 5 {
 		t.Fatalf("%+v", all)
 	}
 }

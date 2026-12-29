@@ -56,22 +56,36 @@ func codexSettings(root string) map[string]string {
 }
 
 // codexRunners adds the process that wrote each session's latest log line, and when. Older versions don't log that. The one
-// inside an app can be of another version than the one in the terminal, with a database of its own.
-func codexRunners(root string, all []transcript) {
+// inside an app can be of another version than the one in the terminal, with a database of its own. While a database can't be
+// read, what it said last stays.
+func codexRunners(root string, all []transcript, last *lastAnswers[owner]) {
 	if len(all) == 0 {
 		return
 	}
+	found, isComplete := map[string]owner{}, true
 	for _, file := range codexDatabases(root, "logs") {
-		if db := openDatabase(file); db != nil {
-			addRunners(db, all)
-			db.close()
+		db := openDatabase(file)
+		if db == nil {
+			isComplete = false
+			continue
+		}
+		addRunners(db, all, found)
+		isComplete = isComplete && !db.failed
+		db.close()
+	}
+	if last != nil {
+		found = last.filled(found, isComplete)
+	}
+	for i := range all {
+		if runner, ok := found[all[i].id]; ok {
+			all[i].runner = runner
 		}
 	}
 }
 
-func addRunners(db *sqliteFile, all []transcript) {
-	for i := range all {
-		rows := db.query("SELECT process_uuid AS process, ts FROM logs WHERE thread_id = ? ORDER BY ts DESC, ts_nanos DESC, id DESC LIMIT 1", all[i].id)
+func addRunners(db *sqliteFile, all []transcript, found map[string]owner) {
+	for _, t := range all {
+		rows := db.query("SELECT process_uuid AS process, ts FROM logs WHERE thread_id = ? ORDER BY ts DESC, ts_nanos DESC, id DESC LIMIT 1", t.id)
 		if db.failed {
 			return
 		}
@@ -81,8 +95,8 @@ func addRunners(db *sqliteFile, all []transcript) {
 		// "pid:4711:<a random id>"
 		if parts := strings.Split(rows[0].str("process"), ":"); len(parts) == 3 {
 			pid, err := strconv.ParseInt(parts[1], 10, 32)
-			if at := rows[0].time("ts"); err == nil && at.After(all[i].runner.since) {
-				all[i].runner = owner{int32(pid), at}
+			if at := rows[0].time("ts"); err == nil && at.After(found[t.id].since) {
+				found[t.id] = owner{int32(pid), at}
 			}
 		}
 	}

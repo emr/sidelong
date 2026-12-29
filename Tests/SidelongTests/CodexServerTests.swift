@@ -79,6 +79,16 @@ final class CodexServerTests: XCTestCase {
         XCTAssertEqual(server.states(of: ["a", "b", "c", "d"]), ["a": .waiting(.approval), "b": .idle, "d": .working])
     }
 
+    /// It takes the connection and says nothing.
+    func testASilentServerIsLeftAlone() throws {
+        try serve([])
+        let server = server
+        XCTAssertEqual(server.states(of: ["a"]), [:])
+        let again = Date()
+        XCTAssertEqual(server.states(of: ["a"]), [:])
+        XCTAssertLessThan(Date().timeIntervalSince(again), 0.1)
+    }
+
     func testNoServer() {
         XCTAssertEqual(server.states(of: ["a"]), [:])
         XCTAssertEqual(server.pid, 41)
@@ -98,6 +108,22 @@ final class CodexServerTests: XCTestCase {
         XCTAssertEqual(CodexDatabases(root: home.url).runners(of: ["a", "elsewhere"]).mapValues(\.pid), ["a": 41, "elsewhere": 5])
         try home.database("logs_4.sqlite", "CREATE TABLE logs (id INTEGER PRIMARY KEY, ts INTEGER, thread_id TEXT)")
         XCTAssertEqual(CodexDatabases(root: home.url).runners(of: ["a"]).mapValues(\.pid), ["a": 41], "one that doesn't tell")
+    }
+
+    /// While a database can't be read, what it said before stays.
+    func testADatabaseThatCantBeRead() throws {
+        let state = try home.database("state_5.sqlite", "CREATE TABLE threads (id TEXT, title TEXT); INSERT INTO threads VALUES ('a', 'Fix the map')")
+        let reader = CodexTranscripts(root: home.url)
+        func look() -> Transcript? { reader.complete([Transcript(id: "a")]).first }
+        let before = look()
+        XCTAssertEqual(before?.title, "Fix the map")
+        XCTAssertEqual(before?.runner?.pid, 41)
+        for file in [state, home.folder("logs_2.sqlite")] { try Data(repeating: 7, count: 8192).write(to: file) }
+        XCTAssertEqual(look(), before)
+        XCTAssertNil(CodexTranscripts(root: home.url).complete([Transcript(id: "a")]).first?.title, "it was never read")
+        for file in [state, home.folder("logs_2.sqlite")] { try FileManager.default.removeItem(at: file) }
+        XCTAssertNil(look()?.title, "an older version has none")
+        XCTAssertNil(look()?.runner)
     }
 
     /// The logs don't tell that a session waits for an approval, or that it was closed.
