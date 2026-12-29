@@ -25,8 +25,9 @@ final class SetupTests: XCTestCase {
         let size = NSSize(width: 760, height: 680), area = NSRect(x: 0, y: 0, width: 1440, height: 860)
         XCTAssertEqual(SetupWindows.frame(size, in: area, beside: nil), NSRect(x: 340, y: 90, width: 760, height: 680))
         XCTAssertEqual(SetupWindows.frame(size, in: area, beside: NSRect(x: 1032, y: 8, width: 400, height: 844)).maxX, 896)
+        XCTAssertEqual(SetupWindows.frame(size, in: area, beside: NSRect(x: 632, y: 8, width: 800, height: 844)), NSRect(x: 0, y: 90, width: 632, height: 680), "it gets narrower")
         // Without room for both it's in the middle.
-        XCTAssertEqual(SetupWindows.frame(size, in: area, beside: NSRect(x: 632, y: 8, width: 800, height: 844)).midX, 720)
+        XCTAssertEqual(SetupWindows.frame(size, in: area, beside: NSRect(x: 432, y: 8, width: 1000, height: 844)).midX, 720)
         XCTAssertEqual(SetupWindows.frame(size, in: area, beside: NSRect(x: 2000, y: 8, width: 400, height: 844)).midX, 720, "on another screen")
         XCTAssertEqual(SetupWindows.frame(size, in: NSRect(x: 0, y: 0, width: 540, height: 500), beside: nil), NSRect(x: 0, y: 0, width: 540, height: 500))
     }

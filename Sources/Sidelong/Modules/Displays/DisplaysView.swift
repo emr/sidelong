@@ -234,11 +234,12 @@ struct DisplaysSettings: View {
                 }
                 if keys.areFree {
                     Toggle(isOn: $keys.usesBrightnessKeys) { SettingLabel("The keyboard's brightness keys", "For the screen the pointer is on. Hold ⇧ for all.") }
-                    if keys.usesBrightnessKeys, !seesKeys {
-                        InputMonitoringProblem(text: "Needs Input Monitoring.")
-                            // The user may come back from macOS's settings.
-                            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in seesKeys = InputMonitoring.isAllowed }
-                    }
+                        // The user may come back from macOS's settings.
+                        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                            seesKeys = InputMonitoring.isAllowed
+                            keys.listen()
+                        }
+                    if keys.usesBrightnessKeys, !seesKeys { InputMonitoringProblem(text: "Needs Input Monitoring.") }
                 }
                 Toggle(isOn: $keys.hasShortcuts) { SettingLabel("\(keys.down) and \(keys.up)", "Darker and brighter, for the screen the pointer is on. Hold ⇧ for all.") }
             }

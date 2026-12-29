@@ -30,6 +30,8 @@ final class SetupWindows: NSObject, NSWindowDelegate {
             MainActor.assumeIsolated { if Introduction.isPending { self?.showIntroduction() } }
         }
         .store(in: &subscriptions)
+        // Once it was closed, it's the user who opens it again.
+        panel.$isOpen.filter { !$0 }.sink { [weak self] _ in self?.hasOpenedPanel = false }.store(in: &subscriptions)
         // Full screen, the dashboard takes the only screen to a space of its own. What's open there comes along.
         NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification).sink { [weak self] note in
             let dashboard = note.object as? NSWindow
@@ -69,7 +71,7 @@ final class SetupWindows: NSObject, NSWindowDelegate {
         w.delegate = self
         // Over another app's full screen, and not on the space where it was last.
         w.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-        w.contentMinSize = NSSize(width: 520, height: 480)
+        w.contentMinSize = Self.minSize
         if !isSettings {
             w.titlebarAppearsTransparent = true
             w.titleVisibility = .hidden
@@ -90,7 +92,7 @@ final class SetupWindows: NSObject, NSWindowDelegate {
 
     /// The panel comes out next to the settings, so that the user sees what they've changed on it.
     private func showPanel() {
-        guard panel.isEnabled, !MainWindowController.isOpen, let w = windows[.settings] else { return }
+        guard let w = windows[.settings] else { return }
         if !panel.isOpen {
             panel.open(takesKeyboard: false)
             hasOpenedPanel = true
@@ -118,7 +120,6 @@ final class SetupWindows: NSObject, NSWindowDelegate {
         case .settings:
             place.close()
             if hasOpenedPanel, !panel.isPinned { panel.close() }
-            hasOpenedPanel = false
         case .introduction: introductionEnded()
         }
     }
@@ -152,10 +153,12 @@ final class SetupWindows: NSObject, NSWindowDelegate {
         return screens.indices.min { order(screens[$0]) < order(screens[$1]) }
     }
 
+    private nonisolated static let minSize = NSSize(width: 520, height: 480)
+
     /// In the middle, or of what the open panel leaves free, so that both are seen.
     nonisolated static func frame(_ size: NSSize, in area: NSRect, beside panel: NSRect?) -> NSRect {
         var free = area
-        if let panel, panel.intersects(area), panel.minX - area.minX >= size.width { free.size.width = panel.minX - area.minX }
+        if let panel, panel.intersects(area), panel.minX - area.minX >= minSize.width { free.size.width = panel.minX - area.minX }
         let width = min(size.width, free.width), height = min(size.height, free.height)
         return NSRect(x: (free.midX - width / 2).rounded(), y: (free.midY - height / 2).rounded(), width: width, height: height)
     }
