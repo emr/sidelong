@@ -219,6 +219,7 @@ struct DisplaysSettings: View {
     @ObservedObject var shared: SharedMonitorSwitcher
     @ObservedObject var levels: LevelStore
     @ObservedObject var keys: LevelKeys
+    @State private var seesKeys = InputMonitoring.isAllowed
 
     var body: some View {
         if shared.canFollow {
@@ -233,7 +234,11 @@ struct DisplaysSettings: View {
                 }
                 if keys.areFree {
                     Toggle(isOn: $keys.usesBrightnessKeys) { SettingLabel("The keyboard's brightness keys", "For the screen the pointer is on. Hold ⇧ for all.") }
-                    if keys.usesBrightnessKeys, !InputMonitoring.isAllowed { InputMonitoringProblem(text: "Needs Input Monitoring.") }
+                    if keys.usesBrightnessKeys, !seesKeys {
+                        InputMonitoringProblem(text: "Needs Input Monitoring.")
+                            // The user may come back from macOS's settings.
+                            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in seesKeys = InputMonitoring.isAllowed }
+                    }
                 }
                 Toggle(isOn: $keys.hasShortcuts) { SettingLabel("\(keys.down) and \(keys.up)", "Darker and brighter, for the screen the pointer is on. Hold ⇧ for all.") }
             }

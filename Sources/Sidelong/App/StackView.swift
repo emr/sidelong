@@ -91,7 +91,7 @@ struct StackView: View {
                 } action: { if place.move(to: $0) { stayAtEnd(scroll) } }
             }
             .simultaneousGesture(TapGesture().onEnded { place.touches += 1 })
-            // It was opened from the dock, the settings or a card further back.
+            // It's open in a window, and there's something to do.
             .onChange(of: front?.rank == .setup) { _, isSetup in
                 if isSetup { goToEnd(scroll) }
             }

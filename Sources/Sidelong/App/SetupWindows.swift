@@ -17,16 +17,28 @@ final class SetupWindows: NSObject, NSWindowDelegate {
     private let place = SettingsPlace()
     private let introduction = Introduction()
     private var windows: [Kind: Window] = [:]
-    private var launch: AnyCancellable?
+    private var subscriptions: [AnyCancellable] = []
+    /// The settings opened the panel, to show what they change.
+    private var hasOpenedPanel = false
 
     init(_ modules: ModuleRegistry, _ panel: SidePanel, _ alerts: AlertCenter) {
         self.modules = modules
         self.panel = panel
         self.alerts = alerts
         super.init()
-        launch = NotificationCenter.default.publisher(for: NSApplication.didFinishLaunchingNotification).first().sink { [weak self] _ in
+        NotificationCenter.default.publisher(for: NSApplication.didFinishLaunchingNotification).first().sink { [weak self] _ in
             MainActor.assumeIsolated { if Introduction.isPending { self?.showIntroduction() } }
         }
+        .store(in: &subscriptions)
+        // Full screen, the dashboard takes the only screen to a space of its own. What's open there comes along.
+        NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification).sink { [weak self] note in
+            let dashboard = note.object as? NSWindow
+            MainActor.assumeIsolated {
+                guard let self, let dashboard, MainWindowController.isDashboard(dashboard) else { return }
+                for w in self.windows.values where w.isVisible && w.screen == dashboard.screen { w.makeKeyAndOrderFront(nil) }
+            }
+        }
+        .store(in: &subscriptions)
     }
 
     /// At the page it was at last, if none is given.
@@ -42,6 +54,8 @@ final class SetupWindows: NSObject, NSWindowDelegate {
         let w = windows[kind] ?? make(kind)
         windows[kind] = w
         if w.isMiniaturized { w.deminiaturize(nil) }
+        // The setup itself can take the monitor it's on to another computer.
+        if w.screen?.displayId.map(modules.coveredScreens.contains) ?? true { place(w) }
         NSApp.activate(ignoringOtherApps: true)
         w.makeKeyAndOrderFront(nil)
     }
@@ -65,8 +79,24 @@ final class SetupWindows: NSObject, NSWindowDelegate {
         content.sizingOptions = []      // the window sets the size
         content.sceneBridgingOptions = isSettings ? .all : []
         w.contentViewController = content
-        if let screen { w.setFrame(Self.frame(NSSize(width: size.width, height: size.height), in: screen.visibleFrame, beside: panel.openFrame), display: false) }
+        w.setContentSize(size)
+        place(w)
         return w
+    }
+
+    private func place(_ w: NSWindow) {
+        if let screen { w.setFrame(Self.frame(w.frame.size, in: screen.visibleFrame, beside: panel.openFrame), display: true) }
+    }
+
+    /// The panel comes out next to the settings, so that the user sees what they've changed on it.
+    private func showPanel() {
+        guard panel.isEnabled, !MainWindowController.isOpen, let w = windows[.settings] else { return }
+        if !panel.isOpen {
+            panel.open(takesKeyboard: false)
+            hasOpenedPanel = true
+        }
+        guard let open = panel.openFrame, open.intersects(w.frame), let area = w.screen?.visibleFrame else { return }
+        w.setFrame(Self.frame(w.frame.size, in: area, beside: open), display: true, animate: true)
     }
 
     private func content(of kind: Kind) -> AnyView {
@@ -76,7 +106,8 @@ final class SetupWindows: NSObject, NSWindowDelegate {
         }
         return AnyView(view.environmentObject(modules).environmentObject(panel).environmentObject(alerts)
             .environment(\.showSettings) { [weak self] in self?.showSettings($0) }
-            .environment(\.showIntroduction) { [weak self] in self?.showIntroduction() })
+            .environment(\.showIntroduction) { [weak self] in self?.showIntroduction() }
+            .environment(\.showPanel) { [weak self] in self?.showPanel() })
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -84,7 +115,10 @@ final class SetupWindows: NSObject, NSWindowDelegate {
         // It isn't done closing yet.
         DispatchQueue.main.async { w.contentViewController = nil }
         switch kind {
-        case .settings: place.close()
+        case .settings:
+            place.close()
+            if hasOpenedPanel, !panel.isPinned { panel.close() }
+            hasOpenedPanel = false
         case .introduction: introductionEnded()
         }
     }
@@ -92,10 +126,12 @@ final class SetupWindows: NSObject, NSWindowDelegate {
     /// The user went through it, or closed it on the way.
     private func introductionEnded() {
         introduction.close()
+        // The user may have turned the panel off in it. The menu-bar icon shouldn't be all that's left.
+        if !panel.isEnabled, !MainWindowController.isOpen { MainWindowController.show() }
         guard Introduction.isPending else { return }
         Introduction.isPending = false
         alerts.introductionEnded()
-        if panel.isEnabled { panel.introduce() } else if !MainWindowController.isOpen { MainWindowController.show() }
+        if panel.isEnabled { panel.introduce() }
     }
 
     // MARK: Place

@@ -102,9 +102,16 @@ private struct ToolChips: View {
         } else if store.tools.isEmpty {
             Image(systemName: "sparkles").font(.system(size: 72)).foregroundStyle(Theme.data).accessibilityHidden(true)
         } else {
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(230), spacing: 12), count: store.tools.count > 1 ? 2 : 1), spacing: 12) {
-                ForEach(store.tools) { chip($0) }
+            ViewThatFits(in: .vertical) {
+                chips
+                ScrollView { chips }
             }
+        }
+    }
+
+    private var chips: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.fixed(230), spacing: 12), count: store.tools.count > 1 ? 2 : 1), spacing: 12) {
+            ForEach(store.tools) { chip($0) }
         }
     }
 

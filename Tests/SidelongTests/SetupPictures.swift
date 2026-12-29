@@ -65,7 +65,7 @@ final class SetupPictures: XCTestCase {
             place.open(page)
             try await draw("settings \(page.id)", 760, 680, SettingsView(place: place))
         }
-        settings.removeObject(forKey: "app.notifications")
+        alerts.setOn(false)
         func drawStep(_ i: Int, _ name: String = "", edge: CGSize? = nil, panel: SidePanel? = nil) async throws {
             let introduction = Introduction()
             introduction.edge = { edge }

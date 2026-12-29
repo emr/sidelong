@@ -58,6 +58,8 @@ struct IntroductionView: View {
         .foregroundStyle(Theme.ink).tint(Theme.data).background(Theme.surface).ignoresSafeArea()
         .onChange(of: step.id, initial: true) { introduction.open(step) }
         .onChange(of: panel.isOpen) { _, isOpen in if isOpen { introduction.hasOpenedPanel = true } }
+        // The user rotated the XENEON EDGE, or plugged it in.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in introduction.objectWillChange.send() }
     }
 
     // MARK: Steps
@@ -73,18 +75,22 @@ struct IntroductionView: View {
     private var place: IntroStep {
         let edge = introduction.edge(), isLying = edge.map { $0.width > $0.height } ?? false
         let text = isLying ? "Stand it upright, and set its rotation in macOS."
-            : introduction.hasOpenedPanel ? "That's it. A click elsewhere closes it again."
+            : introduction.hasOpenedPanel ? "That's it. A click in another app closes it again."
+            // That shortcut is VoiceOver's own.
+            : panel.isEnabled && NSWorkspace.shared.isVoiceOverEnabled ? "Try it: press Sidelong's icon in the menu bar."
             : panel.isEnabled ? "Try it: rest the pointer at the right edge of your screen, or press ⌃⌥S."
             : edge != nil ? "In full screen, always in sight." : "Put it where you like. The icon in the menu bar brings it back."
         return IntroStep(id: "place", title: edge != nil ? "On your XENEON EDGE" : panel.isEnabled ? "At the edge of your screen" : "In a window of its own", text: text,
-                         closed: { [panel] in panel.close() }) {
+                         closed: { [panel] in if !panel.isPinned { panel.close() } }) {
             AnyView(PlacePicture(hasEdge: edge != nil, isLying: isLying))
         }
     }
 
     private var notifications: IntroStep {
-        IntroStep(id: "notifications", title: "Hear when an agent needs you", text: "Only once, and not when another app has told you already.",
-                  choice: alerts.isChosen ? nil : .init(yes: "Allow Notifications", no: "Not Now") { [alerts] in alerts.setOn($0) }) {
+        // With the side panel they're on from the start, but macOS still has to ask a new user.
+        let asks = !alerts.isOn || Introduction.isPending && !alerts.isChosen
+        return IntroStep(id: "notifications", title: "Hear when an agent needs you", text: "Only once, and not when another app has told you already.",
+                  choice: !asks ? nil : .init(yes: "Allow Notifications", no: "Not Now") { [alerts] in alerts.setOn($0) }) {
             AnyView(NotificationPicture())
         }
     }

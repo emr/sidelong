@@ -8,6 +8,8 @@ struct NotificationSettings: View {
         Section {
             Toggle("Notify when something needs you", isOn: Binding { alerts.isOn } set: { alerts.setOn($0) })
                 .task { await alerts.checkPermission() }
+                // The user may come back from macOS's settings.
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in Task { await alerts.checkPermission() } }
             if alerts.isOn {
                 if alerts.isBlocked {
                     HStack {

@@ -6,7 +6,7 @@ struct BoardCard: Identifiable {
     /// From the back of the pile to the front.
     enum Rank: Int {
         case past, rare, facts, working, later, warning, finished, needsYou
-        /// The user is in the middle of it.
+        /// What's left to do in a setup that's open in a window.
         case setup
     }
 
