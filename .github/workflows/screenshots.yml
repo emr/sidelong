@@ -1,14 +1,53 @@
 # Redraws the README screenshots from made-up data and commits them to the branch it runs on.
+# Temporary on this branch: with "tests" it runs the checks on a Mac instead, and tells what failed as annotations.
 name: Screenshots
 
 on:
   workflow_dispatch:
+    inputs:
+      what:
+        default: pictures
 
 permissions:
   contents: write
 
 jobs:
+  tests:
+    if: inputs.what != 'pictures'
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test
+        env:
+          WHAT: ${{ inputs.what }}
+        run: |
+          set +e
+          tell() { # <error|warning|notice> <title> <file>: up to ten pieces of 4000 bytes
+            python3 - "$@" <<'PY'
+          import sys
+          kind, title, path = sys.argv[1:4]
+          text = open(path, errors="replace").read()
+          pieces = [text[i:i + 3800] for i in range(0, len(text), 3800)][:9]
+          for n, p in enumerate(pieces):
+              p = p.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+              print(f"::{kind} title={title} {n + 1}::{p}")
+          PY
+          }
+          date
+          case "$WHAT" in
+            check) scripts/check.sh > "$RUNNER_TEMP/log.txt" 2>&1; code=$? ;;
+            all) swift test > "$RUNNER_TEMP/log.txt" 2>&1; code=$? ;;
+            *) swift test --filter "$WHAT" > "$RUNNER_TEMP/log.txt" 2>&1; code=$? ;;
+          esac
+          date
+          grep -E "error:|fatal|Fatal|warning: (unre|var|imm|init|cap|dep|'|no |call|non|pas|main|ref|sen|ta)" "$RUNNER_TEMP/log.txt" | sed "s|$PWD/||g" | sort -u | head -200 > "$RUNNER_TEMP/errors.txt"
+          tail -n 40 "$RUNNER_TEMP/log.txt" | sed "s|$PWD/||g" > "$RUNNER_TEMP/tail.txt"
+          tell error "Errors" "$RUNNER_TEMP/errors.txt"
+          tell notice "End" "$RUNNER_TEMP/tail.txt"
+          exit $code
   screenshots:
+    if: inputs.what == 'pictures'
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v7
