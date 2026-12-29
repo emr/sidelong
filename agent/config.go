@@ -137,10 +137,11 @@ func (c *config) save() error {
 	return err
 }
 
-// patiently tries a few times: Windows doesn't let one agent read or replace the file while another account's replaces it.
+// patiently tries a few times: Windows doesn't let one agent read or replace the file while another account's replaces it. It may even
+// say that there's none.
 func patiently(do func() error) (err error) {
 	for range 10 {
-		if err = do(); err == nil || errors.Is(err, os.ErrNotExist) {
+		if err = do(); err == nil {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)

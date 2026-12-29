@@ -103,24 +103,31 @@ $((Get-FirewallScript $shared) -join "`n")
 }
 @'
 `$data = "`$env:ProgramData\sidelong-agent"
+# A folder that a program is in can't be removed.
+Set-Location `$env:SystemRoot
+[Environment]::CurrentDirectory = `$env:SystemRoot
 if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(544)) {
     `$ErrorActionPreference = 'Stop'
     Get-Process sidelong-agent, sidelong-agentw -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Sleep 1
     Remove-NetFirewallRule -Name 'sidelong-agent*' -ErrorAction SilentlyContinue
     Remove-ItemProperty 'HKLM:\$run' 'Sidelong agent' -ErrorAction SilentlyContinue
-    # The program first: the installer trusts a settings' folder that's there with it.
+    # The programs first: the installer trusts a settings' folder that's there with them.
+    Remove-Item "`$PSScriptRoot\sidelong-agent*.exe" -Force
+    if (Test-Path `$data) {
+        # As long as the file keep is there, no account can put a link in the folder's place. What comes after it leads nowhere else.
+        foreach (`$file in [IO.Directory]::GetFiles(`$data)) {
+            if ((Split-Path -Leaf `$file) -ne 'keep') { [IO.File]::SetAttributes(`$file, 'Normal'); [IO.File]::Delete(`$file) }
+        }
+        [IO.File]::Delete("`$data\keep")
+        [IO.Directory]::Delete(`$data)
+    }
     Remove-Item `$PSScriptRoot -Recurse -Force
-    # As long as the file keep is there, no account can put a link in the folder's place. What comes after it leads nowhere else.
-    foreach (`$file in [IO.Directory]::GetFiles(`$data)) { if ((Split-Path -Leaf `$file) -ne 'keep') { [IO.File]::Delete(`$file) } }
-    [IO.File]::Delete("`$data\keep")
-    [IO.Directory]::Delete(`$data)
 } elseif (`$args -contains 'again') {
     exit 1
 } else {
     Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "``"`$PSCommandPath``"", 'again'
-    if (Test-Path `$PSScriptRoot) { Write-Host 'It''s still there. Removing it needs an administrator, and nothing may be using it.'; return }
-    if (Test-Path `$data) { Write-Host "Its settings are still in `$data. An administrator can delete that folder." }
+    if ((Test-Path `$PSCommandPath) -or (Test-Path `$data)) { Write-Host 'It''s still there. Removing it needs an administrator, and nothing may be using it.'; return }
     # This account's log. The other accounts keep theirs.
     Remove-Item (Join-Path `$env:APPDATA 'sidelong-agent') -Recurse -Force -ErrorAction SilentlyContinue
 }
