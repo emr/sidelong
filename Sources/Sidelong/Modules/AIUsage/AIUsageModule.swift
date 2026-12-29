@@ -30,7 +30,7 @@ final class AIUsageModule: MonitorModule {
     }
 
     var isLoading: Bool { !store.hasReadLimits || !store.hasReadLogs }
-    var settings: [SettingsPage] { [SettingsPage(id: id, title: title, symbol: symbol) { AnyView(AIUsageSettings(store: store)) }] }
+    var settings: [SettingsPage] { [SettingsPage(id: id, title: title, symbol: symbol) { [store] in AnyView(AIUsageSettings(store: store)) }] }
 
     var introduction: IntroStep? {
         let text = !store.hasReadLogs ? "Looking for them…" : store.tools.isEmpty ? "None yet. Sidelong shows a tool once you've used it."
