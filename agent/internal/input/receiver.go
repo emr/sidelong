@@ -238,10 +238,11 @@ type wire struct {
 	pumps   sync.WaitGroup
 	jobs    <-chan job
 	waiting []job
+	dropped <-chan struct{}
 }
 
-func newWire(parts []channel, jobs <-chan job) *wire {
-	w := &wire{parts: parts, jobs: jobs, reports: make(chan []byte, 64), failed: make(chan struct{}), done: make(chan struct{})}
+func newWire(parts []channel, jobs <-chan job, dropped <-chan struct{}) *wire {
+	w := &wire{parts: parts, jobs: jobs, dropped: dropped, reports: make(chan []byte, 64), failed: make(chan struct{}), done: make(chan struct{})}
 	var once sync.Once
 	for _, c := range parts {
 		w.pumps.Go(func() {
@@ -289,6 +290,8 @@ func (w *wire) read(timeout time.Duration) ([]byte, error) {
 		return r, nil
 	case <-w.failed:
 		return nil, errGone
+	case <-w.dropped:
+		return nil, errGone
 	case j := <-w.jobs:
 		w.waiting = append(w.waiting, j)
 	case <-time.After(timeout):
@@ -296,11 +299,12 @@ func (w *wire) read(timeout time.Duration) ([]byte, error) {
 	return nil, nil
 }
 
-// follower keeps a receiver open as long as it's plugged in.
+// follower keeps a receiver open until it's dropped, because the receiver was unplugged or is another account's now.
 type follower struct {
 	devices []Device
 	tells   bool // it has told something
 	jobs    chan job
+	dropped chan struct{}
 	over    chan struct{}
 }
 
@@ -310,7 +314,9 @@ type job struct {
 	result chan error
 }
 
-func newFollower() *follower { return &follower{jobs: make(chan job), over: make(chan struct{})} }
+func newFollower() *follower {
+	return &follower{jobs: make(chan job), dropped: make(chan struct{}), over: make(chan struct{})}
+}
 
 func (f *follower) send(device byte, host int) error {
 	j := job{device, host, make(chan error, 1)}
@@ -334,9 +340,9 @@ func (f *follower) send(device byte, host int) error {
 var openParts = openReceiver
 
 // follow gives `told` the receiver's devices, each time that changes, and nil while it can't tell.
-func (f *follower) follow(d Device, isPlugged func() bool, told func([]Device)) {
+func (f *follower) follow(d Device, told func([]Device)) {
 	defer close(f.over)
-	for failures := 0; isPlugged(); {
+	for failures := 0; ; {
 		f.listen(d, told, func() { failures = 0 })
 		told(nil)
 		// It may need a moment after it was plugged in.
@@ -345,7 +351,11 @@ func (f *follower) follow(d Device, isPlugged func() bool, told func([]Device)) 
 		if failures >= 5 {
 			pause = 15 * time.Second
 		}
-		time.Sleep(pause)
+		select {
+		case <-f.dropped:
+			return
+		case <-time.After(pause):
+		}
 	}
 }
 
@@ -354,7 +364,7 @@ func (f *follower) listen(d Device, told func([]Device), works func()) error {
 	if err != nil {
 		return err
 	}
-	w := newWire(parts, f.jobs)
+	w := newWire(parts, f.jobs, f.dropped)
 	defer w.close()
 	r := newReceiver(w)
 	var before []Device

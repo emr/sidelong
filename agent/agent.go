@@ -13,6 +13,7 @@ import (
 	"github.com/emr/sidelong/agent/internal/input"
 	"github.com/emr/sidelong/agent/internal/link"
 	"github.com/emr/sidelong/agent/internal/monitor"
+	"github.com/emr/sidelong/agent/internal/seat"
 	"github.com/emr/sidelong/agent/internal/sessions"
 )
 
@@ -53,8 +54,13 @@ type agent struct {
 	monitors []monitorState
 	sessions sessionList
 	arrivals chan *link.Conn // connections from the Mac; nil when this agent doesn't listen
+	listener net.Listener
 	stopKeys chan struct{}
 	keysDone chan struct{} // closed when the last WatchKeys has ended
+
+	looking      sync.Mutex
+	inBackground bool // another account of this computer is on the screen
+	rests        bool // its agent does the work
 }
 
 type deviceList struct {
@@ -77,11 +83,18 @@ type sessionList struct {
 
 func newAgent(c *config) *agent {
 	a := &agent{config: c, devices: deviceList{List: []input.Device{}}}
-	a.input = &input.Watcher{Changed: a.devicesChanged}
+	a.input = &input.Watcher{Changed: a.devicesChanged, IsBlind: a.isInBackground}
 	return a
 }
 
 func (a *agent) run() {
+	a.look()
+	go func() {
+		for {
+			time.Sleep(time.Second)
+			a.look()
+		}
+	}()
 	a.waitForMac()
 	go a.input.Run()
 	go sessions.Run(func(all []sessions.Session, tools []string) {
@@ -101,6 +114,11 @@ func (a *agent) run() {
 	wait := time.Second
 	var next *link.Conn
 	for {
+		if next != nil && a.isResting() {
+			next.Close()
+			next = nil
+		}
+		a.waitForTurn()
 		conn := next
 		if next = nil; conn == nil {
 			conn = a.connect()
@@ -111,25 +129,101 @@ func (a *agent) run() {
 			a.serve(conn)
 			log.Println("disconnected")
 		}
+		// The Mac takes the newest connection, so it may just have closed this one for another account's agent.
+		a.look()
+		pause := wait
+		if a.isInBackground() {
+			pause = max(pause, 3*time.Second) // the agent of the account on the screen may just have connected, and this one rests soon
+		}
 		select {
 		case next = <-a.arrivals:
-		case <-time.After(wait):
+		case <-time.After(pause):
 		}
 		wait = min(wait*2, 15*time.Second)
 		a.waitForMac()
 	}
 }
 
+// look finds out who has the screen, every second and whenever it matters.
+func (a *agent) look() {
+	a.looking.Lock()
+	defer a.looking.Unlock()
+	a.took(seat.Look())
+}
+
+// took gets who has the screen. This computer has one port and one place in the workspace, so when another account's agent
+// takes over, this one lets go of both.
+func (a *agent) took(isHere, isTaken bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.inBackground == isHere || a.rests != isTaken {
+		log.Printf("on the screen: %t, another account's agent does the work: %t", isHere, isTaken)
+	}
+	a.inBackground, a.rests = !isHere, isTaken
+	if !a.rests {
+		return
+	}
+	a.visited = nil
+	if a.conn != nil {
+		a.conn.Close()
+	}
+	if a.listener != nil {
+		a.listener.Close()
+	}
+}
+
+func (a *agent) isInBackground() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.inBackground
+}
+
+func (a *agent) isResting() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.rests
+}
+
+// waitForTurn returns once no other account's agent does the work. That one may have changed the file.
+func (a *agent) waitForTurn() {
+	if !a.isResting() {
+		return
+	}
+	for a.isResting() {
+		time.Sleep(500 * time.Millisecond)
+	}
+	a.waitForMac()
+	if c, err := loadConfig(); err == nil {
+		a.mu.Lock()
+		keys := !slices.Equal(c.Rules.Keys, a.config.Rules.Keys)
+		a.config.Rules = c.Rules
+		a.mu.Unlock()
+		if keys {
+			a.applyKeys()
+		}
+	}
+}
+
 // listen takes connections from the Mac, whose own firewall keeps this agent out.
 func (a *agent) listen() {
-	for {
+	for said := ""; ; time.Sleep(2 * time.Second) {
+		if a.isResting() {
+			continue
+		}
 		l, err := net.Listen("tcp4", fmt.Sprint(":", link.AgentPort))
 		if err == nil {
+			a.mu.Lock()
+			if a.listener = l; a.rests {
+				l.Close()
+			}
+			a.mu.Unlock()
 			err = link.Serve(l, a.key, a.met)
 			l.Close()
 		}
-		log.Println(err)
-		time.Sleep(10 * time.Second)
+		if now := err.Error(); now != said && !a.isResting() {
+			log.Println(now)
+			said = now
+		}
 	}
 }
 
@@ -141,7 +235,7 @@ func (a *agent) key() link.Key {
 
 func (a *agent) met(conn *link.Conn) {
 	a.mu.Lock()
-	isWanted := a.config.Mac != nil && samePeer(conn.PeerKey, a.config.Mac.Key)
+	isWanted := !a.rests && a.config.Mac != nil && samePeer(conn.PeerKey, a.config.Mac.Key)
 	if isWanted && a.conn != nil {
 		// The Mac restarted, and the old connection is dead. Or a second copy of Sidelong runs there: the first one stays.
 		if isWanted = !a.conn.IsAlive(); isWanted {
@@ -163,7 +257,7 @@ func (a *agent) met(conn *link.Conn) {
 func (a *agent) announce() {
 	for {
 		a.mu.Lock()
-		isAlone, key := a.conn == nil && a.config.Mac != nil, a.config.Public
+		isAlone, key := a.conn == nil && a.config.Mac != nil && !a.rests, a.config.Public
 		a.mu.Unlock()
 		if isAlone {
 			link.Announce(key, false)
@@ -205,6 +299,9 @@ func (a *agent) connect() *link.Conn {
 		case <-time.After(20 * time.Second):
 		}
 	}
+	if a.isResting() {
+		return nil
+	}
 	try := func(address string) *link.Conn {
 		conn, err := link.Dial(address, a.config.key())
 		if err != nil {
@@ -243,7 +340,8 @@ func (a *agent) serve(conn *link.Conn) {
 		a.mu.Unlock()
 	}
 	defer gone()
-	if conn.Send("hello", whoami()) != nil {
+	// The Mac takes the newest connection.
+	if a.isResting() || conn.Send("hello", whoami()) != nil {
 		return
 	}
 	go conn.KeepAlive()
@@ -255,6 +353,10 @@ func (a *agent) serve(conn *link.Conn) {
 		switch m.Type {
 		case "welcome":
 			a.mu.Lock()
+			if a.rests {
+				a.mu.Unlock()
+				return
+			}
 			a.conn = conn
 			devices, monitors, found := a.devices, a.monitors, a.sessions
 			for _, d := range a.visited {
@@ -418,15 +520,20 @@ func (a *agent) switchMonitor(key string, code, lg int) {
 func (a *agent) watchMonitors() {
 	var list []monitor.Monitor
 	inputs, misses := map[string]*int{}, map[string]int{}
-	last := time.Now().Round(0)
+	last, wasBlind := time.Now().Round(0), false
 	for tick := 0; ; tick++ {
 		if now := time.Now().Round(0); now.Sub(last) > 30*time.Second {
 			clear(inputs) // the computer slept, and the monitor may have been switched meanwhile
 		}
 		last = time.Now().Round(0)
-		if tick%5 == 0 {
+		isBlind := a.isInBackground()
+		if isBlind {
+			list = nil
+			clear(inputs)
+		} else if tick%5 == 0 || wasBlind {
 			list = monitor.List()
 		}
+		wasBlind = isBlind
 		a.mu.Lock()
 		shared := a.config.Rules.Inputs
 		a.mu.Unlock()

@@ -7,11 +7,13 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/emr/sidelong/agent/internal/link"
 )
 
-// config is what the agent remembers, in a file that only this user can read.
+// config is what the agent remembers, in a file that only this user can read. If it's installed for all accounts of a Windows computer,
+// they share one, because the computer has one place in the workspace.
 type config struct {
 	Private []byte `json:"private"`
 	Public  []byte `json:"public"`
@@ -31,7 +33,12 @@ type pairedMac struct {
 
 var configMu sync.Mutex
 
-func configFile() string { return inFolder("agent.json") }
+func configFile() string {
+	if folder := sharedFolder(); folder != "" {
+		return filepath.Join(folder, "agent.json")
+	}
+	return inFolder("agent.json")
+}
 
 func inFolder(name string) string {
 	dir, err := os.UserConfigDir()
@@ -41,7 +48,7 @@ func inFolder(name string) string {
 	return filepath.Join(dir, "sidelong-agent", name)
 }
 
-// logFile keeps the last few thousand lines that the agent logged, next to its config. In the background on Windows nobody else does.
+// logFile keeps the last few thousand lines that the agent logged. In the background on Windows nobody else does.
 type logFile struct {
 	path string
 	most int64
@@ -56,6 +63,7 @@ func (l *logFile) Write(line []byte) (int, error) {
 		os.Rename(l.path, l.path+".old")
 	}
 	if l.file == nil {
+		os.MkdirAll(filepath.Dir(l.path), 0o700)
 		f, err := os.OpenFile(l.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 		if err != nil {
 			return 0, err
@@ -72,7 +80,11 @@ func (l *logFile) Write(line []byte) (int, error) {
 
 // loadConfig reads the file, or starts one with a new key.
 func loadConfig() (*config, error) {
-	data, err := os.ReadFile(configFile())
+	var data []byte
+	err := patiently(func() (err error) {
+		data, err = os.ReadFile(configFile())
+		return err
+	})
 	if errors.Is(err, os.ErrNotExist) {
 		key, err := link.NewKey()
 		if err != nil {
@@ -99,13 +111,42 @@ func (c *config) save() error {
 		return err
 	}
 	file := configFile()
-	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+	if sharedFolder() == "" {
+		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+			return err
+		}
+	} else if _, err := os.Stat(filepath.Dir(file)); err != nil {
+		// Only the installer makes that one, with the rights that all accounts need.
+		return fmt.Errorf("%w: install the agent again", err)
+	}
+	// Under a name of its own, because the agents of several accounts can save at once.
+	f, err := os.CreateTemp(filepath.Dir(file), "agent.json.*.new")
+	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(file+".new", data, 0o600); err != nil {
-		return err
+	_, err = f.Write(data)
+	if closed := f.Close(); err == nil {
+		err = closed
 	}
-	return os.Rename(file+".new", file)
+	if err == nil {
+		err = patiently(func() error { return os.Rename(f.Name(), file) })
+	}
+	if err != nil {
+		os.Remove(f.Name())
+	}
+	return err
+}
+
+// patiently tries a few times: Windows doesn't let one agent read or replace the file while another account's replaces it. It may even
+// say that there's none.
+func patiently(do func() error) (err error) {
+	for range 10 {
+		if err = do(); err == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return err
 }
 
 func (c *config) key() link.Key { return link.Key{Private: c.Private, Public: c.Public} }
