@@ -198,6 +198,27 @@ final class TranscriptTests: XCTestCase {
         XCTAssertEqual(t?.lastPrompt, "Cook")
     }
 
+    /// Goose keeps what it delegates as sessions of their own, in the same folder.
+    func testGoosesHelpersAreNotSessions() throws {
+        let helpers = (0..<30).map { "('h\($0)', 'Chop', '/Users/me/recipe-box', '2026-01-02 11:00:\(10 + $0)', 'sub_agent', 's1')" }
+        try home.database("sessions.db", """
+            CREATE TABLE sessions (id TEXT, name TEXT, working_dir TEXT, updated_at TEXT, session_type TEXT, parent_session_id TEXT);
+            CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content_json TEXT, created_timestamp INTEGER);
+            INSERT INTO sessions VALUES ('s1', 'Cook', '/Users/me/recipe-box', '2026-01-02 10:00:00', 'user', NULL), \(helpers.joined(separator: ", "));
+            """)
+        let reader = GooseTranscripts(root: home.url)
+        XCTAssertEqual(reader.files().flatMap { reader.read($0) ?? [] }.map(\.id), ["s1"])
+    }
+
+    func testAmp() throws {
+        let thread = #"{"id":"T-1","title":"Boats","env":{"initial":{"trees":[{"uri":"file:///Users/me/boats"}]}},"messages":[{"role":"user","content":[{"type":"text","text":"Hi"}]},{"role":"assistant","content":[{"type":"text","text":"Yes"}],"state":{"stopReason":"end_turn"}}]}"#
+        try home.write("T-1.json", thread)
+        let t = read(AmpTranscripts(root: home.url))
+        XCTAssertEqual([t?.title, t?.cwd, t?.lastReply], ["Boats", "/Users/me/boats", "Yes"])
+        XCTAssertEqual(t?.turnOver, true)
+        XCTAssertNil(AmpTranscripts(root: home.url).read(try home.write("T-1.json", String(thread.dropLast(20)))), "it's being written")
+    }
+
     /// What the summary leaves out, for the card that asks.
     func testWhatExactlyIsAsked() {
         let long = "for f in maps/*.svg; do " + String(repeating: "optimize --very-carefully $f && ", count: 8) + "true; done"

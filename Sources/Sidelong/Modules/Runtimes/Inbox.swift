@@ -15,6 +15,8 @@ struct AgentResult: Identifiable, Equatable {
     var id: String { session.id }
     /// It can be opened as long as its source still tells of it.
     var isThere = true
+    /// Since which look at this account's sessions its own is missing.
+    fileprivate(set) var missing: Date?
 
     /// What was read from the disk doesn't know which window it's in.
     fileprivate mutating func learnWindow(from s: RuntimeSession) {
@@ -123,7 +125,7 @@ struct Inbox: Equatable {
 
     /// A session can go on under another id, such as its tool's own once Orca has quit.
     private static func keys(_ s: RuntimeSession) -> [Key] { s.ids.map { Key(kind: s.source, id: $0) } }
-    private func later(_ s: RuntimeSession) -> Later? { later.filter { s.ids.contains($0.key.id) }.values.max { $0.since < $1.since } }
+    private func later(_ s: RuntimeSession) -> Later? { later.found(s.ids).max { $0.since < $1.since } }
 
     // MARK: Questions
 
@@ -137,6 +139,9 @@ struct Inbox: Equatable {
 
     /// The ones that were put off and are back.
     func due(now: Date) -> Set<Key> { Set(later.filter { $0.value.due <= now }.keys) }
+
+    /// When a question that the user put off came back, which is news again. Nil for one that they have opened: they know where it is.
+    func cameBack(_ s: RuntimeSession, now: Date) -> Date? { later(s).flatMap { $0.swiped != nil && $0.due <= now ? $0.due : nil } }
 
     /// The user has opened it, or sees to it later.
     mutating func putOff(_ s: RuntimeSession, wasOpened: Bool = false, projects: ClaudeCloud.Waits, now: Date) {
@@ -198,12 +203,12 @@ struct Inbox: Equatable {
     mutating func bringBack(_ sessions: [RuntimeSession], projects: ClaudeCloud.Waits, now: Date) {
         for s in sessions.filter({ swiped($0, projects: projects, now: now) != nil }) {
             for key in Self.keys(s) { broughtBack[key] = s.needsYouSince(projects: projects) ?? .distantPast }
-            later = later.filter { !s.ids.contains($0.key.id) }
+            later.forget(s.ids)
             seen.remove(s.ids)
         }
         for h in hidden {
             for id in h.ids { broughtBack[Key(kind: h.result.session.source, id: id)] = h.result.end }
-            putAway = putAway.filter { !h.ids.contains($0.key.id) }
+            putAway.forget(h.ids)
         }
         results += hidden.map(\.result)
         hidden = []
@@ -218,14 +223,16 @@ struct Inbox: Equatable {
     // MARK: Rows
 
     /// Call it with all rows whenever they're made. `isComplete`: every source has been read, so what isn't there is gone.
-    /// `last` is what they were like before, and `worked` how long a session took for what it finished, if that's known.
-    mutating func update(_ hosts: [RuntimeHost], last: LastSeen, projects: ClaudeCloud.Waits, isComplete: Bool, now: Date,
+    /// `looked` is when this account's sessions were read, if not now. `last` is what they were like before, and `worked` how long a
+    /// session took for what it finished, if that's known.
+    mutating func update(_ hosts: [RuntimeHost], last: LastSeen, projects: ClaudeCloud.Waits, isComplete: Bool, looked: Date? = nil, now: Date,
                          worked: (RuntimeSession, RuntimeHost) -> TimeInterval?) {
+        let looked = looked ?? now
         for h in hosts {
             for s in h.sessions {
                 seen.update(s, projects: projects)
-                if s.state != .needsYou { later = later.filter { !s.ids.contains($0.key.id) } }
-                if s.state == .running || s.state == .queued { broughtBack = broughtBack.filter { !s.ids.contains($0.key.id) } }
+                if s.state != .needsYou { later.forget(s.ids) }
+                if s.state == .running || s.state == .queued { broughtBack.forget(s.ids) }
                 if s.isOver {
                     finish(s, h, isIdle: false, last: last[s], now: now, worked: worked(s, h))
                 } else {
@@ -242,7 +249,7 @@ struct Inbox: Equatable {
             // Multica and Orca show what's over too.
             r.isThere = isListed || source == .multica || source == .orca
             // A terminal that was closed, a thread that's resolved, or a task that was archived: whoever did that knows.
-            let isGone = isComplete && !isListed && hosts.contains { h in
+            let isMissing = isComplete && !isListed && hosts.contains { h in
                 switch source {
                 case .claudeProjects: h.id == ClaudeCloud.hostId
                 case .copilotCloud: h.id == CopilotCloud.hostId
@@ -250,6 +257,8 @@ struct Inbox: Equatable {
                 case .multica, .orca: false
                 }
             }
+            r.missing = isMissing ? r.missing ?? looked : nil
+            let isGone = isMissing && (source != .local || Self.isGone(r, looked))
             return isGone || now.timeIntervalSince(r.end) >= Self.waits ? nil : r
         }
         results = results.compactMap(kept)
@@ -257,9 +266,15 @@ struct Inbox: Equatable {
         putAway = putAway.filter { now.timeIntervalSince($0.value) < Self.remembers }
     }
 
+    /// A single look can miss a session, such as when its tool is just writing its file.
+    private static func isGone(_ r: AgentResult, _ looked: Date) -> Bool { r.missing.map { looked.timeIntervalSince($0) >= 2 } ?? false }
+
+    /// Whether a result was missing at an earlier look too, so an update would take it away.
+    func hasGone(looked: Date) -> Bool { results.contains { Self.isGone($0, looked) } }
+
     /// It works or asks, so whatever it finished before is no longer what matters.
     private mutating func goOn(_ s: RuntimeSession, _ h: RuntimeHost) {
-        putAway = putAway.filter { !s.ids.contains($0.key.id) }
+        putAway.forget(s.ids)
         remove(s)
         removeRuns(before: s, h, .distantFuture)
     }
@@ -284,7 +299,7 @@ struct Inbox: Equatable {
         guard !s.isRead, now.timeIntervalSince(end) < Self.waits else { return remove(s) }
         for i in hidden.indices where !hidden[i].ids.isDisjoint(with: s.ids) { hidden[i].learn(from: s, end: end) }
         // The time of a thread that went on in the terminal goes back once that's closed, which is no news.
-        if putAway.contains(where: { s.ids.contains($0.key.id) && end <= $0.value + Self.apart }) { return results.removeAll { $0.session.isSame(as: s) } }
+        if putAway.found(s.ids).contains(where: { end <= $0 + Self.apart }) { return results.removeAll { $0.session.isSame(as: s) } }
         if isIdle, let i = mine.first, end <= results[i].end { return results[i].learnWindow(from: s) }
         // The user stopped it, or answered or closed what it asked and it did nothing more: they were there.
         let wasThere = last?.what == .asking && worked == nil && end.timeIntervalSince(last!.at) < Self.short

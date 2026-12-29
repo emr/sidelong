@@ -7,7 +7,7 @@ struct OpenAICost: CostService {
     let keyPage = URL(string: "https://platform.openai.com/settings/organization/admin-keys")!
     let usagePage = URL(string: "https://platform.openai.com/usage")!
 
-    func daily(key: String, start: Date, end: Date) async throws -> (rows: [CostRow], refreshedAt: Date?) {
+    func daily(key: String, start: Date, end: Date) async throws -> CostReading {
         async let usage = fetchAll("usage/completions", groupBy: "model", start, end, key: key)
         async let cost = fetchAll("costs", groupBy: "line_item", start, end, key: key)
         return try await (Self.rows(usage: usage, cost: cost), nil)

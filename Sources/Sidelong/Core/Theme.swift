@@ -63,8 +63,10 @@ enum Theme {
     private static let seriesColors = [data, color(light: 0x00866D, dark: 0x00A888), color(light: 0x8A74EA, dark: 0x9887EF),
                                        color(light: 0xC9326F, dark: 0xE24D8B)]
 
+    static let unnamed = color(light: 0x8E8E93, dark: 0x98989D)
+
     static func series(_ name: String, in order: [String]) -> Color {
-        guard let i = order.firstIndex(of: name), i < seriesColors.count else { return .gray }
+        guard let i = order.firstIndex(of: name), i < seriesColors.count else { return unnamed }
         return seriesColors[i]
     }
 

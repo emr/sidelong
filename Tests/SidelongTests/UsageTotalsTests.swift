@@ -13,11 +13,8 @@ final class UsageTotalsTests: XCTestCase {
         let totals = UsageTotals(entries, now: utc("2026-03-10T15:00:00Z"), in: .utc)
         XCTAssertEqual(totals.today, 1_000_000)
         XCTAssertEqual(totals.week, 1_100_000, "today and the 6 days before")
-        XCTAssertEqual(totals.month, 1_111_000, "from the first")
-        XCTAssertEqual(totals.byModel, [Breakdown(name: "Opus 5.5", tokens: 1_111_110)], "today and the 29 days before")
-        // A new month begins, but no new week.
-        let first = UsageTotals(entries.dropLast(3), now: utc("2026-03-01T15:00:00Z"), in: .utc)
-        XCTAssertEqual([first.today, first.week, first.month], [1000, 1100, 1000])
+        XCTAssertEqual(totals.month, 1_111_110, "today and the 29 days before")
+        XCTAssertEqual(totals.byModel, [Breakdown(name: "Opus 5.5", tokens: totals.month)], "the lists are about the same days")
     }
 
     func testDaysWithoutUseHaveNoBucket() {
@@ -36,5 +33,33 @@ final class UsageTotalsTests: XCTestCase {
         XCTAssertEqual(totals.byTool.map(\.name), ["Claude Code", "Codex"])
         XCTAssertEqual(totals.daily.map(\.model), ["GPT-6", "Opus 5.5", "GPT-6", "Opus 5.5"], "every day in the order of the list")
         XCTAssertEqual(totals.daily.map(\.tokens), [5, 2, 1, 4])
+    }
+
+    // MARK: What the store reads
+
+    func testSummary() {
+        let now = utc("2026-03-10T15:00:00Z")
+        let entries = [entry("2026-03-01T10:00:00Z", 1, .codex, model: "gpt-6"), entry("2026-03-09T23:59:00Z", 10), entry("2026-03-10T00:01:00Z", 100),
+                       entry("2026-03-10T09:00:00Z", 1000, .codex, model: "gpt-6"), entry("2026-03-10T10:00:00Z", 10_000, .gemini, model: "gemini-3-pro")]
+        let all = UsageSummary(entries, .init(), now: now, in: .utc)
+        XCTAssertEqual(all.totals, UsageTotals(entries, now: now, in: .utc))
+        XCTAssertEqual(all.tools.map(\.tool), [.gemini, .codex, .claudeCode], "the one used last first")
+        XCTAssertEqual(all.worked["atlas-web"]?.map(\.start), entries.dropFirst().map(\.timestamp).filter { $0 != entries[2].timestamp }, "of the last week")
+        // Without a tool that the user turned off.
+        let some = UsageSummary(entries, .init(version: 1, hidden: [AITool.gemini.id]), now: now, in: .utc)
+        XCTAssertEqual(some.totals, UsageTotals(entries.dropLast(), now: now, in: .utc))
+        XCTAssertEqual(some.tools.map(\.tool), [.codex, .claudeCode])
+        XCTAssertEqual(UsageSummary([], .init(), now: now).tools, [])
+    }
+
+    func testUsedSinceAnyTime() {
+        var usage = ToolUsage(.claudeCode)
+        for (time, tokens) in [("08:00", 1), ("09:00", 10), ("09:00", 100), ("10:00", 1000)] { usage.add(entry("2026-03-10T\(time):00Z", tokens)) }
+        func since(_ time: String) -> LimitUsage { usage.since(utc("2026-03-10T\(time):00Z")) }
+        XCTAssertEqual(since("07:00"), LimitUsage(tokens: 1111, requests: 4))
+        XCTAssertEqual(since("08:01"), LimitUsage(tokens: 1110, requests: 3))
+        XCTAssertEqual(since("09:00"), LimitUsage(tokens: 1110, requests: 3), "from then on")
+        XCTAssertEqual(since("10:00"), LimitUsage(tokens: 1000, requests: 1))
+        XCTAssertEqual(since("10:01"), LimitUsage())
     }
 }

@@ -13,11 +13,18 @@ protocol CostService: Sendable {
     var keyPage: URL { get }
     var usagePage: URL { get }
     var host: String { get }
-    /// Daily usage and cost by model for the UTC days in `[start, end)` (at most 31), plus where complete data ends.
-    func daily(key: String, start: Date, end: Date) async throws -> (rows: [CostRow], refreshedAt: Date?)
+    /// Whether it tells about the day that's going on, and not only about complete ones.
+    var knowsToday: Bool { get }
+    /// Daily usage and cost by model for the UTC days in `[start, end)` (at most 31).
+    func daily(key: String, start: Date, end: Date) async throws -> CostReading
 }
 
+/// The rows, and where complete data ends, if the service says.
+typealias CostReading = (rows: [CostRow], refreshedAt: Date?)
+
 extension CostService {
+    var knowsToday: Bool { true }
+
     private var keychainName: String { "Sidelong \(name) \(keyName)" }
     // These run a short process: call them off the main actor.
     func readKey() -> String? { Keychain.read(service: keychainName, account: "admin") }

@@ -44,6 +44,8 @@ final class SidePanel: ObservableObject {
                 self.start()
                 // A new user sees where it is; a pinned panel comes back. Neither takes the keys from another app.
                 if isNew || self.isPinned { self.open(takesKeyboard: false) }
+                // Answering macOS's questions of a first launch is a click elsewhere.
+                self.isIntroduction = isNew
             }
         }
         .store(in: &subscriptions)
@@ -118,6 +120,7 @@ final class SidePanel: ObservableObject {
     func close() {
         guard isOpen, let w = window else { return }
         isOpen = false
+        isIntroduction = false
         leaveTimer?.invalidate()
         let end = Self.reducesMotion ? w.frame : startFrame(w.frame)
         animate { $0.setFrame(end, display: true); $0.alphaValue = 0 } then: { [weak self] in
@@ -144,7 +147,10 @@ final class SidePanel: ObservableObject {
         w.backgroundColor = .clear
         w.hasShadow = true
         w.onEscape = { [weak self] in self?.close() }
-        w.onClick = { [weak self] in self?.followsPointer = false }
+        w.onClick = { [weak self] in
+            self?.followsPointer = false
+            self?.isIntroduction = false
+        }
         return w
     }
 
@@ -198,7 +204,7 @@ final class SidePanel: ObservableObject {
 
     private func start() {
         guard monitors.isEmpty else { return }
-        hotKey = HotKey(key: kVK_ANSI_S, modifiers: controlKey | optionKey) { [weak self] in self?.toggle() }
+        setShortcut()
         // Other apps' events come in through a global monitor and Sidelong's own through a local one. Watching the pointer
         // needs no permission.
         let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDown, .rightMouseDown]
@@ -229,6 +235,15 @@ final class SidePanel: ObservableObject {
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.screensChanged() } }
             .store(in: &subscriptions)
+        NSWorkspace.shared.publisher(for: \.isVoiceOverEnabled).dropFirst().receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.setShortcut() } }
+            .store(in: &subscriptions)
+    }
+
+    /// ⌃⌥S is VoiceOver's own, for reading a sentence.
+    private func setShortcut() {
+        hotKey?.remove()
+        hotKey = NSWorkspace.shared.isVoiceOverEnabled ? nil : HotKey(key: kVK_ANSI_S, modifiers: controlKey | optionKey) { [weak self] in self?.toggle() }
     }
 
     private func stop() {
@@ -256,7 +271,9 @@ final class SidePanel: ObservableObject {
     }
 
     /// In the middle of a setup, which sends the user to other windows, it stays too, unless the pointer only came by.
-    private var staysOpen: Bool { isPinned || !followsPointer && modules.enabled.contains { $0.cards.contains { $0.rank == .setup } } }
+    private var staysOpen: Bool { isPinned || isIntroduction || !followsPointer && modules.enabled.contains(where: \.isInSetup) }
+    /// It opened by itself at the first launch, and the user hasn't touched it yet.
+    private var isIntroduction = false
 
     /// Every screen's menu bar has a copy of the icon, in a window of its own. One that isn't shown, for example without
     /// room next to the notch, can have a place that isn't in any menu bar.
@@ -290,8 +307,17 @@ final class SidePanel: ObservableObject {
 
     private static var isAtEdge: Bool {
         let p = NSEvent.mouseLocation
-        return NSEvent.pressedMouseButtons == 0 && isOuterEdge(p, NSScreen.screens.map(\.frame))
-            && MainWindowController.edge.map { !NSMouseInRect(p, $0.frame, false) } ?? true
+        guard NSEvent.pressedMouseButtons == 0, isOuterEdge(p, NSScreen.screens.map(\.frame)),
+              let screen = NSScreen.screens.first(where: { NSMouseInRect(p, $0.frame, false) }), screen != MainWindowController.edge else { return false }
+        let dock = UserDefaults(suiteName: "com.apple.dock")
+        return !dockIsOnRight(frame: screen.frame, visible: screen.visibleFrame, orientation: dock?.string(forKey: "orientation"),
+                              hides: dock?.bool(forKey: "autohide") ?? false)
+    }
+
+    /// Whether the Dock is at the right edge of this screen: there the pointer goes to reach it. One that hides itself can come up on any
+    /// screen.
+    nonisolated static func dockIsOnRight(frame: NSRect, visible: NSRect, orientation: String?, hides: Bool) -> Bool {
+        visible.maxX < frame.maxX - 1 || hides && orientation == "right"
     }
 
     private var isPointerNear: Bool {

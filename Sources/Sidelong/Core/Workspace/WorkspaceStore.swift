@@ -71,6 +71,9 @@ final class WorkspaceStore: ObservableObject {
     /// Connections that haven't said which computer they are yet, or are joining.
     private var strangers: [ObjectIdentifier: AgentConnection] = [:]
     private var joining: [ObjectIdentifier: Joining] = [:]
+    /// Pairings that left after they learned the code, in this setup.
+    private var unrevealed = 0
+    private static let tooManyTries = "Something on this network keeps asking to join. Try again on another network."
     private var scan: Task<Void, Never>?
     private var isLoaded = false
     private var isAsleep = false
@@ -178,6 +181,8 @@ final class WorkspaceStore: ObservableObject {
     func beginSetup(looks: Bool = true) {
         guard !isSettingUp, isLoaded else { return }
         isSettingUp = true
+        unrevealed = 0
+        if problem == Self.tooManyTries { problem = nil }
         member.forgetProblem()
         updateListener()
         if looks, member.main == nil { look() }
@@ -320,7 +325,7 @@ final class WorkspaceStore: ObservableObject {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self?.updateListener() }
                         return
                     }
-                    self?.problem = "Can't listen for other computers: \(error.localizedDescription)"
+                    self?.problem = Self.cantListen(error)
                     DispatchQueue.main.asyncAfter(deadline: .now() + 10) { self?.updateListener() }
                 }
             }
@@ -329,8 +334,14 @@ final class WorkspaceStore: ObservableObject {
             announce()
             problem = nil
         } catch {
-            problem = "Can't listen for other computers: \(error.localizedDescription)"
+            problem = Self.cantListen(error)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in self?.updateListener() }
         }
+    }
+
+    private static func cantListen(_ error: Error) -> String {
+        if case .posix(.EADDRINUSE)? = error as? NWError { return "Another app on this Mac uses the port for the other computers." }
+        return "Can't listen for other computers: \(error.localizedDescription)"
     }
 
     /// Tells the network that this Mac is here, and whether it has a workspace already: then it can't join another one.
@@ -401,6 +412,8 @@ final class WorkspaceStore: ObservableObject {
     }
 
     private func forget(_ id: ObjectIdentifier) {
+        // It knew the code, and left before it said its own part: someone can try codes that way until both screens show the same one.
+        if joining[id] != nil, !requests.contains(where: { $0.id == id }) { unrevealed += 1 }
         strangers[id] = nil
         dialing = dialing.filter { $0.value != id }
         joining[id] = nil
@@ -422,6 +435,12 @@ final class WorkspaceStore: ObservableObject {
                 guard joining[id] == nil, let hello = AgentMessage.body(data, AgentMessage.Hello.self) else { return connection.close() }
                 // One that was removed and doesn't know it yet.
                 guard hello.commit != nil else {
+                    connection.send("closed")
+                    return connection.close()
+                }
+                // An honest agent says its part at once.
+                guard unrevealed < 5 else {
+                    problem = Self.tooManyTries
                     connection.send("closed")
                     return connection.close()
                 }

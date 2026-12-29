@@ -28,6 +28,8 @@ final class Swipes: ObservableObject {
 
     /// The coordinates of the frames: the dashboard's, before it's scaled.
     nonisolated static let space = "swipes"
+    /// How many seconds Undo is there.
+    nonisolated static let undoTime: TimeInterval = 8
 
     /// Gets the way back after something was cleared.
     var didClear: @MainActor (@escaping Undo) -> Void = { _ in }

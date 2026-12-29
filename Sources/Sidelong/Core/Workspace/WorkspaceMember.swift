@@ -352,14 +352,14 @@ final class WorkspaceMember: ObservableObject {
         switch type {
         case "pair":
             // Once is enough: after the first, the other side knows this side's number.
-            guard !p.isAsked, let theirs: AgentMessage.Pair = AgentMessage.body(data), theirs.nonce.count == Noise.Pairing.nonceSize else { return fail("\(name) gave a wrong answer.") }
+            guard !p.isAsked, let theirs: AgentMessage.Pair = AgentMessage.body(data), theirs.nonce.count == Noise.Pairing.nonceSize else { return fail("Couldn't join \(name). Try again, and if it stays so, update Sidelong on both Macs.") }
             pairing?.isAsked = true
             link?.send("reveal", encoding: AgentMessage.Reveal(nonce: p.nonce))
             joining?.step = .code(Noise.Pairing.code(agent: p.nonce, mac: theirs.nonce, handshake: p.handshake))
         case "welcome":
             // Only a Mac whose code the user has seen may become the main one.
             guard joining?.step == .agreed else {
-                guard !p.isAsked, !hasStartedOver else { return fail("\(name) gave a wrong answer.") }
+                guard !p.isAsked, !hasStartedOver else { return fail("Couldn't join \(name). Try again, and if it stays so, update Sidelong on both Macs.") }
                 hasStartedOver = true
                 pairing?.isStartingOver = true
                 link?.send("leave")

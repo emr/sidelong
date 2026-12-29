@@ -242,13 +242,22 @@ struct DisplaysMenuItems: View {
         if module.isMember {
             ForEach(module.member.computers) { c in
                 Button("Switch to \(module.member.name(of: c))") { module.devices.switchTo(c.id) }
-                    .disabled(module.member.workspace?.current == c.id || !module.member.isConnected && !module.member.isThisMac(c.id))
+                    .disabled(module.member.workspace?.current == c.id || !module.devices.canSwitch(to: c.id))
             }
         } else if module.workspace.isActive {
             ForEach(module.workspace.computers, id: \.raw) { id in
                 Button("Switch to \(module.store.name(of: id))") { module.workspace.switchTo(id) }
                     .disabled(module.workspace.current == id)
             }
-        } else if module.shared.usesSetupFile { SharedMonitorMenuItems(shared: module.shared) } else { Text("Screens: \(module.levels.screens.count)") }
+        } else { ScreenMenuItems(shared: module.shared, levels: module.levels) }
+    }
+}
+
+private struct ScreenMenuItems: View {
+    @ObservedObject var shared: SharedMonitorSwitcher
+    @ObservedObject var levels: LevelStore
+
+    var body: some View {
+        if shared.usesSetupFile { SharedMonitorMenuItems(shared: shared) } else { Text("Screens: \(levels.screens.count)") }
     }
 }

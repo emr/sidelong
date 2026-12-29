@@ -73,7 +73,7 @@ func clineStates(file string) (found []transcript, ok bool) {
 		return nil, false
 	}
 	defer db.close()
-	rows := db.query(`SELECT * FROM sessions WHERE ended_at IS NULL AND is_subagent = 0 AND parent_session_id IS NULL ORDER BY updated_at DESC LIMIT 10`)
+	rows := db.query(`SELECT * FROM sessions WHERE ended_at IS NULL AND is_subagent = 0 AND parent_session_id IS NULL ORDER BY updated_at DESC LIMIT 20`)
 	for _, s := range rows {
 		pid := s.whole("pid")
 		if pid == 0 {

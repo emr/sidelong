@@ -40,10 +40,8 @@ final class StatusItem: NSObject {
         hideExtraSeparators()
 
         // The modules and the panel say so just before something changes.
-        modules.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] in
-            MainActor.assumeIsolated { self?.updateTitle() }
-        }
-        .store(in: &subscriptions)
+        let soon = OncePerTurn { [weak self] in self?.updateTitle() }
+        modules.objectWillChange.sink { MainActor.assumeIsolated { soon() } }.store(in: &subscriptions)
         panel.$isEnabled.receive(on: DispatchQueue.main).sink { [weak self] _ in
             MainActor.assumeIsolated { self?.attachMenu() }
         }

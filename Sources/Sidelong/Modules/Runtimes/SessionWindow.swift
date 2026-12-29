@@ -8,12 +8,16 @@ enum SessionWindow {
     /// The apps that run the sessions of a tool, by `AgentSession.entrypoint`. Cursor kept its id as Grok Build.
     private static let toolApps = [CursorTranscripts.app: "com.todesktop.230313mzl4w4u92"]
 
-    /// Whether there may be something to open. What runs a session is looked up when it's opened.
-    static func isKnown(for s: RuntimeSession) -> Bool {
-        s.url != nil || s.local?.link != nil || s.local?.pid != nil || s.source == .orca || s.source == .multica || toolApp(of: s.local) != nil
+    /// Whether there's something to open, as far as the last look at the processes tells. `windowed` are the running apps with windows.
+    static func isKnown(for s: RuntimeSession, windowed: [App]) -> Bool {
+        if s.url != nil || s.source == .orca || s.source == .multica { return true }
+        guard let l = s.local else { return false }
+        if l.link != nil || l.hostSessionId.flatMap(claudeLink) != nil || toolApp(of: l) != nil { return true }
+        // Of one that another session started, only the way up to that one is known.
+        return l.pid != nil && (l.isNested || target(source: s.source, entrypoint: l.entrypoint, origin: Origin(apps: apps(around: l)), windowed: windowed) != nil)
     }
 
-    /// False when no window was found, e.g. for a session inside tmux. For an agent on a paired server, Orca itself comes up.
+    /// False when no window was found, e.g. for a session that runs detached. For an agent on a paired server, Orca itself comes up.
     @MainActor static func open(_ s: RuntimeSession) async -> Bool {
         if let url = s.url {
             if let link = claudeAppLink(url), NSWorkspace.shared.urlForApplication(toOpen: link) != nil,
@@ -67,8 +71,10 @@ enum SessionWindow {
     private static func toolApp(of s: AgentSession?) -> String? { s?.isElsewhere == true ? nil : s?.entrypoint.flatMap { toolApps[$0] } }
 
     private static func app(around s: AgentSession?, windowed: [App]) -> String? {
-        app(around: (s?.ancestors ?? []).compactMap(app(in:)), windowed: windowed)?.id
+        app(around: s.map(apps(around:)) ?? [], windowed: windowed)?.id
     }
+
+    private static func apps(around s: AgentSession) -> [String] { (s.ancestors + s.viewers).compactMap(app(in:)) }
 
     /// What to open for a session without a link of its own.
     static func target(source: RuntimeSession.Source, entrypoint: String?, origin: Origin, windowed: [App]) -> Target? {
@@ -93,11 +99,11 @@ enum SessionWindow {
         init(apps: [String] = [], warpLink: URL? = nil) { self.apps = apps; self.warpLink = warpLink }
 
         init(of pid: Int32) {
-            let ancestors = ProcessTable().ancestors(of: pid).found
-            apps = ancestors.compactMap { SessionWindow.app(in: $0.path) }
-            // The nearest process whose variables can be read has the tab's own.
-            warpLink = ([pid] + ancestors.map(\.pid)).lazy.compactMap { ProcessTable.variable("WARP_FOCUS_URL", of: $0) }.first
-                .flatMap(SessionWindow.warpLink)
+            let processes = ProcessTable(), ancestors = processes.ancestors(of: pid).found, viewers = processes.viewers(of: ancestors)
+            apps = (ancestors + viewers).compactMap { SessionWindow.app(in: $0.path) }
+            // The nearest process whose variables can be read has the tab's own. What runs in tmux has those of the tab it was started in.
+            warpLink = (viewers.isEmpty ? [pid] + ancestors.map(\.pid) : viewers.map(\.pid)).lazy.compactMap { ProcessTable.variable("WARP_FOCUS_URL", of: $0) }
+                .first.flatMap(SessionWindow.warpLink)
         }
     }
 

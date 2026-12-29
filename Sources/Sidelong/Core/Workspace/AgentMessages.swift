@@ -18,6 +18,13 @@ enum AgentMessage {
             (self.settling, self.visited) = (settling, visited.isEmpty ? nil : visited)
         }
 
+        /// A device of a kind that this version doesn't know is left out, not the whole list.
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            (list, receivers, visited) = (c.lenient(.list), c.lenient(.receivers), c.lenient(.visited))
+            settling = try c.decode(Bool.self, forKey: .settling)
+        }
+
         var all: [InputDevice] {
             (list ?? []).compactMap(\.sorted) + (receivers ?? []).map { r in
                 var r = r
@@ -57,6 +64,9 @@ enum AgentMessage {
             var identity: MonitorIdentity { .init(maker: maker, product: product, serial: serial, name: name) }
         }
         let list: [Monitor]?
+
+        init(list: [Monitor]?) { self.list = list }
+        init(from decoder: Decoder) throws { list = try decoder.container(keyedBy: CodingKeys.self).lenient(.list) }
     }
 
     struct Sessions: Decodable {
@@ -113,5 +123,12 @@ enum AgentMessage {
             "prompt": .prompt, "thinking": .thinking, "text": .text, "tool": .tool, "toolResult": .toolResult, "turnEnd": .turnEnd,
             "failed": .failed, "limited": .limited, "interrupted": .interrupted,
         ]
+    }
+}
+
+extension KeyedDecodingContainer {
+    /// The items of a list that have a shape this version knows; nil without the list.
+    func lenient<T: Decodable>(_ key: Key) -> [T]? {
+        (try? decodeIfPresent([AgentMessage.Lenient<T>].self, forKey: key))?.map { $0.compactMap(\.value) }
     }
 }

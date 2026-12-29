@@ -16,7 +16,7 @@ struct PiTranscripts: TranscriptReader {
     func files() -> [URL] { AgentFiles.inside(root).flatMap(AgentFiles.inside).filter { $0.pathExtension == "jsonl" } }
 
     func read(_ file: URL) -> [Transcript]? {
-        guard let ends = JSONFile.ends(file, head: 64 << 10, tail: 256 << 10) else { return [] }
+        guard let ends = JSONFile.ends(file, head: 64 << 10, tail: 256 << 10) else { return nil }
         var header: JSONObject?, title: String?
         JSONFile.lines(ends.head, containing: ["\"session\"", "\"title\""]) { o in
             if o.string("type") == "session" { header = header ?? o }

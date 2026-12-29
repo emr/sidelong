@@ -140,6 +140,30 @@ final class WorkspaceStoreTests: WorkspaceConnectionTestCase {
         try await wait("paired") { agent.received.contains { $0.type == "welcome" } && agent.isClosed }
     }
 
+    /// Someone in between can learn the code and try again until both screens show the same one.
+    func testPairingCantBeTriedOverAndOver() async throws {
+        let store = WorkspaceStore(folder: folder, port: port, browses: false)
+        store.start()
+        defer { store.stop() }
+        store.beginSetup(looks: false)
+        for i in 0..<6 {
+            let agent = FakeAgent()
+            try await agent.connect(to: port, pairing: true)
+            try await wait("an answer") { agent.received.contains { ["pair", "closed"].contains($0.type) } }
+            XCTAssertEqual(agent.received.first?.type, i < 5 ? "pair" : "closed", "\(i)")
+            agent.close()
+            try await wait("gone") { agent.isClosed }
+            try await Task.sleep(for: .milliseconds(200))     // till the Mac notices
+        }
+        XCTAssertNotNil(store.problem)
+        store.endSetup()
+        store.beginSetup(looks: false)
+        let agent = FakeAgent()
+        try await agent.connect(to: port, pairing: true)
+        try await agree(store, agent)
+        XCTAssertEqual(store.config.computers.count, 1)
+    }
+
     func testAnAgentThatNeedsAnUpdate() {
         for (version, own, isOlder) in [("1.0.0", "1.1.0", true), ("1.9.0", "1.10.0", true), ("1.1.0", "1.1.0", false), ("1.2.0", "1.1.0", false),
                                         ("dev", "1.1.0", false), ("", "1.1.0", false), ("1.0.0", "", false)] {
@@ -287,6 +311,21 @@ final class WorkspaceStoreTests: WorkspaceConnectionTestCase {
         XCTAssertEqual(try Data(contentsOf: file.appendingPathExtension("old")), Data("{".utf8))
         store.beginSetup(looks: false)
         XCTAssertTrue(store.isSettingUp)
+    }
+
+    /// The others know this Mac by its key.
+    func testTheKeyIsOnlyReplacedWhenItsDamaged() throws {
+        let key = try AgentConnection.ownKey(in: folder)
+        XCTAssertEqual(try AgentConnection.ownKey(in: folder).rawRepresentation, key.rawRepresentation)
+        let file = folder.appendingPathComponent("workspace.key")
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int, 0o600)
+        try Data().write(to: file)
+        XCTAssertNotEqual(try AgentConnection.ownKey(in: folder).rawRepresentation, key.rawRepresentation)
+        XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent("workspace.key.old")), Data())
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path) }
+        XCTAssertThrowsError(try AgentConnection.ownKey(in: folder), "one that can't be read right now stays")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted(), ["workspace.key", "workspace.key.old"])
     }
 }
 

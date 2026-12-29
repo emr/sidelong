@@ -13,11 +13,11 @@ import (
 // ~/.grok/active_sessions.json has those open in terminals with their processes. Version 2 has its sessions in ~/.grok/agent-host.
 func grok(root string) reader {
 	isHost := hasExt(".sqlite")
-	events := func(file string) []string {
+	companions := func(file string) []string {
 		if isHost(file) {
 			return hostCompanions(file)
 		}
-		return []string{filepath.Join(filepath.Dir(file), "events.jsonl")}
+		return []string{filepath.Join(filepath.Dir(file), "events.jsonl"), filepath.Join(filepath.Dir(file), "summary.json")}
 	}
 	list := func() []object {
 		data, _ := os.ReadFile(filepath.Join(root, "active_sessions.json"))
@@ -27,7 +27,7 @@ func grok(root string) reader {
 	}
 	log := grokLog{latest: map[string]grokLine{}}
 	// An editor's `grok agent stdio` has all of its threads. `grok agent leader` runs those of the terminals.
-	return reader{tool: "grok", commands: []string{"grok"}, servers: []string{"agent"}, companions: events, tellsProcess: true,
+	return reader{tool: "grok", commands: []string{"grok"}, servers: []string{"agent"}, companions: companions, tellsProcess: true,
 		files: func() []string {
 			return append(walk(filepath.Join(root, "sessions"), hasName("updates.jsonl")), hostFiles(filepath.Join(root, "agent-host"))...)
 		},
@@ -35,11 +35,11 @@ func grok(root string) reader {
 			if isHost(file) {
 				return readHost(file)
 			}
-			dir := filepath.Dir(file)
-			summary := readObject(filepath.Join(dir, "summary.json"))
+			dir, next := filepath.Dir(file), companions(file)
+			summary, isWhole := about(next[1])
 			_, tail, ok := ends(file, 0, 256<<10)
-			if !ok {
-				return nil, true
+			if !ok || !isWhole {
+				return nil, false
 			}
 			escaped, _ := url.PathUnescape(filepath.Base(filepath.Dir(dir)))
 			t := transcript{id: first(summary.obj("info").str("id"), filepath.Base(dir)),
@@ -89,7 +89,7 @@ func grok(root string) reader {
 					}
 				}
 			})
-			since := grokApproval(events(file)[0])
+			since := grokApproval(next[0])
 			if n := len(t.pending); t.goesOn() && len(t.asked) == 0 && !since.IsZero() {
 				id := ""
 				if n > 0 { // it writes down a call right before it asks for it, and the next one after the answer

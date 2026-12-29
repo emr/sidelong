@@ -3,9 +3,9 @@ import SwiftUI
 /// A number of a `TotalsCard`, with its name.
 struct Total { let title: String, value: String }
 
-/// A card with what was used today and the days before it as bars. Opened, it has more totals, and rows.
+/// A card with one total and the last days as bars. Opened, it has more totals, and rows.
 struct TotalsCard<Rows: View>: View {
-    let today: Total
+    let main: Total
     let days: [DayBar]
     let others: [Total]
     let isOpen: Bool
@@ -14,7 +14,7 @@ struct TotalsCard<Rows: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .bottom, spacing: 18) {
-                number(today, size: 32)
+                number(main, size: 32)
                 DayBars(days: days).frame(height: 64)
             }
             if isOpen {

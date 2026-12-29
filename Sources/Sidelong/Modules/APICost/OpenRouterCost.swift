@@ -6,8 +6,9 @@ struct OpenRouterCost: CostService {
     let id = "openrouter", name = "OpenRouter", keyName = "management key", keyPrefix = "sk-or-", host = "openrouter.ai"
     let keyPage = URL(string: "https://openrouter.ai/settings/management-keys")!
     let usagePage = URL(string: "https://openrouter.ai/activity")!
+    let knowsToday = false
 
-    func daily(key: String, start: Date, end: Date) async throws -> (rows: [CostRow], refreshedAt: Date?) {
+    func daily(key: String, start: Date, end: Date) async throws -> CostReading {
         let json = try await PrivateRequest.get(URL(string: "https://\(host)/api/v1/activity")!, headers: ["Authorization": "Bearer \(key)"]).costJSON()
         guard json["data"] is [Any] else { throw CostError.badResponse }
         return (Self.rows(json.objects("data")).filter { $0.day >= start && $0.day < end }, nil)

@@ -74,7 +74,7 @@ struct TeamTiles: View {
                     }
                     HStack(spacing: 5) { MachineName(host: h, module: module, isAlways: true) }.foregroundStyle(Theme.secondary).frame(height: 15)
                 }
-                .padding(8).frame(maxWidth: .infinity).background(Tile(isFaint: !h.isOnline || there.allSatisfy { $0.mark == .idle }))
+                .padding(8).frame(maxWidth: .infinity, maxHeight: .infinity).background(Tile(isFaint: !h.isOnline || there.allSatisfy { $0.mark == .idle }))
             }
         }
     }
@@ -99,7 +99,7 @@ struct SessionLines: View {
                     MachineName(host: g.host, module: module).foregroundStyle(Theme.secondary)
                     Text(s.title ?? s.activity ?? "").foregroundStyle(Theme.secondary)
                     Spacer(minLength: 0)
-                    if let since = module.history.since(of: s, on: g.host) { Text(Fmt.ago(since, now: now)).monospacedDigit().foregroundStyle(Theme.secondary).fixedSize() }
+                    if let since = module.history.since(of: s, on: g.host) { Text(time: Fmt.ago(since, now: now)).monospacedDigit().foregroundStyle(Theme.secondary).fixedSize() }
                 }
                 .font(.system(size: 14)).lineLimit(1).frame(height: 22)
             }

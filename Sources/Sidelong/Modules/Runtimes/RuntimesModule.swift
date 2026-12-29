@@ -21,19 +21,23 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     /// others.
     @Published private(set) var isLoading = true
     /// When the agents worked before what they do now.
-    @Published private(set) var history = savedHistory
+    @Published private(set) var history = AgentHistory()
+    /// The running apps with windows, where a session can be.
+    @Published private var windowed: [SessionWindow.App] = []
     /// Sessions for which no window was found, by id.
     @Published private var windowless: Set<String> = []
     /// What waits for the user.
-    @Published private(set) var inbox = savedInbox { didSet { saveInbox(before: oldValue) } }
-    /// What Undo goes back to.
-    private var beforeClear: Inbox?
+    @Published private(set) var inbox = Inbox() { didSet { saveInbox(before: oldValue) } }
+    /// What Undo goes back to, while it's offered.
+    private var beforeClear: Inbox?, clearedAt = Date.distantPast
     private var lastSeen = LastSeen()
     /// The questions that were put off and are back.
     @Published private var due: Set<Inbox.Key> = []
     /// Off unless the user turns it on: it sends Claude Code's login to a service that isn't documented.
     @Published private(set) var showsClaudeProjects = UserDefaults.standard.bool(forKey: projectsKey)
     @Published private(set) var showsCopilotCloud = UserDefaults.standard.object(forKey: copilotKey) as? Bool ?? true
+    /// Why each of these clouds can't be read.
+    @Published private(set) var cloudTroubles: [RuntimeSession.Source: String] = [:]
     /// Whether a card offers to turn it on: once, to who is signed in to Claude Code, until they answer.
     @Published private(set) var offersClaudeProjects = false
 
@@ -48,7 +52,10 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     private var agentUpdates: [AnyCancellable] = []
     private var timer: Timer?
     private var startedAt = Date.distantPast
-    private var historySaving: Task<Void, Never>?
+    /// What an earlier run saved has been read.
+    private var hasLoaded = false
+    private var historySaving: Task<Void, Never>?, savedHistory = AgentHistory()
+    private let historyQueue = DispatchQueue(label: "runtimes.history", qos: .utility)
 
     /// The other computers of the user's desk, whose agents tell what runs there.
     private let workspace: WorkspaceStore
@@ -66,16 +73,18 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         }
     }
 
-    /// Kept, so a restart of Sidelong doesn't empty the agents' bars.
-    private static var savedHistory: AgentHistory {
-        UserDefaults.standard.data(forKey: historyKey).flatMap { try? JSONDecoder().decode(AgentHistory.self, from: $0) } ?? AgentHistory()
-    }
-
-    private static var savedInbox: Inbox {
-        (UserDefaults.standard.data(forKey: inboxKey).flatMap { try? JSONDecoder().decode(Inbox.self, from: $0) } ?? Inbox()).pruned(now: Date())
+    /// Kept, so a restart of Sidelong doesn't empty the agents' bars, nor what waits for the user.
+    private func load() {
+        guard !hasLoaded else { return }
+        func saved<T: Decodable>(_ key: String) -> T? { UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(T.self, from: $0) } }
+        savedHistory = saved(Self.historyKey) ?? AgentHistory()
+        history = savedHistory
+        inbox = (saved(Self.inboxKey) ?? Inbox()).pruned(now: Date())
+        hasLoaded = true
     }
 
     private func saveInbox(before: Inbox) {
+        guard hasLoaded else { return }
         let kept = inbox.kept
         if kept != before.kept { UserDefaults.standard.set(try? JSONEncoder().encode(kept), forKey: Self.inboxKey) }
     }
@@ -92,16 +101,23 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         guard historySaving == nil else { return }
         // It's a whole week, so not at every change.
         historySaving = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(15))
+            try? await Task.sleep(for: .seconds(60))
             if !Task.isCancelled { self?.saveHistory() }
         }
     }
 
-    private func saveHistory() {
-        guard historySaving != nil else { return }
-        historySaving?.cancel()
-        historySaving = nil
-        UserDefaults.standard.set(try? JSONEncoder().encode(history.finished), forKey: Self.historyKey)
+    /// `isLast`: Sidelong quits after it.
+    private func saveHistory(isLast: Bool = false) {
+        if historySaving != nil {
+            historySaving?.cancel()
+            historySaving = nil
+            let finished = history.finished, key = Self.historyKey
+            if finished != savedHistory {
+                savedHistory = finished
+                historyQueue.async { UserDefaults.standard.set(try? JSONEncoder().encode(finished), forKey: key) }
+            }
+        }
+        if isLast { historyQueue.sync {} }
     }
 
     // MARK: Shell
@@ -116,17 +132,19 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     func makeSettings() -> AnyView? { AnyView(RuntimesSettings(module: self)) }
     func makeMenuItems() -> AnyView? { AnyView(RuntimesMenuItems(module: self)) }
     var alerts: [ModuleAlert] {
-        let windowed = SessionWindow.windowedApps
-        return hosts.flatMap { h in
+        let projects = sources.readings.projectWaits, now = Date()
+        return hosts.flatMap { h -> [ModuleAlert] in
             // A result that's still on the dashboard keeps its notification too.
             let isListed = Set(h.sessions.map(\.id)), old = inbox.results.filter { $0.host == h.id && !isListed.contains($0.id) }.map(\.session)
-            return (h.sessions.filter { !isSeen($0) && !isPutAway($0) && !($0.state == .background && $0.isRead) } + old).compactMap { s in
-                s.alert(since: s.state == .needsYou ? s.needsYouSince(projects: sources.readings.projectWaits) : s.since, delay: sources.readings.projectWaits.delay[s.id] ?? 0,
-                        worked: history.worked(s, on: h), isHere: h.isCurrent, windowed: windowed)
+            return (h.sessions.filter { !isSeen($0) && !isPutAway($0) && !($0.state == .background && $0.isRead) } + old).compactMap { s -> ModuleAlert? in
+                let isQuestion = s.state == .needsYou, since = isQuestion ? s.needsYouSince(projects: projects) : s.since
+                // It would be announced if it was swiped away before it could be.
+                guard !inbox.wasBroughtBack(s.ids, since: since) else { return nil }
+                let again = isQuestion ? inbox.cameBack(s, now: now) : nil
+                return s.alert(since: [since, again].compactMap { $0 }.max(), delay: projects.delay[s.id] ?? 0,
+                               worked: history.worked(s, on: h), isHere: h.isCurrent, windowed: windowed)
             }
         }
-        // It would be announced if it was swiped away before it could be.
-        .filter { !inbox.wasBroughtBack($0.ids, since: $0.since) }
     }
 
     var alertSources: [ModuleAlert.Source] { platforms(now: Date()).map { .init($0.platform) } }
@@ -137,7 +155,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     }
 
     func openAlert(_ ids: Set<String>) async -> Bool {
-        guard let s = session(ids), SessionWindow.isKnown(for: s) else { return false }
+        guard let s = session(ids), canOpenWindow(of: s) else { return false }
         return await openWindow(of: s)
     }
 
@@ -186,7 +204,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         action(&new)
         guard new != before else { return nil }
         inbox = new
-        beforeClear = before
+        (beforeClear, clearedAt) = (before, Date())
         return { [weak self] in
             guard let self, let before = beforeClear else { return }
             beforeClear = nil
@@ -201,7 +219,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     var questions: [AgentQuestion] { AgentQuestion.all(on: hosts, isSeen: isSeen) }
 
     /// Whether a session has a window to open, as far as is known before trying.
-    func canOpenWindow(of s: RuntimeSession) -> Bool { SessionWindow.isKnown(for: s) && !windowless.contains(s.id) }
+    func canOpenWindow(of s: RuntimeSession) -> Bool { SessionWindow.isKnown(for: s, windowed: windowed) && !windowless.contains(s.id) }
 
     /// Brings the window a session runs in to the front. False when there's none to be found.
     func openWindow(of s: RuntimeSession) async -> Bool {
@@ -228,8 +246,8 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     func start() {
         guard timer == nil else { return }
         startedAt = Date()
-        offersClaudeProjects = !showsClaudeProjects && !UserDefaults.standard.bool(forKey: Self.offerKey)
-            && ClaudeProjectsClient.signedInOrganization() != nil
+        load()
+        offerClaudeProjects()
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.pollIfDue() }
         }
@@ -239,7 +257,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
             self?.rebuild()
         }, agents.$hasScanned.filter { $0 }.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.updateLoading() },
             NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)
-                .merge(with: NotificationCenter.default.publisher(for: .willOpenNewCopy)).sink { [weak self] _ in self?.saveHistory() }]
+                .merge(with: NotificationCenter.default.publisher(for: .willOpenNewCopy)).sink { [weak self] _ in self?.saveHistory(isLast: true) }]
         agents.start()
         workspace.start()
         struct Work: Equatable { let isConnected: Bool, sessions: [AgentSession], tools: [String] }
@@ -291,11 +309,24 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         rebuild()
     }
 
+    func turnOff(_ cloud: RuntimeSession.Source) { if cloud == .claudeProjects { setShowsClaudeProjects(false) } else { setShowsCopilotCloud(false) } }
+
     /// Nothing stays of a cloud that the user turned off, and Undo doesn't bring it back.
     private func forget(_ source: RuntimeSession.Source) {
+        load()
         inbox.forget(source)
         beforeClear = nil
         history.forget(source)
+    }
+
+    private func offerClaudeProjects() {
+        func isOpen() -> Bool { !showsClaudeProjects && !UserDefaults.standard.bool(forKey: Self.offerKey) }
+        guard isOpen() else { return }
+        Task {
+            // Its file has much more in it.
+            let isSignedIn = await Task.detached(priority: .utility) { ClaudeProjectsClient.signedInOrganization() != nil }.value
+            if isSignedIn, isOpen() { offersClaudeProjects = true }
+        }
     }
 
     /// The switch in the settings stays.
@@ -320,6 +351,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         updateLoading()
         let due = inbox.due(now: Date())
         if due != self.due { self.due = due }
+        if inbox.hasGone(looked: agents.scanned) { rebuild() }
     }
 
     private func updateLoading() {
@@ -341,7 +373,8 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         var readings = sources.readings
         readings.localSessions = localSessions
         readings.computers = workspace.config.computers.compactMap { c in workspace.agents[c.id].map { (computer: c, agent: $0) } }
-        let made = RuntimeRows(readings, now: Date()), rows = made.hosts
+        let made = RuntimeRows(readings, now: Date()), rows = made.hosts, apps = SessionWindow.windowedApps
+        if apps != windowed { windowed = apps }
         if rows != hosts { hosts = rows }
         updateHistory()
         let stillWindowless = windowless.intersection(rows.flatMap { $0.sessions.map(\.id) + $0.idle.map(\.id) })
@@ -349,6 +382,9 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         updateInbox(made)
         let lines = sources.problems
         if lines != problems { problems = lines }
+        var troubles: [RuntimeSession.Source: String] = [:]
+        for cloud in [RuntimeSession.Source.claudeProjects, .copilotCloud] { troubles[cloud] = sources.trouble(with: cloud) }
+        if troubles != cloudTroubles { cloudTroubles = troubles }
     }
 
     private func updateInbox(_ made: RuntimeRows) {
@@ -356,10 +392,12 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         func worked(_ s: RuntimeSession, _ h: RuntimeHost) -> TimeInterval? { history.worked(s, on: h) ?? made.worked(s.id) }
         func updated(_ inbox: Inbox) -> Inbox {
             var new = inbox
-            new.update(rows, last: lastSeen, projects: sources.readings.projectWaits, isComplete: !isLoading && agents.hasScanned, now: now, worked: worked)
+            new.update(rows, last: lastSeen, projects: sources.readings.projectWaits, isComplete: !isLoading && agents.hasScanned, looked: agents.scanned,
+                       now: now, worked: worked)
             return new
         }
-        beforeClear = beforeClear.map(updated)
+        // Undo may be pressed in its last moment.
+        beforeClear = now.timeIntervalSince(clearedAt) < Swipes.undoTime + 2 ? beforeClear.map(updated) : nil
         let new = updated(inbox)
         if new != inbox { inbox = new }
         lastSeen.update(rows, read: sources.readings.times, now: now, worked: worked)

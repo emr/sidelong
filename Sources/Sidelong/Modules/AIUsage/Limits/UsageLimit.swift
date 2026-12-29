@@ -35,6 +35,23 @@ struct UsageLimit: Identifiable, Codable, Equatable, Sendable {
         return l
     }
 
+    /// The limit as it is now: after its reset nothing of it is used, until a reading says otherwise.
+    func current(now: Date) -> UsageLimit {
+        guard let resetsAt, resetsAt <= now else { return self }
+        var l = self
+        (l.usedPercent, l.used) = (usedPercent.map { _ in 0 }, used.map { _ in 0 })
+        (l.windowStart, l.resetsAt, l.severity) = (nil, nil, nil)
+        return l
+    }
+
+    /// Read so long ago that it may well be different now.
+    func isOld(now: Date) -> Bool { !isEstimated && now.timeIntervalSince(updatedAt) > 3600 }
+
+    /// "3h": how long ago it was read, once that says something. Usually it's read every quarter of an hour.
+    func readAgo(now: Date) -> String? {
+        isEstimated || now.timeIntervalSince(updatedAt) < 20 * 60 ? nil : Fmt.ago(updatedAt, now: now)
+    }
+
     /// "5h", "Day", "Week", "Month", "3 days": what a window of this length is called.
     static func label(_ length: TimeInterval) -> String {
         let length = min(max(length, 0), farthest)

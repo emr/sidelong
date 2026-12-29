@@ -35,6 +35,76 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(JSONFile.ends(file, head: 0, tail: 4).map { String(decoding: $0.tail, as: UTF8.self) }, #"{"n":99}"#, "at least the last line")
     }
 
+    func testLinesWithOneOfTheMarkers() {
+        func found(_ text: String, _ markers: [String] = []) -> [Int] {
+            var all: [Int] = []
+            JSONFile.lines(Data(text.utf8), containing: markers) { all.append($0.count("n")) }
+            return all
+        }
+        let text = "{\"n\":1}\n\n{\"n\":2,\"a\":0}\n[3]\n{\"n\":4,\"b\":0}\n{\"n\":5,\"a\":"
+        XCTAssertEqual(found(text), [1, 2, 4], "without what's no object or still being written")
+        XCTAssertEqual(found(text, ["\"a\""]), [2])
+        XCTAssertEqual(found(text, ["\"a\"", "\"b\""]), [2, 4])
+        XCTAssertEqual(found(text, [text + "more"]), [])
+        XCTAssertEqual(found(""), [])
+        XCTAssertEqual(found("\n\n"), [])
+        // A part of other data has indexes of its own.
+        var part: [Int] = []
+        JSONFile.lines(Data(text.utf8).dropFirst(9)) { part.append($0.count("n")) }
+        XCTAssertEqual(part, [2, 4])
+    }
+
+    func testAGrowingFileIsReadFromWhereItEnded() throws {
+        let home = try FakeHome()
+        var file = GrowingFile()
+        func read(_ text: String) throws -> String {
+            let new = try XCTUnwrap(file.read(home.write("a.log", text)))
+            return (new.isMore ? "+" : "") + String(decoding: new.lines, as: UTF8.self)
+        }
+        XCTAssertNil(file.read(home.folder("missing")))
+        XCTAssertEqual(try read("one"), "one")
+        XCTAssertEqual(try read("one\ntwo\nthr"), "one\ntwo\nthr", "there was no whole line yet")
+        XCTAssertEqual(try read("one\ntwo\nthree\n"), "+three\n")
+        XCTAssertEqual(try read("one\ntwo\nthree\n"), "+")
+        XCTAssertEqual(try read("one\nTWO\nthree\nfour\n"), "one\nTWO\nthree\nfour\n", "another file")
+        XCTAssertEqual(try read("one\n"), "one\n")
+        let long = String(repeating: "x", count: 1000) + "\n"
+        XCTAssertEqual(try read("one\n" + long), "+" + long)
+        XCTAssertEqual(try read("one\n" + long + "two\n"), "+two\n")
+    }
+
+    func testCompactNumbers() {
+        XCTAssertEqual([0, 950, 1000, 12_300, 999_949, 999_950, 4_500_000, 999_950_000, 1_250_000_000].map(Fmt.compact),
+                       ["0", "950", "1.0K", "12.3K", "999.9K", "1.0M", "4.5M", "1.00B", "1.25B"])
+    }
+
+    func testTimesInWords() {
+        for time in [0, 60, 14 * 60, 3600, 2 * 3600 + 5 * 60, 26 * 3600, 48 * 3600] as [TimeInterval] {
+            XCTAssertFalse(Fmt.spoken(Fmt.duration(time)).contains("0"), Fmt.duration(time))
+        }
+        XCTAssertEqual(["<1m", "1m", "14m", "1h 00m", "2h 05m", "1d 02h", "3d", "now", "2h ago"].map(Fmt.spoken),
+                       ["less than a minute", "1 minute", "14 minutes", "1 hour", "2 hours 5 minutes", "1 day 2 hours", "3 days", "now", "2 hours ago"])
+    }
+
+    // MARK: What's worth a line
+
+    func testTroubleIsToldOnceItLasts() {
+        let start = utc("2026-01-02T10:00:00Z")
+        func failing(at seconds: [TimeInterval]) -> Trouble? { seconds.reduce(nil) { Trouble("Offline \(Int($1))", after: $0, now: start + $1) } }
+        XCTAssertNil(failing(at: [0])?.line)
+        XCTAssertNil(failing(at: [0, 300, 599])?.line)
+        XCTAssertEqual(failing(at: [0, 300, 600])?.line, "Offline 600")
+        // The first try in the morning, when the last one was in the evening.
+        XCTAssertNil(failing(at: [0, 300, 9 * 3600])?.line)
+        XCTAssertNil(failing(at: [0, 300, 9 * 3600, 9 * 3600 + 60])?.line)
+        // What needs the user, and what they asked for. It then stays until it works.
+        let asked = Trouble("Key rejected", atOnce: true, after: nil, now: start)
+        XCTAssertEqual(asked.line, "Key rejected")
+        XCTAssertEqual(Trouble("Offline", after: asked, now: start + 60).line, "Offline")
+    }
+
+    // MARK: Costs
+
     func testOpenAICost() {
         let day = #""start_time":1767312000"#
         let rows = OpenAICost.rows(

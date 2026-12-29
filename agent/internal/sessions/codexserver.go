@@ -23,9 +23,26 @@ const idle = "idle"
 // only asks for the state of sessions, and never loads, continues or answers one. The server's first client gives its requests
 // to OpenAI their name, so ask only for sessions that Codex itself has there.
 func codexStates(root string, mine []string) map[string]string {
-	if len(mine) == 0 {
+	var s codexServer
+	return s.states(root, mine)
+}
+
+// codexServer is left alone for a while after it didn't answer: it holds up the look at every tool's sessions.
+type codexServer struct{ silentSince time.Time }
+
+func (c *codexServer) states(root string, mine []string) map[string]string {
+	if len(mine) == 0 || time.Since(c.silentSince).Abs() < 30*time.Second {
 		return nil
 	}
+	asked := time.Now()
+	found := askCodex(root, mine)
+	if len(found) == 0 && time.Since(asked) > 500*time.Millisecond {
+		c.silentSince = time.Now()
+	}
+	return found
+}
+
+func askCodex(root string, mine []string) map[string]string {
 	server := dialCodex(root)
 	if server == nil {
 		return nil

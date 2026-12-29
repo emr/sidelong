@@ -107,10 +107,8 @@ final class AlertCenter: NSObject, ObservableObject, UNUserNotificationCenterDel
         }
         .store(in: &subscriptions)
         // The modules say so just before something changes.
-        modules.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] in
-            MainActor.assumeIsolated { self?.update() }
-        }
-        .store(in: &subscriptions)
+        let soon = OncePerTurn { [weak self] in self?.update() }
+        modules.objectWillChange.sink { MainActor.assumeIsolated { soon() } }.store(in: &subscriptions)
         // What waits because its app was in front needn't wait any longer.
         NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)
             .receive(on: DispatchQueue.main).sink { [weak self] _ in

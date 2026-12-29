@@ -5,8 +5,9 @@ enum Fmt {
     static func compact(_ n: Int) -> String {
         let d = Double(n)
         switch d {
-        case 1e9...: return String(format: "%.2fB", d / 1e9)
-        case 1e6...: return String(format: "%.1fM", d / 1e6)
+        // What would round up to a thousand already gets the next letter.
+        case 999.95e6...: return String(format: "%.2fB", d / 1e9)
+        case 999.95e3...: return String(format: "%.1fM", d / 1e6)
         case 1e3...: return String(format: "%.1fK", d / 1e3)
         default: return "\(n)"
         }
@@ -29,6 +30,15 @@ enum Fmt {
         if m < 1 { return "<1m" }
         if m >= 1440 { return String(format: "%dd %02dh", m / 1440, (m % 1440) / 60) }
         return m >= 60 ? String(format: "%dh %02dm", m / 60, m % 60) : "\(m)m"
+    }
+
+    /// Any of these times in words, for VoiceOver, which would read the letters: "2h 05m" is "2 hours 5 minutes".
+    static func spoken(_ time: String) -> String {
+        if time == "<1m" { return "less than a minute" }
+        return time.split(separator: " ").compactMap { part in
+            guard let unit = part.last.flatMap({ ["m": "minute", "h": "hour", "d": "day"][$0] }), let n = Int(part.dropLast()) else { return String(part) }
+            return n == 0 ? nil : "\(n) \(unit)\(n == 1 ? "" : "s")"
+        }.joined(separator: " ")
     }
 }
 

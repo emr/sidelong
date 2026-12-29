@@ -18,7 +18,7 @@ func copilot(root string) reader {
 		read: func(file string) ([]transcript, bool) {
 			head, tail, ok := ends(file, 64<<10, 256<<10)
 			if !ok {
-				return nil, true
+				return nil, false
 			}
 			t := transcript{id: filepath.Base(filepath.Dir(file))}
 			lines(head, func(o object) { t.cwd = first(o.obj("data").obj("context").str("cwd"), t.cwd) }, `"session.start"`)

@@ -2,7 +2,6 @@ package sessions
 
 import (
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 )
@@ -10,6 +9,11 @@ import (
 // antigravity, in a terminal: ~/.gemini/antigravity-cli/conversations/<session>.db, with a protocol buffer for each step.
 // conversation_summaries.db next to that folder has the titles. Older sessions are encrypted (.pb), so they don't show.
 func antigravity(root string) reader {
+	type summary struct {
+		title      string
+		isSubagent bool
+	}
+	var last lastAnswers[summary]
 	return reader{tool: "antigravity", commands: []string{"agy"}, servers: []string{"server"}, companions: writeAheadLog,
 		files: glob(root, "conversations", "*.db"),
 		read: func(file string) ([]transcript, bool) {
@@ -59,24 +63,32 @@ func antigravity(root string) reader {
 			if len(all) == 0 || !exists(summaries) {
 				return all
 			}
+			found := map[string]summary{}
 			db := openDatabase(summaries)
-			if db == nil {
-				return all
+			if db != nil {
+				these, ids := among(all)
+				rows := db.query(`SELECT conversation_id AS id, title, parent_conversation_id AS parent FROM conversation_summaries
+					WHERE conversation_id `+these, ids...)
+				for _, row := range rows {
+					found[row.str("id")] = summary{row.str("title"), row.str("parent") != ""}
+				}
+				db.close()
 			}
-			defer db.close()
-			these, ids := among(all)
-			rows := db.query(`SELECT conversation_id AS id, title, parent_conversation_id AS parent FROM conversation_summaries
-				WHERE conversation_id `+these, ids...)
-			for _, row := range rows {
-				i := slices.IndexFunc(all, func(t transcript) bool { return t.id == row.str("id") })
-				if i < 0 {
+			isComplete := db != nil && !db.failed
+			found = last.filled(found, isComplete)
+			var kept []transcript
+			for _, t := range all {
+				// While it can't be read, one that wasn't there before may be a subagent's.
+				about, ok := found[t.id]
+				if !ok && !isComplete || about.isSubagent {
 					continue
 				}
-				if all[i].title = row.str("title"); row.str("parent") != "" {
-					all = slices.Delete(all, i, i+1)
+				if ok {
+					t.title = about.title
 				}
+				kept = append(kept, t)
 			}
-			return all
+			return kept
 		}}
 }
 

@@ -19,7 +19,7 @@ struct NotificationSettings: View {
                 Toggle("Also when long work is done", isOn: $alerts.showsNews)
                 if !alerts.sources.isEmpty {
                     // One line, however many there are.
-                    Menu("Notify about") {
+                    Menu("Notify About") {
                         ForEach(alerts.sources) { source in
                             Picker(source.name, selection: Binding { alerts.choice(for: source) } set: { alerts.choose($0, for: source) }) {
                                 ForEach(AlertCenter.Choice.allCases.filter { source.isToldElsewhere || $0 != .unlessTold }, id: \.self) { Text($0.name).tag($0) }

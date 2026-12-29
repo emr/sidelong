@@ -51,6 +51,11 @@ extension View {
     }
 }
 
+extension Text {
+    /// A time of `Fmt`, which VoiceOver says in words.
+    init(time: String) { self = Text(time).accessibilityLabel(Fmt.spoken(time)) }
+}
+
 /// A problem that needs a line of its own.
 struct ProblemLine: View {
     let text: String
@@ -137,6 +142,8 @@ struct PillLabel: View {
     var body: some View {
         Text(title).fontWeight(.semibold).lineLimit(1).foregroundStyle(isMain ? Theme.selectedInk : Theme.ink)
             .padding(.horizontal, 14).frame(minHeight: 34)
-            .background(Capsule().fill(isMain ? Theme.selected : Theme.control)).contentShape(Capsule())
+            .background(Capsule().fill(isMain ? Theme.selected : Theme.control))
+            // 44 pt for a finger, more than it shows.
+            .padding(.vertical, 5).contentShape(Rectangle()).padding(.vertical, -5)
     }
 }

@@ -92,7 +92,7 @@ struct CardButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 17, weight: .semibold)).lineLimit(1)
+            .font(.system(size: 17, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 10)
             .foregroundStyle(isOnAttention ? (isMain ? Theme.attention : Theme.attentionInk) : isMain ? Theme.selectedInk : Theme.ink)
             .frame(maxWidth: .infinity, minHeight: 50)
             .background(Capsule().fill(isOnAttention ? Theme.attentionInk.opacity(isMain ? 1 : 0.14) : isMain ? Theme.selected : Theme.control))

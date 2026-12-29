@@ -7,6 +7,8 @@ struct AntigravityTranscripts: TranscriptReader {
     let commands: Set<String> = ["agy"]
     let servers: Set<String> = ["server"]
     var root = AgentFiles.home.appendingPathComponent(".gemini/antigravity-cli")
+    private struct Summary { let title: String?, isSubagent: Bool }
+    private let lastSummaries = LastAnswers<Summary>()
 
     func files() -> [URL] { AgentFiles.inside(root.appendingPathComponent("conversations")).filter { $0.pathExtension == "db" } }
 
@@ -71,16 +73,22 @@ struct AntigravityTranscripts: TranscriptReader {
 
     /// The titles, and which are of subagents.
     func complete(_ transcripts: [Transcript]) -> [Transcript] {
-        guard !transcripts.isEmpty, let db = SQLiteFile(root.appendingPathComponent("conversation_summaries.db")) else { return transcripts }
-        let rows = db.query("""
+        let file = root.appendingPathComponent("conversation_summaries.db")
+        guard !transcripts.isEmpty, AgentFiles.exists(file) else { return transcripts }
+        let db = SQLiteFile(file)
+        let rows = db?.query("""
             SELECT conversation_id AS id, title, parent_conversation_id AS parent FROM conversation_summaries
             WHERE conversation_id IN (\(transcripts.map { _ in "?" }.joined(separator: ",")))
             """, transcripts.map(\.id)) ?? []
+        let isComplete = db?.failed == false
+        let found = rows.compactMap { row in row.string("id").map { ($0, Summary(title: row.string("title"), isSubagent: row.string("parent") != nil)) } }
+        let summaries = lastSummaries.filled(Dictionary(found) { a, _ in a }, isComplete: isComplete)
         return transcripts.compactMap { t in
-            guard let row = rows.first(where: { $0.string("id") == t.id }) else { return t }
-            guard row.string("parent") == nil else { return nil }
+            // While it can't be read, one that wasn't there before may be a subagent's.
+            guard let about = summaries[t.id] else { return isComplete ? t : nil }
+            guard !about.isSubagent else { return nil }
             var t = t
-            t.title = row.string("title")
+            t.title = about.title
             return t
         }
     }

@@ -44,9 +44,9 @@ struct LimitPace {
     /// Until it runs out, if that's before the reset.
     var timeLeft: String? { runsOut.map { Fmt.duration($0.timeIntervalSince(now)) } }
 
-    /// Clock time, with the weekday when the window spans days.
-    func time(_ d: Date) -> String {
-        spansDays ? d.formatted(.dateTime.weekday(.abbreviated).hour().minute())
-            : d.formatted(date: .omitted, time: .shortened)
+    /// Clock time, with the weekday when the window spans days, or the date when there's more than one such weekday until then.
+    func time(_ d: Date, _ style: Date.FormatStyle = .dateTime) -> String {
+        if d.timeIntervalSince(now) > 6 * 86400 { return d.formatted(style.month(.abbreviated).day().hour().minute()) }
+        return d.formatted(spansDays ? style.weekday(.abbreviated).hour().minute() : style.hour().minute())
     }
 }

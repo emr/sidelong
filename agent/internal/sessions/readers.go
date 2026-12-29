@@ -82,7 +82,7 @@ func gemini(root string) reader {
 		read: func(file string) ([]transcript, bool) {
 			head, tail, ok := ends(file, 64<<10, 512<<10)
 			if !ok {
-				return nil, true
+				return nil, false
 			}
 			t := transcript{}
 			lines(head, func(o object) { t.id = first(t.id, o.str("sessionId")) }, `"sessionId"`)
@@ -115,7 +115,7 @@ func gemini(root string) reader {
 
 // qwen: ~/.qwen/projects/<escaped folder>/chats/*.jsonl.
 func qwen(root string) reader {
-	return reader{tool: "qwen-code", commands: []string{"qwen", "qwen-code"},
+	return reader{tool: "qwen-code", commands: []string{"qwen", "qwen-code", "qwen-aot"},
 		files: func() []string {
 			return walk(root, func(p string) bool {
 				return filepath.Ext(p) == ".jsonl" && strings.Contains(filepath.ToSlash(p), "/chats/")
@@ -124,7 +124,7 @@ func qwen(root string) reader {
 		read: func(file string) ([]transcript, bool) {
 			_, tail, ok := ends(file, 0, 512<<10)
 			if !ok {
-				return nil, true
+				return nil, false
 			}
 			t := transcript{id: strings.TrimSuffix(filepath.Base(file), ".jsonl")}
 			lines(tail, func(o object) {
@@ -169,7 +169,7 @@ func droid(root string) reader {
 		read: func(file string) ([]transcript, bool) {
 			head, tail, ok := ends(file, 64<<10, 256<<10)
 			if !ok {
-				return nil, true
+				return nil, false
 			}
 			t := transcript{id: strings.TrimSuffix(filepath.Base(file), ".jsonl")}
 			lines(head, func(o object) { t.cwd, t.title = first(o.str("cwd"), t.cwd), o.str("title") }, `"session_start"`)
@@ -216,7 +216,7 @@ func amp(root string) reader {
 		read: func(file string) ([]transcript, bool) {
 			thread := readObject(file)
 			if thread == nil {
-				return nil, true
+				return nil, false // it's being written
 			}
 			t := transcript{id: first(thread.str("id"), filepath.Base(file)), title: thread.str("title")}
 			if trees := thread.obj("env").obj("initial").objs("trees"); len(trees) > 0 {
@@ -252,7 +252,10 @@ func amp(root string) reader {
 func kimi(root string) reader {
 	wire := turnLog{markers: []string{`"turn.prompt"`, `"turn.ended"`}, begins: func(o object) bool { return o.str("type") == "turn.prompt" },
 		ends: func(o object) bool { return o.str("type") == "turn.ended" }}
-	return reader{tool: "kimi-code", commands: []string{"kimi", "kimi-code"},
+	session := func(file string) string { return filepath.Dir(filepath.Dir(filepath.Dir(file))) }
+	// The title comes from the service, after the log's last line.
+	state := func(file string) []string { return []string{filepath.Join(session(file), "state.json")} }
+	return reader{tool: "kimi-code", commands: []string{"kimi", "kimi-code"}, companions: state,
 		files: func() []string {
 			return walk(filepath.Join(root, "sessions"), func(p string) bool {
 				return filepath.Base(p) == "wire.jsonl" && filepath.Base(filepath.Dir(p)) == "main"
@@ -261,11 +264,13 @@ func kimi(root string) reader {
 		read: func(file string) ([]transcript, bool) {
 			before, tail, _, ok := wire.end(file)
 			if !ok {
-				return nil, true
+				return nil, false
 			}
-			session := filepath.Dir(filepath.Dir(filepath.Dir(file)))
-			state := readObject(filepath.Join(session, "state.json"))
-			t := transcript{id: filepath.Base(session), cwd: first(state.str("workDir"), state.str("cwd")), title: state.str("title")}
+			state, ok := about(state(file)[0])
+			if !ok {
+				return nil, false
+			}
+			t := transcript{id: filepath.Base(session(file)), cwd: first(state.str("workDir"), state.str("cwd")), title: state.str("title")}
 			logsEnds := false
 			read := func(o object) {
 				at := o.time("time")
@@ -331,8 +336,10 @@ func goose(root string) reader {
 				return nil, false
 			}
 			defer db.close()
-			all := db.query("SELECT * FROM sessions ORDER BY updated_at DESC LIMIT 10")
-			for _, s := range all {
+			all := db.query("SELECT * FROM sessions ORDER BY updated_at DESC LIMIT 60")
+			// Those that it delegated something to are part of another one. Older versions don't have them.
+			all = slices.DeleteFunc(all, func(s object) bool { return s.str("session_type") == "sub_agent" })
+			for _, s := range all[:min(20, len(all))] {
 				t := transcript{id: s.str("id"), cwd: s.str("working_dir"), title: first(s.str("description"), s.str("name"))}
 				messages := db.query(`SELECT role, content_json, created_timestamp FROM messages WHERE session_id = ?
 					ORDER BY created_timestamp DESC, id DESC LIMIT 10`, t.id)

@@ -80,15 +80,49 @@ final class SessionWindowTests: XCTestCase {
             return RuntimeSession(id: "a", source: source, agent: "tmp", title: nil, state: .needsYou, folder: nil,
                                   local: source == .local ? local : nil, url: url)
         }
-        XCTAssertTrue(SessionWindow.isKnown(for: session(.local, pid: 1)))
-        XCTAssertFalse(SessionWindow.isKnown(for: session(.local)))
-        XCTAssertTrue(SessionWindow.isKnown(for: session(.orca)))
+        let terminal = SessionWindow.App(path: "/System/Applications/Utilities/Terminal.app", id: "com.apple.Terminal")
+        let inTerminal = ["/bin/zsh", terminal.path + "/Contents/MacOS/Terminal"]
+        func isKnown(_ s: RuntimeSession, windowed: [SessionWindow.App]? = nil) -> Bool { SessionWindow.isKnown(for: s, windowed: windowed ?? [terminal]) }
+        XCTAssertFalse(isKnown(session(.local)))
+        var mine = session(.local, pid: 1)
+        XCTAssertFalse(isKnown(mine), "detached, or over ssh")
+        mine.local?.ancestors = inTerminal
+        XCTAssertTrue(isKnown(mine))
+        XCTAssertFalse(isKnown(mine, windowed: []), "the terminal has quit")
+        mine.local?.ancestors = ["/bin/zsh", "/opt/homebrew/bin/tmux"]
+        XCTAssertFalse(isKnown(mine), "nobody looks at that tmux")
+        mine.local?.viewers = inTerminal
+        XCTAssertTrue(isKnown(mine))
+        mine.local?.viewers = []
+        mine.local?.isNested = true
+        XCTAssertTrue(isKnown(mine), "another session started it")
+        XCTAssertTrue(isKnown(session(.orca)))
         var inCursor = session(.local)
         inCursor.local?.entrypoint = CursorTranscripts.app
-        XCTAssertTrue(SessionWindow.isKnown(for: inCursor))
+        XCTAssertTrue(isKnown(inCursor))
         inCursor.local?.isElsewhere = true
-        XCTAssertFalse(SessionWindow.isKnown(for: inCursor), "it's in the Cursor of another computer")
-        XCTAssertFalse(SessionWindow.isKnown(for: session(.claudeProjects)))
-        XCTAssertTrue(SessionWindow.isKnown(for: session(.claudeProjects, url: URL(string: "https://claude.ai/code"))))
+        XCTAssertFalse(isKnown(inCursor), "it's in the Cursor of another computer")
+        XCTAssertFalse(isKnown(session(.claudeProjects)))
+        XCTAssertTrue(isKnown(session(.claudeProjects, url: URL(string: "https://claude.ai/code"))))
+    }
+
+    /// The server of tmux has no app above it, but the terminal in which someone looks at it is known.
+    func testWhereTmuxShows() {
+        func process(_ id: Int32, in parent: Int32? = nil, _ name: String, _ start: Double = 0) -> ProcessTable.Process {
+            .init(pid: 2_000_000 + id, ppid: parent.map { 2_000_000 + $0 } ?? 1, start: Date(timeIntervalSince1970: start), comm: name)
+        }
+        let table = ProcessTable([process(1, "tmux"), process(2, in: 1, "zsh"), process(3, in: 2, "claude"),
+                                  process(4, "/Applications/Old.app/Contents/MacOS/Old"), process(5, in: 4, "tmux", 10),
+                                  process(6, "/Applications/Warp.app/Contents/MacOS/Warp"), process(7, in: 6, "fish", 10), process(8, in: 7, "tmux", 20)])
+        let above = table.ancestors(of: 2_000_003).found
+        XCTAssertEqual(above.map(\.path), ["zsh", "tmux"])
+        XCTAssertEqual(table.viewers(of: above).count, 0, "two clients: which one shows it isn't known")
+        let one = ProcessTable([process(1, "tmux"), process(2, in: 1, "zsh"), process(3, in: 2, "claude"),
+                                process(6, "/Applications/Warp.app/Contents/MacOS/Warp"), process(7, in: 6, "fish", 10), process(8, in: 7, "tmux", 20)])
+        XCTAssertEqual(one.viewers(of: above).map(\.path), ["fish", "/Applications/Warp.app/Contents/MacOS/Warp"], "in its client")
+        XCTAssertEqual(table.viewers(of: table.ancestors(of: 2_000_007).found).count, 0, "it isn't in tmux")
+        XCTAssertEqual(ProcessTable([process(1, "tmux"), process(2, in: 1, "zsh")]).viewers(of: above).count, 0, "nobody is connected")
+        XCTAssertFalse(table.isKnown, "this test itself isn't among them")
+        XCTAssertTrue(ProcessTable().isKnown)
     }
 }

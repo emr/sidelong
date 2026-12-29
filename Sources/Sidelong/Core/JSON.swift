@@ -21,6 +21,26 @@ extension Dictionary where Key == String, Value == Any {
     func date(_ key: String) -> Date? { Timestamp.parse(self[key]) }
 }
 
+/// The entries of a list that another program made. One that isn't as expected is left out, so it doesn't take the others along,
+/// unless that's all there is.
+struct Lossy<Entry: Decodable>: Decodable {
+    let entries: [Entry]
+
+    init(from decoder: Decoder) throws {
+        var list = try decoder.unkeyedContainer(), entries: [Entry] = [], failure: Error?
+        while !list.isAtEnd {
+            do { entries.append(try list.decode(Entry.self)) } catch {
+                failure = error
+                _ = try list.decode(Skipped.self)      // it would be at the same one again
+            }
+        }
+        if entries.isEmpty, let failure { throw failure }
+        self.entries = entries
+    }
+
+    private struct Skipped: Decodable { init(from decoder: Decoder) {} }
+}
+
 enum JSONFile {
     static func object(_ url: URL) -> JSONObject? { (try? Data(contentsOf: url)).flatMap(object) }
     static func object(_ data: Data) -> JSONObject? { (try? JSONSerialization.jsonObject(with: data)) as? JSONObject }
@@ -34,14 +54,18 @@ enum JSONFile {
     }
 
     static func lines(_ data: Data, containing markers: [String] = [], _ body: (JSONObject) -> Void) {
-        let markers = markers.map { Data($0.utf8) }
-        var start = data.startIndex
-        while start < data.endIndex {
-            let end = data[start...].firstIndex(of: 0x0A) ?? data.endIndex
-            let line = data[start..<end]
-            start = end + 1
-            guard !line.isEmpty, markers.isEmpty || markers.contains(where: { line.range(of: $0) != nil }) else { continue }
-            autoreleasing { if let o = object(line) { body(o) } }
+        let markers = markers.map { Array($0.utf8) }
+        // With the system's own searches, because logs can have hundreds of megabytes.
+        data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+            guard var line = bytes.baseAddress else { return }
+            var left = bytes.count
+            while left > 0 {
+                let length = memchr(line, 0x0A, left).map { UnsafeRawPointer($0) - line } ?? left
+                defer { line += min(length + 1, left); left -= length + 1 }
+                guard length > 0, markers.isEmpty || markers.contains(where: { memmem(line, length, $0, $0.count) != nil }) else { continue }
+                let one = Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: line), count: length, deallocator: .none)
+                autoreleasing { if let o = object(one) { body(o) } }
+            }
         }
     }
 
@@ -78,6 +102,43 @@ enum JSONFile {
         #else
         body()
         #endif
+    }
+}
+
+/// A file that grows by whole lines, such as a log. Each reading goes on where the last one ended.
+struct GrowingFile: Sendable {
+    /// Where the last whole line that was read ends, and the bytes before that: with others there it's another file.
+    private var end = 0, mark = Data()
+
+    init() {}
+    /// `lines` were read already, from `start` on.
+    init(after lines: Data, from start: Int) { note(lines, at: start) }
+
+    /// What's new in it (`isMore`), or all of it: the first time, and when another file has taken its place. Nil when it can't be
+    /// read.
+    mutating func read(_ url: URL) -> (lines: Data, isMore: Bool)? {
+        if let new = more(of: url) { return (new, true) }
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
+        self = GrowingFile(after: data, from: 0)
+        return (data, false)
+    }
+
+    /// Only what's new in it. Nil when nothing was read before, or another file has taken its place.
+    mutating func more(of url: URL) -> Data? {
+        guard end > 0, let file = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? file.close() }
+        let from = end - mark.count
+        guard (try? file.seek(toOffset: UInt64(from))) != nil, let data = try? file.readToEnd(), data.starts(with: mark) else { return nil }
+        let new = data.dropFirst(mark.count)
+        note(data, at: from)
+        return new
+    }
+
+    /// A line that's still being written is read again.
+    private mutating func note(_ data: Data, at start: Int) {
+        guard let last = data.lastIndex(of: 0x0A) else { return }
+        end = start + (last - data.startIndex) + 1
+        mark = Data(data[...last].suffix(64))
     }
 }
 

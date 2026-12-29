@@ -27,6 +27,8 @@ protocol MonitorModule: AnyObject {
     var symbol: String { get }
     /// Short status for the menu-bar title, e.g. "12% · 40%". Nil shows nothing.
     var menuBarText: String? { get }
+    /// What that means, for the icon's tooltip and VoiceOver: "Claude 5h 12%, Claude week 40%".
+    var menuBarHint: String? { get }
 
     /// Fires before anything the shell reads (`cards`, `menuBarText`) changes, so the dashboard and the menu bar stay
     /// current. Provided automatically when the module is itself an ObservableObject.
@@ -45,6 +47,8 @@ protocol MonitorModule: AnyObject {
     var isLoading: Bool { get }
     /// What stays at the bottom of the screen, where it's easiest to reach, while the cards scroll.
     func makeDock() -> AnyView?
+    /// The user is in the middle of something that sends them to other windows. Meanwhile the side panel stays open.
+    var isInSetup: Bool { get }
     /// The module's own settings, under its switch behind the settings button.
     func makeSettings() -> AnyView?
     /// What the user should know right now, for notifications: usually what the cards in front are about.
@@ -72,12 +76,14 @@ protocol MonitorModule: AnyObject {
 
 extension MonitorModule {
     var menuBarText: String? { nil }
+    var menuBarHint: String? { menuBarText }
     var cards: [BoardCard] { [] }
     var hiddenCount: Int { 0 }
     func showHidden() -> Undo? { nil }
     var work: WorkLog { WorkLog() }
     var isLoading: Bool { false }
     func makeDock() -> AnyView? { nil }
+    var isInSetup: Bool { cards.contains { $0.rank == .setup } }
     func makeSettings() -> AnyView? { nil }
     var alerts: [ModuleAlert] { [] }
     var alertSources: [ModuleAlert.Source] { [] }

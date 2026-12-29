@@ -9,15 +9,17 @@ extension APICostModule {
         return [BoardCard(id: id, rank: .facts, swipe: .hide(news: Set(problems))) { isOpen, _ in AnyView(APICostCard(module: self, problems: problems, isOpen: isOpen)) }]
     }
 
-    /// The last 31 days, which are UTC. The list of this month's models names the colors, so others are gray.
-    fileprivate var days: [DayBar] {
-        let named = Set(byModel.map(\.model))
-        return DayBar.last(31, in: .utc, daily.map { r in
-            (r.day, BarPart(value: r.usd, color: named.contains(r.model) ? color(r.model) : .gray))
+    /// The last 31 days, which are UTC. Opened, there's a list of this month's models that names their colors; others are gray. Closed,
+    /// the month that the number is about stands out.
+    fileprivate func days(isOpen: Bool) -> [DayBar] {
+        let named = Set(totals.byModel.map(\.model)), month = Calendar.utc.dateInterval(of: .month, for: Date())?.start ?? .distantPast
+        return DayBar.last(31, in: .utc, totals.daily.map { r in
+            let inList = named.contains(r.model) ? color(r.model) : Theme.unnamed
+            return (r.day, BarPart(value: r.usd, color: isOpen ? inList : r.day >= month ? Theme.data : Theme.dataPast))
         })
     }
 
-    fileprivate func color(_ model: String) -> Color { Theme.series(model, in: modelOrder) }
+    fileprivate func color(_ model: String) -> Color { Theme.series(model, in: totals.modelOrder) }
 }
 
 /// Cost by day, and what went wrong. Opened, the models it was for.
@@ -29,12 +31,14 @@ private struct APICostCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if module.lastUpdated != nil {
-                TotalsCard(today: .init(title: "API cost today", value: APICostModule.usd(module.today.usd)), days: module.days,
-                           others: [.init(title: "7 days", value: APICostModule.usd(module.week.usd)), .init(title: "Month", value: APICostModule.usd(module.month.usd))],
+                // Today's comes hours later, or tomorrow, so it isn't the number that stands out.
+                let totals = module.totals, today = Total(title: "Today", value: APICostModule.usd(totals.today.usd))
+                TotalsCard(main: .init(title: "API cost this month", value: APICostModule.usd(totals.month.usd)), days: module.days(isOpen: isOpen),
+                           others: [.init(title: "7 days", value: APICostModule.usd(totals.week.usd))] + (module.knowsToday ? [today] : []),
                            isOpen: isOpen) {
-                    ForEach(module.byModel) { m in
+                    ForEach(totals.byModel) { m in
                         ShareRow(name: m.model, color: module.color(m.model), text: APICostModule.usd(m.period.usd), value: m.period.usd,
-                                 most: module.byModel.first?.period.usd ?? 0)
+                                 most: totals.byModel.first?.period.usd ?? 0)
                     }
                 }
             }
@@ -52,7 +56,7 @@ struct APICostSettings: View {
 
     var body: some View {
         ForEach(module.services) { s in
-            if s.hasKey == true { connected(s) } else if s.hasKey == false { KeyEntry(module: module, state: s) }
+            if s.hasKey == true, module.entry?.service != s.id { connected(s) } else if s.hasKey != nil { KeyEntry(module: module, service: s.service) }
         }
     }
 
@@ -66,10 +70,12 @@ struct APICostSettings: View {
                     if let u = s.updated { Text("Updated \(u.formatted(date: .omitted, time: .shortened))") }
                     Text("Days are UTC; recent days may still grow")
                     Button("Open Usage Page") { NSWorkspace.shared.open(s.service.usagePage) }
+                    Button("Replace Key…") { module.enterKey(for: s.service) }
                     Button("Remove Key") { module.removeKey(of: s.service) }
                 }
             }
             if let e = s.error { ProblemLine(text: e) }
+            if s.isRefused { Button("Replace Key…") { module.enterKey(for: s.service) } }
         }
     }
 }
@@ -77,20 +83,18 @@ struct APICostSettings: View {
 /// One line until the user wants to connect the service.
 private struct KeyEntry: View {
     @ObservedObject var module: APICostModule
-    let state: APICostModule.ServiceState
+    let service: any CostService
     @State private var key = ""
-    @State private var isOpen = false
-
-    private var service: any CostService { state.service }
 
     var body: some View {
+        let entry = module.entry.flatMap { $0.service == service.id ? $0 : nil }
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(service.name)
                 Spacer()
-                Button(isOpen ? "Cancel" : "Connect…") { isOpen.toggle(); key = "" }
+                Button(entry == nil ? "Connect…" : "Cancel") { module.enterKey(for: entry == nil ? service : nil); key = "" }
             }
-            if isOpen {
+            if let entry {
                 HStack {
                     SecureField("\(service.keyName), \(service.keyPrefix)…", text: $key).textFieldStyle(.roundedBorder).onSubmit(save)
                     Button("Save", action: save).disabled(key.isEmpty)
@@ -98,10 +102,10 @@ private struct KeyEntry: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text("Kept in your Keychain and sent only to \(service.host).").foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
-                    Button("Create a Key") { NSWorkspace.shared.open(service.keyPage) }.buttonStyle(.link)
+                    Button("Create a Key") { module.openKeyPage(of: service) }.buttonStyle(.link)
                 }
                 .font(.boardSmall)
-                if let e = state.error { ProblemLine(text: e) }
+                if let problem = entry.problem { ProblemLine(text: problem) }
             }
         }
     }
@@ -116,9 +120,7 @@ struct APICostMenuItems: View {
     @ObservedObject var module: APICostModule
 
     var body: some View {
-        if module.isConnected, module.lastUpdated != nil {
-            Text("API this month: \(APICostModule.usd(module.month.usd))")
-            Text("API last 7 days: \(APICostModule.usd(module.week.usd))")
-        }
+        Text("This month: \(APICostModule.usd(module.totals.month.usd))")
+        Text("Last 7 days: \(APICostModule.usd(module.totals.week.usd))")
     }
 }

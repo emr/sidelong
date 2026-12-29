@@ -42,9 +42,7 @@ final class DisplaysModule: MonitorModule, ObservableObject {
                        store.$requests.map(\.isEmpty).removeDuplicates().map { _ in }.eraseToAnyPublisher()] {
             change.sink { [weak self] in self?.objectWillChange.send() }.store(in: &workspaceChanges)
         }
-        for change in [shared.objectWillChange, levels.objectWillChange, levels.keys.objectWillChange] {
-            change.sink { [weak self] in self?.objectWillChange.send() }.store(in: &workspaceChanges)
-        }
+        // The brightness and the older setup only change what their own views show, which observe them.
         store.$config.map { !$0.computers.isEmpty }.combineLatest(store.member.$main.map { $0 != nil }).map { $0 || $1 }
             .removeDuplicates().dropFirst().receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.workspaceTurned() }.store(in: &workspaceChanges)

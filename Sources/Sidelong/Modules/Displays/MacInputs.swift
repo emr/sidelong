@@ -19,8 +19,25 @@ final class MacInputs {
         }
     }
 
-    /// A Logitech device is here, but macOS doesn't let Sidelong talk to it.
-    var isBlocked: Bool { cannotAsk || cannotOpenReceiver || cannotSend && !InputMonitoring.isAllowed }
+    /// macOS doesn't let Sidelong talk to a Logitech device that's here, or hear the keyboards whose key presses count.
+    var isBlocked: Bool {
+        Self.isBlocked(cannotAsk: cannotAsk, cannotOpenReceiver: cannotOpenReceiver, cannotSend: cannotSend, watches: !watched.isEmpty,
+                       isAllowed: InputMonitoring.isAllowed)
+    }
+
+    static func isBlocked(cannotAsk: Bool, cannotOpenReceiver: Bool, cannotSend: Bool, watches: Bool, isAllowed: Bool) -> Bool {
+        cannotAsk || cannotOpenReceiver || (cannotSend || watches) && !isAllowed
+    }
+
+    /// Whether Input Monitoring was allowed when the devices were opened. macOS can take it away with an update, and once the user has
+    /// allowed it again, they're opened again.
+    private var openedAllowed = true
+
+    /// Called every second or so.
+    func noticePermission() {
+        guard manager != nil, !watched.isEmpty, !openedAllowed, InputMonitoring.isAllowed else { return }
+        restart()
+    }
     private var cannotAsk = false
     private var cannotSend = false
     private var cannotOpenReceiver = false
@@ -110,6 +127,7 @@ final class MacInputs {
             }
         }, context)
         IOHIDManagerScheduleWithRunLoop(m, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
+        openedAllowed = InputMonitoring.isAllowed
         if !watched.isEmpty {
             IOHIDManagerRegisterInputValueCallback(m, { context, _, _, value in
                 MacInputs.with(context) { $0.received(value) }

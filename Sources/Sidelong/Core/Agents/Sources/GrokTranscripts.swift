@@ -19,14 +19,13 @@ struct GrokTranscripts: TranscriptReader {
     func files() -> [URL] { Self.logs(in: root) + AgentHostChats.files([root.appendingPathComponent("agent-host")]) }
 
     func companions(of file: URL) -> [URL] {
-        file.pathExtension == "sqlite" ? AgentHostChats.companions(of: file) : [file.deletingLastPathComponent().appendingPathComponent("events.jsonl")]
+        file.pathExtension == "sqlite" ? AgentHostChats.companions(of: file) : ["events.jsonl", "summary.json"].map(file.deletingLastPathComponent().appendingPathComponent)
     }
 
     func read(_ file: URL) -> [Transcript]? {
         if file.pathExtension == "sqlite" { return AgentHostChats.read(file) }
-        let folder = file.deletingLastPathComponent()
-        let summary = JSONFile.object(folder.appendingPathComponent("summary.json")) ?? [:]
-        guard let ends = JSONFile.ends(file, head: 0, tail: 256 << 10) else { return [] }
+        let folder = file.deletingLastPathComponent(), companions = companions(of: file)
+        guard let summary = Self.about(companions[1]), let ends = JSONFile.ends(file, head: 0, tail: 256 << 10) else { return nil }
         var t = Transcript(id: summary.object("info")?.string("id") ?? folder.lastPathComponent)
         t.cwd = Self.cwd(of: folder, summary)
         t.title = summary.string("generated_title") ?? summary.string("session_summary")
@@ -57,7 +56,7 @@ struct GrokTranscripts: TranscriptReader {
             }
         }
         // It writes down a call right before it asks for it, and the next one after the answer.
-        if t.turnOver == false, t.asked.isEmpty, let since = approval(in: companions(of: file)[0]) { t.ask(t.pending.last?.id, .approval, nil, at: since) }
+        if t.turnOver == false, t.asked.isEmpty, let since = approval(in: companions[0]) { t.ask(t.pending.last?.id, .approval, nil, at: since) }
         return [t]
     }
 

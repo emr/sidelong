@@ -27,7 +27,7 @@ private struct PastDay: View {
                 Text(day.name).font(.system(size: 18, weight: .medium)).foregroundStyle(isOpen ? Theme.ink : Theme.secondary)
                 Spacer(minLength: 4)
                 WaitedLabel(time: day.waited)
-                Text(Fmt.duration(day.worked)).foregroundStyle(Theme.secondary)
+                Text(time: Fmt.duration(day.worked)).foregroundStyle(Theme.secondary)
             }
             .font(.system(size: 15)).monospacedDigit().lineLimit(1)
             bars.frame(height: 34)

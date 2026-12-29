@@ -36,22 +36,23 @@ struct ClaudeLimits: LimitsClient {
 }
 
 extension ClaudeLimits {
-    /// The 5-hour window as the logs tell, for while the service's own numbers are missing. Nil when none is open.
-    static func estimate(from entries: [UsageEntry], now: Date) -> UsageLimit? {
-        guard let start = windowStart(entries, now: now) else { return nil }
+    /// The 5-hour window as the logs tell, for while the service's own numbers are missing. Nil when none is open. `times` are those
+    /// of all requests, in order.
+    static func estimate(from times: [Date], now: Date) -> UsageLimit? {
+        guard let start = windowStart(times, now: now) else { return nil }
         return UsageLimit(id: "session", tool: .claudeCode, label: UsageLimit.label(windowLength), windowStart: start,
-                          resetsAt: start.addingTimeInterval(windowLength), isEstimated: true)
+                          resetsAt: start.addingTimeInterval(windowLength), updatedAt: start, isEstimated: true)
     }
 
     private static let windowLength: TimeInterval = 5 * 3600
 
-    /// Claude's session windows start at the hour of the first message after the last window, and last 5 hours. Entries
-    /// are sorted by time.
-    private static func windowStart(_ entries: [UsageEntry], now: Date) -> Date? {
+    /// Claude's session windows start at the hour of the first message after the last window, and last 5 hours.
+    private static func windowStart(_ times: [Date], now: Date) -> Date? {
+        let recent = now.addingTimeInterval(-2 * windowLength)
         var start: Date?
-        for e in entries where e.tool == .claudeCode && e.timestamp > now.addingTimeInterval(-2 * windowLength) {
-            if let s = start, e.timestamp < s.addingTimeInterval(windowLength) { continue }
-            start = Calendar.current.dateInterval(of: .hour, for: e.timestamp)?.start ?? e.timestamp
+        for t in times.suffix(from: times.lastIndex { $0 <= recent }.map { $0 + 1 } ?? 0) {
+            if let s = start, t < s.addingTimeInterval(windowLength) { continue }
+            start = Calendar.current.dateInterval(of: .hour, for: t)?.start ?? t
         }
         return start.flatMap { now < $0.addingTimeInterval(windowLength) ? $0 : nil }
     }

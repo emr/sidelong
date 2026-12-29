@@ -21,6 +21,4 @@ struct UsageEntry: Sendable, Equatable {
 struct LimitUsage: Equatable {
     var tokens = 0
     var requests = 0
-
-    mutating func add(_ e: UsageEntry) { tokens += e.totalTokens; requests += 1 }
 }
