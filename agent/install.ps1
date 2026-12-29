@@ -112,16 +112,17 @@ if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::
     Start-Sleep 1
     Remove-NetFirewallRule -Name 'sidelong-agent*' -ErrorAction SilentlyContinue
     Remove-ItemProperty 'HKLM:\$run' 'Sidelong agent' -ErrorAction SilentlyContinue
-    # The programs first: the installer trusts a settings' folder that's there with them.
-    Remove-Item "`$PSScriptRoot\sidelong-agent*.exe" -Force
-    if (Test-Path `$data) {
-        # As long as the file keep is there, no account can put a link in the folder's place. What comes after it leads nowhere else.
+    # As long as the file keep is there, no account can put a link in the folder's place, so only then are the files in it removed. The
+    # programs go before it, because the installer trusts a settings' folder that's there with them.
+    `$isOurs = (Test-Path "`$PSScriptRoot\sidelong-agentw.exe") -and (Test-Path "`$data\keep")
+    if (`$isOurs) {
         foreach (`$file in [IO.Directory]::GetFiles(`$data)) {
             if ((Split-Path -Leaf `$file) -ne 'keep') { [IO.File]::SetAttributes(`$file, 'Normal'); [IO.File]::Delete(`$file) }
         }
-        [IO.File]::Delete("`$data\keep")
-        [IO.Directory]::Delete(`$data)
     }
+    Remove-Item "`$PSScriptRoot\sidelong-agent*.exe" -Force
+    if (`$isOurs) { [IO.File]::Delete("`$data\keep") }
+    if (Test-Path `$data) { [IO.Directory]::Delete(`$data) }
     Remove-Item `$PSScriptRoot -Recurse -Force
 } elseif (`$args -contains 'again') {
     exit 1
