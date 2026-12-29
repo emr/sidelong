@@ -67,7 +67,9 @@ func (w *Watcher) refresh() {
 	w.mu.Lock()
 	if isBlind != w.wasBlind {
 		w.wasBlind = isBlind
-		w.settled = time.Now().Add(settleAtStart)
+		if until := time.Now().Add(settleAtStart); until.After(w.settled) {
+			w.settled = until
+		}
 	}
 	var unknown []Device
 	plugged := map[string]bool{}

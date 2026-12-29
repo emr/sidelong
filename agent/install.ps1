@@ -42,47 +42,56 @@
         Where-Object { $_ -and (Test-Path -LiteralPath $_) })
     $isForAll = Test-Path (Join-Path $shared 'sidelong-agentw.exe')
     if (-not $isForAll -and $profiles.Count -gt 1) {
-        $answer = Read-Host "This PC has $($profiles.Count) accounts. Install Sidelong's agent for all of them? Windows asks for an administrator. [Y/n]"
+        Write-Host "This PC has $($profiles.Count) accounts. Windows shows the keyboards, mice and monitors only to the one that's on the screen, so each needs the agent."
+        Write-Host 'If you install it for all of them, your Mac shows what the AI sessions of the account on the screen are about, and every account of this PC can change which Mac that is.'
+        $answer = Read-Host 'Install it for all accounts? Windows asks for an administrator. [Y/n]'
         $isForAll = $answer.Trim() -in '', 'y', 'yes'
     }
     $folder = if ($isForAll) { $shared } else { $own }
 
     $new = Join-Path $env:TEMP "sidelong-agent-$PID"
-    New-Item -ItemType Directory -Force $new | Out-Null
-    $ProgressPreference = 'SilentlyContinue'    # the progress bar makes downloads many times slower
-    foreach ($name in $names) {
-        $file = Join-Path $new "$name.exe"
-        if ($env:SIDELONG_AGENT) {              # a folder with ones you built yourself
-            Copy-Item (Join-Path $env:SIDELONG_AGENT "$name-windows-$arch.exe") $file -Force
-        } else {
-            Invoke-WebRequest -UseBasicParsing "https://github.com/emr/sidelong/releases/latest/download/$name-windows-$arch.exe" -OutFile $file
+    try {
+        New-Item -ItemType Directory -Force $new | Out-Null
+        $ProgressPreference = 'SilentlyContinue'    # the progress bar makes downloads many times slower
+        foreach ($name in $names) {
+            $file = Join-Path $new "$name.exe"
+            if ($env:SIDELONG_AGENT) {              # a folder with ones you built yourself
+                Copy-Item (Join-Path $env:SIDELONG_AGENT "$name-windows-$arch.exe") $file -Force
+            } else {
+                Invoke-WebRequest -UseBasicParsing "https://github.com/emr/sidelong/releases/latest/download/$name-windows-$arch.exe" -OutFile $file
+            }
         }
-    }
 
-    if ($isForAll) {
-        # This account's comes first.
-        $homes = (@($env:USERPROFILE) + @($profiles | Where-Object { $_ -ne $env:USERPROFILE }) | ForEach-Object { Quote $_ }) -join ', '
-        # Nobody but administrators can get at the settings' folder before it's ready, and none is used that somebody else made. In
-        # other accounts' folders this only reads, because they could lead anywhere. Their own agents quit by themselves.
-        $script = @"
+        if ($isForAll) {
+            # This account's comes first.
+            $homes = (@($env:USERPROFILE) + @($profiles | Where-Object { $_ -ne $env:USERPROFILE }) | ForEach-Object { Quote $_ }) -join ', '
+            # An administrator never deletes or changes by a path that another account can bend. So the settings' folder is made
+            # anew, and only administrators can get at it before it's ready. Then the accounts can change the files in it, but not
+            # the folder: they can't remove it, make folders in it, or put a link in its place, because for them it's never empty.
+            # In the other accounts' own folders this only reads. Their own agents retire themselves.
+            $script = @"
 `$names = 'sidelong-agent', 'sidelong-agentw'
 `$shared, `$data, `$new = $(Quote $shared), $(Quote $data), $(Quote $new)
 Get-Process `$names -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep 1
-if (-not (Test-Path "`$shared\sidelong-agentw.exe")) {
+if (-not (Test-Path "`$shared\sidelong-agentw.exe") -or -not (Test-Path `$data)) {
     `$made = "`$data-`$([guid]::NewGuid())"
     `$rights = New-Object Security.AccessControl.DirectorySecurity
-    `$rights.SetSecurityDescriptorSddlForm('D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)')
+    `$rights.SetSecurityDescriptorSddlForm('D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)', 'Access')
     [IO.Directory]::CreateDirectory(`$made, `$rights) | Out-Null
     # If one account's agent is paired with a Mac, this PC stays so.
     foreach (`$folder in $homes) {
         try { `$text = [IO.File]::ReadAllText("`$folder\AppData\Roaming\sidelong-agent\agent.json"); `$mac = (ConvertFrom-Json `$text).mac } catch { continue }
         if (`$mac) { [IO.File]::WriteAllText("`$made\agent.json", `$text); break }
     }
-    # All accounts keep their settings there. They're one computer to your Mac.
-    `$rights.SetSecurityDescriptorSddlForm('D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;BU)')
+    [IO.File]::WriteAllText("`$made\keep", 'This file keeps the folder in its place. The uninstaller of Sidelong''s agent removes both.')
+    `$kept = New-Object Security.AccessControl.FileSecurity
+    `$kept.SetSecurityDescriptorSddlForm('D:P(A;;FA;;;SY)(A;;FA;;;BA)', 'Access')
+    [IO.File]::SetAccessControl("`$made\keep", `$kept)
+    `$rights.SetSecurityDescriptorSddlForm('D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OIIO;0x1301bf;;;BU)(A;;0x1200ab;;;BU)', 'Access')
     [IO.Directory]::SetAccessControl(`$made, `$rights)
-    if (Test-Path `$data) { cmd /c rd /s /q `$data }
+    # One that's in the way goes aside in one step, and stays if there's something in it.
+    try { [IO.Directory]::Move(`$data, "`$made-old"); [IO.Directory]::Delete("`$made-old") } catch {}
     Rename-Item `$made (Split-Path -Leaf `$data)
 }
 New-Item -ItemType Directory -Force `$shared | Out-Null
@@ -99,35 +108,42 @@ if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::
     Remove-ItemProperty 'HKLM:\$run' 'Sidelong agent' -ErrorAction SilentlyContinue
     cmd /c rd /s /q "`$env:ProgramData\sidelong-agent"
     Remove-Item `$PSScriptRoot -Recurse -Force
+} elseif (`$args -contains 'again') {
+    exit 1
 } else {
-    Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "``"`$PSCommandPath``""
-    # Its log. The other accounts keep theirs.
-    if (-not (Test-Path `$PSScriptRoot)) { Remove-Item (Join-Path `$env:APPDATA 'sidelong-agent') -Recurse -Force -ErrorAction SilentlyContinue }
+    Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "``"`$PSCommandPath``"", 'again'
+    if (Test-Path `$PSScriptRoot) { Write-Host 'It''s still there: removing it needs an administrator.'; return }
+    # This account's log. The other accounts keep theirs.
+    Remove-Item (Join-Path `$env:APPDATA 'sidelong-agent') -Recurse -Force -ErrorAction SilentlyContinue
 }
 '@ | Set-Content -Encoding UTF8 "`$shared\uninstall.ps1"
 "@
-        Write-Host 'Windows asks you for an administrator, to install it for all accounts.'
-        Invoke-Elevated $script
-        # The one that was there for this account alone.
-        Remove-ItemProperty "HKCU:\$run" 'Sidelong agent' -ErrorAction SilentlyContinue
-        Remove-Item $own, (Join-Path $env:APPDATA 'sidelong-agent\agent.json') -Recurse -Force -ErrorAction SilentlyContinue
-    } else {
-        Get-Process $names -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$own\*" } | Stop-Process -Force
-        Start-Sleep -Milliseconds 300
-        New-Item -ItemType Directory -Force $own | Out-Null
-        foreach ($name in $names) { Copy-Item (Join-Path $new "$name.exe") $own -Force }
-        @"
-if (Get-NetFirewallRule -Name 'sidelong-agent*' -ErrorAction SilentlyContinue) {
+            Write-Host 'Windows asks you for an administrator, to install it for all accounts.'
+            Invoke-Elevated $script
+            # The one that was there for this account alone.
+            Remove-ItemProperty "HKCU:\$run" 'Sidelong agent' -ErrorAction SilentlyContinue
+            Remove-Item $own, (Join-Path $env:APPDATA 'sidelong-agent\agent.json') -Recurse -Force -ErrorAction SilentlyContinue
+            Write-Host 'In the other accounts it starts when they sign in. One that is signed in now has to sign out and in again, or restart the PC.'
+        } else {
+            Get-Process $names -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$own\*" } | Stop-Process -Force
+            Start-Sleep -Milliseconds 300
+            New-Item -ItemType Directory -Force $own | Out-Null
+            foreach ($name in $names) { Copy-Item (Join-Path $new "$name.exe") $own -Force }
+            # The rules are the agent's for all accounts, if that's there by then.
+            @"
+if (-not (Test-Path $(Quote (Join-Path $shared 'sidelong-agentw.exe'))) -and (Get-NetFirewallRule -Name 'sidelong-agent*' -ErrorAction SilentlyContinue)) {
     try { Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', "Remove-NetFirewallRule -Name 'sidelong-agent*'" } catch {}
 }
-Get-Process sidelong-agent, sidelong-agentw -ErrorAction SilentlyContinue | Where-Object { `$_.Path -like "$own\*" } | Stop-Process -Force
+Get-Process sidelong-agent, sidelong-agentw -ErrorAction SilentlyContinue | Where-Object { `$_.Path -like $(Quote "$own\*") } | Stop-Process -Force
 Start-Sleep -Milliseconds 300
 Remove-ItemProperty 'HKCU:\$run' 'Sidelong agent' -ErrorAction SilentlyContinue
 Remove-Item (Join-Path `$env:APPDATA 'sidelong-agent') -Recurse -Force -ErrorAction SilentlyContinue
-Remove-Item '$own' -Recurse -Force
+Remove-Item $(Quote $own) -Recurse -Force
 "@ | Set-Content -Encoding UTF8 (Join-Path $own 'uninstall.ps1')
+        }
+    } finally {
+        Remove-Item $new -Recurse -Force -ErrorAction SilentlyContinue
     }
-    Remove-Item $new -Recurse -Force
 
     $agent = Join-Path $folder 'sidelong-agent.exe'
     if ($env:SIDELONG_MAC) { & $agent join $env:SIDELONG_MAC } else { & $agent join }
@@ -148,5 +164,4 @@ Remove-Item '$own' -Recurse -Force
     # It's there already, and goes on by itself once this computer has joined.
     if (-not $joined) { Write-Host 'Open the workspace setup in Sidelong, then run this command again as it shows it.'; return }
     Write-Host 'It runs in the background from now on, and starts when you sign in.'
-    if ($isForAll) { Write-Host 'In accounts that are signed in now, it starts the next time they sign in.' }
 }

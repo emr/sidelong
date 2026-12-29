@@ -36,6 +36,17 @@ func main() {
 	if len(os.Args) > 1 {
 		command = os.Args[1]
 	}
+	if command == "run" {
+		if runtime.GOOS == "windows" {
+			log.SetOutput(&logFile{path: inFolder("agent.log"), most: 1 << 20})
+		}
+		log.Println("version", version)
+		if isReplaced() {
+			log.Println("there's an agent for all accounts now, which does this")
+			retire()
+			return
+		}
+	}
 	c, err := loadConfig()
 	if err != nil {
 		fail(err)
@@ -60,14 +71,6 @@ func main() {
 			fail(err)
 		}
 	case "run":
-		if runtime.GOOS == "windows" {
-			log.SetOutput(&logFile{path: inFolder("agent.log"), most: 1 << 20})
-		}
-		log.Println("version", version)
-		if isReplaced() {
-			log.Println("there's an agent for all accounts now, which does this")
-			return
-		}
 		newAgent(c).run()
 	case "status":
 		status(c)

@@ -58,6 +58,7 @@ type agent struct {
 	stopKeys chan struct{}
 	keysDone chan struct{} // closed when the last WatchKeys has ended
 
+	looking      sync.Mutex
 	inBackground bool // another account of this computer is on the screen
 	rests        bool // its agent does the work
 }
@@ -87,11 +88,11 @@ func newAgent(c *config) *agent {
 }
 
 func (a *agent) run() {
-	a.took(seat.Look())
+	a.look()
 	go func() {
 		for {
 			time.Sleep(time.Second)
-			a.took(seat.Look())
+			a.look()
 		}
 	}()
 	a.waitForMac()
@@ -128,6 +129,8 @@ func (a *agent) run() {
 			a.serve(conn)
 			log.Println("disconnected")
 		}
+		// The Mac takes the newest connection, so it may just have closed this one for another account's agent.
+		a.look()
 		pause := wait
 		if a.isInBackground() {
 			pause = max(pause, 3*time.Second) // the agent of the account on the screen may just have connected, and this one rests soon
@@ -141,7 +144,14 @@ func (a *agent) run() {
 	}
 }
 
-// took gets who has the screen, every second. This computer has one port and one place in the workspace, so when another account's agent
+// look finds out who has the screen, every second and whenever it matters.
+func (a *agent) look() {
+	a.looking.Lock()
+	defer a.looking.Unlock()
+	a.took(seat.Look())
+}
+
+// took gets who has the screen. This computer has one port and one place in the workspace, so when another account's agent
 // takes over, this one lets go of both.
 func (a *agent) took(isHere, isTaken bool) {
 	a.mu.Lock()
@@ -184,7 +194,13 @@ func (a *agent) waitForTurn() {
 	}
 	a.waitForMac()
 	if c, err := loadConfig(); err == nil {
-		a.setRules(c.Rules)
+		a.mu.Lock()
+		keys := !slices.Equal(c.Rules.Keys, a.config.Rules.Keys)
+		a.config.Rules = c.Rules
+		a.mu.Unlock()
+		if keys {
+			a.applyKeys()
+		}
 	}
 }
 

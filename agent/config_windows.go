@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 // sharedFolder is where an agent that's installed for all accounts keeps its config; "" for one that's installed for this account alone.
@@ -21,7 +22,7 @@ func sharedFolder() string {
 }
 
 // isReplaced tells whether this agent is for one account, and there's one for all of them by now. install.ps1 leaves the other accounts'
-// alone, because an administrator shouldn't delete by a path that somebody else can bend.
+// alone, because an administrator shouldn't delete by a path that somebody else can bend. Each one retires itself.
 func isReplaced() bool {
 	programs, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0)
 	if err != nil || sharedFolder() != "" {
@@ -29,4 +30,24 @@ func isReplaced() bool {
 	}
 	_, err = os.Stat(filepath.Join(programs, "Sidelong agent", "sidelong-agentw.exe"))
 	return err == nil
+}
+
+// retire takes this agent out of its account's start, and forgets the Mac: if the agent for all accounts is removed one day, this one
+// mustn't come back by itself.
+func retire() {
+	own, err := os.Executable()
+	if err != nil {
+		return
+	}
+	key, err := registry.OpenKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Run`, registry.QUERY_VALUE|registry.SET_VALUE)
+	if err != nil {
+		return
+	}
+	defer key.Close()
+	const name = "Sidelong agent"
+	// Only the one that starts by itself, not one that somebody tries from another folder.
+	if command, _, err := key.GetStringValue(name); err == nil && strings.Contains(strings.ToLower(command), strings.ToLower(own)) {
+		key.DeleteValue(name)
+		os.Remove(inFolder("agent.json"))
+	}
 }

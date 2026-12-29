@@ -106,13 +106,30 @@ func (c *config) save() error {
 		return err
 	}
 	file := configFile()
-	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+	if sharedFolder() == "" {
+		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+			return err
+		}
+	} else if _, err := os.Stat(filepath.Dir(file)); err != nil {
+		// Only the installer makes that one, with the rights that all accounts need.
+		return fmt.Errorf("%w: install the agent again", err)
+	}
+	// Under a name of its own, because the agents of several accounts can save at once.
+	f, err := os.CreateTemp(filepath.Dir(file), "agent.json.*.new")
+	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(file+".new", data, 0o600); err != nil {
-		return err
+	_, err = f.Write(data)
+	if closed := f.Close(); err == nil {
+		err = closed
 	}
-	return os.Rename(file+".new", file)
+	if err == nil {
+		err = os.Rename(f.Name(), file)
+	}
+	if err != nil {
+		os.Remove(f.Name())
+	}
+	return err
 }
 
 func (c *config) key() link.Key { return link.Key{Private: c.Private, Public: c.Public} }
