@@ -114,7 +114,7 @@ if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::
     Remove-ItemProperty 'HKLM:\$run' 'Sidelong agent' -ErrorAction SilentlyContinue
     # As long as the file keep is there, no account can put a link in the folder's place, so only then are the files in it removed. The
     # programs go before it, because the installer trusts a settings' folder that's there with them.
-    `$isOurs = (Test-Path "`$PSScriptRoot\sidelong-agentw.exe") -and (Test-Path "`$data\keep")
+    `$isOurs = (Test-Path "`$PSScriptRoot\sidelong-agentw.exe") -and (Test-Path "`$data\keep") -and -not ([IO.File]::GetAttributes(`$data) -band [IO.FileAttributes]::ReparsePoint)
     if (`$isOurs) {
         foreach (`$file in [IO.Directory]::GetFiles(`$data)) {
             if ((Split-Path -Leaf `$file) -ne 'keep') { [IO.File]::SetAttributes(`$file, 'Normal'); [IO.File]::Delete(`$file) }
