@@ -17,7 +17,7 @@ func devin(root string) reader {
 			}
 			defer db.close()
 			rows := db.query(`SELECT id, working_directory, title, last_activity_at FROM sessions WHERE hidden IS NOT 1
-				ORDER BY last_activity_at DESC LIMIT 10`)
+				ORDER BY last_activity_at DESC LIMIT 20`)
 			for _, s := range rows {
 				t := transcript{id: s.str("id"), cwd: s.str("working_directory"), title: s.str("title")}
 				// A session is a tree, with branches where the user went back. main_chain_id is the last message of the one in use.

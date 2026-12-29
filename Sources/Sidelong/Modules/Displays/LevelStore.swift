@@ -8,7 +8,13 @@ final class LevelStore: ObservableObject {
     private let workspace: WorkspaceSwitcher
     private let shared: SharedMonitorSwitcher
 
-    @Published private(set) var screens: [ScreenInfo] = []
+    @Published private(set) var screens: [ScreenInfo] = [] {
+        didSet { backends = Dictionary(screens.map { ($0.key, LevelBackend($0)) }) { a, _ in a } }
+    }
+    /// How each screen's levels are changed. Asking macOS for that costs a private call each time, and it only changes with the screens.
+    private var backends: [String: LevelBackend] = [:]
+    private var willSave = false
+    private var quitting: AnyCancellable?
     /// Brightness/contrast (0–100) by screen (`ScreenInfo.key`) as last set or read; a missing value isn't known yet.
     @Published private(set) var levels: [String: [LevelControl: Int]] = [:]
     /// Night Shift as last checked; nil if it can't be read (then it's always day).
@@ -85,10 +91,14 @@ final class LevelStore: ObservableObject {
         isRunning = true
         screenChanges = NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .sink { [weak self] _ in self?.screensChanged() }
+        quitting = NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.saveNow() } }
     }
 
     func stop() {
         isRunning = false
+        saveNow()
+        quitting = nil
         macTimer?.invalidate(); macTimer = nil
         keys.stop()
         screenChanges = nil
@@ -132,6 +142,21 @@ final class LevelStore: ObservableObject {
         macFollower.set(v)
     }
 
+    private func backend(_ s: ScreenInfo) -> LevelBackend { backends[s.key] ?? LevelBackend(s) }
+
+    /// A drag sets dozens of levels a second: what the user chose is saved once it comes to rest.
+    private func saveSoon() {
+        guard !willSave else { return }
+        willSave = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in MainActor.assumeIsolated { self?.saveNow() } }
+    }
+
+    private func saveNow() {
+        guard willSave else { return }
+        willSave = false
+        profiles.save(.standard)
+    }
+
     // MARK: Brightness / contrast
 
     /// What the user can change on a screen. A monitor that takes changes without ever answering keeps its sliders if they've
@@ -140,7 +165,7 @@ final class LevelStore: ObservableObject {
         switch levelProblems[s.key] {
         case _ where s.isAirPlay, .noLink: []
         case .silent where !profiles.know(s): []
-        default: LevelBackend(s).controls.filter { !missingControls.contains(LevelKey(screen: s.key, control: $0)) }
+        default: backend(s).controls.filter { !missingControls.contains(LevelKey(screen: s.key, control: $0)) }
         }
     }
 
@@ -165,7 +190,7 @@ final class LevelStore: ObservableObject {
             profiles.setDesk(at, night: isNight)
             profiles.set(.init(desk: at, value: v), on: s, night: isNight)
         }
-        profiles.save(.standard)
+        saveSoon()
         sendLevel(s, c, v)
     }
 
@@ -176,20 +201,20 @@ final class LevelStore: ObservableObject {
 
     /// The one whose brightness macOS changes too: the built-in one, or else Apple's monitor.
     var macScreen: ScreenInfo? {
-        let own = dimmable.filter { LevelBackend($0).isApple }
+        let own = dimmable.filter { backend($0).isApple }
         return own.first(where: \.isBuiltIn) ?? own.first
     }
 
     /// The only one there is, and not the Mac's own.
     private var lone: ScreenInfo? {
         let all = dimmable
-        return all.count == 1 && !LevelBackend(all[0]).isApple ? all[0] : nil
+        return all.count == 1 && !backend(all[0]).isApple ? all[0] : nil
     }
 
     /// Those that go along with it.
     private var followers: [LevelProfiles.Follower] {
         let mac = macScreen?.key
-        return dimmable.filter { $0.key != mac }.map { .init(screen: $0, now: levels[$0.key]?[.brightness], isApple: LevelBackend($0).isApple) }
+        return dimmable.filter { $0.key != mac }.map { .init(screen: $0, now: levels[$0.key]?[.brightness], isApple: backend($0).isApple) }
     }
 
     /// The Mac's own screen is dark while the others aren't. It then stays dark until the user makes it brighter itself.
@@ -230,13 +255,13 @@ final class LevelStore: ObservableObject {
         goAlong(from: old, to: new, byMac: false)
         macFollower.set(new, mac: mac != nil)
         profiles.setMac(macScreen?.key, night: isNight)
-        profiles.save(.standard)
+        saveSoon()
     }
 
     /// All but the Mac's own screen go from where they are to where they should be when the desk is that bright.
     private func goAlong(from old: Int, to new: Int, byMac: Bool) {
         for (s, v) in profiles.go(from: old, to: new, followers, night: isNight, byMac: byMac) { sendLevel(s, .brightness, v) }
-        profiles.save(.standard)
+        saveSoon()
     }
 
     /// From a key or a link. For one screen it's the one the pointer is on, unless that one can't be set.
@@ -283,7 +308,7 @@ final class LevelStore: ObservableObject {
 
     /// Reads the screens whose brightness macOS changes too, which takes no time.
     private func readApple(_ then: @escaping @MainActor ([String: Int]) -> Void) {
-        let own = dimmable.filter { LevelBackend($0).isApple && CGDisplayIsAsleep($0.id) == 0 }, started = Date()
+        let own = dimmable.filter { backend($0).isApple && CGDisplayIsAsleep($0.id) == 0 }, started = Date()
         guard !own.isEmpty else { return then([:]) }
         macQueue.async {
             let found = own.map { ($0.key, AppleBrightness.get($0.id)) }
@@ -317,7 +342,7 @@ final class LevelStore: ObservableObject {
                 self.profiles.setMac(screen, night: night)
                 self.profiles.anchor(self.followers, at: v, night: night)
                 self.macFollower.set(v)
-                self.profiles.save(.standard)
+                self.saveSoon()
             }
         }
         guard let step = macFollower.read(v) else { return }
@@ -334,7 +359,7 @@ final class LevelStore: ObservableObject {
     /// The user may have set a monitor with its own buttons, when the desk was as bright as `desk`. So it's asked before it's
     /// changed, unless Sidelong has just set it, or it wouldn't answer.
     private func readFirst(_ screens: [ScreenInfo], at desk: Int?, _ then: @escaping @MainActor () -> Void) {
-        let now = Date(), asked = readingLevels || shared.switching != nil ? [] : screens.map { ($0, LevelBackend($0)) }.filter { s, backend in
+        let now = Date(), asked = readingLevels || shared.switching != nil ? [] : screens.map { ($0, backend($0)) }.filter { s, backend in
             !backend.isApple && haveAnswered.contains(s.key) && silentRounds[s.key] == nil && now.timeIntervalSince(lastWrite(s)) > 5
         }
         guard waiting == nil else { waiting?.append(then); return }
@@ -365,7 +390,7 @@ final class LevelStore: ObservableObject {
         guard isSettled, let old, abs(v - old) > 3, let desk else { return }
         profiles.setDesk(desk, night: isNight)
         profiles.set(.init(desk: desk, value: v), on: s, night: isNight)
-        profiles.save(.standard)
+        saveSoon()
     }
 
     /// Re-reads Night Shift; when it turned on or off, sends the now-current period's levels.
@@ -385,14 +410,14 @@ final class LevelStore: ObservableObject {
         } else if let at = profiles.desk(night: isNight) {
             macFollower.set(at, mac: false)
         }
-        if profiles != before { profiles.save(.standard) }
+        if profiles != before { saveSoon() }
         for s in screens where !s.isAirPlay && keys.map({ $0.contains(s.key) }) ?? true {
             if silentRounds[s.key] != nil { missedAll(s) }
             if levelProblems[s.key] == .noLink { continue }
-            let backend = LevelBackend(s)
+            let way = backend(s)
             // macOS looks after its own.
-            guard !backend.isApple else { continue }
-            for (c, v) in profiles.wanted(of: s, night: isNight) where backend.controls.contains(c) { sendLevel(s, c, v) }
+            guard !way.isApple else { continue }
+            for (c, v) in profiles.wanted(of: s, night: isNight) where way.controls.contains(c) { sendLevel(s, c, v) }
         }
     }
 
@@ -402,7 +427,7 @@ final class LevelStore: ObservableObject {
         let key = LevelKey(screen: s.key, control: c)
         lastLevelWrite[key] = Date()
         if c == .brightness { unsettled.insert(s.key) }
-        pendingLevels[key] = (LevelBackend(s), v)
+        pendingLevels[key] = (backend(s), v)
         flushLevel(key)
     }
 
@@ -489,12 +514,14 @@ final class LevelStore: ObservableObject {
     /// Reads the screens' levels. Not `all`: those where it costs nothing, e.g. after the brightness keys, and now and then a
     /// monitor that didn't answer.
     func readLevels(all: Bool) {
+        // macOS may only know a just connected monitor of Apple's a little later.
+        if !all { backends = Dictionary(screens.map { ($0.key, LevelBackend($0)) }) { a, _ in a } }
         guard !readingLevels, shared.switching == nil else {
             if all { readsAgain = true }
             return
         }
         let started = Date()
-        let targets = screens.filter { !$0.isAirPlay }.map { ($0.key, LevelBackend($0), CGDisplayIsAsleep($0.id) != 0) }.filter { key, backend, isAsleep in
+        let targets = screens.filter { !$0.isAirPlay }.map { ($0.key, backend($0), CGDisplayIsAsleep($0.id) != 0) }.filter { key, backend, isAsleep in
             backend.isApple || !isAsleep && (all || silentRounds[key].map { started.timeIntervalSince($0.last) > ($0.count < 3 ? 5 : 60) } ?? false)
         }
         guard !targets.isEmpty else { return }
@@ -527,7 +554,7 @@ final class LevelStore: ObservableObject {
                 if missingControls.contains(key) { missingControls.remove(key) }
                 // A slider moved since the read began: its value wins.
                 if let w = lastLevelWrite[key], w >= started { continue }
-                if c == .brightness, !LevelBackend(s).isApple {
+                if c == .brightness, !backend(s).isApple {
                     heard(v, from: s, at: desk)
                 } else if levels[screen]?[c] != v { levels[screen, default: [:]][c] = v }
             }

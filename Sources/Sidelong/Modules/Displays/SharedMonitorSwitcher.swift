@@ -1,5 +1,6 @@
-import Foundation
 import Combine
+import CoreGraphics
+import Foundation
 
 /// The older way to share a monitor with a PC, from the user's setup file (DisplaysSetup), until a computer is added to the
 /// workspace: buttons and links switch it, it follows the keyboards, and the mouse follows it.
@@ -86,7 +87,7 @@ final class SharedMonitorSwitcher: ObservableObject {
     }
 
     func refresh(_ reason: RefreshReason) {
-        keyboardPermission = KeyboardWatcher.hasPermission
+        if keyboardPermission != KeyboardWatcher.hasPermission { keyboardPermission = KeyboardWatcher.hasPermission }
         // Tapping the window to bring it forward shouldn't start a read that the tap's switch then interrupts.
         if reason == .user || Date().timeIntervalSince(lastRead) > 10 { readInput() }
     }
@@ -247,7 +248,8 @@ final class SharedMonitorSwitcher: ObservableObject {
     // MARK: The PC's system
 
     private func checkPC() {
-        guard usesSetupFile, PCSystem.host != nil else { return }
+        // The link tells it already.
+        guard usesSetupFile, PCSystem.host != nil, !pcLinked else { return }
         pcQueue.async {
             let system = PCSystem.detect()
             DispatchQueue.main.async { self.pcDetected(system) }
@@ -299,7 +301,8 @@ final class SharedMonitorSwitcher: ObservableObject {
     }
 
     func readInput() {
-        guard usesSetupFile, switching == nil, readCancellation == nil else { return }
+        // While the displays sleep, every read would fail.
+        guard usesSetupFile, switching == nil, readCancellation == nil, CGDisplayIsAsleep(CGMainDisplayID()) == 0 else { return }
         let cancellation = DDC.ReadCancellation()
         readCancellation = cancellation
         lastRead = Date()
@@ -313,7 +316,9 @@ final class SharedMonitorSwitcher: ObservableObject {
                 switch result {
                 case .success(let code?):
                     if self.messageIsAboutReading { (self.message, self.messageIsAboutReading) = (nil, false) }
-                    self.current = SharedMonitor.inputs.first { $0.readCode == code }
+                    // It's read four times a second: only news is told.
+                    let shown = SharedMonitor.inputs.first { $0.readCode == code }
+                    if self.current != shown { self.current = shown }
                     let mouseCameBack = self.mouseCameBack
                     self.mouseCameBack = false
                     if macIfPC || mouseCameBack, self.current == SharedMonitor.pc {

@@ -9,7 +9,7 @@ struct AmpTranscripts: TranscriptReader {
     func files() -> [URL] { AgentFiles.list(root) { $0.pathExtension == "json" } }
 
     func read(_ file: URL) -> [Transcript]? {
-        guard let thread = JSONFile.object(file) else { return [] }
+        guard let thread = JSONFile.object(file) else { return nil }     // it's being written
         var t = Transcript(id: thread.string("id") ?? file.lastPathComponent)
         t.cwd = Self.cwd(thread); t.title = thread.string("title")
         for m in thread.objects("messages").suffix(10) {

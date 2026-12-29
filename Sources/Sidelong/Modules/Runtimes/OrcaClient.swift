@@ -5,7 +5,11 @@ import Network
 /// the Orca servers paired with it (`orca environment list`), such as the one on the Linux PC. Read-only, except that `show`
 /// switches the tab in Orca's window.
 actor OrcaClient {
-    struct Server: Equatable, Sendable { let id: String, name: String, host: String, port: UInt16 }
+    struct Server: Equatable, Sendable {
+        let id: String, name: String, host: String, port: UInt16
+        /// What its problems are listed under.
+        var title: String { "Orca on \(name)" }
+    }
     struct Agent: Sendable {
         let id: String, name: String
         let title: String?, activity: String?, said: String?, folder: String?
@@ -17,16 +21,18 @@ actor OrcaClient {
         var show: [String]? = nil
     }
 
-    static let toolPath: String? = ["/Applications/Orca.app", NSHomeDirectory() + "/Applications/Orca.app"]
-        .map { $0 + "/Contents/Resources/bin/orca" }.first { FileManager.default.isExecutableFile(atPath: $0) }
+    static var toolPath: String? {
+        let inApp = "/Applications/Orca.app/Contents/Resources/bin/orca"
+        return CommandLineTool.find([inApp, NSHomeDirectory() + inApp])
+    }
 
     private struct Reply<T: Decodable>: Decodable { let result: T? }
     private struct Environments: Decodable {
         struct Environment: Decodable {
             struct Endpoint: Decodable { let id: String, endpoint: String }
-            let id: String, name: String, endpoints: [Endpoint], preferredEndpointId: String?
+            let id: String, name: String, endpoints: Lossy<Endpoint>, preferredEndpointId: String?
         }
-        let environments: [Environment]
+        let environments: Lossy<Environment>
     }
     private struct Worktrees: Decodable {
         struct Worktree: Decodable {
@@ -35,9 +41,9 @@ actor OrcaClient {
                 let orcaSessionId: String?, conversationName: String?, prompt: String?, lastAssistantMessage: String?
                 let toolName: String?, stateStartedAt: Double?, updatedAt: Double?
             }
-            let path: String?, workspaceKind: String?, displayName: String?, bot: String?, repo: String?, agents: [Agent]?
+            let path: String?, workspaceKind: String?, displayName: String?, bot: String?, repo: String?, agents: Lossy<Agent>?
         }
-        let worktrees: [Worktree]
+        let worktrees: Lossy<Worktree>
     }
 
     /// The CLI only answers while the app runs.
@@ -45,21 +51,28 @@ actor OrcaClient {
         NSWorkspace.shared.runningApplications.contains { $0.bundleURL?.lastPathComponent == "Orca.app" }
     }
 
-    func servers() async throws -> [Server] {
-        let list: Environments = try await get(["environment", "list"])
-        return list.environments.compactMap { e in
-            let endpoint = e.endpoints.first { $0.id == e.preferredEndpointId } ?? e.endpoints.first
-            guard let url = endpoint.flatMap({ URL(string: $0.endpoint) }), let host = url.host() else { return nil }
-            return Server(id: e.id, name: e.name, host: host, port: UInt16(url.port ?? (url.scheme == "wss" ? 443 : 80)))
+    func servers() async throws -> [Server] { try Self.servers(await call(["environment", "list"])) }
+
+    static func servers(_ data: Data) throws -> [Server] {
+        let list: Environments = try decode(data)
+        return list.environments.entries.compactMap { e in
+            let endpoint = e.endpoints.entries.first { $0.id == e.preferredEndpointId } ?? e.endpoints.entries.first
+            guard let url = endpoint.flatMap({ URL(string: $0.endpoint) }), let host = url.host(),
+                  let port = UInt16(exactly: url.port ?? (["wss", "https"].contains(url.scheme) ? 443 : 80)) else { return nil }
+            return Server(id: e.id, name: e.name, host: host, port: port)
         }
     }
 
     /// The agents open on this Mac, or on a paired server.
     func agents(on server: Server? = nil) async throws -> [Agent] {
         let target = server.map { ["--environment", $0.id] } ?? []
-        let list: Worktrees = try await get(["worktree", "ps", "--limit", "200"] + target)
-        return list.worktrees.flatMap { w in
-            (w.agents ?? []).map { a in
+        return try Self.agents(await call(["worktree", "ps", "--limit", "200"] + target), isHere: server == nil)
+    }
+
+    static func agents(_ data: Data, isHere: Bool = true) throws -> [Agent] {
+        let list: Worktrees = try decode(data)
+        return list.worktrees.entries.flatMap { w in
+            (w.agents?.entries ?? []).map { a in
                 let name = w.bot ?? w.displayName ?? w.repo ?? "Agent"
                 let said = a.lastAssistantMessage.map { AgentText.plain($0) }, asked = a.prompt.map { AgentText.plain($0) }
                 let activity = a.state == "working" ? a.toolName.map { "Using \($0)" } ?? asked : said ?? asked
@@ -67,8 +80,7 @@ actor OrcaClient {
                              title: a.conversationName.flatMap { $0 == name || $0.isEmpty ? nil : $0 },
                              activity: activity, said: said, folder: w.path, state: a.state,
                              since: (a.stateStartedAt ?? a.updatedAt).map { Date(timeIntervalSince1970: $0 / 1000) }, isBot: w.bot != nil,
-                             show: server == nil ? Self.showCommand(bot: w.bot, session: a.orcaSessionId, path: w.path,
-                                                                    kind: w.workspaceKind) : nil)
+                             show: isHere ? showCommand(bot: w.bot, session: a.orcaSessionId, path: w.path, kind: w.workspaceKind) : nil)
             }
         }
     }
@@ -112,12 +124,15 @@ actor OrcaClient {
         }
     }
 
-    private func get<T: Decodable>(_ arguments: [String]) async throws -> T {
+    private func call(_ arguments: [String]) async throws -> Data {
         guard let tool = Self.toolPath else { throw CommandLineTool.Failure(message: "not installed") }
-        let data = try await CommandLineTool.run(tool, arguments + ["--json"])
-        guard let result = try JSONDecoder().decode(Reply<T>.self, from: data).result else {
-            throw CommandLineTool.Failure(message: "no answer")
-        }
+        return try await CommandLineTool.run(tool, arguments + ["--json"])
+    }
+
+    private static func decode<T: Decodable>(_ data: Data) throws -> T {
+        // What's wrong with it says nothing to the user.
+        guard let reply = try? JSONDecoder().decode(Reply<T>.self, from: data) else { throw CommandLineTool.Failure(message: "unexpected answer") }
+        guard let result = reply.result else { throw CommandLineTool.Failure(message: "no answer") }
         return result
     }
 }

@@ -14,7 +14,7 @@ struct CopilotTranscripts: TranscriptReader {
     func companions(of file: URL) -> [URL] { [file.deletingLastPathComponent().appendingPathComponent("workspace.yaml")] }
 
     func read(_ file: URL) -> [Transcript]? {
-        guard let ends = JSONFile.ends(file, head: 64 << 10, tail: 256 << 10) else { return [] }
+        guard let ends = JSONFile.ends(file, head: 64 << 10, tail: 256 << 10) else { return nil }
         var t = Transcript(id: file.deletingLastPathComponent().lastPathComponent)
         JSONFile.lines(ends.head, containing: ["\"session.start\""]) { t.cwd = $0.object("data")?.object("context")?.string("cwd") ?? t.cwd }
         for line in ((try? String(contentsOf: companions(of: file)[0], encoding: .utf8)) ?? "").split(separator: "\n") {

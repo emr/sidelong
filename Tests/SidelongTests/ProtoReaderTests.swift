@@ -95,6 +95,19 @@ final class ProtoReaderTests: XCTestCase {
         XCTAssertNil(try antigravity([prompt, reply], title: "'Helper', 's0'"))
     }
 
+    /// The titles are in a database of their own, which also tells which conversations are of subagents.
+    func testAntigravitysSummariesCantBeRead() throws {
+        _ = try antigravity([prompt, reply])
+        let summaries = home.folder("conversation_summaries.db"), reader = AntigravityTranscripts(root: home.url)
+        func titles(_ ids: String...) -> [String?] { reader.complete(ids.map(Transcript.init(id:))).map(\.title) }
+        XCTAssertEqual(titles("s1", "new"), ["Lanterns", nil])
+        try Data(repeating: 7, count: 8192).write(to: summaries)
+        XCTAssertEqual(titles("s1"), ["Lanterns"])
+        XCTAssertEqual(titles("s2"), [], "it may be a subagent's")
+        try FileManager.default.removeItem(at: summaries)
+        XCTAssertEqual(titles("s1"), [nil], "an older version has none")
+    }
+
     func testAntigravityTools() throws {
         let command = ("run_command", #"{"CommandLine":"make"}"#)
         var t = try XCTUnwrap(antigravity([prompt, Step(kind: 21, status: 2, body: Proto(), tool: command)]))

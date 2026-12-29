@@ -19,31 +19,32 @@ final class LimitsTests: XCTestCase {
 
     func testClaudesWindowFromTheLogs() {
         let now = utc("2026-01-02T12:00:00Z")
-        func entry(_ time: String, _ tool: AITool = .claudeCode) -> UsageEntry {
-            UsageEntry(key: time, tool: tool, timestamp: utc("2026-01-02T\(time):00Z"), model: "m", project: "p")
-        }
-        // The second message is in the first one's window. The third opens the next, at the hour.
-        let entries = [entry("05:10"), entry("06:00"), entry("10:30"), entry("11:50"), entry("11:55", .codex)]
-        let start = Calendar.current.dateInterval(of: .hour, for: entries[2].timestamp)!.start
-        let limit = ClaudeLimits.estimate(from: entries, now: now)
+        // The second message of the day is in the first one's window. The third opens the next, at the hour.
+        let times = ["01:00", "05:10", "06:00", "10:30", "11:50"].map { utc("2026-01-02T\($0):00Z") }
+        let start = Calendar.current.dateInterval(of: .hour, for: times[3])!.start
+        let limit = ClaudeLimits.estimate(from: times, now: now)
         XCTAssertEqual(limit?.key, "claude-code:session")
         XCTAssertEqual(limit?.label, "5h")
         XCTAssertEqual(limit?.windowStart, start)
         XCTAssertEqual(limit?.resetsAt, start + 5 * 3600)
         XCTAssertEqual(limit?.isEstimated, true)
         XCTAssertNil(limit?.usedPercent)
-        XCTAssertNil(ClaudeLimits.estimate(from: entries, now: now + 4 * 3600), "it's over")
-        XCTAssertNil(ClaudeLimits.estimate(from: [entries[4]], now: now), "another tool's")
+        XCTAssertEqual(limit, ClaudeLimits.estimate(from: times, now: now + 60), "the same until it's over")
+        XCTAssertNil(ClaudeLimits.estimate(from: times, now: now + 4 * 3600), "it's over")
+        XCTAssertNil(ClaudeLimits.estimate(from: [], now: now))
     }
 
     func testCodex() throws {
         let reading = try CodexLimits().parse(json(#"""
             {"plan_type":"plus","rate_limit":{"primary_window":{"used_percent":12,"limit_window_seconds":18000,"reset_at":1767348000},
                                               "secondary_window":{"used_percent":40,"limit_window_seconds":604800,"reset_at":1767434400}},
-             "additional_rate_limits":[{"limit_name":"gpt-6-spark","rate_limit":{"primary_window":{"used_percent":1,"limit_window_seconds":18000}}}]}
+             "additional_rate_limits":[{"limit_name":"gpt-6-spark","rate_limit":{"primary_window":{"used_percent":1,"limit_window_seconds":18000}}},
+                                       {"rate_limit":{"primary_window":{"used_percent":2,"limit_window_seconds":18000}}},
+                                       {"rate_limit":{"primary_window":{"used_percent":3,"limit_window_seconds":18000}}}]}
             """#))
         XCTAssertEqual(reading.plan, "Plus")
-        XCTAssertEqual(reading.limits.map(\.label), ["5h", "Week", "GPT-6 Spark 5h"])
+        XCTAssertEqual(reading.limits.map(\.label), ["5h", "Week", "GPT-6 Spark 5h", "5h", "5h"])
+        XCTAssertEqual(Set(reading.limits.map(\.key)).count, 5, "each has an id of its own")
         XCTAssertEqual(reading.limits[0].resetsAt, utc("2026-01-02T10:00:00Z"))
         XCTAssertThrowsError(try CodexLimits().parse(json("{}")))
     }
@@ -123,5 +124,25 @@ final class LimitsTests: XCTestCase {
         XCTAssertEqual(reading.limits.map(\.label), ["5h", "Week"])
         XCTAssertEqual(reading.limits.map(\.usedPercent), [60, 25])
         XCTAssertEqual(reading.plan, "Intermediate")
+    }
+
+    // MARK: In the menu bar
+
+    func testMenuBarShowsOneTool() {
+        func limits(_ tool: AITool, _ percents: [Double?], model: Double? = nil) -> ToolLimits {
+            let all = percents.enumerated().map { i, p in UsageLimit(id: "\(i)", tool: tool, label: "\(i)", usedPercent: p) }
+            return ToolLimits(tool: tool, limits: (model.map { [UsageLimit(id: "a:model", tool: tool, label: "m", usedPercent: $0)] } ?? []) + all)
+        }
+        let claude = limits(.claudeCode, [42, 71, 99], model: 100), codex = limits(.codex, [8, 30])
+        func shown(_ all: [ToolLimits], busy: Set<AITool> = [], used: [AITool] = []) -> [Double?] {
+            UsageStore.menuBarLimits(all, busy: busy, used: used).map(\.usedPercent)
+        }
+        XCTAssertEqual(shown([claude, codex], busy: [.claudeCode, .codex], used: [.codex, .claudeCode]), [42, 71], "the one nearest its limit")
+        XCTAssertEqual(shown([claude, codex], busy: [.claudeCode, .codex], used: [.claudeCode, .codex]), [42, 71], "whichever was used last")
+        XCTAssertEqual(shown([claude, codex], busy: [.codex], used: [.claudeCode, .codex]), [8, 30])
+        XCTAssertEqual(shown([claude, codex], used: [.gemini, .codex, .claudeCode]), [8, 30], "the one used last that has limits")
+        XCTAssertEqual(shown([claude, codex]), [42, 71])
+        XCTAssertEqual(shown([limits(.claudeCode, [nil]), codex], busy: [.claudeCode], used: [.claudeCode]), [8, 30], "an estimate has no number")
+        XCTAssertEqual(shown([limits(.claudeCode, [nil])], used: [.claudeCode]), [])
     }
 }

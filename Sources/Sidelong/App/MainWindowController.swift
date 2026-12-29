@@ -15,11 +15,14 @@ import Combine
 final class MainWindowController: ObservableObject {
     private weak var window: NSWindow?
     private var inTransition = false
+    /// It opened without the display it was full screen on: nothing is saved until it's back there, so its place isn't lost.
+    private var isAway = false
     private var subscriptions: [AnyCancellable] = []
 
     private static let fullScreenKey = "app.fullScreen"
     private static var hasOpened = false
     private static let frameKey = "app.windowFrame"
+    private static let displayKey = "app.fullScreenDisplay"
 
     /// Opens the window or brings it to the front. SwiftUI's action for it, set by the app.
     private static var open: () -> Void = {}
@@ -47,7 +50,9 @@ final class MainWindowController: ObservableObject {
         let isFirstOnEdge = !Self.wasUsed && Self.edge != nil
         // A window that has always been full screen has no frame of its own. Without one, macOS may take another display.
         let savedFrame = d.string(forKey: Self.frameKey).map(NSRectFromString) ?? Self.edge?.visibleFrame
-        let restoreFullScreen = isFirstOnEdge || d.bool(forKey: Self.fullScreenKey)
+        let placement = Self.placement(isFirstOnEdge: isFirstOnEdge, wasFullScreen: d.bool(forKey: Self.fullScreenKey),
+                                       display: d.string(forKey: Self.displayKey), connected: NSScreen.screens.compactMap(\.uuid))
+        isAway = placement == .away
 
         let nc = NotificationCenter.default
         func on(_ name: Notification.Name, _ action: @escaping (MainWindowController) -> Void) {
@@ -60,6 +65,7 @@ final class MainWindowController: ObservableObject {
         on(NSWindow.didEnterFullScreenNotification) { $0.fullScreenChanged(true) }
         on(NSWindow.didExitFullScreenNotification) { $0.fullScreenChanged(false) }
         on(NSWindow.didMoveNotification) { $0.saveFrame() }
+        on(NSWindow.didChangeScreenNotification) { $0.saveDisplay() }
         on(NSWindow.didEndLiveResizeNotification) { $0.saveFrame() }
 
         // After SwiftUI has placed the window: put it back where it was (same display), then re-enter
@@ -67,11 +73,34 @@ final class MainWindowController: ObservableObject {
         DispatchQueue.main.async {
             guard !w.styleMask.contains(.fullScreen) else { return }
             if let savedFrame { Self.move(w, to: savedFrame) }
-            if restoreFullScreen {
+            if placement == .fullScreen {
                 Self.allowFullScreen(w)
                 w.toggleFullScreen(nil)
             }
         }
+        // Back at the desk, it goes back to its place.
+        nc.publisher(for: NSApplication.didChangeScreenParametersNotification)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.cameBack() } }
+            .store(in: &subscriptions)
+    }
+
+    enum Placement: Equatable { case fullScreen, windowed, away }
+
+    /// How the window opens. `display` is the one it was full screen on, which an older version didn't remember.
+    nonisolated static func placement(isFirstOnEdge: Bool, wasFullScreen: Bool, display: String?, connected: [String]) -> Placement {
+        if isFirstOnEdge { return .fullScreen }
+        guard wasFullScreen else { return .windowed }
+        return display.map(connected.contains) ?? true ? .fullScreen : .away
+    }
+
+    private func cameBack() {
+        guard isAway, let w = window, let display = UserDefaults.standard.string(forKey: Self.displayKey),
+              let screen = NSScreen.screens.first(where: { $0.uuid == display }) else { return }
+        isAway = false
+        if w.styleMask.contains(.fullScreen) { return }
+        Self.move(w, to: screen.visibleFrame)
+        Self.allowFullScreen(w)
+        w.toggleFullScreen(nil)
     }
 
     /// Nothing is saved until the user opens it: SwiftUI's placement would replace the user's.
@@ -101,12 +130,20 @@ final class MainWindowController: ObservableObject {
 
     private func fullScreenChanged(_ on: Bool) {
         inTransition = false
+        guard !isAway || on else { return }
+        isAway = false
         UserDefaults.standard.set(on, forKey: Self.fullScreenKey)
+        saveDisplay()
+    }
+
+    private func saveDisplay() {
+        guard let w = window, w.styleMask.contains(.fullScreen), !inTransition, let display = w.screen?.uuid else { return }
+        UserDefaults.standard.set(display, forKey: Self.displayKey)
     }
 
     /// The windowed frame only: full-screen frames and transitions are skipped.
     private func saveFrame() {
-        guard let w = window, !inTransition, !w.styleMask.contains(.fullScreen) else { return }
+        guard let w = window, !inTransition, !isAway, !w.styleMask.contains(.fullScreen) else { return }
         UserDefaults.standard.set(NSStringFromRect(w.frame), forKey: Self.frameKey)
     }
 

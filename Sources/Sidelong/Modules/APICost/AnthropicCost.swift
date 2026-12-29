@@ -9,7 +9,7 @@ struct AnthropicCost: CostService {
     let keyPage = URL(string: "https://platform.claude.com/settings/admin-keys")!
     let usagePage = URL(string: "https://platform.claude.com/usage")!
 
-    func daily(key: String, start: Date, end: Date) async throws -> (rows: [CostRow], refreshedAt: Date?) {
+    func daily(key: String, start: Date, end: Date) async throws -> CostReading {
         let common = [
             URLQueryItem(name: "starting_at", value: start.formatted(.iso8601)),
             URLQueryItem(name: "ending_at", value: end.formatted(.iso8601)),

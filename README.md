@@ -94,6 +94,8 @@ Your agents' cards then also show the AI sessions on those computers. When one o
 
 Sidelong's agent on the other computers doesn't update itself: when it's older than Sidelong, the workspace's button has an arrow, and the setup shows the command to run there again.
 
+To take a computer out, tap it in the setup and choose Remove. That leaves the agent on it, which then waits until you add the computer again. To take the agent off too, run `curl -fL https://github.com/emr/sidelong/raw/main/agent/install.sh | sh -s -- --uninstall` on Linux.
+
 ## Brightness
 
 Drag the bar at the bottom of the screen to make all your screens brighter or darker. A tap on it shows a bar for each. Set a screen there once, as you like it next to the others, and from then on it goes along with them from there, also if you set it with its own buttons. Its contrast is behind the button next to it.

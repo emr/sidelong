@@ -541,6 +541,8 @@ func TestNames(t *testing.T) {
 		"pi-coding-agent": {"node", `C:\npm\node_modules\@earendil-works\pi-coding-agent\dist\bundle\cli.js`},
 		"omp":             {"bun", `C:\bun\node_modules\@oh-my-pi\pi-coding-agent\dist\cli.js`},
 		"qwen":            {`C:\node.exe`, `C:\npm\node_modules\qwen\cli.js`},
+		"grok":            {"node", "/x/grok/dist/cli-entry.mjs"},
+		"codex":           {"node-22", "/usr/lib/node_modules/@openai/codex/bin/codex.js"},
 	} {
 		if got := scriptName("node", arguments); got != want {
 			t.Errorf("%v is %q", arguments, got)

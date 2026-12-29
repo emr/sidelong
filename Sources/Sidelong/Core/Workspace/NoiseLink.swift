@@ -139,7 +139,8 @@ enum Noise {
     }
 
     /// The code both screens show while pairing. Each side's random number is fixed (`commitment`) before it learns the
-    /// other's, so someone in between, who has two different handshakes, can't make the two codes the same.
+    /// other's, so someone in between, who has two different handshakes, can't make the two codes the same in one try. They could try again
+    /// and again, which WorkspaceStore doesn't allow.
     enum Pairing {
         static let nonceSize = 16
         static func nonce() -> Data { Data((0..<nonceSize).map { _ in UInt8.random(in: .min ... .max) }) }

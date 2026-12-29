@@ -2,7 +2,9 @@ package sessions
 
 import (
 	"bytes"
+	"maps"
 	"slices"
+	"time"
 )
 
 // turnLog reads the end of a tool's logs, and what the current turn began with, however long ago. That is looked for once; then
@@ -16,6 +18,7 @@ type turnLog struct {
 type knownTurn struct {
 	size, read int64
 	lines      []object
+	used       time.Time
 }
 
 // end returns the lines that say where a turn began or ended, from the start of the current one up to the file's last 256 KB,
@@ -35,11 +38,13 @@ func (l *turnLog) end(file string) (before []object, tail []byte, isWhole, ok bo
 			log.read, log.lines = from, l.current(append(slices.Clip(log.lines), l.turns(data)...))
 		}
 	}
-	log.size = size
+	log.size, log.used = size, time.Now()
 	if l.known == nil {
 		l.known = map[string]knownTurn{}
 	}
-	l.known[file] = log
+	if l.known[file] = log; len(l.known) > 100 {
+		maps.DeleteFunc(l.known, func(_ string, k knownTurn) bool { return time.Since(k.used) > 10*time.Minute })
+	}
 	return log.lines, tail, from == 0, true
 }
 

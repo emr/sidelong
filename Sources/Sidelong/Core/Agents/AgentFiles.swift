@@ -35,10 +35,11 @@ enum AgentFiles {
         var modified = Date.distantPast
         var size = 0
 
-        init(_ urls: [URL]) {
+        /// URLs that were just listed know both already.
+        init(_ urls: [URL], justListed: Bool = false) {
             for url in urls {
                 var url = url
-                url.removeAllCachedResourceValues()
+                if !justListed { url.removeAllCachedResourceValues() }
                 guard let v = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]) else { continue }
                 modified = max(modified, v.contentModificationDate ?? .distantPast)
                 size += v.fileSize ?? 0

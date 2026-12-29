@@ -22,6 +22,9 @@ struct WorkspaceRules {
     /// Computers that answer. A device sent to one that's off would be lost until its button is pressed.
     var online: Set<ComputerID> = [.mac]
     private var movedAt = Date.distantPast
+    /// Computers that were off when the workspace last moved, so nothing could be sent from or to them. When one is back soon after,
+    /// what it missed is sent with its first list.
+    private var missed: Set<ComputerID> = []
     /// The monitors that have shown the computer that the workspace moved to.
     private var arrived: Set<String> = []
     /// This Mac slept, and an agent may have moved the workspace meanwhile: the next report of a monitor only tells where.
@@ -67,6 +70,9 @@ struct WorkspaceRules {
             return move(to: back, now: now, again: true)
         }
         let before = here[computer] ?? []
+        // Those that were on it before this list, and so before the move it missed.
+        let stayed = missed.contains(computer) ? Set(known.filter { $0.place == computer }.map(\.id)) : nil
+        missed.remove(computer)
         here[computer] = list
         var followed: ComputerID?
         for gone in before where !list.contains(where: { $0.id == gone.id }) {
@@ -129,7 +135,20 @@ struct WorkspaceRules {
         findLate()
         if arrived { return move(to: computer, now: now) }
         if current != nil, let followed, let move = move(to: followed, now: now) { return move }
+        if let stayed, now.timeIntervalSince(movedAt) < 180 { after += catchUp(computer, list, stayed: stayed, now: now) }
         return after.isEmpty ? nil : current.map { Move(to: $0, send: after) }
+    }
+
+    /// What a computer that was off at the last move missed: if the workspace went to it, what the others have, and else what it has
+    /// had since before, not what the user switched to it by hand.
+    private mutating func catchUp(_ computer: ComputerID, _ list: [InputDevice], stayed: Set<UUID>, now: Date) -> [Move.Send] {
+        guard let current, online.contains(current) else { return [] }
+        guard computer != current else {
+            return here.sorted { $0.key.raw < $1.key.raw }.filter { $0.key != computer && online.contains($0.key) }
+                .flatMap { place, list in list.compactMap { send($0, from: place, to: computer, now: now) } }
+        }
+        return list.filter { d in known.contains { stayed.contains($0.id) && $0.device.isSame(as: d) } }
+            .compactMap { send($0, from: computer, to: current, now: now) }
     }
 
     /// A device arrived on this Mac, but that didn't count, because the computer it came from went on listing it. Now it doesn't any more,
@@ -270,6 +289,7 @@ struct WorkspaceRules {
         arrived = []
         astray = [:]
         var move = Move(to: computer)
+        missed = Set(here.keys).union(known.map(\.place)).union([computer]).subtracting(online)
         guard online.contains(computer) else { return move }
         for (place, list) in here.sorted(by: { $0.key.raw < $1.key.raw }) where place != computer && online.contains(place) {
             move.send += list.compactMap { send($0, from: place, to: computer, now: now) }

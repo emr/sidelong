@@ -54,6 +54,12 @@ final class PlatformStatusTests: XCTestCase {
         XCTAssertEqual(platforms([], idle: [idle]).map(\.platform), [.orca])
     }
 
+    func testWhatWaitsInTheQueue() {
+        let states: [(String, RuntimeSession.State)] = [("a", .queued), ("b", .running), ("c", .queued), ("d", .done)]
+        XCTAssertEqual(platforms(states.map { session($0.0, .multica, $0.0, $0.1) })[0].queue, ["a", "c"])
+        XCTAssertEqual(platforms([session("b", .multica, "b", .running)])[0].queue, [])
+    }
+
     func testTheMostUrgentKeepTheirOrder() {
         let states: [(String, RuntimeSession.State)] = [("a", .running), ("b", .done), ("c", .running), ("d", .needsYou), ("e", .running)]
         let groups = platforms(states.map { session($0.0, .orca, $0.0, $0.1) })[0].groups

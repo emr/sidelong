@@ -114,8 +114,8 @@ func without(all []question, id string) (left []question) {
 
 func (t *transcript) reply(text string, at time.Time) {
 	t.touch(at)
-	if p := lastParagraph(text); p != "" {
-		t.lastReply, t.lastEvent = plain(p, 300), "text"
+	if words := lastWords(text); words != "" {
+		t.lastReply, t.lastEvent = words, "text"
 	}
 }
 

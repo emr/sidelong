@@ -12,6 +12,7 @@ struct SettingsButton: View {
     /// The scale while the slider is dragged. Applied on release: the popover moves with the layout.
     @State private var draft: Double?
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
+    @State private var loginProblem: String?
     @State private var settingsHeight: CGFloat = 500
 
     var body: some View {
@@ -54,11 +55,27 @@ struct SettingsButton: View {
             Divider()
             Toggle("Side panel at the right edge (⌃⌥S)", isOn: Binding { panel.isEnabled } set: { panel.setEnabled($0) })
             NotificationSettings()
-            Toggle("Launch at login", isOn: $launchAtLogin)
-                .onChange(of: launchAtLogin) { _, on in
-                    do { on ? try SMAppService.mainApp.register() : try SMAppService.mainApp.unregister() }
-                    catch { launchAtLogin = SMAppService.mainApp.status == .enabled }
+            // Only the user's own change registers or unregisters, not one read from macOS.
+            Toggle("Launch at login", isOn: Binding { launchAtLogin } set: { on in
+                do {
+                    on ? try SMAppService.mainApp.register() : try SMAppService.mainApp.unregister()
+                    loginProblem = nil
+                } catch {
+                    // The user turned it off under Login Items: only they can turn it on again there.
+                    loginProblem = SMAppService.mainApp.status == .requiresApproval ? "Turned off in macOS" : error.localizedDescription
                 }
+                launchAtLogin = SMAppService.mainApp.status == .enabled
+            })
+            .task { launchAtLogin = SMAppService.mainApp.status == .enabled }
+            if let loginProblem {
+                UnderSwitch {
+                    HStack {
+                        ProblemLine(text: loginProblem)
+                        Spacer(minLength: 8)
+                        Button("Open Settings") { SMAppService.openSystemSettingsLoginItems() }
+                    }
+                }
+            }
             UpdateSettings()
             HStack {
                 Button("Refresh") { modules.refreshAll(.user) }

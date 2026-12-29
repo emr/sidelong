@@ -14,7 +14,8 @@ struct CursorTranscripts: TranscriptReader {
     var database = AgentFiles.home.appendingPathComponent("Library/Application Support/Cursor/User/globalStorage/state.vscdb")
     var hosts = [".grok/agent-host-daemon", ".cursor-agents", ".molten-glass"].map(AgentFiles.home.appendingPathComponent)
 
-    func files() -> [URL] { [database].filter(AgentFiles.exists) + AgentHostChats.files(hosts) }
+    /// A URL remembers the date of its file, so it's a new one each time.
+    func files() -> [URL] { [URL(fileURLWithPath: database.path)].filter(AgentFiles.exists) + AgentHostChats.files(hosts) }
 
     func companions(of file: URL) -> [URL] {
         file == database ? [SQLiteFile.writeAheadLog(of: file)] : AgentHostChats.companions(of: file)

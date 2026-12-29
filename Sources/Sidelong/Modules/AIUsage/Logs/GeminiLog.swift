@@ -14,7 +14,7 @@ struct GeminiLog: UsageLog {
         var session = file.deletingPathExtension().lastPathComponent
         var messages: [JSONObject] = []
         if file.pathExtension == "json" {
-            guard let o = JSONFile.object(file) else { return [] }
+            guard let o = JSONFile.object(file) else { return nil }     // it's being written
             session = o.string("sessionId") ?? session
             messages = o.objects("messages")
         } else {

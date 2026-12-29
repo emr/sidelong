@@ -74,6 +74,8 @@ struct AgentSession: Identifiable, Equatable, Sendable {
     /// Executables of the processes it descends from, nearest first, up to launchd or the session that started it.
     /// Empty when it outlived them or its pid isn't known. Filled in by `AgentStore`.
     var ancestors: [String] = []
+    /// The same of what shows it, when it runs in tmux, which has no app above it.
+    var viewers: [String] = []
     /// Another session started it.
     var isNested = false
     /// When its process started, for one whose id is made from the process id.

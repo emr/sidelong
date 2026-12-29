@@ -19,7 +19,7 @@ struct SeenSessions: Equatable, Codable {
 
     /// Call it for every session whenever the rows are made.
     mutating func update(_ s: RuntimeSession, projects: ClaudeCloud.Waits) {
-        guard s.state == .needsYou else { return remove(s.ids) }
+        guard s.state == .needsYou else { return marks.forget(s.ids) }
         let question = s.question(projects: projects)
         follow(question)
         // The tool itself has gone on, so whatever it asks from here on is new.
@@ -35,7 +35,7 @@ struct SeenSessions: Equatable, Codable {
     }
 
     /// For a session that went on: whatever it needs next is new.
-    mutating func remove(_ ids: Set<String>) { marks = marks.filter { !ids.contains($0.key.id) } }
+    mutating func remove(_ ids: Set<String>) { marks.forget(ids) }
 
     func since(_ start: Date) -> SeenSessions {
         var latest = self
@@ -48,6 +48,16 @@ struct SeenSessions: Equatable, Codable {
         others.marks = marks.filter { $0.key.kind != kind }
         return others
     }
+}
+
+/// What's kept of sessions, for a week. That's many, and they're looked up for every session whenever the rows are made.
+extension Dictionary where Key == SeenSessions.Source {
+    private static func keys(_ ids: Set<String>) -> [Key] { ids.flatMap { id in RuntimeSession.Source.allCases.map { Key(kind: $0, id: id) } } }
+
+    /// Whichever source told of them.
+    func found(_ ids: Set<String>) -> [Value] { Self.keys(ids).compactMap { self[$0] } }
+
+    mutating func forget(_ ids: Set<String>) { for key in Self.keys(ids) { removeValue(forKey: key) } }
 }
 
 extension RuntimeSession {

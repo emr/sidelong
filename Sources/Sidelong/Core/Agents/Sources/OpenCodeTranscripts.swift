@@ -22,7 +22,7 @@ struct OpenCodeTranscripts: TranscriptReader {
         let new = db.hasTable("session_v2") && db.hasTable("session_message"), hasParts = !new && db.hasTable("part")
         let sessions = db.query("""
             SELECT id, title, directory FROM \(new ? "session_v2" : "session") WHERE parent_id IS NULL
-            ORDER BY time_updated DESC LIMIT 10
+            ORDER BY time_updated DESC LIMIT 20
             """) ?? []
         let found = sessions.compactMap { s -> Transcript? in
             guard let id = s.string("id") else { return nil }

@@ -17,6 +17,9 @@ final class WorkspaceSwitcher: ObservableObject {
     @Published private(set) var shows: [String: Int] = [:]
     /// Shared monitors that this Mac shows, but can't talk to over their connection, such as a DisplayLink dock.
     @Published private(set) var unreachable: Set<String> = []
+    /// Shared monitors that haven't answered this Mac's last three reads, nor anyone since. One may only answer the computer it shows.
+    @Published private(set) var unanswered: Set<String> = []
+    private var misses: [String: Int] = [:]
     /// macOS doesn't let Sidelong switch the Logitech devices.
     @Published private(set) var needsPermission = false
     /// Monitors that may be shared, but have no serial number to tell.
@@ -165,6 +168,7 @@ final class WorkspaceSwitcher: ObservableObject {
         let pause: TimeInterval = check != nil || store.isSettingUp ? 1 : answered || !someoneIsThere ? 10 : 2
         if Date().timeIntervalSince(lastRead) >= pause - 0.1 { readInputs() }
         if store.isSettingUp { learn() }
+        inputs.noticePermission()
         if needsPermission != inputs.isBlocked { needsPermission = inputs.isBlocked }
         showWhereDevicesAre()
     }
@@ -454,6 +458,9 @@ final class WorkspaceSwitcher: ObservableObject {
                         if case .failure = code { self.monitors.contains { $0.id == id && self.screens.connected.contains($0.identity) } } else { false }
                     }.map(\.0))
                     if noLink != self.unreachable { self.unreachable = noLink }
+                    for (id, code) in found { self.misses[id] = (try? code.get()) != nil ? 0 : (self.misses[id] ?? 0) + 1 }
+                    let silent = Set(self.misses.filter { $0.value >= 3 }.map(\.key))
+                    if silent != self.unanswered { self.unanswered = silent }
                     guard !answers.isEmpty else { return }
                     let away = self.awaySince.removeValue(forKey: .mac)
                     for (id, code) in answers { self.heard(id, code, from: .mac, awaySince: away) }
@@ -470,6 +477,8 @@ final class WorkspaceSwitcher: ObservableObject {
         // An older agent tells more than the byte that counts.
         let code = code.map { $0 & 0xFF }
         if let code, shows[monitor] != code { shows[monitor] = code }
+        misses[monitor] = code == nil ? (misses[monitor] ?? 0) + 1 : 0
+        if ((misses[monitor] ?? 0) >= 3) != unanswered.contains(monitor) { unanswered.formSymmetricDifference([monitor]) }
         // No input has the code 0: some LG monitors answer it whatever they show.
         guard let code, code != 0 else {
             if readings[monitor]?.removeValue(forKey: computer) != nil { Self.log.notice("\(computer.raw, privacy: .public) gets no answer") }

@@ -47,6 +47,11 @@ enum AgentText {
         }
     }
 
+    /// The last paragraph of a reply: where a question or the outcome usually is. Nil when it has no words.
+    static func lastWords(_ reply: String?) -> String? {
+        reply?.components(separatedBy: "\n\n").last { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.map { plain($0, max: 300) }
+    }
+
     /// A reply's text on one line, without Markdown's marks.
     static func plain(_ s: String, max: Int = 200) -> String {
         clean(s.replacingOccurrences(of: #"\*\*|`|(?m)^#{1,6} "#, with: "", options: .regularExpression), max: max)

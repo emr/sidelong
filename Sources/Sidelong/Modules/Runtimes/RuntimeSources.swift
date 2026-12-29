@@ -18,8 +18,6 @@ final class RuntimeSources {
 
     private static let fullReadInterval: TimeInterval = 5 * 60
     private static let homesKey = "runtimes.homes", hadCopilotKey = "runtimes.copilotCloud"
-    /// A server that can't be reached for a while usually can be again, without the user.
-    private static let patience: TimeInterval = 10 * 60
 
     private let multica = MulticaClient(), orca = OrcaClient(), claudeProjects = ClaudeProjectsClient(), copilotCloud = CopilotCloud()
     /// Those that the user has turned on.
@@ -29,14 +27,20 @@ final class RuntimeSources {
     /// Set after Claude's service asked to wait: no calls until then, not even for the refresh button.
     private var projectsBreak = Date.distantPast
     private var projectsTask: Task<ClaudeProjectsClient.Reading, Error>?
-    private var failures: [String: String] = [:] {
-        didSet { failingSince = failures.reduce(into: [:]) { $0[$1.key] = failingSince[$1.key] ?? Date() } }
-    }
-    private var failingSince: [String: Date] = [:]
+    /// Nothing of Claude's projects can be read.
+    private var projectsOutage: Trouble?
+    /// What can't be read, by name.
+    private var troubles: [String: Trouble] = [:]
 
-    /// What couldn't be read for a while, one line each.
-    var problems: [String] {
-        failures.filter { Date().timeIntervalSince(failingSince[$0.key] ?? Date()) >= Self.patience }.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }
+    /// A line for each that's worth one.
+    var problems: [String] { troubles.sorted { $0.key < $1.key }.compactMap { name, t in t.line.map { "\(name): \($0)" } } }
+
+    /// Why Claude Projects or Copilot's cloud can't be read, for their switches: there it's worth a line at once.
+    func trouble(with cloud: RuntimeSession.Source) -> String? { troubles[cloud.rawValue]?.text }
+
+    /// `text` is nil when it worked.
+    private func note(_ name: String, _ text: String?, atOnce: Bool = false) {
+        troubles[name] = text.map { Trouble($0, atOnce: atOnce, after: troubles[name]) }
     }
 
     /// Every source has answered once, or failed to. Copilot's cloud counts only if it had tasks the last time.
@@ -48,11 +52,12 @@ final class RuntimeSources {
     /// The user turned a cloud on or off. Nothing stays of one that's off.
     func turn(_ cloud: RuntimeSession.Source, on: Bool) {
         guard on != clouds.contains(cloud) else { return }
-        if on { clouds.insert(cloud) } else { clouds.remove(cloud); failures[cloud.rawValue] = nil }
+        if on { clouds.insert(cloud) } else { clouds.remove(cloud); troubles[cloud.rawValue] = nil }
         switch cloud {
         case .claudeProjects:
             if !on {
                 projectsTask?.cancel()
+                projectsOutage = nil
                 readings.projectThreads = []
                 readings.projectWaits = ClaudeCloud.Waits()
                 Task { await claudeProjects.forget() }
@@ -78,7 +83,7 @@ final class RuntimeSources {
         func hurry(_ p: inout Poll) { if Date().timeIntervalSince(p.last) >= minAge { p.due = .distantPast } }
         hurry(&multicaPoll); hurry(&orcaPoll); hurry(&serverPoll)
         // Services in the cloud are asked less often: a window that comes to the front doesn't shorten the wait after an error.
-        if isByUser || failures[RuntimeSession.Source.claudeProjects.rawValue] == nil && Date().timeIntervalSince(projectsPoll.last) >= 60 {
+        if isByUser || troubles[RuntimeSession.Source.claudeProjects.rawValue] == nil && Date().timeIntervalSince(projectsPoll.last) >= 60 {
             projectsPoll.due = .distantPast
         }
         if isByUser || readings.copilot.tasks != nil && Date().timeIntervalSince(copilotPoll.last) >= 60 { copilotPoll.due = .distantPast }
@@ -118,13 +123,13 @@ final class RuntimeSources {
         do {
             let new = try await multica.fetch(depth)
             readings.snapshot = new
-            failures["Multica"] = nil
+            note("Multica", new.problem)
             if depth == .full { lastFullRead = Date() }
             learn(new.homes)
             if depth == .quick { return 0 }
             return new.active.isEmpty ? 30 : 10
         } catch {
-            failures["Multica"] = error.localizedDescription
+            note("Multica", error.localizedDescription)
             return 60
         }
     }
@@ -132,15 +137,16 @@ final class RuntimeSources {
     private func readOrca() async -> TimeInterval {
         guard OrcaClient.toolPath != nil, OrcaClient.isAppRunning else {
             readings.orcaAgents = []
-            failures["Orca"] = nil
+            note("Orca", nil)
             return 30
         }
         do {
             readings.orcaAgents = try await orca.agents()
             readings.orcaReads[""] = Date()
-            failures["Orca"] = nil
+            note("Orca", nil)
         } catch {
-            failures["Orca"] = error.localizedDescription
+            note("Orca", error.localizedDescription)
+            return 30
         }
         return readings.orcaAgents.contains { $0.state != "done" } ? 5 : 15
     }
@@ -148,26 +154,28 @@ final class RuntimeSources {
     private func readOrcaServers() async -> TimeInterval {
         guard OrcaClient.toolPath != nil else { return 300 }
         if Date().timeIntervalSince(lastServerList) >= Self.fullReadInterval, let list = try? await orca.servers() {
+            // Of one that was removed or renamed there's nothing more to say.
+            for s in readings.orcaServers where !list.contains(s) { (readings.orcaServerStates[s.id], troubles[s.title]) = (nil, nil) }
             readings.orcaServers = list
             lastServerList = Date()
         }
         for s in readings.orcaServers {
-            let name = "Orca on \(s.name)"
+            let name = s.title
             guard await orca.isReachable(s) else {
                 readings.orcaServerStates[s.id] = .unreachable
-                failures[name] = nil
+                note(name, nil)
                 continue
             }
             do {
                 let agents = try await orca.agents(on: s)
                 readings.orcaServerStates[s.id] = .agents(agents)
                 readings.orcaReads[s.id] = Date()
-                failures[name] = nil
+                note(name, nil)
                 if let home = agents.lazy.compactMap({ $0.folder.flatMap(HomeFolder.init(in:)) }).first {
                     learn([s.id: home.path])
                 }
             } catch {
-                failures[name] = error.localizedDescription
+                note(name, error.localizedDescription)
             }
         }
         return readings.orcaServers.isEmpty ? 60 : 15
@@ -184,10 +192,12 @@ final class RuntimeSources {
         // Turned off, or the module stopped: what it read doesn't count.
         guard !task.isCancelled else { return 0 }
         projectsTask = nil
-        let step = ClaudeCloud.next(readings.projectThreads, result)
+        let reading = try? result.get()
+        projectsOutage = reading == nil ? Trouble("", after: projectsOutage) : nil
+        let step = ClaudeCloud.next(readings.projectThreads, result, failing: projectsOutage?.lasted ?? 0)
         readings.projectThreads = step.threads
-        if case .success = result { readings.projectWaits.update(step.threads, isWhole: step.problem == nil, now: Date()) }
-        failures[RuntimeSession.Source.claudeProjects.rawValue] = step.problem
+        if let reading { readings.projectWaits.update(reading.threads, missing: reading.missing, now: Date()) }
+        note(RuntimeSession.Source.claudeProjects.rawValue, step.problem, atOnce: step.needsUser)
         readings.canReadProjects = step.problem == nil
         if step.isBreak { projectsBreak = Date().addingTimeInterval(step.wait) }
         return step.problem == nil && hasNewCloudQuestion ? min(step.wait, ClaudeCloud.activeWait) : step.wait
@@ -200,7 +210,7 @@ final class RuntimeSources {
         guard clouds.contains(.copilotCloud) else { return 300 }     // turned off meanwhile
         let step = readings.copilot.take(result, now: Date())
         if case .success(let tasks) = result { UserDefaults.standard.set(!tasks.isEmpty, forKey: Self.hadCopilotKey) }
-        failures[RuntimeSession.Source.copilotCloud.rawValue] = step.problem
+        note(RuntimeSession.Source.copilotCloud.rawValue, step.problem)
         return step.wait
     }
 

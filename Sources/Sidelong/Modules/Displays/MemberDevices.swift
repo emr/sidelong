@@ -64,9 +64,12 @@ final class MemberDevices: ObservableObject {
 
     /// A computer's button while this Mac is in another one's workspace.
     func switchTo(_ computer: ComputerID) {
-        // Without the main Mac, this one can only bring the monitors here.
-        if member.isConnected { member.move(to: computer) } else if member.isThisMac(computer) { take() }
+        guard canSwitch(to: computer) else { return }
+        if member.isConnected { member.move(to: computer) } else { take() }
     }
+
+    /// Without the main Mac, this one can only bring the monitors here: it doesn't know the others' inputs.
+    func canSwitch(to computer: ComputerID) -> Bool { member.isConnected || member.isThisMac(computer) }
 
     /// `sidelong://displays/switch/<mac|pc|name>`.
     func handle(_ name: String) -> Bool {
@@ -104,8 +107,8 @@ final class MemberDevices: ObservableObject {
 
     private func tick() {
         readInputs()
-        let blocked = inputs.isBlocked || !inputs.watched.isEmpty && !InputMonitoring.isAllowed
-        if needsPermission != blocked { needsPermission = blocked }
+        inputs.noticePermission()
+        if needsPermission != inputs.isBlocked { needsPermission = inputs.isBlocked }
     }
 
     private func happened(_ event: WorkspaceMember.Event) {

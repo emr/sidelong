@@ -26,6 +26,8 @@ actor MulticaClient {
     /// What a run is about: an issue, or what triggered it.
     struct Subject: Sendable { var key: String?; let title: String }
     struct Snapshot: Sendable {
+        /// Why a workspace shows what was read before, or nothing.
+        var problem: String?
         var runtimes: [Runtime] = [], agents: [Agent] = [], active: [KnownRun] = []
         /// The last run of each agent that has nothing to do since then, when that ended lately.
         var ended: [KnownRun] = []
@@ -54,11 +56,10 @@ actor MulticaClient {
     /// Where reading a run's messages got to.
     private struct Progress { var seq = 0; var text = ""; var activity: String? }
 
-    static let toolPath: String? = [
-        "/Applications/Multica.app/Contents/Resources/app.asar.unpacked/resources/bin/multica",
-        NSHomeDirectory() + "/Applications/Multica.app/Contents/Resources/app.asar.unpacked/resources/bin/multica",
-        "/opt/homebrew/bin/multica", "/usr/local/bin/multica",
-    ].first { FileManager.default.isExecutableFile(atPath: $0) }
+    static var toolPath: String? {
+        let inApp = "/Applications/Multica.app/Contents/Resources/app.asar.unpacked/resources/bin/multica"
+        return CommandLineTool.find([inApp, NSHomeDirectory() + inApp, "/opt/homebrew/bin/multica", "/usr/local/bin/multica"])
+    }
 
     /// This account's own daemon.
     static var localDaemonId: String? {
@@ -68,8 +69,12 @@ actor MulticaClient {
 
     private let started = Date()
     private var workspaces: [Workspace] = []
+    /// What each told last, by its id.
+    private var parts: [String: Snapshot] = [:]
     private var runs: [String: [Run]] = [:]                             // by agent id
     private var issues: [String: (subject: Subject, read: Date)] = [:]     // by issue id
+    /// When an issue couldn't be read, such as one that was deleted.
+    private var unread: [String: Date] = [:]                            // by issue id
     private var progress: [String: Progress] = [:]                      // by run id
 
     /// Which agents' runs to read. Each agent takes a call of about a second.
@@ -83,13 +88,19 @@ actor MulticaClient {
     }
 
     func fetch(_ depth: Depth) async throws -> Snapshot {
-        if depth == .full || workspaces.isEmpty { workspaces = try await get(["workspace", "list"]) }
-        let parts = try await withThrowingTaskGroup(of: (Int, Snapshot).self) { group in
-            for (i, w) in workspaces.enumerated() { group.addTask { (i, try await self.read(w.id, depth)) } }
-            return try await group.reduce(into: [(Int, Snapshot)]()) { $0.append($1) }
+        if depth == .full || workspaces.isEmpty { workspaces = try await list(["workspace", "list"]) }
+        let answers = await withTaskGroup(of: (String, Result<Snapshot, Error>).self) { group in
+            for w in workspaces {
+                group.addTask {
+                    do { return (w.id, .success(try await self.read(w.id, depth))) } catch { return (w.id, .failure(error)) }
+                }
+            }
+            return await group.reduce(into: [String: Result<Snapshot, Error>]()) { $0[$1.0] = $1.1 }
         }
-        var out = Snapshot()
-        for (_, part) in parts.sorted(by: { $0.0 < $1.0 }) { out.add(part) }
+        var out = try Self.whole(workspaces.map(\.id), answers, before: parts)
+        parts = answers.reduce(into: parts.filter { answers[$0.key] != nil }) { all, answer in
+            if case .success(let part) = answer.value { all[answer.key] = part }
+        }
         let known = Set(out.agents.map(\.id)), activeIds = Set(out.active.map(\.run.id))
         runs = runs.filter { known.contains($0.key) }
         progress = progress.filter { activeIds.contains($0.key) }
@@ -105,11 +116,29 @@ actor MulticaClient {
         return out
     }
 
+    /// What all workspaces have. One that can't be read now has what it had `before`.
+    static func whole(_ workspaces: [String], _ answers: [String: Result<Snapshot, Error>], before: [String: Snapshot]) throws -> Snapshot {
+        var out = Snapshot(), failure: Error?
+        for id in workspaces {
+            switch answers[id] {
+            case .success(let part): out.add(part)
+            case .failure(let error):
+                failure = failure ?? error
+                if let part = before[id] { out.add(part) }
+            case nil: break
+            }
+        }
+        let isRead = answers.values.contains { if case .success = $0 { true } else { false } }
+        if let failure, !isRead { throw failure }
+        out.problem = failure?.localizedDescription
+        return out
+    }
+
     /// One workspace's runtimes, agents and active runs.
     private func read(_ workspace: String, _ depth: Depth) async throws -> Snapshot {
         var out = Snapshot()
-        async let runtimes: [Runtime] = get(["runtime", "list"], workspace: workspace)
-        async let agents: [Agent] = get(["agent", "list"], workspace: workspace)
+        async let runtimes: [Runtime] = list(["runtime", "list"], workspace: workspace)
+        async let agents: [Agent] = list(["agent", "list"], workspace: workspace)
         out.agents = try await agents.filter { $0.archivedAt == nil }
         out.runtimes = try await runtimes
         let toRead = out.agents.filter { a in
@@ -118,7 +147,7 @@ actor MulticaClient {
         }
         await withTaskGroup(of: (String, [Run]?).self) { group in
             for a in toRead {
-                group.addTask { (a.id, try? await self.get(["agent", "tasks", a.id, "--limit", "30"], workspace: workspace)) }
+                group.addTask { (a.id, try? await self.list(["agent", "tasks", a.id, "--limit", "30"], workspace: workspace)) }
             }
             // An agent whose runs can't be read right now keeps the ones read before.
             for await (id, list) in group { if let list { runs[id] = list } }
@@ -180,9 +209,13 @@ actor MulticaClient {
             return run.triggerSummary.map { AgentText.plain($0) }.flatMap { $0.isEmpty ? nil : Subject(title: $0) }
         }
         if let known = issues[id], !run.isActive || Date().timeIntervalSince(known.read) < 600 { return known.subject }
-        guard let issue: Issue = try? await get(["issue", "get", id], workspace: workspace) else { return issues[id]?.subject }
+        if let last = unread[id], Date().timeIntervalSince(last) < 120 { return issues[id]?.subject }
+        guard let issue: Issue = try? Self.decode(await call(["issue", "get", id], workspace: workspace)) else {
+            unread[id] = Date()
+            return issues[id]?.subject
+        }
         let subject = Subject(key: issue.identifier, title: issue.title)
-        issues[id] = (subject, Date())
+        (issues[id], unread[id]) = ((subject, Date()), nil)
         return subject
     }
 
@@ -216,10 +249,17 @@ actor MulticaClient {
 
     // MARK: CLI
 
-    private func get<T: Decodable>(_ arguments: [String], workspace: String? = nil) async throws -> T {
+    private func list<T: Decodable>(_ arguments: [String], workspace: String? = nil) async throws -> [T] {
+        try Self.list(await call(arguments, workspace: workspace))
+    }
+
+    static func list<T: Decodable>(_ data: Data) throws -> [T] { (try decode(data) as Lossy<T>).entries }
+
+    private static func decode<T: Decodable>(_ data: Data) throws -> T {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        return try decoder.decode(T.self, from: await call(arguments, workspace: workspace))
+        // What's wrong with it says nothing to the user.
+        do { return try decoder.decode(T.self, from: data) } catch { throw CommandLineTool.Failure(message: "unexpected answer") }
     }
 
     private func call(_ arguments: [String], workspace: String?) async throws -> Data {
@@ -237,9 +277,5 @@ actor MulticaClient {
         return names.first { fm.fileExists(atPath: "\(dir)/\($0)/.desktop-user-id") } ?? names.first
     }
 
-    static func date(_ s: String?) -> Date? {
-        guard let s else { return nil }
-        return (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(s))
-            ?? (try? Date.ISO8601FormatStyle().parse(s))
-    }
+    static func date(_ s: String?) -> Date? { Timestamp.parse(s) }
 }

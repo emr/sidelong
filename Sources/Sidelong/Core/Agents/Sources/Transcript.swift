@@ -88,10 +88,8 @@ struct Transcript: Equatable, Sendable {
 
     mutating func reply(_ text: String?, at date: Date?) {
         touch(date)
-        // The last paragraph: where a question or the outcome usually is.
-        guard let text = text?.components(separatedBy: "\n\n").last(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
-        else { return }
-        lastReply = AgentText.plain(text, max: 300); lastEvent = .text
+        guard let words = AgentText.lastWords(text) else { return }
+        lastReply = words; lastEvent = .text
     }
 
     mutating func toolStarted(_ id: String?, _ name: String?, _ input: JSONObject, at date: Date?) {

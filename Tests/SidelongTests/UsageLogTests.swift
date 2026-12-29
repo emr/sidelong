@@ -7,7 +7,11 @@ final class UsageLogTests: XCTestCase {
 
     override func setUpWithError() throws { home = try FakeHome() }
 
-    private func scan(_ log: any UsageLog) -> [UsageEntry] { UsageScanner(logs: [log]).scan() }
+    private func scan(_ log: any UsageLog) -> [UsageEntry] {
+        let scanner = UsageScanner(logs: [log])
+        scanner.read()
+        return scanner.entries
+    }
 
     private func check(_ e: UsageEntry?, _ model: String, _ project: String, _ tokens: [Int], line: UInt = #line) {
         XCTAssertEqual(e?.model, model, line: line)
@@ -183,10 +187,13 @@ final class UsageLogTests: XCTestCase {
             func parse(_ file: URL) -> [UsageEntry]? { isLocked ? nil : [entry("1", at: Date(), model: "m", cwd: nil, input: 1, output: 1)!] }
         }
         let log = Flaky(try home.write("a.db", "1")), scanner = UsageScanner(logs: [log], pause: 0)
-        XCTAssertEqual(scanner.scan().count, 1)
+        scanner.read()
+        XCTAssertEqual(scanner.entries.count, 1)
         log.isLocked = true
         try home.write("a.db", "12")
-        XCTAssertEqual(scanner.scan().count, 1)
+        scanner.read()
+        XCTAssertEqual(scanner.entries.count, 1)
+        XCTAssertEqual(scanner.version, 1)
         // A real one that can't be read.
         XCTAssertNil(GooseLog(root: home.url).parse(try home.write("broken.db", String(repeating: "not a database ", count: 100))))
     }
@@ -245,10 +252,82 @@ final class UsageLogTests: XCTestCase {
         }
         let path = "sessions/wd/s/agents/main/wire.jsonl"
         let scanner = UsageScanner(logs: [KimiLog(root: home.url)], pause: 0)
+        func count(_ tools: Set<AITool>? = nil) -> Int { scanner.read(tools); return scanner.entries.count }
         try home.write(path, line("1"))
-        XCTAssertEqual(scanner.scan().count, 1)
+        XCTAssertEqual(count(), 1)
         try home.write(path, line("1") + line("2"))
-        XCTAssertEqual(scanner.scan([.codex]).count, 1)
-        XCTAssertEqual(scanner.scan([.kimi]).count, 2)
+        XCTAssertEqual(count([.codex]), 1)
+        XCTAssertEqual(count([.kimi]), 2)
+    }
+
+    // MARK: Reading only what's new
+
+    /// Claude Code's, and how much of it was read.
+    private final class CountingLog: GrowingUsageLog, @unchecked Sendable {
+        let log: ClaudeCodeLog
+        var tool: AITool { log.tool }
+        private(set) var bytes: [Int] = []
+        init(_ root: URL) { log = ClaudeCodeLog(root: root) }
+        func files() -> [URL] { log.files() }
+        func parse(_ lines: Data, of file: URL) -> [UsageEntry] {
+            bytes.append(lines.count)
+            return log.parse(lines, of: file)
+        }
+    }
+
+    private func request(_ id: String, _ day: String = "2026-01-02") -> String {
+        #"{"type":"assistant","timestamp":"\#(day)T03:04:05Z","cwd":"/Users/me/atlas-web","message":{"id":"\#(id)","model":"claude-opus-5-5","usage":{"input_tokens":1}}}"# + "\n"
+    }
+
+    func testOnlyNewLinesOfATranscriptAreRead() throws {
+        let log = CountingLog(home.url), scanner = UsageScanner(logs: [log], pause: 0)
+        func ids() -> [String] { scanner.read(); return scanner.entries.map { String($0.key.dropFirst("claude-code:".count).prefix(2)) }.sorted() }
+        let one = request("m1"), two = request("m2"), three = request("m3")
+        try home.write("a.jsonl", one)
+        XCTAssertEqual(ids(), ["m1"])
+        XCTAssertEqual(ids(), ["m1"])
+        XCTAssertEqual(log.bytes, [one.utf8.count], "nothing has changed")
+        XCTAssertEqual(scanner.version, 1)
+        // The last line is still being written.
+        try home.write("a.jsonl", one + two + String(three.dropLast(20)))
+        XCTAssertEqual(ids(), ["m1", "m2"])
+        try home.write("a.jsonl", one + two + three)
+        XCTAssertEqual(ids(), ["m1", "m2", "m3"])
+        XCTAssertEqual(log.bytes, [one.utf8.count, two.utf8.count + three.utf8.count - 20, three.utf8.count])
+        XCTAssertEqual(scanner.version, 3)
+        // A line without a request is no news.
+        try home.write("a.jsonl", one + two + three + "{\"type\":\"user\"}\n")
+        XCTAssertEqual(ids(), ["m1", "m2", "m3"])
+        XCTAssertEqual(scanner.version, 3)
+        // Another file in its place, longer than the one before, and one that's shorter.
+        try home.write("a.jsonl", request("n1") + request("n2") + request("n3") + request("n4") + request("n5"))
+        XCTAssertEqual(ids(), ["n1", "n2", "n3", "n4", "n5"])
+        try home.write("a.jsonl", request("n1"))
+        XCTAssertEqual(ids(), ["n1"])
+        try FileManager.default.removeItem(at: home.folder("a.jsonl"))
+        XCTAssertEqual(ids(), [])
+        XCTAssertEqual(scanner.version, 6)
+    }
+
+    func testWhatIsTooOldIsLeftOut() throws {
+        let log = CountingLog(home.url), scanner = UsageScanner(logs: [log], pause: 0)
+        let old = try home.write("old.jsonl", request("m1", "2025-10-01"))
+        try FileManager.default.setAttributes([.modificationDate: utc("2025-10-01T04:00:00Z")], ofItemAtPath: old.path)
+        try home.write("new.jsonl", request("m2", "2025-10-01") + request("m3"))
+        scanner.read(since: utc("2025-12-01T00:00:00Z"))
+        XCTAssertEqual(scanner.entries.map(\.timestamp), [utc("2026-01-02T03:04:05Z")])
+        XCTAssertEqual(log.bytes.count, 1, "the old file isn't even read")
+    }
+
+    func testOpenCodeLeavesOutWhatIsTooOld() throws {
+        let data = #"{"model":{"id":"claude-opus-5-5"},"tokens":{"input":10,"output":4}}"#
+        try home.database("opencode.db", """
+            CREATE TABLE session_v2 (id TEXT, directory TEXT); CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, time_created INTEGER, data TEXT);
+            INSERT INTO session_v2 VALUES ('s1', '/Users/me/a');
+            INSERT INTO session_message VALUES ('m1', 's1', 'assistant', 1767348000000, '\(data)'), ('m2', 's1', 'assistant', 1767348009000, '\(data)');
+            """)
+        let log = OpenCodeLog(root: home.url), file = try XCTUnwrap(log.files().first)
+        XCTAssertEqual(log.parse(file, since: utc("2026-01-02T10:00:09Z"))?.map(\.timestamp), [utc("2026-01-02T10:00:09Z")])
+        XCTAssertEqual(log.parse(file)?.count, 2)
     }
 }

@@ -23,9 +23,9 @@ struct CodexLimits: LimitsClient {
 
     func parse(_ json: JSONObject) throws -> LimitsReading {
         var limits = windows(json.object("rate_limit"), id: "", name: nil)
-        for extra in json.objects("additional_rate_limits") {
+        for (i, extra) in json.objects("additional_rate_limits").enumerated() {
             let name = extra.string("limit_name") ?? extra.string("metered_feature")
-            limits += windows(extra.object("rate_limit"), id: (name ?? "extra") + ":", name: name)
+            limits += windows(extra.object("rate_limit"), id: "\(name ?? "extra\(i)"):", name: name)
         }
         guard !limits.isEmpty else { throw LimitsError.badResponse }
         return LimitsReading(limits: limits, plan: planName(json.string("plan_type")))
@@ -47,7 +47,7 @@ struct CodexLimits: LimitsClient {
     /// Codex notes the limits after each request: the newest note in the newest log that has one. A window that has reset
     /// since then says nothing anymore.
     func lastLogged(now: Date = Date()) -> LimitsReading? {
-        let logs = CodexLog(root: root).files().map { ($0, AgentFiles.Stamp([$0]).modified) }.sorted { $0.1 > $1.1 }.prefix(5)
+        let logs = CodexLog(root: root).files().map { ($0, AgentFiles.Stamp([$0], justListed: true).modified) }.sorted { $0.1 > $1.1 }.prefix(5)
         for (file, _) in logs {
             guard let tail = JSONFile.ends(file, head: 0, tail: 1 << 20)?.tail else { continue }
             var found: LimitsReading?

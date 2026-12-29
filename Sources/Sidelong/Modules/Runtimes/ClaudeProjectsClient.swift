@@ -34,13 +34,15 @@ actor ClaudeProjectsClient {
         let threads: [Thread]
         /// Why some projects show what was read before, or nothing.
         var problem: Failure? = nil
+        /// The names of those projects.
+        var missing: Set<String> = []
     }
 
     enum Failure: LocalizedError, Equatable {
         case notSignedIn
         /// The login says itself that it's over, so nothing was sent.
         case expiredBefore
-        case expired, refused, rateLimited(TimeInterval?), http(Int), badResponse
+        case expired, refused, rateLimited(TimeInterval?), http(Int), badResponse, noAnswer
 
         var errorDescription: String? {
             switch self {
@@ -50,6 +52,7 @@ actor ClaudeProjectsClient {
             case .rateLimited: "Asked too often."
             case .http(let code): "Couldn't read every thread (HTTP \(code))."
             case .badResponse: "Couldn't read every thread: unexpected answer."
+            case .noAnswer: "Couldn't read every thread: no answer."
             }
         }
     }
@@ -92,12 +95,12 @@ actor ClaudeProjectsClient {
         cache = cache.filter { ids.contains($0.key) }
         failed = failed.filter { ids.contains($0.key) }
 
-        var limited: Failure?
         // Those read longest ago go first, so every project gets its turn even when the service asks for breaks.
         let due = projects.enumerated().filter { isDue($0.element, now, isUrgent) }.sorted {
             let a = cache[$0.element.id]?.read ?? .distantPast, b = cache[$1.element.id]?.read ?? .distantPast
             return a != b ? a < b : $0.offset < $1.offset
         }
+        var unread = Set(due.map(\.element.id)), limited: Failure?, silent = 0
         for (_, p) in due {
             do {
                 guard let threads = Self.threads(try await get("/\(p.id)/threads", headers), of: p) else {
@@ -105,14 +108,21 @@ actor ClaudeProjectsClient {
                 }
                 cache[p.id] = Cached(activity: p.lastActivity, read: now, threads: threads)
                 failed[p.id] = nil
+                unread.remove(p.id)
             } catch let failure as Failure {
                 if case .rateLimited = failure { limited = failure; break }
                 if failure == .expired { throw failure }
-                failed[p.id] = (failure: failure, at: now)     // the others can still be read
+                // The others can still be read. The list could be too, so the account may use the service.
+                failed[p.id] = (failure: failure == .refused ? .http(403) : failure, at: now)
+            } catch let error as URLError where [.timedOut, .networkConnectionLost, .badServerResponse].contains(error.code) {
+                failed[p.id] = (failure: .noAnswer, at: now)
+                silent += 1
+                if silent == 2 { break }        // it isn't the project, and each takes half a minute
             }
         }
         return Reading(threads: projects.flatMap { cache[$0.id]?.threads ?? [] },
-                       problem: limited ?? projects.compactMap { failed[$0.id]?.failure }.first)
+                       problem: limited ?? projects.compactMap { failed[$0.id]?.failure }.first,
+                       missing: Set(projects.filter { failed[$0.id] != nil || unread.contains($0.id) }.map(\.name)))
     }
 
     func forget() {

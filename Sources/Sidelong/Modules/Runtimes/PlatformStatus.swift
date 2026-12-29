@@ -101,6 +101,8 @@ struct PlatformStatus: Identifiable, Equatable {
     var id: String { platform.id }
     var items: [Item] { groups.flatMap(\.items) }
     func count(_ mark: Mark) -> Int { items.filter { $0.mark == mark }.count }
+    /// What nothing has taken up yet, by id.
+    var queue: Set<String> { Set(items.filter { $0.mark == .queued }.map(\.id)) }
 
     var kind: Kind {
         if items.contains(where: { $0.mark == .running || $0.mark == .background }) { return .working }

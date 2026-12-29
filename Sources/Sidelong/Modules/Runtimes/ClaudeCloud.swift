@@ -5,6 +5,8 @@ enum ClaudeCloud {
     struct Step: Equatable {
         var threads: [ClaudeProjectsClient.Thread]
         var problem: String?
+        /// Only the user can end the problem.
+        var needsUser = false
         /// How long to wait before the next reading.
         var wait: TimeInterval
         /// The service asked for a break: not even the refresh button shortens the wait.
@@ -16,28 +18,32 @@ enum ClaudeCloud {
         private(set) var since: [String: Date] = [:]
         /// How much earlier it may have been, because no reading worked in between.
         private(set) var delay: [String: TimeInterval] = [:]
-        /// The last reading of all of them.
-        private(set) var read: Date?
+        /// The last reading, and the last one of each project that couldn't be read then, by its name.
+        private var last: Date?, missed: [String: Date?] = [:]
         /// What each thread was like, to tell its next question from the last one.
         private var known: [String: Known] = [:]
         private var isFirst = true
         private struct Known: Equatable { let state: ClaudeProjectsClient.Thread.State, isPrompt: Bool, reply: Date? }
 
+        /// When a project was read last.
+        func read(_ project: String) -> Date? { missed[project] ?? last }
+
         /// Threads that a reading left out keep their time. What needed the user at the first reading did so before.
-        /// `isWhole`: every project could be read.
-        mutating func update(_ threads: [ClaudeProjectsClient.Thread], isWhole: Bool = true, now: Date) {
+        /// `missing`: the projects that couldn't be read.
+        mutating func update(_ threads: [ClaudeProjectsClient.Thread], missing: Set<String> = [], now: Date) {
             for t in threads {
                 let new = Known(state: t.state, isPrompt: t.isPrompt, reply: t.since)
                 if t.state != .needsYou && t.state != .failed {
                     (since[t.id], delay[t.id]) = (nil, nil)
                 } else if since[t.id] == nil || known[t.id] != new {
                     since[t.id] = isFirst ? .distantPast : now      // it asks again
-                    delay[t.id] = read.map { now.timeIntervalSince($0) }
+                    delay[t.id] = read(t.project).map { now.timeIntervalSince($0) }
                 }
                 known[t.id] = new
             }
             isFirst = false
-            if isWhole { read = now }
+            missed = Dictionary(uniqueKeysWithValues: missing.map { ($0, read($0)) })
+            last = now
         }
     }
 
@@ -49,8 +55,9 @@ enum ClaudeCloud {
     /// More idle threads than this per project aren't worth a line.
     static let maxIdle = 5
 
-    static func next(_ threads: [ClaudeProjectsClient.Thread],
-                     _ result: Result<ClaudeProjectsClient.Reading, Error>) -> Step {
+    /// `failing`: for how long no reading has worked.
+    static func next(_ threads: [ClaudeProjectsClient.Thread], _ result: Result<ClaudeProjectsClient.Reading, Error>,
+                     failing: TimeInterval = 0) -> Step {
         switch result {
         case .success(let reading):
             let problem = reading.problem?.localizedDescription
@@ -59,17 +66,17 @@ enum ClaudeCloud {
             }
             return Step(threads: reading.threads, problem: problem,
                         wait: reading.threads.contains { $0.state == .working } ? activeWait : 60)
-        case .failure(is URLError):
-            return Step(threads: threads, problem: nil, wait: 60)      // offline
         case .failure(let error):
-            let problem = error.localizedDescription
+            let problem = error is URLError ? "Can't be reached." : error.localizedDescription
+            // After an hour, what was read is too old.
+            let threads = failing > 3600 ? [] : threads
             switch error as? ClaudeProjectsClient.Failure {
             // Without a login the threads can't be followed any more, so the last ones would mislead.
-            case .expiredBefore: return Step(threads: [], problem: problem, wait: 30)      // nothing was sent
-            case .expired, .notSignedIn, .refused: return Step(threads: [], problem: problem, wait: errorWait)
+            case .expiredBefore: return Step(threads: [], problem: problem, needsUser: true, wait: 30)      // nothing was sent
+            case .expired, .notSignedIn, .refused: return Step(threads: [], problem: problem, needsUser: true, wait: errorWait)
             case .rateLimited(let retryAfter):
                 return Step(threads: threads, problem: problem, wait: pause(retryAfter), isBreak: true)
-            default: return Step(threads: threads, problem: problem, wait: errorWait)
+            default: return Step(threads: threads, problem: problem, wait: error is URLError ? 60 : errorWait)
             }
         }
     }

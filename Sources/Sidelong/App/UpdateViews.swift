@@ -42,14 +42,14 @@ struct UpdateSettings: View {
         if updater.isOn {
             Toggle("Check for updates daily", isOn: Binding { updater.checksDaily } set: { updater.checksDaily = $0 })
             HStack {
-                Text("Version \(Bundle.main.version)").foregroundStyle(.secondary)
+                Text("Version \(Bundle.main.version)\(updater.flow.phase == .upToDate ? " · up to date" : "")").foregroundStyle(.secondary)
                 Spacer()
                 if updater.flow.isBusy {
                     ProgressView().controlSize(.small)
                 } else if let version = updater.flow.available {
                     Button("Update to \(version)") { updater.install() }
                 } else {
-                    Button(updater.flow.phase == .upToDate ? "Up to date" : "Check now") { updater.check() }
+                    Button("Check Now") { updater.check() }
                 }
             }
             if case .failed(let message) = updater.flow.phase { ProblemLine(text: message).frame(maxWidth: 260, alignment: .leading) }

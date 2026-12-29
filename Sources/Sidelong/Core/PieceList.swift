@@ -38,8 +38,8 @@ struct PieceRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .trailing, spacing: 2) {
-                Text(Fmt.duration(piece.worked)).font(.system(size: 15, weight: .semibold))
-                if let ago { Text(ago).foregroundStyle(Theme.secondary) }
+                Text(time: Fmt.duration(piece.worked)).font(.system(size: 15, weight: .semibold))
+                if let ago { Text(time: ago).foregroundStyle(Theme.secondary) }
                 WaitedLabel(time: piece.waited)
             }
             .monospacedDigit().lineLimit(1).fixedSize()
@@ -65,7 +65,7 @@ struct WaitedLabel: View {
         if time >= 60 {
             HStack(spacing: 3) { Image(systemName: "hand.raised.fill").imageScale(.small); Text(Fmt.duration(time)).monospacedDigit() }
                 .foregroundStyle(Theme.secondary).fixedSize()
-                .accessibilityElement(children: .ignore).accessibilityLabel("Waited \(Fmt.duration(time)) for you")
+                .accessibilityElement(children: .ignore).accessibilityLabel("Waited \(Fmt.spoken(Fmt.duration(time))) for you")
         }
     }
 }

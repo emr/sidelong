@@ -51,7 +51,8 @@ Sources/Sidelong/
              whether another one is allowed to notify, so ShownNotification reads in the system's log what was shown. Updater installs new releases with Sparkle, only in release builds
              (docs/releasing.md); UpdateFlow is its logic, UpdateViews what it shows. NewCopy restarts the app when another account of the Mac
              installed a new version over it
-  Core/      MonitorModule protocol, shared helpers (Fmt, AgentText), the look (Theme, Components, TotalsCard, Glass, DayBars) — no
+  Core/      MonitorModule protocol, shared helpers (Fmt, AgentText, Trouble for when a failed reading is worth a line,
+             OncePerTurn for work asked for many times in a row), the look (Theme, Components, TotalsCard, Glass, DayBars) — no
              module-specific code
     Workspace/      the other computers of the desk, shared by the modules through one WorkspaceStore (made in
                     ModuleCatalog): it finds them, pairs with Sidelong's agent on them (AgentConnection, encrypted with
@@ -62,7 +63,7 @@ Sources/Sidelong/
                     ModuleCatalog). AITool lists the tools, AgentSources their readers. ClaudeCodeSource
                     reads ~/.claude/sessions/<pid>.json, the transcript's tail and the session's child shell commands;
                     most others have no such file, so TranscriptSource takes their newest logs while their process runs, and
-                    OpenSessions tells which of them are open. Each has a TranscriptReader in Sources/, which also knows where the
+                    OpenSessions tells which of them are open, and LastAnswers keeps what a database said for when it's busy. Each has a TranscriptReader in Sources/, which also knows where the
                     tool keeps its files: AI Usage asks it. A reader whose tool does tell which process has a session (Copilot,
                     Grok, Cline, Vibe) sets `tellsProcess`.
                     A TranscriptReader says what waits for the user (`ask`) and what failed, as far as the tool writes that
@@ -106,7 +107,8 @@ Sources/Sidelong/
     AIUsage/        tokens and plan limits of the AI coding tools. Logs/: one UsageLog per tool, which finds its files
                     through the tool's reader in Core/Agents; Limits/: one LimitsClient per tool with a plan. UsageStore says when
                     they're read, UsageTotals adds up the tokens
-    APICost/        usage and cost of API accounts: one CostService per provider (Anthropic, OpenAI, OpenRouter)
+    APICost/        usage and cost of API accounts: one CostService per provider (Anthropic, OpenAI, OpenRouter), and
+                    CostTotals adds them up
 agent/       what runs on the other computers of a workspace: one Go program for Linux and Windows (README.md there has the
              protocol, which Core/Workspace speaks too), and its installers
 companions/  the older setup: what runs on the PC of a shared monitor: linux/kvm-follow.py (+ install.sh), and one-off switch-to-mac

@@ -14,7 +14,11 @@ struct MemberSetup: View {
                 Text(member.main?.name ?? "").lineLimit(1)
                 if !member.isConnected { Image(systemName: "power").font(.boardSmall).foregroundStyle(Theme.secondary).accessibilityLabel("Not connected") }
                 Spacer(minLength: 4)
-                PillButton("Leave") { member.leave() }
+                // It undoes a setup on two Macs, so it takes a second tap.
+                Menu {
+                    Button(member.main.map { "Leave \($0.name)'s Workspace" } ?? "Leave the Workspace", role: .destructive) { member.leave() }
+                } label: { PillLabel(title: "Leave", isMain: false) }
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
             }
             .frame(minHeight: 34)
             if let p = member.problem { ProblemLine(text: p) }
@@ -173,7 +177,7 @@ struct WorkspaceSetup: View {
                 .foregroundStyle(Theme.secondary)
             HStack(spacing: 8) {
                 PillButton("Add", isMain: true) { store.answer(r, true) }.disabled(!r.isConfirmed).opacity(r.isConfirmed ? 1 : 0.4)
-                PillButton("Not mine") { store.answer(r, false) }
+                PillButton("Not Mine") { store.answer(r, false) }
             }
         }
     }
@@ -239,9 +243,11 @@ struct WorkspaceSetup: View {
         }
         if toChoose.isEmpty, !missing.isEmpty {
             if workspace.shows[m.id] == nil {
-                // Most monitors have this setting on; some call it "DDC/CI" in their own menu.
-                ProblemLine(text: workspace.unreachable.contains(m.id) ? "This Mac can't switch \(m.identity.name) through its dock or adapter."
-                    : "\(m.identity.name) doesn't answer. Turn on DDC/CI in its own menu.")
+                if workspace.unreachable.contains(m.id) || workspace.unanswered.contains(m.id) {
+                    // Most monitors have this setting on; some call it "DDC/CI" in their own menu.
+                    ProblemLine(text: workspace.unreachable.contains(m.id) ? "This Mac can't switch \(m.identity.name) through its dock or adapter."
+                        : "\(m.identity.name) doesn't answer. Turn on DDC/CI in its own menu.")
+                }
             } else if workspace.asks(m) {
                 SetupQuestion("What does \(m.identity.name) show now?") {
                     ForEach(missing.filter(store.isConnected), id: \.raw) { id in
@@ -259,10 +265,7 @@ struct WorkspaceSetup: View {
     // MARK: Keyboards and mice
 
     @ViewBuilder private var devices: some View {
-        if workspace.needsPermission { InputMonitoringProblem(text: "Needs Input Monitoring to switch Logitech devices.") }
-        if !InputMonitoring.isAllowed, store.config.devices.contains(where: { $0.keysCount && $0.place == .mac }) {
-            InputMonitoringProblem(text: "Needs Input Monitoring to see key presses.")
-        }
+        if workspace.needsPermission { InputMonitoringProblem(text: "Needs Input Monitoring for your keyboards and mice.") }
         ForEach(Array(workspace.toLearn.enumerated()), id: \.offset) { _, d in
             step(d.device.kind.symbol, to: d.missing, "Switch \(d.device.title) to \(store.name(of: d.missing)) once, so it can follow.")
         }

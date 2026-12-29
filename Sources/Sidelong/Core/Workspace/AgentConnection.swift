@@ -30,13 +30,26 @@ final class AgentConnection: @unchecked Sendable {
 
     /// This Mac's own key, which the others know it by. In a file, because the Keychain asks again after every update of an
     /// app without an Apple certificate.
+    /// A new one is only made when there's none: one that can't be read right now stays, and a damaged one is kept as workspace.key.old.
     static func ownKey(in folder: URL) throws -> Key {
         let file = folder.appendingPathComponent("workspace.key")
-        if let data = try? Data(contentsOf: file) { return try .init(rawRepresentation: data) }
+        if FileManager.default.fileExists(atPath: file.path) {
+            let data = try Data(contentsOf: file)
+            if let key = try? Key(rawRepresentation: data) { return key }
+            let old = folder.appendingPathComponent("workspace.key.old")
+            try? FileManager.default.removeItem(at: old)
+            try FileManager.default.moveItem(at: file, to: old)
+        }
         let key = Key()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        guard FileManager.default.createFile(atPath: file.path, contents: key.rawRepresentation, attributes: [.posixPermissions: 0o600])
+        // Only the user may read it, also while it's being written.
+        let new = folder.appendingPathComponent(".workspace.key.\(UUID().uuidString)")
+        guard FileManager.default.createFile(atPath: new.path, contents: key.rawRepresentation, attributes: [.posixPermissions: 0o600])
         else { throw CocoaError(.fileWriteUnknown) }
+        guard rename(new.path, file.path) == 0 else {
+            try? FileManager.default.removeItem(at: new)
+            throw CocoaError(.fileWriteUnknown)
+        }
         return key
     }
 

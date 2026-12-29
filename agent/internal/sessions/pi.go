@@ -14,7 +14,7 @@ func piFamily(tool, root string, commands ...string) reader {
 		read: func(file string) ([]transcript, bool) {
 			head, tail, ok := ends(file, 64<<10, 256<<10)
 			if !ok {
-				return nil, true
+				return nil, false
 			}
 			var header object
 			title := ""

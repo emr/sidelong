@@ -26,7 +26,7 @@ struct ClineTranscripts: TranscriptReader {
     private func states(_ file: URL) -> [Transcript]? {
         guard let db = SQLiteFile(file) else { return nil }
         let rows = db.query("""
-            SELECT * FROM sessions WHERE ended_at IS NULL AND is_subagent = 0 AND parent_session_id IS NULL ORDER BY updated_at DESC LIMIT 10
+            SELECT * FROM sessions WHERE ended_at IS NULL AND is_subagent = 0 AND parent_session_id IS NULL ORDER BY updated_at DESC LIMIT 20
             """) ?? []
         let found = rows.compactMap { s -> Transcript? in
             guard let id = s.string("session_id"), let pid: Int32 = s.whole("pid"), let started = s.date("started_at") else { return nil }

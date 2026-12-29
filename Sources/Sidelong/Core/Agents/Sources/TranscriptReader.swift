@@ -32,5 +32,7 @@ extension TranscriptReader {
     var tellsProcess: Bool { false }
     func terminals() -> Set<Int32> { [] }
     func companions(of file: URL) -> [URL] { [] }
+    /// What a file next to a transcript says: nothing when there's none, nil while it's being written.
+    static func about(_ file: URL) -> JSONObject? { JSONFile.object(file) ?? (AgentFiles.exists(file) ? nil : [:]) }
     func complete(_ transcripts: [Transcript]) -> [Transcript] { transcripts }
 }

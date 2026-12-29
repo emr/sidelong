@@ -41,27 +41,35 @@ struct InputDevice: Codable, Equatable, Sendable {
         if let unit, let theirs = other.unit { return unit == theirs }
         // Many are called just "USB Receiver".
         if isReceiver == true { return true }
+        // Every system tells the numbers of one on a cable.
+        if bus == "usb", other.bus == "usb", !isSameModel { return false }
         // A brand's keyboard and mouse can have nothing else to tell them apart.
         if let a = Kind(named: name), let b = Kind(named: other.name), a != b { return false }
         let a = Self.plain(name), b = Self.plain(other.name)
         if a.isEmpty || b.isEmpty { return isSameModel }
-        if a == b || a.contains(b) || b.contains(a) { return true }
+        // "Keychron K2" is the "Keychron K2 Pro", but not the "Keychron K20".
+        if a == b || Self.has(a, b) || Self.has(b, a) { return true }
         return isSameModel && bus == "bluetooth" && other.bus == bus && Self.withoutSlot(name) == Self.withoutSlot(other.name)
     }
 
     /// Some systems don't tell a name.
     var title: String { name.isEmpty ? (kind == .mouse ? "Mouse" : "Keyboard") : name }
 
-    private static func plain(_ name: String) -> String {
+    private static func plain(_ name: String) -> [Substring] {
         name.lowercased().split { !$0.isLetter && !$0.isNumber }
-            .filter { !["logitech", "wireless", "bluetooth", "broadcom", "hid", "device", "keyboard", "mouse", "mice"].contains($0) }.joined(separator: " ")
+            .filter { !["logitech", "wireless", "bluetooth", "broadcom", "hid", "device", "keyboard", "mouse", "mice"].contains($0) }
+    }
+
+    /// Whether these words come one after the other in `all`.
+    private static func has(_ all: [Substring], _ words: [Substring]) -> Bool {
+        all.count >= words.count && (0...all.count - words.count).contains { all[$0..<$0 + words.count].elementsEqual(words) }
     }
 
     /// Some keyboards call themselves something else for each of their computers: "HHKB-Studio1", "Kick75 IO-2", "Akko 3098BT-1" and
     /// "AKKO 3098 BT3.0".
     private static func withoutSlot(_ name: String) -> String {
         plain(name.replacingOccurrences(of: #"([ _-]?bt(\d\.\d)?([ _-]?[1-5])?|[ _-][1-5]|(?<=[a-z]{3})[1-5])( keyboard| mouse)?$"#, with: "",
-                                        options: [.regularExpression, .caseInsensitive]))
+                                        options: [.regularExpression, .caseInsensitive])).joined(separator: " ")
     }
 }
 

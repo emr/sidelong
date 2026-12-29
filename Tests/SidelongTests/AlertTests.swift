@@ -214,6 +214,9 @@ final class AlertTests: XCTestCase {
         // It may be in front of the user, e.g. in tmux.
         XCTAssertNil(made(session(.done, apps: []), worked: 24 * 60))
         XCTAssertNotNil(made(session(.done, apps: []), worked: 24 * 60, isHere: false))
+        var inTmux = session(.done, apps: [])
+        inTmux.local?.viewers = [terminal.path + "/Contents/MacOS/app"]
+        XCTAssertEqual(made(inTmux, worked: 24 * 60)?.app, terminal.id, "that tmux shows in a terminal")
         for state in [RuntimeSession.State.running, .queued] { XCTAssertNil(made(session(state), worked: 3600)) }
         // The plan's limit stops the others too.
         XCTAssertEqual([AgentSession.LastEvent.limited, .failed].map { made(session(.done, last: $0), worked: 10)?.isShared }, [true, false])
@@ -293,7 +296,7 @@ final class AlertTests: XCTestCase {
     }
 
     func testHowClaudeCodeStopped() {
-        func last(_ lines: String...) -> AgentSession.LastEvent? { ClaudeCodeSource.parse(Data(lines.joined(separator: "\n").utf8)).lastEvent }
+        func last(_ lines: String...) -> AgentSession.LastEvent? { ClaudeCodeTail(Data(lines.joined(separator: "\n").utf8)).lastEvent }
         let prompt = #"{"type":"user","message":{"content":"Fix the cart"}}"#, end = #"{"type":"system","subtype":"turn_duration"}"#
         let error = #"{"type":"assistant","isApiErrorMessage":true,"message":{"content":[{"type":"text","text":"API Error: Overloaded"}]}}"#
         let limit = #"{"type":"assistant","isApiErrorMessage":true,"error":"rate_limit","message":{"content":[{"type":"text","text":"You've hit your limit"}]}}"#
@@ -343,7 +346,8 @@ final class AlertTests: XCTestCase {
         XCTAssertTrue(alerts.warnings.isEmpty)
         // It would run out within the hour, but most of it is left.
         alerts.update([limit(60)], now: start + 3600)
-        XCTAssertTrue(alerts.warnings.isEmpty)
+        XCTAssertTrue(LimitPace(limit(60), now: start + 3600).isUrgent(now: start + 3600))
+        XCTAssertFalse(alerts.isWarned(limit(60)), "so the card stays where it is")
         let now = start + 2 * 3600
         alerts.update([limit(85)], now: now)
         XCTAssertEqual(alerts.warnings["claude-code:session"]?.since, now)
@@ -352,6 +356,7 @@ final class AlertTests: XCTestCase {
         for (percent, later) in [(85.0, 9000.0), (95, 9600), (100, 10000)] {
             alerts.update([limit(percent)], now: now + later)
             XCTAssertEqual(alerts.warnings["claude-code:session"]?.since, now)
+            XCTAssertTrue(alerts.isWarned(limit(percent)))
         }
         // A bigger plan, which runs out too.
         alerts.update([limit(10)], now: now + 10100)

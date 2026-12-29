@@ -8,7 +8,7 @@ struct AmpLog: UsageLog {
     func files() -> [URL] { AmpTranscripts(root: root).files() }
 
     func parse(_ file: URL) -> [UsageEntry]? {
-        guard let thread = JSONFile.object(file) else { return [] }
+        guard let thread = JSONFile.object(file) else { return nil }     // it's being written
         let id = thread.string("id") ?? file.lastPathComponent
         let cwd = AmpTranscripts.cwd(thread)
         let answers = thread.objects("messages").filter { $0.string("role") == "assistant" && $0.object("usage") != nil }

@@ -1,16 +1,16 @@
 import Foundation
 
 /// Claude Code: transcripts in ~/.claude/projects/<escaped folder>/, subagents' in folders below.
-struct ClaudeCodeLog: UsageLog {
+struct ClaudeCodeLog: GrowingUsageLog {
     let tool = AITool.claudeCode
     var root = AgentFiles.folder("CLAUDE_CONFIG_DIR", ".claude").appendingPathComponent("projects")
 
     func files() -> [URL] { AgentFiles.list(root) { $0.pathExtension == "jsonl" } }
 
-    func parse(_ file: URL) -> [UsageEntry]? {
+    func parse(_ lines: Data, of file: URL) -> [UsageEntry] {
         let folder = file.pathComponents.dropFirst(root.pathComponents.count).first
         var out: [UsageEntry] = []
-        JSONFile.lines(file, containing: ["\"usage\""]) { o in
+        JSONFile.lines(lines, containing: ["\"usage\""]) { o in
             // "<synthetic>" messages are Claude Code's own.
             guard o.string("type") == "assistant", let message = o.object("message"), let usage = message.object("usage"),
                   let model = message.string("model"), model.hasPrefix("claude-") else { return }

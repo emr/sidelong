@@ -24,9 +24,11 @@ final class UsageStore: ObservableObject {
 
     /// Running sessions and their status: usage is read again while a tool works.
     let agents: AgentStore
+    /// Has the sessions on the other computers, which use the same plans.
+    private let workspace: WorkspaceStore
     private let limitsStore = LimitsStore()
     private let scanner = UsageScanner()
-    private var entries: [UsageEntry] = []
+    private var summary = UsageSummary()
     private var isReading = false
     private var timer: Timer?
     private var busyBefore: Set<AITool> = []
@@ -35,8 +37,13 @@ final class UsageStore: ObservableObject {
     private var scanAgain: Set<AITool>?
     private var subscriptions: [AnyCancellable] = []
 
-    init(agents: AgentStore) {
+    /// How far back the logs are read: the longest window of a limit is a month.
+    nonisolated private static let horizon: TimeInterval = 35 * 86400
+    private static let fullScanInterval: TimeInterval = 15 * 60
+
+    init(agents: AgentStore, workspace: WorkspaceStore) {
         self.agents = agents
+        self.workspace = workspace
         limitsStore.$states.dropFirst().receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.updateLimits() }.store(in: &subscriptions)
         updateLimits()
@@ -49,10 +56,12 @@ final class UsageStore: ObservableObject {
         agents.start()
         refresh(limitsMinAge: 300)
         // Every 30 s, look at the tools that are working: read their logs and, at most every 5 min, their limits. When
-        // one finishes, once more. Every 15 min all logs are read again, and the limits of tools whose sessions can't be seen.
+        // one finishes, once more. Every 15 min everything is read again, also the limits of tools that aren't used on this Mac,
+        // because the same plan may be somewhere else.
         timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
+        timer?.tolerance = 5
     }
 
     func stop() {
@@ -63,30 +72,34 @@ final class UsageStore: ObservableObject {
         agents.stop()
     }
 
-    /// Tools that are also used where Sidelong sees no sessions.
+    /// Tools that are also used where Sidelong sees no sessions: someone may sign in at any time.
     private static let unseen: Set<AITool> = [.cursor]
 
     private func tick() {
         guard timer != nil else { return }
         let busy = agents.busyTools, finished = busyBefore.subtracting(busy)
         busyBefore = busy
-        if Date().timeIntervalSince(lastFullScan) > 15 * 60 {
+        if Date().timeIntervalSince(lastFullScan) > Self.fullScanInterval {
             scan(nil)
-            refreshLimits(minAge: 300) { Self.unseen.contains($0) }
+            refreshLimits(minAge: 300) { limitsStore.hasReading($0) || Self.unseen.contains($0) }
         } else if !busy.isEmpty || !finished.isEmpty {
             scan(busy.union(finished))
         }
+        let elsewhere = Set(workspace.agents.values.flatMap(\.sessions).filter { $0.status == .busy }.map(\.tool))
         refreshLimits(minAge: 300, .inUse) { busy.contains($0) }
+        refreshLimits(minAge: 300) { elsewhere.contains($0) && limitsStore.hasReading($0) }
         refreshLimits(minAge: 60) { finished.contains($0) }
-        // A limit that has reset: get the new numbers once, even though the tool isn't running.
+        // A limit that has reset: get the new numbers, even though the tool isn't running.
         refreshLimits(minAge: 300) { limitsStore.hasReset($0) }
+        updateLimits()
     }
 
     /// Reads every tool's logs, and its limits unless they were asked for less than `limitsMinAge` seconds ago: 5 min
     /// in the background, 1 min when the window opens, 0 for the refresh button.
     func refresh(limitsMinAge: TimeInterval) {
-        refreshLimits(minAge: limitsMinAge, limitsMinAge > 0 ? .background : .asked)
-        scan(nil)
+        let isAsked = limitsMinAge == 0
+        refreshLimits(minAge: limitsMinAge, isAsked ? .asked : .background)
+        if isAsked || Date().timeIntervalSince(lastFullScan) > 30 { scan(nil) }
     }
 
     /// Never those of a tool the user turned off.
@@ -96,102 +109,110 @@ final class UsageStore: ObservableObject {
 
     // MARK: Tools
 
-    func isHidden(_ tool: AITool) -> Bool { hiddenTools.split(separator: ",").contains(Substring(tool.id)) }
+    private var hiddenIds: Set<String> { Set(hiddenTools.split(separator: ",").map(String.init)) }
+
+    func isHidden(_ tool: AITool) -> Bool { hiddenIds.contains(tool.id) }
 
     func setHidden(_ hidden: Bool, _ tool: AITool) {
-        var ids = Set(hiddenTools.split(separator: ",").map(String.init))
+        var ids = hiddenIds
         if hidden { ids.insert(tool.id) } else { ids.remove(tool.id) }
         hiddenTools = ids.sorted().joined(separator: ",")
-        if hidden { limitsStore.forget(tool) }
-        recompute()
-        if !hidden { refresh(limitsMinAge: 60) }
+        if hidden { limitsStore.forget(tool) } else { refreshLimits(minAge: 60) { $0 == tool } }
+        updateLimits()
+        scan(hidden ? [] : [tool])
     }
 
     // MARK: Reading
 
+    /// Reads what's new in the logs of these tools, or of all.
     private func scan(_ only: Set<AITool>?) {
-        let all = Set(UsageLogs.all.map(\.tool))
-        let wanted = (only ?? all).intersection(all).filter { !isHidden($0) }
+        let all = Set(UsageLogs.all.map(\.tool)), hidden = hiddenIds
+        let wanted = (only ?? all).intersection(all).filter { !hidden.contains($0.id) }
         guard !isReading else {
             scanAgain = (scanAgain ?? []).union(wanted)
             return
         }
         isReading = true
         if only == nil { lastFullScan = Date() }
-        let scanner = scanner
+        let scanner = scanner, before = summary.basis
         Task.detached(priority: .utility) {
-            let entries = scanner.scan(wanted)
-            await MainActor.run {
-                self.isReading = false
-                self.entries = entries
-                self.hasReadLogs = true
-                self.recompute()
-                if let next = self.scanAgain {
-                    self.scanAgain = nil
-                    self.scan(next)
-                }
-            }
+            let now = Date()
+            scanner.read(wanted, since: now.addingTimeInterval(-Self.horizon))
+            let basis = UsageSummary.Basis(version: scanner.version, hidden: hidden, day: Calendar.current.startOfDay(for: now))
+            let new = basis == before ? nil : UsageSummary(scanner.entries, basis, now: now)
+            await self.take(new)
+        }
+    }
+
+    /// `new` is nil when nothing has changed.
+    private func take(_ new: UsageSummary?) {
+        isReading = false
+        if let new {
+            summary = new
+            if new.totals != totals { totals = new.totals }
+            if new.worked != worked { worked = new.worked }
+        }
+        if !hasReadLogs { hasReadLogs = true }
+        updateLimits()
+        if let next = scanAgain {
+            scanAgain = nil
+            scan(next)
         }
     }
 
     // MARK: Limits
 
     private func updateLimits() {
+        let now = Date()
         var all = limitsStore.tools.filter { !isHidden($0.tool) }
+        for i in all.indices { all[i].limits = all[i].limits.map { $0.current(now: now) } }
         // Claude's 5-hour window can be worked out from the logs while its own numbers are missing.
         let claude = limitsStore.states[AITool.claudeCode.id]
         let claudeIsMissing = (claude?.limits.isEmpty ?? true) && claude?.signedOut != true && !isHidden(.claudeCode)
-        if claudeIsMissing, let estimate = ClaudeLimits.estimate(from: entries, now: Date()) {
+        if claudeIsMissing, let used = usage(of: .claudeCode), let estimate = ClaudeLimits.estimate(from: used.times, now: now) {
             all.removeAll { $0.tool == .claudeCode }
             all.insert(ToolLimits(tool: .claudeCode, limits: [estimate], error: claude?.error), at: 0)
         }
         if all != limits { limits = all }
         var alerts = limitAlerts
-        alerts.update(all.flatMap(\.limits), now: Date())
+        alerts.update(all.flatMap(\.limits), now: now)
         if alerts != limitAlerts { limitAlerts = alerts }
-        if !hasReadLimits {
-            // Claude's window may still come from the logs.
-            hasReadLimits = limitsStore.hasAsked { !isHidden($0) } && (!claudeIsMissing || hasReadLogs)
+        if !hasReadLimits, limitsStore.hasAsked({ !isHidden($0) }), !claudeIsMissing || hasReadLogs {
+            hasReadLimits = true      // Claude's window may still come from the logs
         }
         updateTools()
     }
 
     private func updateTools() {
-        let used = Set(entries.map(\.tool)).union(limitsStore.tools.map(\.tool))
+        let used = Set(summary.tools.map(\.tool)).union(limitsStore.tools.map(\.tool))
         let logged: [AITool] = UsageLogs.all.map(\.tool), limited: [AITool] = LimitsClients.all.map(\.tool)
         let known = logged + limited.filter { !logged.contains($0) }
         let now = known.filter { used.contains($0) || isHidden($0) }
         if now != tools { tools = now }
     }
 
+    private func usage(of tool: AITool) -> ToolUsage? { summary.tools.first { $0.tool == tool } }
+
     /// Tokens a tool used on this Mac in the window its limit covers. Nil when that isn't known, or when the limit is for
     /// one model only.
     func usage(for limit: UsageLimit) -> LimitUsage? {
-        guard let start = limit.windowStart, start < Date(), !limit.isForOneModel, limit.tool != .gemini,   // whose limits are all for one model
-              entries.contains(where: { $0.tool == limit.tool }) else { return nil }
-        var t = LimitUsage()
-        for e in entries.reversed() {
-            if e.timestamp < start { break }
-            if e.tool == limit.tool { t.add(e) }
-        }
-        return t
+        let now = Date()
+        guard let start = limit.windowStart, start < now, now.timeIntervalSince(start) < Self.horizon,
+              !limit.isForOneModel, limit.tool != .gemini else { return nil }      // whose limits are all for one model
+        return usage(of: limit.tool)?.since(start)
     }
 
-    /// The limits of the tool used last, for the menu bar: its shortest and its longest window.
-    var menuBarLimits: [UsageLimit] {
-        let current = entries.last { e in limits.contains { $0.tool == e.tool } }?.tool
-        guard let tool = limits.first(where: { $0.tool == current }) ?? limits.first else { return [] }
-        let known = tool.limits.filter { $0.usedPercent != nil && !$0.isForOneModel }
-        return known.count > 2 ? [known[0], known[1]] : known
-    }
+    /// The limits for the menu bar.
+    var menuBarLimits: [UsageLimit] { Self.menuBarLimits(limits, busy: agents.busyTools, used: summary.tools.map(\.tool)) }
 
-    // MARK: Totals
-
-    private func recompute() {
-        let hidden = Set(tools.filter(isHidden)), counted = entries.filter { !hidden.contains($0.tool) }
-        totals = UsageTotals(counted, now: Date())
-        let lastWeek = counted.reversed().prefix { $0.timestamp > Date().addingTimeInterval(-7 * 24 * 3600) }.reversed()
-        worked = UsageTotals.worked(Array(lastWeek))
-        updateLimits()
+    /// The first two limits of one tool, which are its shortest and its longest window. While several work, that's the one nearest its
+    /// limit, so that it doesn't change all the time, else the one used last (`used` begins with it).
+    nonisolated static func menuBarLimits(_ limits: [ToolLimits], busy: Set<AITool>, used: [AITool]) -> [UsageLimit] {
+        let known = limits.map { t in (tool: t.tool, limits: Array(t.limits.filter { $0.usedPercent != nil && !$0.isForOneModel }.prefix(2))) }
+            .filter { !$0.limits.isEmpty }
+        func most(_ t: (tool: AITool, limits: [UsageLimit])) -> Double { t.limits.compactMap(\.usedPercent).max() ?? 0 }
+        let one = known.filter { busy.contains($0.tool) }.max { most($0) < most($1) }
+            ?? used.lazy.compactMap { tool in known.first { $0.tool == tool } }.first ?? known.first
+        return one?.limits ?? []
     }
 }
