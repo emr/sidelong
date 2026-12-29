@@ -189,6 +189,12 @@ final class DeskLightTests: XCTestCase {
             XCTAssertEqual(profiles.point(of: dell, night: false), .init(desk: 60, value: 70), "it was only dark with the others")
             XCTAssertEqual(profiles.point(of: lg, night: false), .init(desk: 40, value: 0), "the user wants it dark")
             XCTAssertEqual(profiles.go(from: 40, to: 60, dark, night: false, byMac: true).map(\.value), [70, 33])
+            // One that says 5 at its darkest, and Apple's own, which macOS hasn't dimmed.
+            for (isApple, now) in [(false, 5), (true, 0)] {
+                let other = LevelProfiles.Follower(screen: dell, now: now, isApple: isApple, isDark: true)
+                profiles.anchor([other], at: 40, night: false)
+                XCTAssertEqual(profiles.go(from: 40, to: 60, [other], night: false, byMac: true).map(\.value), [70])
+            }
         }
     }
 

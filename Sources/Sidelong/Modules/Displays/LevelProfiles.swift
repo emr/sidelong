@@ -126,7 +126,11 @@ struct LevelProfiles: Equatable {
     }
 
     /// A screen that goes along, how bright it is, and whether macOS changes it too, as Apple's own monitors.
-    struct Follower { let screen: ScreenInfo, now: Int?, isApple: Bool }
+    /// `isDark`: Sidelong turned it all the way down. Not every monitor then says 0.
+    struct Follower {
+        let screen: ScreenInfo, now: Int?, isApple: Bool
+        var isDark = false
+    }
 
     /// The desk gets as bright as `new`, and the others go along, each from what the user set on it. Returns what to set on them.
     /// `byMac`: because the Mac's own screen did. Then one that macOS has changed as well stays as it is.
@@ -138,7 +142,7 @@ struct LevelProfiles: Equatable {
             var point = isNew ? nil : self.point(of: o.screen, night: night)
             // How it was set while all were dark isn't how it goes with the others.
             if old > 0, point?.desk == 0, o.now != nil { point = nil }
-            if o.isApple, old > 0, new > 0, let p = point, let now = o.now, abs(DeskLight.value(p, at: old) - now) > 3 {
+            if o.isApple, !o.isDark, old > 0, new > 0, let p = point, let now = o.now, abs(DeskLight.value(p, at: old) - now) > 3 {
                 point = nil
                 if byMac {
                     set(.init(desk: new, value: now), on: o.screen, night: night)
@@ -160,7 +164,7 @@ struct LevelProfiles: Equatable {
     /// The others stay as they are now, and go along from there. One that's only dark because all were goes on as before.
     mutating func anchor(_ others: [Follower], at desk: Int, night: Bool) {
         for o in others {
-            guard let now = o.now, now > 0 || point(of: o.screen, night: night)?.value ?? 0 == 0 else { continue }
+            guard let now = o.now, now > 0 && !o.isDark || point(of: o.screen, night: night)?.value ?? 0 == 0 else { continue }
             set(.init(desk: desk, value: now), on: o.screen, night: night)
         }
         setDesk(desk, night: night)

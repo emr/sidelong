@@ -37,7 +37,7 @@ final class LevelStore: ObservableObject {
     private var haveAnswered: Set<String> = []
     /// What a screen may not have got, because it didn't answer.
     private var missedLevels: Set<LevelKey> = []
-    /// What each was last told to be at.
+    /// What each was last told to be at, unless the user has changed it with its own buttons.
     private var sentLevels: [LevelKey: Int] = [:]
     private var isRunning = false
     private var screenChanges: AnyCancellable?
@@ -218,7 +218,12 @@ final class LevelStore: ObservableObject {
     /// Those that go along with it.
     private var followers: [LevelProfiles.Follower] {
         let mac = macScreen?.key
-        return dimmable.filter { $0.key != mac }.map { .init(screen: $0, now: levels[$0.key]?[.brightness], isApple: backend($0).isApple) }
+        return dimmable.filter { $0.key != mac }.map { s in
+            let now = levels[s.key]?[.brightness], isApple = backend(s).isApple
+            // Apple's own always say how bright they are, also when the user has changed it.
+            let isDark = sentLevels[LevelKey(screen: s.key, control: .brightness)] == 0 && (!isApple || now == 0)
+            return LevelProfiles.Follower(screen: s, now: now, isApple: isApple, isDark: isDark)
+        }
     }
 
     /// The Mac's own screen is dark while the others aren't, and they won't follow. It then stays dark until the user makes it
@@ -319,7 +324,7 @@ final class LevelStore: ObservableObject {
         isReadingMac = true
         readApple { read in
             self.isReadingMac = false
-            guard self.followsMac, self.macScreen?.key == mac.key, let v = read[mac.key], v > 0 || !AppleBrightness.isLidClosed else { return }
+            guard self.followsMac, self.macScreen?.key == mac.key, let v = read[mac.key], v > 0 || !mac.isBuiltIn || !AppleBrightness.isLidClosed else { return }
             self.macRead(v, mac.key)
         }
     }
@@ -351,7 +356,11 @@ final class LevelStore: ObservableObject {
             // Another one than before, or the user set only this one: the others stay as they are, and go along from where it
             // comes to rest.
             guard macFollower.isAtRest(v) else { return }
-            if v == 0 { macIsOff(screen); return }
+            if v == 0 {
+                // All are dark, and come back together.
+                if macFollower.at == 0 { macIsOff(screen) }
+                return
+            }
             let night = isNight
             isReadingMac = true
             return readFirst(followers.map(\.screen), at: anchor) {
@@ -406,6 +415,7 @@ final class LevelStore: ObservableObject {
         let isSettled = unsettled.remove(s.key) == nil
         if old != v { levels[s.key, default: [:]][.brightness] = v }
         guard isSettled, let old, abs(v - old) > 3, let desk else { return }
+        sentLevels[LevelKey(screen: s.key, control: .brightness)] = nil
         profiles.setDesk(desk, night: isNight)
         profiles.set(.init(desk: desk, value: v), on: s, night: isNight)
         saveSoon()
@@ -434,10 +444,8 @@ final class LevelStore: ObservableObject {
         }
         if profiles != before { saveSoon() }
         for s in screens where !s.isAirPlay && keys.map({ $0.contains(s.key) }) ?? true {
-            if silentRounds[s.key] != nil {
-                missedAll(s)
-                sentLevels = sentLevels.filter { $0.key.screen != s.key }
-            }
+            if silentRounds[s.key] != nil { missedAll(s) }
+            sentLevels = sentLevels.filter { $0.key.screen != s.key }
             if levelProblems[s.key] == .noLink { continue }
             let way = backend(s)
             // macOS looks after its own.
@@ -595,7 +603,8 @@ final class LevelStore: ObservableObject {
             for (c, level) in answers {
                 let key = LevelKey(screen: screen, control: c)
                 guard missedLevels.remove(key) != nil, case .percent(let v) = level else { continue }
-                if let w = sentLevels[key] ?? wanted[c], abs(v - w) > 3 { sendLevel(s, c, w) }
+                // While all are dark, what it was sent tells whether it should be too.
+                if let w = (profiles.desk(night: isNight) == 0 ? sentLevels[key] : nil) ?? wanted[c], abs(v - w) > 3 { sendLevel(s, c, w) }
             }
             // It only answered about the others.
             silentRounds[screen] = missedLevels.contains { $0.screen == screen } ? ((silentRounds[screen]?.count ?? 0) + 1, Date()) : nil
