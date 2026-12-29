@@ -1,7 +1,7 @@
 import SwiftUI
 import Combine
 
-/// What pay-per-use APIs cost: today, last 7 days, this month, daily cost by model, over every connected service.
+/// What pay-per-use APIs cost: this month, the last 7 days, daily cost by model, over every connected service.
 /// Separate from the subscriptions in the usage module.
 @MainActor
 final class APICostModule: MonitorModule, ObservableObject {
@@ -9,46 +9,73 @@ final class APICostModule: MonitorModule, ObservableObject {
     let title = "API Cost"
     let symbol = "dollarsign.circle"
 
-    struct Period {
-        var usd = 0.0
-        var tokens = 0
-        mutating func add(_ r: CostRow) { usd += r.usd; tokens += r.tokens }
-    }
-
-    struct ModelTotal: Identifiable {
-        let model: String
-        var period = Period()
-        var id: String { model }
-    }
-
     /// A service and how it's doing.
     struct ServiceState: Identifiable {
         let service: any CostService
         /// nil until the Keychain has been checked in `start()`.
         var hasKey: Bool?
+        /// The line about what's wrong, if it's worth one.
         var error: String?
+        /// Only another key helps.
+        var isRefused = false
         var updated: Date?
         /// Where complete data ends, when the service says.
         var refreshedAt: Date?
-        fileprivate(set) var rows: [CostRow] = []
-        fileprivate var backoffUntil = Date.distantPast
-        fileprivate var isLoading = false
+        private(set) var rows: [CostRow] = []
+        /// What's wrong, also while it isn't worth a line.
+        private(set) var trouble: Trouble?
+        private(set) var backoffUntil = Date.distantPast
+        private var hasTried = false
+        /// The request that's running. What one from before the key was changed or removed brings doesn't count.
+        fileprivate var loading: UUID?
+        fileprivate var retry: Task<Void, Never>?
         var id: String { service.id }
-        /// It has no key, or has answered once.
-        var isKnown: Bool { hasKey == false || hasKey == true && (updated != nil || error != nil) }
+        /// It has no key, or was asked once.
+        var isKnown: Bool { hasKey == false || hasTried }
+
+        init(_ service: any CostService, hasKey: Bool? = nil) {
+            self.service = service
+            self.hasKey = hasKey
+        }
+
+        /// What a request brought; nil if there's no key any more.
+        mutating func take(_ result: Result<CostReading, Error>?, isAsked: Bool, now: Date) {
+            loading = nil
+            hasTried = true
+            switch result {
+            case nil: hasKey = false
+            case .success(let new):
+                (rows, refreshedAt, updated) = (new.rows, new.refreshedAt, now)
+                (error, trouble, isRefused) = (nil, nil, false)
+            case .failure(CostError.rateLimited):
+                backoffUntil = now.addingTimeInterval(15 * 60)
+                error = isAsked ? CostError.rateLimited.localizedDescription : nil
+            case .failure(let failure):
+                let known = failure as? CostError
+                isRefused = known == .unauthorized || known == .forbidden
+                let new = Trouble(failure.localizedDescription, atOnce: isAsked || isRefused || known == .notAvailable, after: trouble, now: now)
+                (trouble, error) = (new, new.line(now: now))
+            }
+        }
     }
 
-    @Published private(set) var services = CostServices.all.map { ServiceState(service: $0) }
-    /// Cost by day and model over the last 31 days, all services together.
-    @Published private(set) var daily: [CostRow] = []
-    @Published private(set) var today = Period()
-    @Published private(set) var week = Period()
-    @Published private(set) var month = Period()
-    @Published private(set) var byModel: [ModelTotal] = []
-    /// Models by cost over the range, for stable chart colors.
-    @Published private(set) var modelOrder: [String] = []
+    /// The service whose key the user is entering, and what was wrong with the last one. It's kept here because the settings can close
+    /// while they get the key from the service's page.
+    struct Entry: Equatable {
+        let service: String
+        var problem: String?
+        /// When they went to that page.
+        var left: Date?
+    }
+
+    @Published private(set) var services = CostServices.all.map { ServiceState($0) }
+    /// Over the last 31 days, all services together.
+    @Published private(set) var totals = CostTotals()
+    @Published private(set) var entry: Entry?
 
     var isConnected: Bool { services.contains { $0.hasKey == true } }
+    /// Whether one of the connected services tells about the day that's going on.
+    var knowsToday: Bool { services.contains { $0.hasKey == true && $0.service.knowsToday } }
     /// Not every key was looked for yet, or a service that had one hasn't answered once. A key that's added later doesn't
     /// bring it back.
     @Published private(set) var isLoading = true
@@ -59,7 +86,9 @@ final class APICostModule: MonitorModule, ObservableObject {
     private static let pollInterval: TimeInterval = 30 * 60
 
     func makeSettings() -> AnyView? { AnyView(APICostSettings(module: self)) }
-    func makeMenuItems() -> AnyView? { AnyView(APICostMenuItems(module: self)) }
+    func makeMenuItems() -> AnyView? { isConnected && lastUpdated != nil ? AnyView(APICostMenuItems(module: self)) : nil }
+    /// Not for ever, in case they thought better of it.
+    var isInSetup: Bool { entry?.left.map { Date().timeIntervalSince($0) < 10 * 60 } ?? false }
 
     func start() {
         for s in services {
@@ -73,9 +102,14 @@ final class APICostModule: MonitorModule, ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: Self.pollInterval, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.loadAll() }
         }
+        timer?.tolerance = 60
     }
 
-    func stop() { timer?.invalidate(); timer = nil }
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+        for s in services { s.retry?.cancel() }
+    }
 
     func refresh(_ reason: RefreshReason) {
         switch reason {
@@ -84,24 +118,45 @@ final class APICostModule: MonitorModule, ObservableObject {
         }
     }
 
+    // MARK: Keys
+
+    /// Nil when they no longer want to.
+    func enterKey(for service: (any CostService)?) { entry = service.map { Entry(service: $0.id) } }
+
+    func openKeyPage(of service: any CostService) {
+        entry?.left = Date()
+        NSWorkspace.shared.open(service.keyPage)
+    }
+
     func saveKey(_ key: String, for service: any CostService) {
         let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard key.hasPrefix(service.keyPrefix) else {
-            update(service.id) { $0.error = "That isn't the \(service.keyName): it starts with \(service.keyPrefix)." }
+            entry = Entry(service: service.id, problem: "\(service.name)'s \(service.keyName) starts with \(service.keyPrefix).")
             return
         }
-        do {
-            try service.saveKey(key)
-            update(service.id) { $0.hasKey = true; $0.error = nil }
+        Task {
+            let problem = await Task.detached { () -> String? in
+                do { try service.saveKey(key) } catch { return error.localizedDescription }
+                return nil
+            }.value
+            entry = problem.map { Entry(service: service.id, problem: $0) }
+            guard problem == nil else { return }
+            replace(ServiceState(service, hasKey: true))
             load(service, force: true)
-        } catch {
-            update(service.id) { $0.error = error.localizedDescription }
         }
     }
 
     func removeKey(of service: any CostService) {
-        service.deleteKey()
-        update(service.id) { $0 = ServiceState(service: service, hasKey: false) }
+        Task.detached { service.deleteKey() }
+        replace(ServiceState(service, hasKey: false))
+    }
+
+    /// Nothing stays of what the last key brought.
+    private func replace(_ new: ServiceState) {
+        update(new.id) {
+            $0.retry?.cancel()
+            $0 = new
+        }
         recompute()
     }
 
@@ -110,36 +165,40 @@ final class APICostModule: MonitorModule, ObservableObject {
         if isLoading, services.allSatisfy(\.isKnown) { isLoading = false }
     }
 
+    // MARK: Loading
+
     private func loadAll(force: Bool = false) {
         for s in services { load(s.service, force: force) }
     }
 
     private func load(_ service: any CostService, force: Bool = false) {
-        guard let s = services.first(where: { $0.id == service.id }), s.hasKey == true, !s.isLoading,
+        guard let s = services.first(where: { $0.id == service.id }), s.hasKey == true, s.loading == nil,
               force || Date() >= s.backoffUntil else { return }
-        update(service.id) { $0.isLoading = true }
+        let id = UUID()
+        update(service.id) { $0.loading = id }
         let (start, end) = Self.range()
         Task {
-            defer { update(service.id) { $0.isLoading = false } }
-            guard let key = await Task.detached(operation: { service.readKey() }).value else {
-                update(service.id) { $0.hasKey = false }
-                return
+            var result: Result<CostReading, Error>?
+            if let key = await Task.detached(operation: { service.readKey() }).value {
+                do { result = .success(try await service.daily(key: key, start: start, end: end)) } catch { result = .failure(error) }
             }
-            do {
-                let result = try await service.daily(key: key, start: start, end: end)
-                // The key may have been removed meanwhile.
-                guard services.first(where: { $0.id == service.id })?.hasKey == true else { return }
-                update(service.id) {
-                    $0.rows = result.rows; $0.refreshedAt = result.refreshedAt
-                    $0.updated = Date(); $0.error = nil
-                }
-                recompute()
-            } catch {
-                update(service.id) {
-                    $0.error = error.localizedDescription
-                    if error as? CostError == .rateLimited { $0.backoffUntil = Date().addingTimeInterval(15 * 60) }
-                }
-            }
+            guard services.first(where: { $0.id == service.id })?.loading == id else { return }
+            update(service.id) { $0.take(result, isAsked: force, now: Date()) }
+            if case .success = result { recompute() }
+            retrySoon(service)
+        }
+    }
+
+    /// What isn't told yet may be over in a minute, such as a network that isn't back since the Mac woke up.
+    private func retrySoon(_ service: any CostService) {
+        guard timer != nil, let s = services.first(where: { $0.id == service.id }), s.trouble != nil, s.error == nil else { return }
+        let retry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(60))
+            if !Task.isCancelled { self?.load(service) }
+        }
+        update(service.id) {
+            $0.retry?.cancel()
+            $0.retry = retry
         }
     }
 
@@ -150,28 +209,8 @@ final class APICostModule: MonitorModule, ObservableObject {
     }
 
     private func recompute() {
-        let cal = Calendar.utc
-        let todayUTC = cal.startOfDay(for: Date())
-        let weekStart = cal.date(byAdding: .day, value: -6, to: todayUTC)!
-        let monthStart = cal.date(from: cal.dateComponents([.year, .month], from: todayUTC))!
-        var t = Period(), w = Period(), m = Period()
-        var models: [String: ModelTotal] = [:]
-        var rangeCost: [String: Double] = [:]
-        var days = CostRows()
-        for r in services.flatMap(\.rows) {
-            rangeCost[r.model, default: 0] += r.usd
-            days.add(r)
-            if r.day >= todayUTC { t.add(r) }
-            if r.day >= weekStart { w.add(r) }
-            if r.day >= monthStart {
-                m.add(r)
-                models[r.model, default: ModelTotal(model: r.model)].period.add(r)
-            }
-        }
-        daily = days.sorted
-        today = t; week = w; month = m
-        byModel = models.values.sorted { ($0.period.usd, $0.period.tokens) > ($1.period.usd, $1.period.tokens) }
-        modelOrder = rangeCost.sorted { $0.value > $1.value }.map(\.key)
+        let new = CostTotals(services.flatMap(\.rows), now: Date())
+        if new != totals { totals = new }
     }
 
     static func usd(_ v: Double) -> String {

@@ -34,14 +34,18 @@ enum JSONFile {
     }
 
     static func lines(_ data: Data, containing markers: [String] = [], _ body: (JSONObject) -> Void) {
-        let markers = markers.map { Data($0.utf8) }
-        var start = data.startIndex
-        while start < data.endIndex {
-            let end = data[start...].firstIndex(of: 0x0A) ?? data.endIndex
-            let line = data[start..<end]
-            start = end + 1
-            guard !line.isEmpty, markers.isEmpty || markers.contains(where: { line.range(of: $0) != nil }) else { continue }
-            autoreleasing { if let o = object(line) { body(o) } }
+        let markers = markers.map { Array($0.utf8) }
+        // With the system's own searches, because logs can have hundreds of megabytes.
+        data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+            guard var line = bytes.baseAddress else { return }
+            var left = bytes.count
+            while left > 0 {
+                let length = memchr(line, 0x0A, left).map { UnsafeRawPointer($0) - line } ?? left
+                defer { line += min(length + 1, left); left -= length + 1 }
+                guard length > 0, markers.isEmpty || markers.contains(where: { memmem(line, length, $0, $0.count) != nil }) else { continue }
+                let one = Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: line), count: length, deallocator: .none)
+                autoreleasing { if let o = object(one) { body(o) } }
+            }
         }
     }
 
@@ -78,6 +82,37 @@ enum JSONFile {
         #else
         body()
         #endif
+    }
+}
+
+/// A file that grows by whole lines, such as a log. Each reading goes on where the last one ended.
+struct GrowingFile: Sendable {
+    /// Where the last whole line that was read ends, and the bytes before that: with others there it's another file.
+    private var end = 0, mark = Data()
+
+    /// What's new in it (`isMore`), or all of it: the first time, and when another file has taken its place. Nil when it can't be
+    /// read.
+    mutating func read(_ url: URL) -> (lines: Data, isMore: Bool)? {
+        if end > 0, let file = try? FileHandle(forReadingFrom: url) {
+            defer { try? file.close() }
+            let from = end - mark.count
+            if (try? file.seek(toOffset: UInt64(from))) != nil, let data = try? file.readToEnd(), data.starts(with: mark) {
+                let new = data.dropFirst(mark.count)
+                note(data, at: from)
+                return (new, true)
+            }
+        }
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
+        (end, mark) = (0, Data())
+        note(data, at: 0)
+        return (data, false)
+    }
+
+    /// A line that's still being written is read again.
+    private mutating func note(_ data: Data, at start: Int) {
+        guard let last = data.lastIndex(of: 0x0A) else { return }
+        end = start + (last - data.startIndex) + 1
+        mark = Data(data[...last].suffix(64))
     }
 }
 

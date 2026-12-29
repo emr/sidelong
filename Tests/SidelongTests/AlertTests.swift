@@ -343,7 +343,8 @@ final class AlertTests: XCTestCase {
         XCTAssertTrue(alerts.warnings.isEmpty)
         // It would run out within the hour, but most of it is left.
         alerts.update([limit(60)], now: start + 3600)
-        XCTAssertTrue(alerts.warnings.isEmpty)
+        XCTAssertTrue(LimitPace(limit(60), now: start + 3600).isUrgent(now: start + 3600))
+        XCTAssertFalse(alerts.isWarned(limit(60)), "so the card stays where it is")
         let now = start + 2 * 3600
         alerts.update([limit(85)], now: now)
         XCTAssertEqual(alerts.warnings["claude-code:session"]?.since, now)
@@ -352,6 +353,7 @@ final class AlertTests: XCTestCase {
         for (percent, later) in [(85.0, 9000.0), (95, 9600), (100, 10000)] {
             alerts.update([limit(percent)], now: now + later)
             XCTAssertEqual(alerts.warnings["claude-code:session"]?.since, now)
+            XCTAssertTrue(alerts.isWarned(limit(percent)))
         }
         // A bigger plan, which runs out too.
         alerts.update([limit(10)], now: now + 10100)

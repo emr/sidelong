@@ -13,7 +13,9 @@ struct OpenCodeLog: UsageLog {
     func files() -> [URL] { OpenCodeTranscripts(name: name, root: root).files() }
     func companions(of file: URL) -> [URL] { OpenCodeTranscripts(name: name, root: root).companions(of: file) }
 
-    func parse(_ file: URL) -> [UsageEntry]? {
+    func parse(_ file: URL) -> [UsageEntry]? { parse(file, since: .distantPast) }
+
+    func parse(_ file: URL, since start: Date) -> [UsageEntry]? {
         guard let db = SQLiteFile(file) else { return nil }
         func rows(_ messages: String, _ sessions: String, _ model: String, _ condition: String) -> [JSONObject] {
             guard db.hasTable(messages), db.hasTable(sessions) else { return [] }
@@ -21,7 +23,7 @@ struct OpenCodeLog: UsageLog {
                 SELECT m.time_created, s.directory, json_extract(m.data, '\(model)') AS model,
                        json_extract(m.data, '$.tokens') AS tokens
                 FROM \(messages) m LEFT JOIN \(sessions) s ON s.id = m.session_id
-                WHERE json_valid(m.data) AND \(condition)
+                WHERE m.time_created >= \(Int(start.timeIntervalSince1970 * 1000)) AND json_valid(m.data) AND \(condition)
                 """) ?? []
         }
         let all = (rows("session_message", "session_v2", "$.model.id", "m.type IN ('assistant', 'compaction')")

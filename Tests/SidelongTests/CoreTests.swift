@@ -35,6 +35,70 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(JSONFile.ends(file, head: 0, tail: 4).map { String(decoding: $0.tail, as: UTF8.self) }, #"{"n":99}"#, "at least the last line")
     }
 
+    func testLinesWithOneOfTheMarkers() {
+        func found(_ text: String, _ markers: [String] = []) -> [Int] {
+            var all: [Int] = []
+            JSONFile.lines(Data(text.utf8), containing: markers) { all.append($0.count("n")) }
+            return all
+        }
+        let text = "{\"n\":1}\n\n{\"n\":2,\"a\":0}\n[3]\n{\"n\":4,\"b\":0}\n{\"n\":5,\"a\":"
+        XCTAssertEqual(found(text), [1, 2, 4], "without what's no object or still being written")
+        XCTAssertEqual(found(text, ["\"a\""]), [2])
+        XCTAssertEqual(found(text, ["\"a\"", "\"b\""]), [2, 4])
+        XCTAssertEqual(found(text, [text + "more"]), [])
+        XCTAssertEqual(found(""), [])
+        XCTAssertEqual(found("\n\n"), [])
+        // A part of other data has indexes of its own.
+        var part: [Int] = []
+        JSONFile.lines(Data(text.utf8).dropFirst(9)) { part.append($0.count("n")) }
+        XCTAssertEqual(part, [2, 4])
+    }
+
+    func testAGrowingFileIsReadFromWhereItEnded() throws {
+        let home = try FakeHome()
+        var file = GrowingFile()
+        func read(_ text: String) throws -> String {
+            let new = try XCTUnwrap(file.read(home.write("a.log", text)))
+            return (new.isMore ? "+" : "") + String(decoding: new.lines, as: UTF8.self)
+        }
+        XCTAssertNil(file.read(home.folder("missing")))
+        XCTAssertEqual(try read("one"), "one")
+        XCTAssertEqual(try read("one\ntwo\nthr"), "one\ntwo\nthr", "there was no whole line yet")
+        XCTAssertEqual(try read("one\ntwo\nthree\n"), "+three\n")
+        XCTAssertEqual(try read("one\ntwo\nthree\n"), "+")
+        XCTAssertEqual(try read("one\nTWO\nthree\nfour\n"), "one\nTWO\nthree\nfour\n", "another file")
+        XCTAssertEqual(try read("one\n"), "one\n")
+        let long = String(repeating: "x", count: 1000) + "\n"
+        XCTAssertEqual(try read("one\n" + long), "+" + long)
+        XCTAssertEqual(try read("one\n" + long + "two\n"), "+two\n")
+    }
+
+    func testCompactNumbers() {
+        XCTAssertEqual([0, 950, 1000, 12_300, 999_949, 999_950, 4_500_000, 999_950_000, 1_250_000_000].map(Fmt.compact),
+                       ["0", "950", "1.0K", "12.3K", "999.9K", "1.0M", "4.5M", "1.00B", "1.25B"])
+    }
+
+    // MARK: What's worth a line
+
+    func testTroubleIsToldOnceItLasts() {
+        let start = utc("2026-01-02T10:00:00Z")
+        let first = Trouble("Offline", after: nil, now: start)
+        XCTAssertNil(first.line(now: start))
+        XCTAssertNil(first.line(now: start + 599))
+        XCTAssertEqual(first.line(now: start + 600), "Offline")
+        // It counts from the first failure, whatever the last one is.
+        let second = Trouble("HTTP 503", after: first, now: start + 500)
+        XCTAssertNil(second.line(now: start + 500))
+        XCTAssertEqual(second.line(now: start + 600), "HTTP 503")
+        XCTAssertNil(Trouble("Offline", after: nil, now: start + 700).line(now: start + 1000), "it worked in between")
+        // What needs the user, and what they asked for. It then stays until it works.
+        let asked = Trouble("Key rejected", atOnce: true, after: nil, now: start)
+        XCTAssertEqual(asked.line(now: start), "Key rejected")
+        XCTAssertEqual(Trouble("Offline", after: asked, now: start + 60).line(now: start + 60), "Offline")
+    }
+
+    // MARK: Costs
+
     func testOpenAICost() {
         let day = #""start_time":1767312000"#
         let rows = OpenAICost.rows(

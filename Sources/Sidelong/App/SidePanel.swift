@@ -256,7 +256,7 @@ final class SidePanel: ObservableObject {
     }
 
     /// In the middle of a setup, which sends the user to other windows, it stays too, unless the pointer only came by.
-    private var staysOpen: Bool { isPinned || !followsPointer && modules.enabled.contains { $0.cards.contains { $0.rank == .setup } } }
+    private var staysOpen: Bool { isPinned || !followsPointer && modules.enabled.contains(where: \.isInSetup) }
 
     /// Every screen's menu bar has a copy of the icon, in a window of its own. One that isn't shown, for example without
     /// room next to the notch, can have a place that isn't in any menu bar.

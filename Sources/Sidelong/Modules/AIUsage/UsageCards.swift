@@ -6,9 +6,9 @@ extension AIUsageModule {
         var cards: [BoardCard] = []
         if !store.limits.isEmpty {
             // It's behind the agents, unless a limit stops them soon.
-            let urgent = store.limits.flatMap(\.limits).filter { LimitPace($0, now: Date()).isUrgent(now: Date()) }
+            let warned = store.limits.flatMap(\.limits).filter(store.limitAlerts.isWarned)
             let errors = store.limits.compactMap { t in t.error.map { "\(t.tool.id): \($0)" } }
-            cards.append(BoardCard(id: "\(id).limits", rank: urgent.isEmpty ? .facts : .warning, swipe: .hide(news: Set(urgent.map(\.window) + errors))) { isOpen, now in
+            cards.append(BoardCard(id: "\(id).limits", rank: warned.isEmpty ? .facts : .warning, swipe: .hide(news: Set(warned.map(\.window) + errors))) { isOpen, now in
                 AnyView(LimitsCard(store: self.store, isOpen: isOpen, now: now))
             })
         }
@@ -37,7 +37,7 @@ private struct LimitsCard: View {
                         // The longest names leave no room for the bar.
                         Text(l.name).fontWeight(.semibold).truncationMode(.middle).frame(width: l.name.count > 17 ? 128 : nil, alignment: .leading).fixedSize()
                         if let used = l.usedPercent {
-                            LimitMeter(used: min(max(used / 100, 0), 1), elapsed: pace.elapsed, warns: pace.warning != nil).frame(height: 14)
+                            LimitMeter(used: min(max(used / 100, 0), 1), elapsed: pace.elapsed, warns: pace.warning != nil, isOld: l.isOld(now: now)).frame(height: 14)
                         } else {
                             Text(l.amount ?? "").foregroundStyle(Theme.secondary).frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -57,7 +57,7 @@ private struct LimitsCard: View {
                     if isOpen {
                         HStack(alignment: .top) {
                             if let used = l.usedPercent { Text("\(Int(used.rounded()))%").font(.system(size: 20, weight: .bold)).frame(width: 60, alignment: .leading) }
-                            LimitDetails(limit: l, pace: pace, usage: store.usage(for: l))
+                            LimitDetails(limit: l, pace: pace, usage: store.usage(for: l), readAgo: l.readAgo(now: now))
                         }
                         .padding(.bottom, 8)
                     }
@@ -74,6 +74,8 @@ private struct LimitMeter: View {
     let used: Double
     let elapsed: Double?
     let warns: Bool
+    /// The bar is paler then, because it may well be different by now.
+    let isOld: Bool
 
     var body: some View {
         Canvas { context, size in
@@ -84,7 +86,7 @@ private struct LimitMeter: View {
             // What's past the mark warns, or all of it when the window isn't known.
             let calm = warns ? min(elapsed ?? 0, used) : used
             inside.fill(Path(CGRect(x: 0, y: 0, width: size.width * used, height: size.height)), with: .color(warns ? Theme.warning : Theme.data))
-            inside.fill(Path(CGRect(x: 0, y: 0, width: size.width * calm, height: size.height)), with: .color(Theme.data))
+            inside.fill(Path(CGRect(x: 0, y: 0, width: size.width * calm, height: size.height)), with: .color(isOld ? Theme.dataPast : Theme.data))
             if let elapsed, elapsed > 0 {
                 context.fill(Path(CGRect(x: (size.width - 2) * elapsed, y: 0, width: 2, height: size.height)), with: .color(Theme.ink))
             }
@@ -99,6 +101,7 @@ private struct LimitDetails: View {
     let pace: LimitPace
     /// What this Mac used of it.
     let usage: LimitUsage?
+    let readAgo: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -110,6 +113,7 @@ private struct LimitDetails: View {
             if limit.usedPercent != nil, let a = limit.amount { Text(a) }
             if let usage { Text("\(Fmt.compact(usage.tokens)) tokens · \(usage.requests.formatted()) requests") }
             if limit.isEstimated { Text("Estimated from this Mac's logs") }
+            if let readAgo { Text("Read \(readAgo) ago") }
         }
         .font(.boardSmall.monospacedDigit()).foregroundStyle(Theme.secondary)
     }
@@ -134,21 +138,27 @@ private struct TokensCard: View {
     @ObservedObject var store: UsageStore
     let isOpen: Bool
     private enum Rows { case projects, models, tools }
-    @State private var list = Rows.projects
+    @State private var chosen = Rows.projects
+    @State private var showsAll = false
+
+    /// One tool needs no list.
+    private var hasTools: Bool { store.totals.byTool.count > 1 }
+    private var list: Rows { chosen == .tools && !hasTools ? .projects : chosen }
 
     var body: some View {
-        TotalsCard(today: .init(title: "Tokens today", value: Fmt.compact(store.totals.today)), days: days,
-                   others: [.init(title: "7 days", value: Fmt.compact(store.totals.week)), .init(title: "Month", value: Fmt.compact(store.totals.month))],
+        TotalsCard(main: .init(title: "Tokens today", value: Fmt.compact(store.totals.today)), days: days,
+                   others: [.init(title: "7 days", value: Fmt.compact(store.totals.week)), .init(title: "30 days", value: Fmt.compact(store.totals.month))],
                    isOpen: isOpen) {
             if !store.totals.byProject.isEmpty {
-                TabPicker(options: [(.projects, "Projects"), (.models, "Models")] + (store.totals.byTool.count > 1 ? [(.tools, "Tools")] : []),   // one needs no list
-                          selection: $list, height: 36)
+                TabPicker(options: [(.projects, "Projects"), (.models, "Models")] + (hasTools ? [(.tools, "Tools")] : []),
+                          selection: Binding { list } set: { chosen = $0; showsAll = false }, height: 36)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 6)
             }
             let rows = switch list { case .projects: store.totals.byProject; case .models: store.totals.byModel; case .tools: store.totals.byTool }
-            ForEach(rows.prefix(8)) { r in
+            ForEach(showsAll ? rows : Array(rows.prefix(8))) { r in
                 ShareRow(name: r.name, color: list == .models ? color(r.name) : nil, text: Fmt.compact(r.tokens), value: Double(r.tokens), most: Double(rows[0].tokens))
             }
+            if rows.count > 8, !showsAll { MoreButton(count: rows.count - 8) { showsAll = true } }
         }
     }
 

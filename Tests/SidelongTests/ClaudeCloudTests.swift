@@ -199,8 +199,10 @@ final class ClaudeCloudTests: XCTestCase {
         for failure in [Client.Failure.expired, .refused, .notSignedIn, .expiredBefore] {
             XCTAssertEqual(next(failure).threads, [])
             XCTAssertNotNil(next(failure).problem)
+            XCTAssertTrue(next(failure).needsUser)
             XCTAssertFalse(next(failure).isBreak)
         }
+        XCTAssertFalse([next(Client.Failure.http(500)), next(Client.Failure.rateLimited(nil)), partial, limited].contains(where: \.needsUser))
         XCTAssertEqual(next(Client.Failure.expired).wait, ClaudeCloud.errorWait)
         XCTAssertEqual(next(Client.Failure.expiredBefore).wait, 30)
     }

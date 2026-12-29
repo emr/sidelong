@@ -19,6 +19,8 @@ struct LimitAlerts: Equatable {
         LimitPace(limit, now: now).isUrgent(now: now) && limit.usedPercent ?? 0 >= nearlyUsed
     }
 
+    func isWarned(_ limit: UsageLimit) -> Bool { warnings[limit.key] != nil }
+
     /// Call it with every reading. What was running out at the first one is on the dashboard, but isn't news.
     mutating func update(_ limits: [UsageLimit], now: Date) {
         let urgent = limits.filter { Self.isNews($0, now: now) }

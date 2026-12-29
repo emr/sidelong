@@ -11,7 +11,7 @@ enum ModuleCatalog {
         let workspace = WorkspaceStore()
         return [
             RuntimesModule(agents: agents, workspace: workspace),
-            AIUsageModule(agents: agents),
+            AIUsageModule(agents: agents, workspace: workspace),
             APICostModule(),
             DisplaysModule(workspace: workspace, agents: agents),
         ]

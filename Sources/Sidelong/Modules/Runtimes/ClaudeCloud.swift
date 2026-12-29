@@ -5,6 +5,8 @@ enum ClaudeCloud {
     struct Step: Equatable {
         var threads: [ClaudeProjectsClient.Thread]
         var problem: String?
+        /// Only the user can end the problem.
+        var needsUser = false
         /// How long to wait before the next reading.
         var wait: TimeInterval
         /// The service asked for a break: not even the refresh button shortens the wait.
@@ -65,8 +67,8 @@ enum ClaudeCloud {
             let problem = error.localizedDescription
             switch error as? ClaudeProjectsClient.Failure {
             // Without a login the threads can't be followed any more, so the last ones would mislead.
-            case .expiredBefore: return Step(threads: [], problem: problem, wait: 30)      // nothing was sent
-            case .expired, .notSignedIn, .refused: return Step(threads: [], problem: problem, wait: errorWait)
+            case .expiredBefore: return Step(threads: [], problem: problem, needsUser: true, wait: 30)      // nothing was sent
+            case .expired, .notSignedIn, .refused: return Step(threads: [], problem: problem, needsUser: true, wait: errorWait)
             case .rateLimited(let retryAfter):
                 return Step(threads: threads, problem: problem, wait: pause(retryAfter), isBreak: true)
             default: return Step(threads: threads, problem: problem, wait: errorWait)

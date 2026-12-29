@@ -5,8 +5,9 @@ enum Fmt {
     static func compact(_ n: Int) -> String {
         let d = Double(n)
         switch d {
-        case 1e9...: return String(format: "%.2fB", d / 1e9)
-        case 1e6...: return String(format: "%.1fM", d / 1e6)
+        // What would round up to a thousand already gets the next letter.
+        case 999.95e6...: return String(format: "%.2fB", d / 1e9)
+        case 999.95e3...: return String(format: "%.1fM", d / 1e6)
         case 1e3...: return String(format: "%.1fK", d / 1e3)
         default: return "\(n)"
         }

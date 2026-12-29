@@ -10,8 +10,8 @@ final class AIUsageModule: MonitorModule {
     let symbol = "sparkles"
     let store: UsageStore
 
-    /// Usage is re-read while an agent works.
-    init(agents: AgentStore) { store = UsageStore(agents: agents) }
+    /// Usage is re-read while an agent works, here or on another computer.
+    init(agents: AgentStore, workspace: WorkspaceStore) { store = UsageStore(agents: agents, workspace: workspace) }
 
     var changes: AnyPublisher<Void, Never> {
         store.objectWillChange.eraseToAnyPublisher()
@@ -19,7 +19,14 @@ final class AIUsageModule: MonitorModule {
 
     var menuBarText: String? {
         let limits = store.menuBarLimits.compactMap(\.usedPercent)
-        return limits.isEmpty ? Fmt.compact(store.totals.today) : limits.map { "\(Int($0.rounded()))%" }.joined(separator: " · ")
+        if !limits.isEmpty { return limits.map { "\(Int($0.rounded()))%" }.joined(separator: " · ") }
+        return store.totals.today > 0 ? Fmt.compact(store.totals.today) : nil
+    }
+
+    var menuBarHint: String? {
+        let limits = store.menuBarLimits.compactMap { l in l.usedPercent.map { "\(l.name) \(Int($0.rounded()))%" } }
+        if !limits.isEmpty { return limits.joined(separator: ", ") }
+        return store.totals.today > 0 ? "\(Fmt.compact(store.totals.today)) tokens today" : nil
     }
 
     var isLoading: Bool { !store.hasReadLimits || !store.hasReadLogs }
@@ -39,7 +46,9 @@ final class AIUsageModule: MonitorModule {
     var alertSources: [ModuleAlert.Source] { store.limits.isEmpty ? [] : [Self.limitAlerts] }
     private static let limitAlerts = ModuleAlert.Source(id: "limits", name: "Limits", isToldElsewhere: false)
 
-    func makeMenuItems() -> AnyView? { AnyView(AIUsageMenuItems(store: store)) }
+    func makeMenuItems() -> AnyView? {
+        store.totals.today > 0 || store.limits.contains { $0.limits.contains { $0.usedPercent != nil } } ? AnyView(AIUsageMenuItems(store: store)) : nil
+    }
 
     func start() { store.start() }
     func stop() { store.stop() }
@@ -75,6 +84,6 @@ private struct AIUsageMenuItems: View {
             let known = t.limits.compactMap { l in l.usedPercent.map { "\(l.label) \(Int($0.rounded()))%" } }
             if !known.isEmpty { Text("\(t.tool.name): \(known.joined(separator: " · "))") }
         }
-        Text("Today: \(Fmt.compact(store.totals.today)) tokens")
+        if store.totals.today > 0 { Text("Today: \(Fmt.compact(store.totals.today)) tokens") }
     }
 }
