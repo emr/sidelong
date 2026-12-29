@@ -71,6 +71,9 @@ final class WorkspaceStore: ObservableObject {
     /// Connections that haven't said which computer they are yet, or are joining.
     private var strangers: [ObjectIdentifier: AgentConnection] = [:]
     private var joining: [ObjectIdentifier: Joining] = [:]
+    /// Pairings that left after they learned the code, in this setup.
+    private var unrevealed = 0
+    private static let tooManyTries = "Something on this network keeps asking to join. Try again on another network."
     private var scan: Task<Void, Never>?
     private var isLoaded = false
     private var isAsleep = false
@@ -178,6 +181,8 @@ final class WorkspaceStore: ObservableObject {
     func beginSetup(looks: Bool = true) {
         guard !isSettingUp, isLoaded else { return }
         isSettingUp = true
+        unrevealed = 0
+        if problem == Self.tooManyTries { problem = nil }
         member.forgetProblem()
         updateListener()
         if looks, member.main == nil { look() }
@@ -330,6 +335,7 @@ final class WorkspaceStore: ObservableObject {
             problem = nil
         } catch {
             problem = "Can't listen for other computers: \(error.localizedDescription)"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in self?.updateListener() }
         }
     }
 
@@ -401,6 +407,8 @@ final class WorkspaceStore: ObservableObject {
     }
 
     private func forget(_ id: ObjectIdentifier) {
+        // It knew the code, and left before it said its own part: someone can try codes that way until both screens show the same one.
+        if joining[id] != nil, !requests.contains(where: { $0.id == id }) { unrevealed += 1 }
         strangers[id] = nil
         dialing = dialing.filter { $0.value != id }
         joining[id] = nil
@@ -422,6 +430,12 @@ final class WorkspaceStore: ObservableObject {
                 guard joining[id] == nil, let hello = AgentMessage.body(data, AgentMessage.Hello.self) else { return connection.close() }
                 // One that was removed and doesn't know it yet.
                 guard hello.commit != nil else {
+                    connection.send("closed")
+                    return connection.close()
+                }
+                // An honest agent says its part at once.
+                guard unrevealed < 5 else {
+                    problem = Self.tooManyTries
                     connection.send("closed")
                     return connection.close()
                 }

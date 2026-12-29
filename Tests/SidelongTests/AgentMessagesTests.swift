@@ -43,4 +43,15 @@ final class AgentMessagesTests: XCTestCase {
         let old = #"{"settling": false, "list": [{"id": "a", "kind": "keyboard", "name": "Keychron Link", "bus": "usb", "vendor": 13364, "product": 53296}]}"#
         XCTAssertEqual(try JSONDecoder().decode(AgentMessage.Devices.self, from: Data(old.utf8)).all.map(\.isReceiver), [true])
     }
+
+    /// A newer agent may know more kinds of devices, or leave out what this version needs.
+    func testWhatANewerComputerTells() throws {
+        let devices = #"{"settling": true, "list": [{"id": "t", "kind": "touchpad", "name": "Pad", "bus": "usb", "vendor": 1, "product": 2},"#
+            + #"{"id": "Keychron K2", "kind": "keyboard", "name": "Keychron K2", "bus": "usb", "vendor": 1, "product": 2}], "colors": [1]}"#
+        let got = try JSONDecoder().decode(AgentMessage.Devices.self, from: Data(devices.utf8))
+        XCTAssertEqual(got.all, [d("Keychron K2")])
+        XCTAssertTrue(got.settling)
+        let monitors = #"{"list": [{"key": "a", "maker": "DEL", "product": 1, "name": "U2723QE"}, {"key": "b", "maker": "DEL", "product": 1, "serial": 7, "name": "U2723QE", "input": 15}]}"#
+        XCTAssertEqual(try JSONDecoder().decode(AgentMessage.Monitors.self, from: Data(monitors.utf8)).list?.map(\.key), ["b"])
+    }
 }

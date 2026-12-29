@@ -3,6 +3,28 @@ import XCTest
 
 /// What this Mac tells of its monitors, in another Mac's workspace.
 final class MemberDevicesTests: XCTestCase {
+    /// macOS can take Input Monitoring away with an update.
+    @MainActor func testWhenInputMonitoringIsMissed() {
+        func blocked(send: Bool = false, watches: Bool = false, allowed: Bool) -> Bool {
+            MacInputs.isBlocked(cannotAsk: false, cannotOpenReceiver: false, cannotSend: send, watches: watches, isAllowed: allowed)
+        }
+        XCTAssertFalse(blocked(allowed: false), "nothing needs it")
+        XCTAssertTrue(blocked(watches: true, allowed: false), "a keyboard's key presses count")
+        XCTAssertTrue(blocked(send: true, allowed: false))
+        XCTAssertFalse(blocked(send: true, watches: true, allowed: true))
+        XCTAssertTrue(MacInputs.isBlocked(cannotAsk: true, cannotOpenReceiver: false, cannotSend: false, watches: false, isAllowed: true))
+    }
+
+    /// Without the main Mac, this one doesn't know the others' inputs.
+    @MainActor func testWhatCanBeSwitchedWithoutTheMainMac() {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let member = WorkspaceMember(folder: folder, port: UInt16.random(in: 20_000...40_000), browses: false)
+        let devices = MemberDevices(member: member, agents: AgentStore(sources: []))
+        XCTAssertFalse(devices.canSwitch(to: ComputerID("main")))
+        XCTAssertTrue(devices.canSwitch(to: ComputerID("self")), "the stand-in for this Mac")
+    }
+
     func testOldReadingsDontCount() {
         var r = MonitorReadings()
         let start = Date(timeIntervalSince1970: 1_700_000_000)

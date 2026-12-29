@@ -98,6 +98,7 @@ SERVICE
   # The service that Sidelong's older companion used does the same job.
   systemctl --user disable --now kvm-follow.service 2>/dev/null || true
   echo "It runs in the background from now on. See what it does: journalctl -u sidelong-agent"
+  echo "To remove it again: curl -fL https://github.com/emr/sidelong/raw/main/agent/install.sh | sh -s -- --uninstall"
 }
 
 # Opens the agent's port in this computer's firewall ("" add), or closes it again (delete remove).

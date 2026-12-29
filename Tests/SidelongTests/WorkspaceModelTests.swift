@@ -21,10 +21,15 @@ final class WorkspaceModelTests: XCTestCase {
     }
 
     func testTheSameDeviceOnTwoSystems() {
-        func d(_ name: String, _ product: Int = 1, unit: String? = nil) -> InputDevice {
-            .init(id: name, kind: .mouse, name: name, bus: "usb", vendor: 0x46D, product: product, unit: unit)
+        func d(_ name: String, _ product: Int = 1, unit: String? = nil, bus: String = "usb", vendor: Int = 0x46D) -> InputDevice {
+            .init(id: name, kind: .mouse, name: name, bus: bus, vendor: vendor, product: product, unit: unit)
         }
-        XCTAssertTrue(d("Logitech MX Master 3S", 2).isSame(as: d("MX Master 3S")))
+        XCTAssertTrue(d("Logitech MX Master 3S", 2, bus: "bluetooth").isSame(as: d("MX Master 3S")), "on a cable and over Bluetooth")
+        XCTAssertFalse(d("Logitech MX Master 3S", 2).isSame(as: d("MX Master 3S")), "both on a cable")
+        XCTAssertFalse(d("Keychron K1", bus: "bluetooth").isSame(as: d("Keychron K10", bus: "bluetooth")))
+        XCTAssertTrue(d("Keychron K2", bus: "bluetooth").isSame(as: d("Keychron K2 Pro", bus: "bluetooth")))
+        XCTAssertFalse(d("USB Optical Mouse", vendor: 1).isSame(as: d("USB Optical Mouse", vendor: 2)), "two cheap ones")
+        XCTAssertTrue(d("Keychron K2", 5, bus: "bluetooth").isSame(as: d("Keychron K2")))
         XCTAssertTrue(d("").isSame(as: d("MX Master 3S")))
         XCTAssertTrue(d("Broadcom Bluetooth Wireless  Keyboard").isSame(as: d("Keychron K2")))
         XCTAssertFalse(d("Broadcom Bluetooth Wireless  Keyboard", 2).isSame(as: d("Keychron K2")))

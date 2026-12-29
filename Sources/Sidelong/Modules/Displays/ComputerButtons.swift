@@ -22,7 +22,7 @@ struct WorkspaceButtons: View {
                 }
                 // It may tell another code than the one that switches it. The setup asks for its input.
                 if workspace.failed?.wasThere ?? false, !store.isSettingUp { PillButton("Choose its input") { store.beginSetup(looks: false) } }
-                if workspace.needsPermission, !store.isSettingUp { InputMonitoringProblem(text: "Needs Input Monitoring to switch Logitech devices.") }
+                if workspace.needsPermission, !store.isSettingUp { InputMonitoringProblem(text: "Needs Input Monitoring for your keyboards and mice.") }
                 ForEach(workspace.leftBehind) { d in
                     HStack(spacing: 8) {
                         Image(systemName: d.kind.symbol).foregroundStyle(Theme.secondary).frame(width: 18)
@@ -63,6 +63,7 @@ private struct ComputerButton: View {
     let isStacked: Bool
     /// Its AI sessions. The user sees on which one an agent waits before switching.
     var agents: [AgentSession] = []
+    var isEnabled = true
     let action: () -> Void
 
     var body: some View {
@@ -89,6 +90,7 @@ private struct ComputerButton: View {
             }
         }
         .buttonStyle(.plain).accessibilityAddTraits(isCurrent ? .isSelected : [])
+        .disabled(!isEnabled).opacity(isEnabled ? 1 : 0.5)
     }
 }
 
@@ -104,7 +106,7 @@ struct MemberButtons: View {
             ComputerGrid(count: computers.count) {
                 ForEach(computers) { c in
                     ComputerButton(name: member.name(of: c), os: member.isThisMac(c.id) ? nil : c.os, isCurrent: member.workspace?.current == c.id,
-                                   isOn: c.isOn, isStacked: computers.count == 3) { devices.switchTo(c.id) }
+                                   isOn: c.isOn, isStacked: computers.count == 3, isEnabled: devices.canSwitch(to: c.id)) { devices.switchTo(c.id) }
                 }
             }
             if !module.store.isSettingUp { MemberProblems(devices: devices).besideDockKeys() }

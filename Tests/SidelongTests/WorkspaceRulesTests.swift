@@ -418,6 +418,42 @@ final class WorkspaceRulesTests: XCTestCase {
         XCTAssertEqual(rules.move(to: pc, now: now), .init(to: pc))
     }
 
+    /// The user worked on the PC, which went to sleep, and chose the Mac before the PC's agent was back.
+    func testWhatAComputerMissedIsFetched() {
+        XCTAssertEqual(devices([master(1)], on: pc)?.to, pc)
+        XCTAssertNil(devices([keychron], on: .mac))
+        later(60)
+        rules.offline(pc, now: now)
+        XCTAssertEqual(rules.move(to: .mac, now: now), .init(to: .mac))
+        later(15)
+        rules.online.insert(pc)
+        XCTAssertEqual(devices([master(1)], on: pc, settling: true), .init(to: .mac, send: [.init(computer: pc, device: "m", host: 0)]))
+        XCTAssertNil(devices([master(1)], on: pc), "once")
+    }
+
+    /// The user chose the PC while it slept, and then woke it.
+    func testWhatAComputerMissedIsSent() {
+        rules.offline(pc, now: now)
+        XCTAssertEqual(rules.move(to: pc, now: now), .init(to: pc))
+        later(20)
+        rules.online.insert(pc)
+        XCTAssertEqual(devices([], on: pc, settling: true), .init(to: pc, send: [.init(computer: .mac, device: "m", host: 1)]))
+    }
+
+    func testWhatAComputerMissedLongAgoStays() {
+        rules.offline(pc, now: now)
+        _ = rules.move(to: pc, now: now)
+        later(200)
+        rules.online.insert(pc)
+        XCTAssertNil(devices([], on: pc, settling: true), "the user may have chosen otherwise meanwhile")
+        rules.offline(pc, now: now)
+        _ = rules.move(to: .mac, now: now)
+        _ = rules.move(to: pc, now: now)
+        _ = rules.move(to: .mac, now: now)
+        rules.online.insert(pc)
+        XCTAssertNil(devices([], on: pc, settling: true), "the workspace is where its devices are")
+    }
+
     /// Two keyboards of the same model, one on each computer.
     func testTwoOfTheSameModelStayApart() {
         XCTAssertNil(devices([keychron], on: pc, settling: true))
