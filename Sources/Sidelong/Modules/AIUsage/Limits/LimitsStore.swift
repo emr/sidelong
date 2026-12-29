@@ -126,7 +126,7 @@ final class LimitsStore: ObservableObject {
             let trouble = reason == .asked || state.updated != nil
                 ? Trouble(error.localizedDescription, atOnce: reason == .asked, after: state.trouble, now: now) : nil
             state.trouble = trouble
-            state.error = trouble?.line(now: now)
+            state.error = trouble?.line
         }
         return state
     }

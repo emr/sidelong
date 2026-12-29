@@ -9,6 +9,9 @@ enum CommandLineTool {
         var errorDescription: String? { message }
     }
 
+    /// The first of these that's there. The user can install, move or remove one at any time.
+    static func find(_ paths: [String]) -> String? { paths.first { FileManager.default.isExecutableFile(atPath: $0) } }
+
     private static let queue = DispatchQueue(label: "cli", qos: .utility, attributes: .concurrent)
     /// Each running tool blocks a thread and needs others for its pipe and timeout, so only so many run at once.
     private static let runs: OperationQueue = {

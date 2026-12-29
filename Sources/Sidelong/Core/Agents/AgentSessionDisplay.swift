@@ -34,6 +34,9 @@ extension AgentSession {
         }
     }
 
+    /// The headline of one at rest is what the user said last, because the agent said nothing.
+    var hasPromptOnly: Bool { status == .idle && failure == nil && lastReply == nil }
+
     /// Running commands other than the one the headline shows (the pending Bash call).
     var otherCommands: [Command] {
         guard let pendingTool, pendingTool.hasPrefix("Bash: ") else { return commands }

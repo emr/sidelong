@@ -21,6 +21,26 @@ extension Dictionary where Key == String, Value == Any {
     func date(_ key: String) -> Date? { Timestamp.parse(self[key]) }
 }
 
+/// The entries of a list that another program made. One that isn't as expected is left out, so it doesn't take the others along,
+/// unless that's all there is.
+struct Lossy<Entry: Decodable>: Decodable {
+    let entries: [Entry]
+
+    init(from decoder: Decoder) throws {
+        var list = try decoder.unkeyedContainer(), entries: [Entry] = [], failure: Error?
+        while !list.isAtEnd {
+            do { entries.append(try list.decode(Entry.self)) } catch {
+                failure = error
+                _ = try list.decode(Skipped.self)      // it would be at the same one again
+            }
+        }
+        if entries.isEmpty, let failure { throw failure }
+        self.entries = entries
+    }
+
+    private struct Skipped: Decodable { init(from decoder: Decoder) {} }
+}
+
 enum JSONFile {
     static func object(_ url: URL) -> JSONObject? { (try? Data(contentsOf: url)).flatMap(object) }
     static func object(_ data: Data) -> JSONObject? { (try? JSONSerialization.jsonObject(with: data)) as? JSONObject }

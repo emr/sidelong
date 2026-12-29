@@ -54,7 +54,7 @@ final class APICostModule: MonitorModule, ObservableObject {
                 let known = failure as? CostError
                 isRefused = known == .unauthorized || known == .forbidden
                 let new = Trouble(failure.localizedDescription, atOnce: isAsked || isRefused || known == .notAvailable, after: trouble, now: now)
-                (trouble, error) = (new, new.line(now: now))
+                (trouble, error) = (new, new.line)
             }
         }
     }

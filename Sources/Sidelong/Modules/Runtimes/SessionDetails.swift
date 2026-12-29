@@ -11,7 +11,7 @@ struct SessionDetails: View {
             if let a = session.activity { Text(a).lineLimit(10).fixedSize(horizontal: false, vertical: true) }
             if let l = session.local { AgentSessionDetails(session: l, now: now) }
             let place = [host.isCurrent ? nil : host.name, session.source == .local && session.launcher == nil ? nil : session.local?.tool.name].compactMap { $0 }
-            if !place.isEmpty { Text(place.joined(separator: " · ")).font(.boardSmall).opacity(0.7) }
+            if !place.isEmpty { Text(place.joined(separator: " · ")).opacity(0.7) }
         }
     }
 }
@@ -27,7 +27,6 @@ private struct AgentSessionDetails: View {
             commandList
             details
         }
-        .font(.boardSmall)
     }
 
     /// Shell commands it's running. The one the headline already names is left out.
@@ -41,7 +40,7 @@ private struct AgentSessionDetails: View {
                         Text(c.display).lineLimit(3).truncationMode(.tail)
                             .help(c.command)
                         Spacer(minLength: 4)
-                        Text(Fmt.ago(c.started, now: now)).monospacedDigit().opacity(0.7).fixedSize()
+                        Text(time: Fmt.ago(c.started, now: now)).monospacedDigit().opacity(0.7).fixedSize()
                     }
                 }
             }
@@ -50,7 +49,7 @@ private struct AgentSessionDetails: View {
 
     private var details: some View {
         VStack(alignment: .leading, spacing: 4) {
-            if let p = session.lastPrompt { detailLine("You", p) }
+            if let p = session.lastPrompt, !session.hasPromptOnly { detailLine("You", p) }
             if let r = session.lastReply, session.status != .idle { detailLine(session.tool.name, r) }
             if let b = session.background, session.commands.isEmpty { detailLine("Last background command", b) }
             HStack(spacing: 6) {

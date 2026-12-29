@@ -22,19 +22,18 @@ extension RuntimesModule {
         func lanes(_ p: PlatformStatus) -> Set<String> { Set(p.groups.flatMap { g in g.items.map { laneId($0.session, on: g.host) } }) }
         cards += platforms.filter { $0.kind != .idle || quiet.count == 1 }.map { p in
             // One that the user hid stays hidden when another one is quiet too.
-            BoardCard(id: p.kind == .idle ? "\(id).quiet" : "\(id).platform.\(p.id)", rank: rank(p.kind), lanes: lanes(p), swipe: p.kind == .idle ? .hide() : nil) { isOpen, now in
+            BoardCard(id: p.kind == .idle ? "\(id).quiet" : "\(id).platform.\(p.id)", rank: rank(p.kind), lanes: lanes(p), swipe: p.kind == .idle ? .hide(news: p.queue) : nil) { isOpen, now in
                 AnyView(PlatformCard(status: p, module: self, isOpen: isOpen, now: now))
             }
         }
         if quiet.count > 1 {
-            cards.append(BoardCard(id: "\(id).quiet", rank: .rare, lanes: quiet.reduce(into: []) { $0.formUnion(lanes($1)) }, swipe: .hide()) { isOpen, now in
+            let queue = quiet.reduce(into: Set<String>()) { $0.formUnion($1.queue) }
+            cards.append(BoardCard(id: "\(id).quiet", rank: .rare, lanes: quiet.reduce(into: []) { $0.formUnion(lanes($1)) }, swipe: .hide(news: queue)) { isOpen, now in
                 AnyView(QuietCard(platforms: quiet, module: self, isOpen: isOpen, now: now))
             })
         }
         if !problems.isEmpty {
-            cards.append(BoardCard(id: "\(id).problems", rank: .warning, swipe: .hide(news: Set(problems))) { _, _ in
-                AnyView(VStack(alignment: .leading, spacing: 6) { ForEach(self.problems, id: \.self) { ProblemLine(text: $0) } }.padding(18))
-            })
+            cards.append(BoardCard(id: "\(id).problems", rank: .warning, swipe: .hide(news: Set(problems))) { _, _ in AnyView(ProblemsCard(module: self)) })
         }
         if offersClaudeProjects {
             // Right behind the agents, where it isn't overlooked. It's there only until the user answers.
@@ -121,7 +120,7 @@ private struct QuestionCard: View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {
-                    PlatformLogo(platform: first.platform, size: isOpen ? 24 : 18)
+                    PlatformLogo(platform: first.platform, size: isOpen ? 24 : 18, isNamed: true)
                     if let emoji = first.emoji { Text(emoji).font(.system(size: isOpen ? 26 : 17)) }
                     Text(first.agent).font(.system(size: isOpen ? 32 : 18, weight: isOpen ? .heavy : .semibold)).minimumScaleFactor(0.6)
                     MachineName(host: question.host, module: module)
@@ -133,15 +132,18 @@ private struct QuestionCard: View {
                 }
             }
             Spacer(minLength: 4)
-            if !isOne { HStack(spacing: 4) { Image(systemName: "hand.raised.fill"); Text("\(question.sessions.count)") }.font(.system(size: isOpen ? 20 : 15, weight: .bold)) }
-            else { ago(first, size: isOpen ? 20 : 15) }
+            if isOne { ago(first, size: isOpen ? 20 : 15) } else {
+                HStack(spacing: 4) { Image(systemName: "hand.raised.fill"); Text("\(question.sessions.count)") }.font(.system(size: isOpen ? 20 : 15, weight: .bold))
+                    .accessibilityElement(children: .ignore).accessibilityLabel("\(question.sessions.count) \(PlatformStatus.Mark.needsYou.name)")
+            }
         }
         .lineLimit(1)
     }
 
     @ViewBuilder private func ago(_ s: RuntimeSession, size: CGFloat) -> some View {
         if let d = module.history.since(of: s, on: question.host) {
-            Text(Fmt.ago(d, now: now)).font(.system(size: size, weight: .semibold)).monospacedDigit().fixedSize()
+            let time = Fmt.ago(d, now: now)
+            Text(time).font(.system(size: size, weight: .semibold)).monospacedDigit().fixedSize().accessibilityLabel("Waiting for you, \(Fmt.spoken(time))")
         }
     }
 
@@ -181,7 +183,7 @@ private struct QuestionCard: View {
                 .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
                 ago(s, size: 15)
-                Image(systemName: "arrow.up.right").font(.system(size: 13, weight: .bold))
+                Image(systemName: "arrow.up.right").font(.system(size: 13, weight: .bold)).accessibilityHidden(true)
             }
             .padding(.horizontal, 14).padding(.vertical, 10).frame(minHeight: 54)
             .background(tile).contentShape(Rectangle())
@@ -245,11 +247,11 @@ private struct ResultsCard: View {
     private func line(_ r: AgentResult) -> some View {
         HStack(spacing: 8) {
             mark(r)
-            PlatformLogo(platform: r.platform, size: 16)
+            PlatformLogo(platform: r.platform, size: 16, isNamed: true)
             Text(r.session.agent).font(.system(size: 15, weight: .semibold)).layoutPriority(1)
             Text(title(r) ?? "").foregroundStyle(Theme.secondary)
             Spacer(minLength: 0)
-            Text(Fmt.ago(r.end, now: now)).monospacedDigit().foregroundStyle(Theme.secondary).fixedSize()
+            Text(time: Fmt.ago(r.end, now: now)).monospacedDigit().foregroundStyle(Theme.secondary).fixedSize()
         }
         .font(.system(size: 14)).lineLimit(1).frame(height: 24)
     }
@@ -270,7 +272,7 @@ private struct ResultsCard: View {
             mark(r).padding(.top, 1)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 7) {
-                    PlatformLogo(platform: r.platform, size: 16)
+                    PlatformLogo(platform: r.platform, size: 16, isNamed: true)
                     Text(r.session.agent).font(.system(size: 16, weight: .semibold)).layoutPriority(1)
                     if let host = module.hosts.first(where: { $0.id == r.host }) { MachineName(host: host, module: module).foregroundStyle(Theme.secondary) }
                 }
@@ -281,8 +283,8 @@ private struct ResultsCard: View {
             .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             HStack(spacing: 6) {
-                Text(Fmt.ago(r.end, now: now)).monospacedDigit()
-                if canOpen { Image(systemName: "arrow.up.right").font(.system(size: 11, weight: .bold)) }
+                Text(time: Fmt.ago(r.end, now: now)).monospacedDigit()
+                if canOpen { Image(systemName: "arrow.up.right").font(.system(size: 11, weight: .bold)).accessibilityHidden(true) }
             }
             .foregroundStyle(Theme.secondary).fixedSize()
         }
@@ -308,13 +310,15 @@ private struct QuietCard: View {
             }
         } else {
             HStack(spacing: 12) {
-                ForEach(platforms.prefix(8)) { p in
+                let shown = platforms.shortened(to: 7)
+                ForEach(shown) { p in
                     HStack(spacing: 5) {
                         PlatformLogo(platform: p.platform, size: 22)
                         // Work that nothing takes up isn't quiet.
                         if p.count(.queued) > 0 { MarkIcon(mark: .queued, size: 15); Text("\(p.count(.queued))").font(.system(size: 15, weight: .bold)).monospacedDigit() }
                     }
                 }
+                if shown.count < platforms.count { Text("+\(platforms.count - shown.count)").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.secondary) }
                 Spacer(minLength: 0)
                 if let last = platforms.flatMap(\.groups).map(\.lastActive).max(), last != .distantPast {
                     Text(Fmt.ago(last, now: now)).font(.system(size: 15)).monospacedDigit().foregroundStyle(Theme.secondary)
@@ -325,6 +329,23 @@ private struct QuietCard: View {
                 p.platform.name + (p.count(.queued) > 0 ? ", \(p.count(.queued)) \(PlatformStatus.Mark.queued.name)" : "")
             }.joined(separator: ", "))
         }
+    }
+}
+
+/// What can't be read. A cloud that never can be, such as without a plan for it, is best turned off.
+private struct ProblemsCard: View {
+    @ObservedObject var module: RuntimesModule
+
+    var body: some View {
+        let clouds = module.cloudTroubles.filter { module.problems.contains("\($0.key.rawValue): \($0.value)") }.map(\.key).sorted { $0.rawValue < $1.rawValue }
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) { ForEach(module.problems, id: \.self) { ProblemLine(text: $0) } }
+            Spacer(minLength: 0)
+            if !clouds.isEmpty {
+                MoreMenu(label: "Problem options") { ForEach(clouds, id: \.self) { c in Button("Turn Off \(c.rawValue)") { module.turnOff(c) } } }.padding(.vertical, -10)
+            }
+        }
+        .padding(18)
     }
 }
 

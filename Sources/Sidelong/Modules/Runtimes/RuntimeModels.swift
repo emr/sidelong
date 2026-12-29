@@ -7,10 +7,19 @@ enum HostOS: String, CaseIterable, Sendable {
         switch self { case .mac: "Mac"; case .windows: "Windows"; case .linux: "Linux" }
     }
 
-    /// The system a name mentions, e.g. "Windows (Work account)".
+    /// The system a name mentions, e.g. "Windows (Work account)" or "Anna's MacBook". A "Build machine" isn't a Mac.
     init?(mentionedIn text: String) {
-        guard let os = Self.allCases.first(where: { text.localizedCaseInsensitiveContains($0.name) }) else { return nil }
+        let words = text.lowercased().split { !$0.isLetter && !$0.isNumber }
+        guard let os = Self.allCases.first(where: { os in words.contains(where: os.isMeant) }) else { return nil }
         self = os
+    }
+
+    private func isMeant(by word: Substring) -> Bool {
+        switch self {
+        case .mac: ["mac", "macos", "imac", "macmini", "macstudio", "macpro"].contains(word) || word.hasPrefix("macbook")
+        case .windows: word.hasPrefix("windows")
+        case .linux: word.hasSuffix("linux")
+        }
     }
 }
 
@@ -35,7 +44,7 @@ struct HomeFolder: Equatable, Sendable {
 
 /// Something an agent is working on (or just finished) in a runtime.
 struct RuntimeSession: Identifiable, Equatable, Sendable {
-    enum Source: String, Codable, Sendable {
+    enum Source: String, Codable, CaseIterable, Sendable {
         case multica = "Multica", orca = "Orca", local = "This account", claudeProjects = "Claude Projects", copilotCloud = "GitHub Copilot"
     }
     enum State: Int, Sendable {
@@ -86,7 +95,9 @@ struct RuntimeSession: Identifiable, Equatable, Sendable {
 extension RuntimeSession {
     /// A session found by its tool first gets Orca's or Multica's id once their line for it is read, and stays the same one.
     var ids: Set<String> { Set([id, local?.id].compactMap { $0 }) }
-    func isSame(as other: RuntimeSession) -> Bool { !ids.isDisjoint(with: other.ids) }
+    func isSame(as other: RuntimeSession) -> Bool {
+        id == other.id || id == other.local?.id || local.map { $0.id == other.id || $0.id == other.local?.id } ?? false
+    }
 
     /// It's done, or it stopped with an error. What it started, such as a server, may still run then.
     var isOver: Bool { state == .done || state == .background && isFailed }
@@ -157,11 +168,14 @@ struct RuntimeHost: Identifiable, Equatable, Sendable {
     var sessions: [RuntimeSession] = []
     var idle: [IdleAgent] = []
 
-    /// The name without what the system's icon already says: "Windows (Work account)" is "Work".
+    /// What a computer is called whose name nobody knows.
+    static func name(_ os: HostOS, _ user: String) -> String { "\(os.name) (\(user))" }
+
+    /// The name without what the system's icon already says: "Windows (Work account)" is "Work". A name of its own stays whole, such
+    /// as "Mac mini".
     var shortName: String {
-        guard let os, name.localizedCaseInsensitiveContains(os.name) else { return name }
-        let short = name.replacingOccurrences(of: os.name, with: "", options: .caseInsensitive)
-            .replacingOccurrences(of: "account", with: "", options: .caseInsensitive)
+        guard let os, let system = name.range(of: "^\(os.name) *([(·]|- )", options: [.regularExpression, .caseInsensitive]) else { return name }
+        let short = name[system.upperBound...].replacingOccurrences(of: "account", with: "", options: .caseInsensitive)
             .trimmingCharacters(in: CharacterSet(charactersIn: " ()-·"))
         return short.isEmpty ? name : short
     }

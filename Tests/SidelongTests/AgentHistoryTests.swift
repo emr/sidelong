@@ -288,6 +288,22 @@ final class AgentHistoryTests: XCTestCase {
         XCTAssertEqual(history.worked(idle.session, on: h), 40 * 60)
     }
 
+    /// Multica tells of a run only for a while, and then when its agent worked last.
+    func testARunThatEndedWhileTheMacSlept() {
+        func see(lastActive: Double, now minutes: Double) {
+            var h = host([])
+            h.idle = [IdleAgent(id: "agent", name: "Garden", source: .multica, lastActive: at(lastActive))]
+            history.update([h], now: at(minutes))
+        }
+        let run = titled(session(.running, since: at(0), id: "run 1", source: .multica), "Fix the clock")
+        self.see(run, now: at(1))
+        see(lastActive: 40, now: 400)
+        XCTAssertEqual(past(run), [Turn(start: at(0), end: at(40), title: "Fix the clock")])
+        self.see(titled(session(.running, since: at(500), id: "run 2", source: .multica), "Paint the fence"), now: at(501))
+        see(lastActive: 40, now: 510)
+        XCTAssertEqual(past(run).last, Turn(start: at(500), end: at(510), title: "Paint the fence"), "its end isn't told yet")
+    }
+
     func testClaudeProjectsStayInMemory() {
         see(session(.running, since: at(0), source: .claudeProjects), now: at(1))
         let done = session(.done, since: at(5), source: .claudeProjects)

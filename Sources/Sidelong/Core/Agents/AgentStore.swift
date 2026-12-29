@@ -9,6 +9,8 @@ final class AgentStore: ObservableObject {
     @Published private(set) var sessions: [AgentSession] = []
     /// False until the sessions were read once.
     @Published private(set) var hasScanned = false
+    /// When these were read.
+    private(set) var scanned = Date.distantPast
 
     /// Called when a tool starts or stops being busy, so usage can refresh right away instead of on its next tick.
     var onBusyChange: (() -> Void)?
@@ -50,16 +52,19 @@ final class AgentStore: ObservableObject {
     func scan() {
         guard !scanning else { return }
         scanning = true
-        lastScan = Date()
-        let sources = sources
+        let start = Date(), sources = sources
+        lastScan = start
         Task.detached(priority: .utility) {
             let processes = ProcessTable()
+            // Without them, every session would look closed.
+            guard processes.isKnown else { return await MainActor.run { self.scanning = false } }
             var found = sources.flatMap { $0.scan(processes) }
             let pids = Set(found.compactMap(\.pid))
             for i in found.indices {
                 guard let pid = found[i].pid else { continue }
                 let (ancestors, stopped) = processes.ancestors(of: pid, stoppingAt: pids)
                 found[i].ancestors = ancestors.map(\.path)
+                found[i].viewers = processes.viewers(of: ancestors).map(\.path)
                 found[i].isNested = stopped
             }
             let result = found.sorted {
@@ -68,6 +73,7 @@ final class AgentStore: ObservableObject {
             }
             await MainActor.run {
                 self.scanning = false
+                self.scanned = start
                 let before = self.busyTools
                 if result != self.sessions { self.sessions = result }
                 if !self.hasScanned { self.hasScanned = true }

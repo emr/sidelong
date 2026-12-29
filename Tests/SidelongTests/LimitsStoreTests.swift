@@ -141,7 +141,9 @@ final class LimitsStoreTests: XCTestCase {
             LimitPace(l, now: now).time(now + hours * 3600, style).replacingOccurrences(of: "\u{202F}", with: " ")
         }
         XCTAssertEqual(time(limit(1, resets: 24), 72), "Mon 10:00 AM")
-        XCTAssertEqual(time(limit(1, resets: 24), 20 * 24), "Jan 22, 10:00 AM", "there are other Thursdays before")
+        // Between the two, macOS 15 has a comma, and later ones "at".
+        let date = time(limit(1, resets: 24), 20 * 24)
+        XCTAssertTrue(date.hasPrefix("Jan 22") && date.hasSuffix("10:00 AM"), "there are other Thursdays before: \(date)")
         var short = limit(1, resets: 3)
         short.windowStart = now
         XCTAssertEqual(time(short, 3), "1:00 PM")

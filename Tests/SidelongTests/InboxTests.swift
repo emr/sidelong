@@ -18,9 +18,12 @@ final class InboxTests: XCTestCase {
         [RuntimeHost(id: "mac", name: "Mac", os: .mac, isCurrent: true, isOnline: true, sessions: sessions, idle: idle)]
     }
 
-    /// The rows are made, some minutes after the start. Each turn took ten minutes, or what's said.
-    private func see(_ hosts: [RuntimeHost], at minutes: Double, isComplete: Bool = true, worked: TimeInterval? = 600, read: [String: Date] = [:]) {
-        inbox.update(hosts, last: lastSeen, projects: alerts, isComplete: isComplete, now: start + minutes * 60) { _, _ in worked }
+    /// The rows are made, some minutes after the start. Each turn took ten minutes, or what's said. `looked`: when this Mac's
+    /// sessions were read, if that wasn't now.
+    private func see(_ hosts: [RuntimeHost], at minutes: Double, isComplete: Bool = true, looked: Double? = nil, worked: TimeInterval? = 600,
+                     read: [String: Date] = [:]) {
+        inbox.update(hosts, last: lastSeen, projects: alerts, isComplete: isComplete, looked: looked.map { start + $0 * 60 },
+                     now: start + minutes * 60) { _, _ in worked }
         lastSeen.update(hosts, read: read, now: start + minutes * 60) { _, _ in worked }
     }
 
@@ -45,6 +48,20 @@ final class InboxTests: XCTestCase {
         XCTAssertFalse(inbox.isSeen(session("a", .needsYou, 210), projects: alerts, now: start + 211 * 60), "the next question")
         inbox.putOff(session("a", .needsYou, 210), projects: alerts, now: start + 211 * 60)
         XCTAssertFalse(inbox.isSeen(session("a", .needsYou, 210), projects: alerts, now: start + 272 * 60), "it starts with an hour again")
+    }
+
+    /// It's announced again when it's back.
+    func testWhatWasPutOffIsNewsAgain() {
+        let asks = session("a", .needsYou)
+        inbox.putOff(asks, projects: alerts, now: start + 60)
+        XCTAssertNil(inbox.cameBack(asks, now: start + 60 * 60))
+        XCTAssertEqual(inbox.cameBack(asks, now: start + 90 * 60), start + 61 * 60)
+        inbox.putOff(asks, projects: alerts, now: start + 90 * 60)
+        XCTAssertNil(inbox.cameBack(asks, now: start + 120 * 60))
+        XCTAssertEqual(inbox.cameBack(asks, now: start + 300 * 60), start + 210 * 60)
+        inbox.putOff(asks, wasOpened: true, projects: alerts, now: start + 300 * 60)
+        XCTAssertNil(inbox.cameBack(asks, now: start + 24 * 3600), "the user opened it, so they know where it is")
+        XCTAssertNil(inbox.cameBack(session("b", .needsYou), now: start + 24 * 3600))
     }
 
     func testWhatWasReadElsewhereStaysAway() {
@@ -86,7 +103,16 @@ final class InboxTests: XCTestCase {
         XCTAssertEqual(ids, ["a"], "not everything has been read yet")
         see([], at: 3)
         XCTAssertEqual(ids, ["a"])
+        // One look can miss it, such as while its tool writes the file. The rows can be made several times from that.
         see(mac([]), at: 4)
+        see(mac([]), at: 4.5, looked: 4)
+        XCTAssertEqual(ids, ["a"])
+        XCTAssertFalse(inbox.hasGone(looked: start + 4 * 60))
+        XCTAssertTrue(inbox.hasGone(looked: start + 4 * 60 + 3))
+        see(mac([done(7)]), at: 4.6)
+        see(mac([]), at: 4.7)
+        XCTAssertEqual(ids, ["a"], "it was there again in between")
+        see(mac([]), at: 4.8)
         XCTAssertEqual(ids, [])
         lastSeen = LastSeen()
         see(mac([done(nil)]), at: 5)
@@ -392,8 +418,8 @@ final class InboxTests: XCTestCase {
         see(mac([session("read", .done, 1, isRead: true), session("again", .done, 11)] + done[5...]), at: 11)
         XCTAssertEqual(swipes(at: 11), 2)
         XCTAssertEqual(ids, ["again"], "the next result")
-        see(mac([session("again", .done, 11), session("old", .done, 1)]), at: 12)
-        XCTAssertEqual(swipes(at: 12), 1)
+        for minute in [12, 12.1] { see(mac([session("again", .done, 11), session("old", .done, 1)]), at: minute) }
+        XCTAssertEqual(swipes(at: 12.1), 1)
         see(mac([]), at: 14 * 60 + 1)
         XCTAssertEqual(swipes(at: 14 * 60 + 1), 0)
         bringBack(at: 14 * 60 + 1)
@@ -583,6 +609,7 @@ final class InboxTests: XCTestCase {
         see(mac([done("a", isShared: true), done("b", isShared: false)]), at: 1)
         XCTAssertEqual(ids.sorted(), ["a", "b"])
         see(mac([]), at: 40)
+        see(mac([]), at: 40.1)
         XCTAssertEqual(ids, ["a"])
     }
 

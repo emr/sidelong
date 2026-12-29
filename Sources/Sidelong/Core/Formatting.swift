@@ -31,6 +31,15 @@ enum Fmt {
         if m >= 1440 { return String(format: "%dd %02dh", m / 1440, (m % 1440) / 60) }
         return m >= 60 ? String(format: "%dh %02dm", m / 60, m % 60) : "\(m)m"
     }
+
+    /// Any of these times in words, for VoiceOver, which would read the letters: "2h 05m" is "2 hours 5 minutes".
+    static func spoken(_ time: String) -> String {
+        if time == "<1m" { return "less than a minute" }
+        return time.split(separator: " ").compactMap { part in
+            guard let unit = part.last.flatMap({ ["m": "minute", "h": "hour", "d": "day"][$0] }), let n = Int(part.dropLast()) else { return String(part) }
+            return n == 0 ? nil : "\(n) \(unit)\(n == 1 ? "" : "s")"
+        }.joined(separator: " ")
+    }
 }
 
 extension Double {

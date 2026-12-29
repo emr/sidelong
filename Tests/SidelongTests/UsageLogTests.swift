@@ -289,7 +289,7 @@ final class UsageLogTests: XCTestCase {
         XCTAssertEqual(log.bytes, [one.utf8.count], "nothing has changed")
         XCTAssertEqual(scanner.version, 1)
         // The last line is still being written.
-        try home.write("a.jsonl", one + two + three.dropLast(20))
+        try home.write("a.jsonl", one + two + String(three.dropLast(20)))
         XCTAssertEqual(ids(), ["m1", "m2"])
         try home.write("a.jsonl", one + two + three)
         XCTAssertEqual(ids(), ["m1", "m2", "m3"])

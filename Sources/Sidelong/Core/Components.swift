@@ -51,6 +51,11 @@ extension View {
     }
 }
 
+extension Text {
+    /// A time of `Fmt`, which VoiceOver says in words.
+    init(time: String) { self = Text(time).accessibilityLabel(Fmt.spoken(time)) }
+}
+
 /// A problem that needs a line of its own.
 struct ProblemLine: View {
     let text: String

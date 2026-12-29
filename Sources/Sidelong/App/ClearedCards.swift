@@ -24,7 +24,7 @@ final class ClearedCards: ObservableObject {
     /// Takes back the last one.
     @Published private(set) var undo: Undo?
     private var forgetting: Task<Void, Never>?
-    private static let key = "app.clearedCards", undoTime = Duration.seconds(8)
+    private static let key = "app.clearedCards"
 
     init() {
         hidden = (UserDefaults.standard.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([String: Hidden].self, from: $0) } ?? [:])
@@ -54,7 +54,7 @@ final class ClearedCards: ObservableObject {
         self.undo = undo
         forgetting?.cancel()
         forgetting = Task { [weak self] in
-            try? await Task.sleep(for: Self.undoTime)
+            try? await Task.sleep(for: .seconds(Swipes.undoTime))
             if !Task.isCancelled { self?.undo = nil }
         }
     }

@@ -214,6 +214,9 @@ final class AlertTests: XCTestCase {
         // It may be in front of the user, e.g. in tmux.
         XCTAssertNil(made(session(.done, apps: []), worked: 24 * 60))
         XCTAssertNotNil(made(session(.done, apps: []), worked: 24 * 60, isHere: false))
+        var inTmux = session(.done, apps: [])
+        inTmux.local?.viewers = [terminal.path + "/Contents/MacOS/app"]
+        XCTAssertEqual(made(inTmux, worked: 24 * 60)?.app, terminal.id, "that tmux shows in a terminal")
         for state in [RuntimeSession.State.running, .queued] { XCTAssertNil(made(session(state), worked: 3600)) }
         // The plan's limit stops the others too.
         XCTAssertEqual([AgentSession.LastEvent.limited, .failed].map { made(session(.done, last: $0), worked: 10)?.isShared }, [true, false])

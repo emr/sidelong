@@ -40,8 +40,9 @@ actor CopilotCloud {
     }
 
     static let hostId = "copilot-cloud"
-    static let toolPath: String? = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh", AgentFiles.home.appendingPathComponent(".local/bin/gh").path]
-        .first { FileManager.default.isExecutableFile(atPath: $0) }
+    static var toolPath: String? {
+        CommandLineTool.find(["/opt/homebrew/bin/gh", "/usr/local/bin/gh", AgentFiles.home.appendingPathComponent(".local/bin/gh").path])
+    }
 
     /// Of repositories, by number; nil inside for one that can't be read.
     private var names: [Int: String?] = [:]
@@ -142,7 +143,7 @@ actor CopilotCloud {
             }
             host.sessions.append(RuntimeSession(
                 id: id, source: .copilotCloud, agent: name, title: t.title, state: state, since: state == .running ? t.started ?? t.updated : t.updated,
-                activity: failure, folder: nil, url: t.url, isFailed: failure != nil))
+                activity: failure, said: t.state == .timedOut ? failure : nil, folder: nil, url: t.url, isFailed: failure != nil))
         }
         return host
     }

@@ -30,7 +30,7 @@ struct RuntimeReadings {
         for (server, state) in orcaServerStates {
             if case .agents(let agents) = state { for a in agents { times[a.id] = orcaReads[server] } }
         }
-        for t in projectThreads { times[t.id] = projectWaits.read }
+        for t in projectThreads { times[t.id] = projectWaits.read(t.project) }
         for t in copilot.tasks ?? [] { times[CopilotCloud.lineId(t)] = copilot.read }
         return times
     }
@@ -58,7 +58,7 @@ struct RuntimeRows {
         otherThreads = cloud.others
         if !readings.orcaAgents.isEmpty || !readings.localSessions.isEmpty {
             let i = rows.firstIndex(where: \.isCurrent) ?? {
-                rows.append(RuntimeHost(id: "local", name: "Mac (\(NSUserName()))", os: .mac, user: NSUserName(),
+                rows.append(RuntimeHost(id: "local", name: RuntimeHost.name(.mac, NSUserName()), os: .mac, user: NSUserName(),
                                         isCurrent: true, isOnline: true))
                 return rows.count - 1
             }()
@@ -78,7 +78,7 @@ struct RuntimeRows {
             let home = readings.homes[s.id].flatMap(HomeFolder.init(in:))
             let os = home?.os ?? HostOS(mentionedIn: s.name), user = home?.user ?? NSUserName()
             let i = row { !$0.isCurrent && $0.os != nil && $0.os == os && $0.user == user } ?? {
-                rows.append(RuntimeHost(id: s.id, name: os.map { "\($0.name) (\(user))" } ?? s.name, os: os, user: user, isOnline: false))
+                rows.append(RuntimeHost(id: s.id, name: os.map { RuntimeHost.name($0, user) } ?? s.name, os: os, user: user, isOnline: false))
                 return rows.count - 1
             }()
             if case .agents(let agents) = state {
@@ -93,11 +93,12 @@ struct RuntimeRows {
             guard !agent.tools.isEmpty || !agent.sessions.isEmpty else { continue }
             let os = HostOS(rawValue: c.os), user = HomeFolder(in: c.home)?.user ?? c.user
             let i = row { !$0.isCurrent && !taken.contains($0.id) && $0.os != nil && $0.os == os && $0.user == user } ?? {
-                rows.append(RuntimeHost(id: c.id.raw, name: "\(c.name) (\(user))", os: os, user: user, isOnline: false,
-                                        lastSeen: agent.lastSeen))
+                rows.append(RuntimeHost(id: c.id.raw, name: c.name, os: os, user: user, isOnline: false, lastSeen: agent.lastSeen))
                 return rows.count - 1
             }()
             taken.insert(rows[i].id)
+            // The dock calls it by its own name too. With another account of that system, whose it is says more.
+            if let os, rows[i].name == RuntimeHost.name(os, user), !rows.contains(where: { $0.id != rows[i].id && $0.os == os }) { rows[i].name = c.name }
             guard agent.isConnected else { continue }
             rows[i].isOnline = true
             rows[i].lastSeen = nil
@@ -163,7 +164,7 @@ struct RuntimeRows {
             let user = home(daemon)?.user ?? (custom == nil ? NSUserName() : nil)
             let online = runtimes.contains { $0.status == "online" }
             var row = RuntimeHost(
-                id: daemon, name: custom ?? os.map { "\($0.name) (\(user ?? "?"))" } ?? device ?? runtimes[0].name,
+                id: daemon, name: custom ?? os.map { RuntimeHost.name($0, user ?? "?") } ?? device ?? runtimes[0].name,
                 os: os, user: user, isCurrent: daemon == current, isOnline: online,
                 lastSeen: online ? nil : runtimes.compactMap { MulticaClient.date($0.lastSeenAt) }.max())
             // An agent can have been moved since: its runs count where they run.

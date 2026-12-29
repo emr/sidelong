@@ -58,7 +58,7 @@ struct PlatformCard: View {
             }
             Spacer(minLength: 4)
             if status.kind == .idle, status.count(.queued) == 0 {
-                Text(ago(status.groups.map(\.lastActive).max())).font(.system(size: 15)).monospacedDigit().foregroundStyle(Theme.secondary)
+                Text(time: ago(status.groups.map(\.lastActive).max())).font(.system(size: 15)).monospacedDigit().foregroundStyle(Theme.secondary)
             }
             if let single { if single.mark != .idle { MarkIcon(mark: single.mark, size: size) } } else { MarkCounts(of: status, size: size) }
         }
@@ -75,7 +75,7 @@ struct PlatformCard: View {
                     HStack(spacing: 8) {
                         Text(single.items[0].session.title ?? single.items[0].session.activity ?? "")
                         Spacer(minLength: 0)
-                        Text(ago(module.history.since(of: single.items[0].session, on: single.host))).monospacedDigit().fixedSize()
+                        Text(time: ago(module.history.since(of: single.items[0].session, on: single.host))).monospacedDigit().fixedSize()
                     }
                     .font(.system(size: 14)).lineLimit(1).foregroundStyle(Theme.secondary)
                 } else {
@@ -129,7 +129,7 @@ struct PlatformCard: View {
                     } else {
                         if status.platform != .multica, !isTool { MarkCounts(of: g, isChat: isChat, size: 20) }
                         if g.mark == .queued { MarkCounts(of: g, size: 16).foregroundStyle(Theme.secondary) }
-                        else { Text(ago(module.history.since(of: g.items[0].session, on: g.host) ?? g.lastActive)).font(.system(size: 14)).monospacedDigit().foregroundStyle(Theme.secondary).fixedSize() }
+                        else { Text(time: ago(module.history.since(of: g.items[0].session, on: g.host) ?? g.lastActive)).font(.system(size: 14)).monospacedDigit().foregroundStyle(Theme.secondary).fixedSize() }
                     }
                 }
                 .lineLimit(1).foregroundStyle(isIdle ? Theme.secondary : Theme.ink)
@@ -176,7 +176,7 @@ struct PlatformCard: View {
                 ForEach(shown) { i in
                     let isOpened = opened.contains(i.id)
                     VStack(alignment: .leading, spacing: 0) {
-                        Button { toggle(i.id) } label: { line(i, g) }.buttonStyle(.plain).opensOnFirstClick()
+                        Button { toggle(i.id) } label: { line(i, g, lines: isOpened ? nil : 1) }.buttonStyle(.plain).opensOnFirstClick()
                         if isOpened { details(i, g).padding(.bottom, 12) }
                     }
                     .background { if isOpened { Tile(isFaint: status.kind == .idle, isOpen: true).padding(.horizontal, -6) } }
@@ -188,19 +188,21 @@ struct PlatformCard: View {
 
     /// A thread opens in Claude right away, where all of it is.
     private func thread(_ i: Item, _ g: Group) -> some View {
-        Button { Task { _ = await module.openWindow(of: i.session) } } label: { line(i, g, isLink: true) }
+        Button { Task { _ = await module.openWindow(of: i.session) } } label: { line(i, g, lines: 2, isLink: true) }
             .buttonStyle(.plain).opensOnFirstClick().disabled(!module.canOpenWindow(of: i.session))
     }
 
-    private func line(_ i: Item, _ g: Group, isLink: Bool = false) -> some View {
+    /// `lines`: how many its title may take.
+    private func line(_ i: Item, _ g: Group, lines: Int?, isLink: Bool = false) -> some View {
         let s = i.session
         return HStack(spacing: 10) {
             MarkIcon(mark: i.mark, steps: s.steps, isChat: isChat, size: 20).frame(width: 34)
-            title(s).font(.system(size: 15))
+            title(s).font(.system(size: 15)).lineLimit(lines).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, lines == 1 ? 0 : 7)
             Spacer(minLength: 0)
             if i.mark == .running, let steps = s.steps { Text("\(steps.done)/\(steps.total)").foregroundStyle(Theme.secondary) }
-            Text(ago(module.history.since(of: s, on: g.host))).foregroundStyle(Theme.secondary).fixedSize()
-            if isLink { Image(systemName: "arrow.up.right").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.secondary) }
+            Text(time: ago(module.history.since(of: s, on: g.host))).foregroundStyle(Theme.secondary).fixedSize()
+            if isLink { Image(systemName: "arrow.up.right").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.secondary).accessibilityHidden(true) }
         }
         .font(.system(size: 14)).monospacedDigit().lineLimit(1).foregroundStyle(i.mark == .idle ? Theme.secondary : Theme.ink)
         .frame(minHeight: 44).contentShape(Rectangle())
@@ -214,12 +216,12 @@ struct PlatformCard: View {
                 title(s).font(.system(size: 16, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
             }
             SessionDetails(session: s, host: g.host, now: now)
+            if module.canOpenWindow(of: s) {
+                Button("Open") { Task { _ = await module.openWindow(of: s) } }.buttonStyle(CardButtonStyle()).opensOnFirstClick()
+            }
             // An agent's history is that of all its runs. Of one that's over, it may be all there is to tell.
             if i.id == g.items[0].id || status.platform != .multica {
                 EarlierWork(lane: lane(of: i, g), now: now, isLastTold: s.state != .done || s.activity != nil)
-            }
-            if module.canOpenWindow(of: s) {
-                Button("Open") { Task { _ = await module.openWindow(of: s) } }.buttonStyle(CardButtonStyle()).opensOnFirstClick()
             }
         }
         .font(.system(size: 14))

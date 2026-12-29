@@ -8,25 +8,35 @@ struct ProcessTable: Sendable {
     private var childrenByParent: [Int32: [Process]] = [:]
 
     var all: [Process] { Array(byPid.values) }
+    /// False when macOS didn't tell, so nothing is known of what runs.
+    var isKnown: Bool { byPid[getpid()] != nil }
+
+    init(_ processes: [Process]) {
+        byPid = Dictionary(processes.map { ($0.pid, $0) }) { a, _ in a }
+        childrenByParent = Dictionary(grouping: byPid.values, by: \.ppid)
+    }
 
     init() {
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_UID, Int32(bitPattern: getuid())]
         var size = 0
-        guard sysctl(&mib, 4, nil, &size, nil, 0) == 0, size > 0 else { return }
+        guard sysctl(&mib, 4, nil, &size, nil, 0) == 0, size > 0 else {
+            self.init([])
+            return
+        }
         size += size / 8   // room for processes started since
         var buf = [kinfo_proc](repeating: kinfo_proc(), count: size / MemoryLayout<kinfo_proc>.stride)
-        guard sysctl(&mib, 4, &buf, &size, nil, 0) == 0 else { return }
-        for k in buf.prefix(size / MemoryLayout<kinfo_proc>.stride) {
+        guard sysctl(&mib, 4, &buf, &size, nil, 0) == 0 else {
+            self.init([])
+            return
+        }
+        self.init(buf.prefix(size / MemoryLayout<kinfo_proc>.stride).map { k in
             let tv = k.kp_proc.p_starttime
             let comm = withUnsafeBytes(of: k.kp_proc.p_comm) { raw in
                 String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
             }
-            let p = Process(pid: k.kp_proc.p_pid, ppid: k.kp_eproc.e_ppid,
-                         start: Date(timeIntervalSince1970: TimeInterval(tv.tv_sec) + TimeInterval(tv.tv_usec) / 1e6),
-                         comm: comm)
-            byPid[p.pid] = p
-            childrenByParent[p.ppid, default: []].append(p)
-        }
+            return Process(pid: k.kp_proc.p_pid, ppid: k.kp_eproc.e_ppid,
+                           start: Date(timeIntervalSince1970: TimeInterval(tv.tv_sec) + TimeInterval(tv.tv_usec) / 1e6), comm: comm)
+        })
     }
 
     /// The process exists and (when known) started no later than the session did, so a reused pid doesn't count.
@@ -53,6 +63,14 @@ struct ProcessTable: Sendable {
             current = parent
         }
         return (found, false)
+    }
+
+    /// The server of tmux and its like has no app above it. What it runs shows in its clients: the processes above the one that was
+    /// started last.
+    func viewers(of ancestors: [Ancestor]) -> [Ancestor] {
+        guard let server = ancestors.last, let name = server.path.split(separator: "/").last, ["tmux", "screen", "zellij"].contains(name),
+              let client = byPid.values.filter({ $0.comm == name && $0.pid != server.pid && $0.ppid > 1 }).max(by: { $0.start < $1.start }) else { return [] }
+        return self.ancestors(of: client.pid).found
     }
 
     /// Some parents belong to another user (Terminal's `login` runs as root), so they aren't in the table.

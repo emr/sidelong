@@ -13,17 +13,20 @@ final class ClaudeCloudTests: XCTestCase {
         private var log: [String] = []
         /// Runs before each answer.
         var onAsk: (@Sendable (String) -> Void)?
+        /// These never answer.
+        var silent: Set<String> = []
 
         /// What was asked since the last call.
         func asked() -> [String] { lock.withLock { defer { log = [] }; return log } }
         func set(_ path: String, status: Int = 200, retryAfter: TimeInterval? = nil, _ json: String = "{}") {
             lock.withLock { answers[path] = Response(status: status, json: JSONFile.object(json), retryAfter: retryAfter) }
         }
-        func answer(_ url: URL) -> Response {
+        func answer(_ url: URL) throws -> Response {
             let path = String(url.absoluteString.dropFirst("https://api.anthropic.com/v1/code/channels".count))
             onAsk?(path)
-            return lock.withLock {
+            return try lock.withLock {
                 log.append(path)
+                if silent.contains(path) { throw URLError(.timedOut) }
                 return answers[path] ?? Response(status: 404, json: nil, retryAfter: nil)
             }
         }
@@ -40,7 +43,7 @@ final class ClaudeCloudTests: XCTestCase {
 
     private func makeClient(_ service: Service, expires: Date? = nil) -> Client {
         Client(login: { ClaudeLogin(token: "made-up", plan: nil, expires: expires) }, organization: { nil },
-               fetch: { url, _ in service.answer(url) })
+               fetch: { url, _ in try service.answer(url) })
     }
 
     private func readFailure(_ client: Client) async -> Client.Failure? {
@@ -71,7 +74,7 @@ final class ClaudeCloudTests: XCTestCase {
         let client = Client(login: { ClaudeLogin(token: "made-up", plan: nil, expires: nil) }, organization: { "org" },
                             fetch: { url, headers in
             XCTAssertEqual(headers, expected)
-            return service.answer(url)
+            return try service.answer(url)
         })
         let reading = try await client.read(now: now)
         XCTAssertEqual(reading.threads.count, 1)
@@ -83,7 +86,7 @@ final class ClaudeCloudTests: XCTestCase {
         let expired = await readFailure(makeClient(service, expires: now.addingTimeInterval(-1)))
         XCTAssertEqual(expired, .expiredBefore)
         XCTAssertEqual(service.asked(), [])
-        let missing = await readFailure(Client(login: { nil }, organization: { nil }, fetch: { url, _ in service.answer(url) }))
+        let missing = await readFailure(Client(login: { nil }, organization: { nil }, fetch: { url, _ in try service.answer(url) }))
         XCTAssertEqual(missing, .notSignedIn)
     }
 
@@ -96,13 +99,43 @@ final class ClaudeCloudTests: XCTestCase {
         XCTAssertEqual(reading.threads.map(\.id), ["a-t", "b-t"])
         XCTAssertNil(reading.problem)
 
-        for (status, problem) in [(500, Client.Failure.http(500)), (403, .refused)] {
+        // One project that may not be read says nothing about the account.
+        for status in [500, 403] {
             service.setProjects(["a", "b"], activity: "2026-01-02T09:\(status == 500 ? 10 : 20):00Z")
             service.set("/a/threads", status: status)
             reading = try await client.read(now: now.addingTimeInterval(status == 500 ? 60 : 1000))
             XCTAssertEqual(reading.threads.map(\.id), ["a-t", "b-t"])
-            XCTAssertEqual(reading.problem, problem)
+            XCTAssertEqual(reading.problem, .http(status))
+            XCTAssertEqual(reading.missing, ["a"])
         }
+    }
+
+    func testOneSilentProjectKeepsItsThreadsAndTheOthers() async throws {
+        let service = Service(), client = makeClient(service), all = ["a", "b", "c", "d"]
+        service.setProjects(all)
+        for p in all { service.setThreads(p, "idle") }
+        _ = try await client.read(now: now)
+        _ = service.asked()
+        service.silent = ["/a/threads"]
+        service.setProjects(all, activity: "2026-01-02T09:10:00Z")
+        var reading = try await client.read(now: now + 60)
+        XCTAssertEqual(service.asked().count, 5, "the others are read all the same")
+        XCTAssertEqual(reading.threads.map(\.id), ["a-t", "b-t", "c-t", "d-t"])
+        XCTAssertEqual(reading.problem, .noAnswer)
+        XCTAssertEqual(reading.missing, ["a"])
+        reading = try await client.read(now: now + 120)
+        XCTAssertEqual(service.asked(), ["?scope=all"], "each try takes half a minute")
+        XCTAssertEqual(reading.missing, ["a"])
+        // Two of them, so it's the service.
+        service.silent = Set(all.map { "/\($0)/threads" })
+        service.setProjects(all, activity: "2026-01-02T09:20:00Z")
+        reading = try await client.read(now: now + 600)
+        XCTAssertEqual(service.asked().count, 3)
+        XCTAssertEqual(reading.missing, Set(all))
+        XCTAssertEqual(reading.threads.count, 4)
+        // Without an answer to the list there's no reading at all.
+        service.silent = ["?scope=all"]
+        do { _ = try await client.read(now: now + 1200); XCTFail() } catch { XCTAssertEqual((error as? URLError)?.code, .timedOut) }
     }
 
     func testAskedToWaitPartway() async throws {
@@ -113,6 +146,7 @@ final class ClaudeCloudTests: XCTestCase {
         var reading = try await client.read(now: now)
         XCTAssertEqual(reading.threads.map(\.id), ["a-t"])
         XCTAssertEqual(reading.problem, .rateLimited(nil))
+        XCTAssertEqual(reading.missing, ["b", "c"])
         XCTAssertEqual(service.asked(), ["?scope=all", "/a/threads", "/b/threads"])
         // The ones that had no turn go first.
         service.setThreads("b", "idle")
@@ -183,7 +217,11 @@ final class ClaudeCloudTests: XCTestCase {
         func next(_ failure: Error) -> ClaudeCloud.Step { ClaudeCloud.next(old, .failure(failure)) }
         XCTAssertEqual(ClaudeCloud.next(old, .success(.init(threads: new))), .init(threads: new, wait: 20))
         XCTAssertEqual(ClaudeCloud.next(new, .success(.init(threads: old))), .init(threads: old, wait: 60))
-        XCTAssertEqual(next(URLError(.notConnectedToInternet)), .init(threads: old, wait: 60))
+        XCTAssertEqual(next(URLError(.notConnectedToInternet)), .init(threads: old, problem: "Can't be reached.", wait: 60))
+        for failure in [URLError(.timedOut), Client.Failure.http(500), Client.Failure.rateLimited(nil)] as [Error] {
+            XCTAssertEqual(ClaudeCloud.next(old, .failure(failure), failing: 3599).threads, old)
+            XCTAssertEqual(ClaudeCloud.next(old, .failure(failure), failing: 3601).threads, [], "nobody knows any more")
+        }
 
         let partial = ClaudeCloud.next(old, .success(.init(threads: new, problem: .http(500))))
         XCTAssertEqual(partial.threads, new)
@@ -317,8 +355,13 @@ final class ClaudeCloudTests: XCTestCase {
         XCTAssertEqual(alerts.delay["t"], 0)
         // A project that couldn't be read, or an expired login: it may have asked long before.
         alerts.update([thread(.working, reply: later)], now: later)
-        alerts.update([thread(.working, reply: later)], isWhole: false, now: later.addingTimeInterval(100))
-        alerts.update([thread(.needsYou, reply: later)], now: later.addingTimeInterval(300))
+        alerts.update([thread(.working, reply: later)], missing: ["Garden"], now: later.addingTimeInterval(100))
+        alerts.update([thread(.working, reply: later)], missing: ["Garden"], now: later.addingTimeInterval(200))
+        XCTAssertEqual(alerts.read("Garden"), later)
+        XCTAssertEqual(alerts.read("Kitchen"), later + 200)
+        let other = Client.Thread(id: "u", project: "Kitchen", title: nil, state: .needsYou, since: later, url: nil)
+        alerts.update([thread(.needsYou, reply: later), other], now: later.addingTimeInterval(300))
         XCTAssertEqual(alerts.delay["t"], 300)
+        XCTAssertEqual(alerts.delay["u"], 100, "the other project was read all the time")
     }
 }

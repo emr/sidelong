@@ -4,6 +4,8 @@ import SwiftUI
 struct PlatformLogo: View {
     let platform: AgentPlatform
     let size: CGFloat
+    /// VoiceOver says the name, because nothing beside it does.
+    var isNamed = false
 
     var body: some View {
         ZStack {
@@ -15,7 +17,8 @@ struct PlatformLogo: View {
             case .tool(let tool): ToolLogo(tool: tool, size: size)
             }
         }
-        .frame(width: size, height: size).accessibilityHidden(true)
+        .frame(width: size, height: size)
+        .accessibilityElement(children: .ignore).accessibilityLabel(platform.name).accessibilityHidden(!isNamed)
     }
 
     @ViewBuilder private func logo(_ image: NSImage?, _ symbol: String) -> some View {

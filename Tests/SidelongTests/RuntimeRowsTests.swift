@@ -134,7 +134,7 @@ final class RuntimeRowsTests: XCTestCase {
         readings.orcaServerStates = ["server": .agents([chat("chat", "working", 10, in: garden)])]
         addComputer([session("s", .busy, 5, in: "/home/anna/shop")])
         XCTAssertEqual(rows.hosts.map(\.id), ["server"])
-        XCTAssertEqual(rows.hosts[0].name, "Linux (anna)")
+        XCTAssertEqual(rows.hosts[0].name, "PC", "as in the dock")
         XCTAssertEqual(rows.hosts[0].computer, ComputerID("pc"))
         XCTAssertEqual(rows.hosts[0].sessions.map(\.id), ["s", "chat"])
         // One that's off adds nothing, and the other still tells.
@@ -144,8 +144,21 @@ final class RuntimeRowsTests: XCTestCase {
         XCTAssertTrue(rows.hosts[0].isOnline)
         // Another account of the same computer is another row.
         readings.homes = ["server": "/home/ben"]
-        XCTAssertEqual(rows.hosts.map(\.name), ["Linux (ben)", "PC (anna)"])
+        XCTAssertEqual(rows.hosts.map(\.name), ["Linux (ben)", "PC"])
         XCTAssertEqual(rows.hosts.map(\.isOnline), [true, false])
+    }
+
+    func testWhatAComputerIsCalled() {
+        func short(_ name: String, _ os: HostOS?) -> String { RuntimeHost(id: "h", name: name, os: os, isOnline: true).shortName }
+        for (name, os, expected) in [("Windows (Work account)", .windows, "Work"), ("Windows - Work", .windows, "Work"), ("Linux (anna)", .linux, "anna"),
+                                     ("Anna's MacBook Pro", .mac, "Anna's MacBook Pro"), ("Mac mini", .mac, "Mac mini"), ("Mac", .mac, "Mac"),
+                                     ("Linux box", .linux, "Linux box"), ("PC", .windows, "PC"), ("Linux (anna)", nil, "Linux (anna)")] as [(String, HostOS?, String)] {
+            XCTAssertEqual(short(name, os), expected, name)
+        }
+        for (name, os) in [("Windows (Work account)", .windows), ("Anna's MacBook", .mac), ("iMac", .mac), ("my-mac-mini", .mac), ("Arch Linux", .linux), ("ArchLinux", .linux),
+                           ("Build machine", nil), ("Pharmacy", nil), ("PC", nil)] as [(String, HostOS?)] {
+            XCTAssertEqual(HostOS(mentionedIn: name), os, name)
+        }
     }
 
     func testComputersWithTheSameNameKeepTheirPlaces() throws {
@@ -205,6 +218,9 @@ final class RuntimeRowsTests: XCTestCase {
         readings.orcaServerStates = ["a": .agents([chat("there", "working", 1)]), "b": .unreachable]
         readings.orcaReads = ["": ago(1), "a": ago(2), "b": ago(3)]
         _ = readings.copilot.take(.success([.init(id: "task", title: nil, repository: nil, state: .working, started: nil, updated: nil, url: nil)]), now: ago(4))
-        XCTAssertEqual(readings.times, ["here": ago(1), "there": ago(2), "copilot-cloud:task": ago(4)])
+        readings.projectThreads = ["Garden", "Kitchen"].map { .init(id: $0, project: $0, title: nil, state: .working, since: nil, url: nil) }
+        readings.projectWaits.update(readings.projectThreads, now: ago(6))
+        readings.projectWaits.update(readings.projectThreads, missing: ["Garden"], now: ago(5))
+        XCTAssertEqual(readings.times, ["here": ago(1), "there": ago(2), "copilot-cloud:task": ago(4), "Garden": ago(6), "Kitchen": ago(5)])
     }
 }

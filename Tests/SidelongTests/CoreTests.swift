@@ -78,23 +78,29 @@ final class CoreTests: XCTestCase {
                        ["0", "950", "1.0K", "12.3K", "999.9K", "1.0M", "4.5M", "1.00B", "1.25B"])
     }
 
+    func testTimesInWords() {
+        for time in [0, 60, 14 * 60, 3600, 2 * 3600 + 5 * 60, 26 * 3600, 48 * 3600] as [TimeInterval] {
+            XCTAssertFalse(Fmt.spoken(Fmt.duration(time)).contains("0"), Fmt.duration(time))
+        }
+        XCTAssertEqual(["<1m", "1m", "14m", "1h 00m", "2h 05m", "1d 02h", "3d", "now", "2h ago"].map(Fmt.spoken),
+                       ["less than a minute", "1 minute", "14 minutes", "1 hour", "2 hours 5 minutes", "1 day 2 hours", "3 days", "now", "2 hours ago"])
+    }
+
     // MARK: What's worth a line
 
     func testTroubleIsToldOnceItLasts() {
         let start = utc("2026-01-02T10:00:00Z")
-        let first = Trouble("Offline", after: nil, now: start)
-        XCTAssertNil(first.line(now: start))
-        XCTAssertNil(first.line(now: start + 599))
-        XCTAssertEqual(first.line(now: start + 600), "Offline")
-        // It counts from the first failure, whatever the last one is.
-        let second = Trouble("HTTP 503", after: first, now: start + 500)
-        XCTAssertNil(second.line(now: start + 500))
-        XCTAssertEqual(second.line(now: start + 600), "HTTP 503")
-        XCTAssertNil(Trouble("Offline", after: nil, now: start + 700).line(now: start + 1000), "it worked in between")
+        func failing(at seconds: [TimeInterval]) -> Trouble? { seconds.reduce(nil) { Trouble("Offline \(Int($1))", after: $0, now: start + $1) } }
+        XCTAssertNil(failing(at: [0])?.line)
+        XCTAssertNil(failing(at: [0, 300, 599])?.line)
+        XCTAssertEqual(failing(at: [0, 300, 600])?.line, "Offline 600")
+        // The first try in the morning, when the last one was in the evening.
+        XCTAssertNil(failing(at: [0, 300, 9 * 3600])?.line)
+        XCTAssertNil(failing(at: [0, 300, 9 * 3600, 9 * 3600 + 60])?.line)
         // What needs the user, and what they asked for. It then stays until it works.
         let asked = Trouble("Key rejected", atOnce: true, after: nil, now: start)
-        XCTAssertEqual(asked.line(now: start), "Key rejected")
-        XCTAssertEqual(Trouble("Offline", after: asked, now: start + 60).line(now: start + 60), "Offline")
+        XCTAssertEqual(asked.line, "Key rejected")
+        XCTAssertEqual(Trouble("Offline", after: asked, now: start + 60).line, "Offline")
     }
 
     // MARK: Costs

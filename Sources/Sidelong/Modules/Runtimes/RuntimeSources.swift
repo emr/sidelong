@@ -27,14 +27,13 @@ final class RuntimeSources {
     /// Set after Claude's service asked to wait: no calls until then, not even for the refresh button.
     private var projectsBreak = Date.distantPast
     private var projectsTask: Task<ClaudeProjectsClient.Reading, Error>?
+    /// Nothing of Claude's projects can be read.
+    private var projectsOutage: Trouble?
     /// What can't be read, by name.
     private var troubles: [String: Trouble] = [:]
 
     /// A line for each that's worth one.
-    var problems: [String] {
-        let now = Date()
-        return troubles.sorted { $0.key < $1.key }.compactMap { name, t in t.line(now: now).map { "\(name): \($0)" } }
-    }
+    var problems: [String] { troubles.sorted { $0.key < $1.key }.compactMap { name, t in t.line.map { "\(name): \($0)" } } }
 
     /// Why Claude Projects or Copilot's cloud can't be read, for their switches: there it's worth a line at once.
     func trouble(with cloud: RuntimeSession.Source) -> String? { troubles[cloud.rawValue]?.text }
@@ -58,6 +57,7 @@ final class RuntimeSources {
         case .claudeProjects:
             if !on {
                 projectsTask?.cancel()
+                projectsOutage = nil
                 readings.projectThreads = []
                 readings.projectWaits = ClaudeCloud.Waits()
                 Task { await claudeProjects.forget() }
@@ -123,7 +123,7 @@ final class RuntimeSources {
         do {
             let new = try await multica.fetch(depth)
             readings.snapshot = new
-            note("Multica", nil)
+            note("Multica", new.problem)
             if depth == .full { lastFullRead = Date() }
             learn(new.homes)
             if depth == .quick { return 0 }
@@ -146,6 +146,7 @@ final class RuntimeSources {
             note("Orca", nil)
         } catch {
             note("Orca", error.localizedDescription)
+            return 30
         }
         return readings.orcaAgents.contains { $0.state != "done" } ? 5 : 15
     }
@@ -153,11 +154,13 @@ final class RuntimeSources {
     private func readOrcaServers() async -> TimeInterval {
         guard OrcaClient.toolPath != nil else { return 300 }
         if Date().timeIntervalSince(lastServerList) >= Self.fullReadInterval, let list = try? await orca.servers() {
+            // Of one that was removed or renamed there's nothing more to say.
+            for s in readings.orcaServers where !list.contains(s) { (readings.orcaServerStates[s.id], troubles[s.title]) = (nil, nil) }
             readings.orcaServers = list
             lastServerList = Date()
         }
         for s in readings.orcaServers {
-            let name = "Orca on \(s.name)"
+            let name = s.title
             guard await orca.isReachable(s) else {
                 readings.orcaServerStates[s.id] = .unreachable
                 note(name, nil)
@@ -189,9 +192,11 @@ final class RuntimeSources {
         // Turned off, or the module stopped: what it read doesn't count.
         guard !task.isCancelled else { return 0 }
         projectsTask = nil
-        let step = ClaudeCloud.next(readings.projectThreads, result)
+        let reading = try? result.get()
+        projectsOutage = reading == nil ? Trouble("", after: projectsOutage) : nil
+        let step = ClaudeCloud.next(readings.projectThreads, result, failing: projectsOutage?.lasted ?? 0)
         readings.projectThreads = step.threads
-        if case .success = result { readings.projectWaits.update(step.threads, isWhole: step.problem == nil, now: Date()) }
+        if let reading { readings.projectWaits.update(reading.threads, missing: reading.missing, now: Date()) }
         note(RuntimeSession.Source.claudeProjects.rawValue, step.problem, atOnce: step.needsUser)
         readings.canReadProjects = step.problem == nil
         if step.isBreak { projectsBreak = Date().addingTimeInterval(step.wait) }
