@@ -133,10 +133,10 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     func makeMenuItems() -> AnyView? { AnyView(RuntimesMenuItems(module: self)) }
     var alerts: [ModuleAlert] {
         let projects = sources.readings.projectWaits, now = Date()
-        return hosts.flatMap { h in
+        return hosts.flatMap { h -> [ModuleAlert] in
             // A result that's still on the dashboard keeps its notification too.
             let isListed = Set(h.sessions.map(\.id)), old = inbox.results.filter { $0.host == h.id && !isListed.contains($0.id) }.map(\.session)
-            return (h.sessions.filter { !isSeen($0) && !isPutAway($0) && !($0.state == .background && $0.isRead) } + old).compactMap { s in
+            return (h.sessions.filter { !isSeen($0) && !isPutAway($0) && !($0.state == .background && $0.isRead) } + old).compactMap { s -> ModuleAlert? in
                 let isQuestion = s.state == .needsYou, since = isQuestion ? s.needsYouSince(projects: projects) : s.since
                 // It would be announced if it was swiped away before it could be.
                 guard !inbox.wasBroughtBack(s.ids, since: since) else { return nil }
