@@ -69,7 +69,7 @@ struct FollowRow: View {
                     .buttonStyle(.plain).foregroundStyle(shared.pcLinked ? Theme.data : Theme.secondary.opacity(0.6))
                     .help(shared.pcLinked ? "Linked to the PC" : "Not linked to the PC")
                 }
-                Toggle("Follow the keyboard and mouse", isOn: $shared.followKeyboard).toggleStyle(.switch).labelsHidden()
+                Toggle("Follow keyboard and mouse", isOn: $shared.followKeyboard).toggleStyle(.switch).labelsHidden()
             }
             .help("A key on the Mac's keyboard or the travelling keyboard connecting here brings the monitor to this Mac; "
                   + "the PC takes it the same way. The mouse follows the monitor, "

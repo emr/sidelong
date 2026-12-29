@@ -11,7 +11,7 @@ struct DashboardWindow: View {
         let s = UIScale.clamped(uiScale)
         DashboardView()
             // The unscaled layout reflows down to 380 pt wide; the window's minimum grows with the scale.
-            .frame(minWidth: 380 * s, idealWidth: 540, minHeight: 500, idealHeight: 1400)
+            .frame(minWidth: min(380 * s, NSScreen.screens.map(\.frame.width).min() ?? 380), idealWidth: 540, minHeight: 500, idealHeight: 1400)
             .background(WindowAccessor { window.attach($0) })
             .allowsNativeFullScreen()
             .onAppear { modules.refreshAll(.windowActivated) }
@@ -37,18 +37,19 @@ struct DashboardView: View {
 
     /// Scales the whole UI: lay the content out at (window size / scale), then magnify it to fill the window.
     var body: some View {
-        let s = UIScale.clamped(uiScale)
         GeometryReader { geo in
+            // No more than fits the window: in full screen it can't grow.
+            let s = UIScale.fitting(uiScale, width: geo.size.width)
             content(height: geo.size.height / s)
                 .frame(width: geo.size.width / s, height: geo.size.height / s)
                 .coordinateSpace(.named(Swipes.space))
                 .scaleEffect(s, anchor: .topLeading)
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+                .onChange(of: s, initial: true) { swipes.scale = s }
         }
         .background { SwipeAnchor(role: .dashboard, swipes: swipes) }
         .background { if !isPanel { Theme.background.ignoresSafeArea() } }   // the panel has its own
         .environmentObject(swipes)
-        .onChange(of: s, initial: true) { swipes.scale = s }
     }
 
     private func content(height: CGFloat) -> some View {
@@ -77,6 +78,8 @@ struct DashboardView: View {
             }
         }
         .font(.board).foregroundStyle(Theme.ink).tint(Theme.data)
+        // On the EDGE another app is nearly always in front: a tap on any control does its work at once.
+        .opensOnFirstClick()
     }
 
     private static let topBarHeight: CGFloat = 58

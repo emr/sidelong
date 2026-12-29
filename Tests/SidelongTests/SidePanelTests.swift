@@ -21,6 +21,24 @@ final class SidePanelTests: XCTestCase {
         XCTAssertTrue(isEdge(3979.5, 300, [main, side]))
     }
 
+    func testTheDocksEdgeIsLeftAlone() {
+        let frame = NSRect(x: 0, y: 0, width: 3440, height: 1440)
+        XCTAssertTrue(SidePanel.dockIsOnRight(frame: frame, visible: NSRect(x: 0, y: 0, width: 3360, height: 1415), orientation: "right", hides: false))
+        XCTAssertTrue(SidePanel.dockIsOnRight(frame: frame, visible: NSRect(x: 0, y: 0, width: 3440, height: 1415), orientation: "right", hides: true))
+        XCTAssertFalse(SidePanel.dockIsOnRight(frame: frame, visible: NSRect(x: 0, y: 80, width: 3440, height: 1335), orientation: "bottom", hides: false))
+        XCTAssertFalse(SidePanel.dockIsOnRight(frame: frame, visible: NSRect(x: 0, y: 0, width: 3440, height: 1415), orientation: nil, hides: false), "another screen")
+    }
+
+    /// Without the display it was full screen on, it doesn't take another one, and keeps its place for when that's back.
+    func testWhereTheWindowOpens() {
+        typealias W = MainWindowController
+        XCTAssertEqual(W.placement(isFirstOnEdge: true, wasFullScreen: false, display: nil, connected: ["edge"]), .fullScreen)
+        XCTAssertEqual(W.placement(isFirstOnEdge: false, wasFullScreen: true, display: "edge", connected: ["laptop"]), .away)
+        XCTAssertEqual(W.placement(isFirstOnEdge: false, wasFullScreen: true, display: "edge", connected: ["laptop", "edge"]), .fullScreen)
+        XCTAssertEqual(W.placement(isFirstOnEdge: false, wasFullScreen: true, display: nil, connected: ["laptop"]), .fullScreen, "as an older version")
+        XCTAssertEqual(W.placement(isFirstOnEdge: false, wasFullScreen: false, display: "edge", connected: []), .windowed)
+    }
+
     func testFrameStaysOnTheScreen() {
         let area = NSRect(x: 0, y: 60, width: 3440, height: 1350)
         XCTAssertEqual(SidePanel.frame(in: area, scale: 1), NSRect(x: 3032, y: 68, width: 400, height: 1334))

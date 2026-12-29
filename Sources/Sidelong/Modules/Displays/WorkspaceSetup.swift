@@ -177,7 +177,7 @@ struct WorkspaceSetup: View {
                 .foregroundStyle(Theme.secondary)
             HStack(spacing: 8) {
                 PillButton("Add", isMain: true) { store.answer(r, true) }.disabled(!r.isConfirmed).opacity(r.isConfirmed ? 1 : 0.4)
-                PillButton("Not mine") { store.answer(r, false) }
+                PillButton("Not Mine") { store.answer(r, false) }
             }
         }
     }

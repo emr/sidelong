@@ -325,7 +325,7 @@ final class WorkspaceStore: ObservableObject {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self?.updateListener() }
                         return
                     }
-                    self?.problem = "Can't listen for other computers: \(error.localizedDescription)"
+                    self?.problem = Self.cantListen(error)
                     DispatchQueue.main.asyncAfter(deadline: .now() + 10) { self?.updateListener() }
                 }
             }
@@ -334,9 +334,14 @@ final class WorkspaceStore: ObservableObject {
             announce()
             problem = nil
         } catch {
-            problem = "Can't listen for other computers: \(error.localizedDescription)"
+            problem = Self.cantListen(error)
             DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in self?.updateListener() }
         }
+    }
+
+    private static func cantListen(_ error: Error) -> String {
+        if case .posix(.EADDRINUSE)? = error as? NWError { return "Another app on this Mac uses the port for the other computers." }
+        return "Can't listen for other computers: \(error.localizedDescription)"
     }
 
     /// Tells the network that this Mac is here, and whether it has a workspace already: then it can't join another one.
