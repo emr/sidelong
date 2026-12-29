@@ -23,7 +23,7 @@ struct SidelongApp: App {
             AnyView(SidePanelView(panel: panel).environmentObject(modules).environmentObject(panel).environment(\.showSettings) { windows.showSettings($0) })
         }
         self.windows = windows
-        statusItem = StatusItem(modules, panel) { windows.showSettings() }
+        statusItem = StatusItem(modules, panel) { windows.showSettings($0) }
         URLRouter.panel = panel
     }
 
@@ -39,6 +39,10 @@ struct SidelongApp: App {
         .commands {
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") { windows.showSettings() }.keyboardShortcut(",")
+            }
+            // In place of a help book, which Sidelong doesn't have.
+            CommandGroup(replacing: .help) {
+                Button("Send Feedback…") { windows.showSettings(SettingsPage.feedback) }
             }
             CommandGroup(after: .toolbar) {
                 Button("Refresh") { modules.refreshAll(.user) }.keyboardShortcut("r")

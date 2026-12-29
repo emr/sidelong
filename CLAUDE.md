@@ -48,6 +48,7 @@ Sources/Sidelong/
              ClearedCards remembers the cards swiped away. SettingsView has the app's settings, with a page for each of the modules'
              `settings`, and Introduction what a new user sees first, with the modules' `introduction` as steps. SetupWindows has
              the windows of both, on a screen that shows this Mac; IntroPictures draws what the introduction shows.
+             Feedback opens the forms in .github/ISSUE_TEMPLATE, filled in with what the settings show; the ids of their fields are in its links.
              SidePanel shows the same DashboardView at the screen's edge, on a sheet of glass; StatusItem is the menu-bar icon that opens it; AlertCenter shows the
              modules' `alerts` as notifications, each once (AlertLog), unless another app has told the user: no app may ask macOS
              whether another one is allowed to notify, so ShownNotification reads in the system's log what was shown. Updater installs new releases with Sparkle, only in release builds
