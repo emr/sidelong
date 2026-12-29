@@ -4,5 +4,5 @@
 package seat
 
 // Look tells whether this agent's account is on the screen. If it isn't, `isTaken` says that another account's agent does the work: the
-// one on the screen, or one of those in the background while there's none. Only one goroutine may call it.
+// one on the screen, or one of those in the background while there's none. Only one goroutine at a time may call it.
 func Look() (isHere, isTaken bool) { return look() }

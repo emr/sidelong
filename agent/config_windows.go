@@ -48,6 +48,9 @@ func retire() {
 	// Only the one that starts by itself, not one that somebody tries from another folder.
 	if command, _, err := key.GetStringValue(name); err == nil && strings.Contains(strings.ToLower(command), strings.ToLower(own)) {
 		key.DeleteValue(name)
-		os.Remove(inFolder("agent.json"))
+		files, _ := filepath.Glob(inFolder("agent.json*")) // also one that it was just saving
+		for _, file := range files {
+			os.Remove(file)
+		}
 	}
 }

@@ -48,6 +48,9 @@ func main() {
 		}
 	}
 	c, err := loadConfig()
+	if err != nil && command == "run" {
+		log.Fatalln(err) // in the background on Windows, only the log can tell
+	}
 	if err != nil {
 		fail(err)
 	}

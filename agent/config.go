@@ -80,7 +80,11 @@ func (l *logFile) Write(line []byte) (int, error) {
 
 // loadConfig reads the file, or starts one with a new key.
 func loadConfig() (*config, error) {
-	data, err := os.ReadFile(configFile())
+	var data []byte
+	err := patiently(func() (err error) {
+		data, err = os.ReadFile(configFile())
+		return err
+	})
 	if errors.Is(err, os.ErrNotExist) {
 		key, err := link.NewKey()
 		if err != nil {
@@ -125,16 +129,21 @@ func (c *config) save() error {
 		err = closed
 	}
 	if err == nil {
-		// Windows refuses it while another agent replaces the file or reads it.
-		for range 10 {
-			if err = os.Rename(f.Name(), file); err == nil {
-				break
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
+		err = patiently(func() error { return os.Rename(f.Name(), file) })
 	}
 	if err != nil {
 		os.Remove(f.Name())
+	}
+	return err
+}
+
+// patiently tries a few times: Windows doesn't let one agent read or replace the file while another account's replaces it.
+func patiently(do func() error) (err error) {
+	for range 10 {
+		if err = do(); err == nil || errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 	return err
 }

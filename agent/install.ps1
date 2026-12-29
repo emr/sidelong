@@ -63,12 +63,13 @@
         }
 
         if ($isForAll) {
-            # This account's comes first.
-            $homes = (@($env:USERPROFILE) + @($profiles | Where-Object { $_ -ne $env:USERPROFILE }) | ForEach-Object { Quote $_ }) -join ', '
-            # An administrator never deletes or changes by a path that another account can bend. So the settings' folder is made
+            # If this account's agent is paired with a Mac, the PC stays so.
+            $settings = Join-Path $env:APPDATA 'sidelong-agent\agent.json'
+            if (Test-Path $settings) { Copy-Item $settings $new }
+            # An administrator never does anything by a path that another account can bend. So the settings' folder is made
             # anew, and only administrators can get at it before it's ready. Then the accounts can change the files in it, but not
             # the folder: they can't remove it, make folders in it, or put a link in its place, because for them it's never empty.
-            # In the other accounts' own folders this only reads. Their own agents retire themselves.
+            # The agents that other accounts had for themselves retire by themselves.
             $script = @"
 `$names = 'sidelong-agent', 'sidelong-agentw'
 `$shared, `$data, `$new = $(Quote $shared), $(Quote $data), $(Quote $new)
@@ -79,11 +80,7 @@ if (-not (Test-Path "`$shared\sidelong-agentw.exe") -or -not (Test-Path `$data))
     `$rights = New-Object Security.AccessControl.DirectorySecurity
     `$rights.SetSecurityDescriptorSddlForm('D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)', 'Access')
     [IO.Directory]::CreateDirectory(`$made, `$rights) | Out-Null
-    # If one account's agent is paired with a Mac, this PC stays so.
-    foreach (`$folder in $homes) {
-        try { `$text = [IO.File]::ReadAllText("`$folder\AppData\Roaming\sidelong-agent\agent.json"); `$mac = (ConvertFrom-Json `$text).mac } catch { continue }
-        if (`$mac) { [IO.File]::WriteAllText("`$made\agent.json", `$text); break }
-    }
+    if (Test-Path "`$new\agent.json") { Copy-Item "`$new\agent.json" `$made }
     [IO.File]::WriteAllText("`$made\keep", 'This file keeps the folder in its place. The uninstaller of Sidelong''s agent removes both.')
     `$kept = New-Object Security.AccessControl.FileSecurity
     `$kept.SetSecurityDescriptorSddlForm('D:P(A;;FA;;;SY)(A;;FA;;;BA)', 'Access')
@@ -92,7 +89,11 @@ if (-not (Test-Path "`$shared\sidelong-agentw.exe") -or -not (Test-Path `$data))
     [IO.Directory]::SetAccessControl(`$made, `$rights)
     # One that's in the way goes aside in one step, and stays if there's something in it.
     try { [IO.Directory]::Move(`$data, "`$made-old"); [IO.Directory]::Delete("`$made-old") } catch {}
-    Rename-Item `$made (Split-Path -Leaf `$data)
+    try { [IO.Directory]::Move(`$made, `$data) } catch {
+        foreach (`$file in 'agent.json', 'keep') { [IO.File]::Delete("`$made\`$file") }
+        [IO.Directory]::Delete(`$made)
+        exit 1
+    }
 }
 New-Item -ItemType Directory -Force `$shared | Out-Null
 foreach (`$name in `$names) { Copy-Item "`$new\`$name.exe" `$shared -Force }
@@ -101,18 +102,25 @@ if (Get-NetFirewallRule -Name 'sidelong-agent*' -ErrorAction SilentlyContinue) {
 $((Get-FirewallScript $shared) -join "`n")
 }
 @'
+`$data = "`$env:ProgramData\sidelong-agent"
 if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(544)) {
+    `$ErrorActionPreference = 'Stop'
     Get-Process sidelong-agent, sidelong-agentw -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Sleep 1
     Remove-NetFirewallRule -Name 'sidelong-agent*' -ErrorAction SilentlyContinue
     Remove-ItemProperty 'HKLM:\$run' 'Sidelong agent' -ErrorAction SilentlyContinue
-    cmd /c rd /s /q "`$env:ProgramData\sidelong-agent"
+    # The program first: the installer trusts a settings' folder that's there with it.
     Remove-Item `$PSScriptRoot -Recurse -Force
+    # As long as the file keep is there, no account can put a link in the folder's place. What comes after it leads nowhere else.
+    foreach (`$file in [IO.Directory]::GetFiles(`$data)) { if ((Split-Path -Leaf `$file) -ne 'keep') { [IO.File]::Delete(`$file) } }
+    [IO.File]::Delete("`$data\keep")
+    [IO.Directory]::Delete(`$data)
 } elseif (`$args -contains 'again') {
     exit 1
 } else {
     Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "``"`$PSCommandPath``"", 'again'
-    if (Test-Path `$PSScriptRoot) { Write-Host 'It''s still there: removing it needs an administrator.'; return }
+    if (Test-Path `$PSScriptRoot) { Write-Host 'It''s still there. Removing it needs an administrator, and nothing may be using it.'; return }
+    if (Test-Path `$data) { Write-Host "Its settings are still in `$data. An administrator can delete that folder." }
     # This account's log. The other accounts keep theirs.
     Remove-Item (Join-Path `$env:APPDATA 'sidelong-agent') -Recurse -Force -ErrorAction SilentlyContinue
 }
@@ -122,7 +130,7 @@ if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::
             Invoke-Elevated $script
             # The one that was there for this account alone.
             Remove-ItemProperty "HKCU:\$run" 'Sidelong agent' -ErrorAction SilentlyContinue
-            Remove-Item $own, (Join-Path $env:APPDATA 'sidelong-agent\agent.json') -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-Item $own, (Join-Path $env:APPDATA 'sidelong-agent\agent.json*') -Recurse -Force -ErrorAction SilentlyContinue
             Write-Host 'In the other accounts it starts when they sign in. One that is signed in now has to sign out and in again, or restart the PC.'
         } else {
             Get-Process $names -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$own\*" } | Stop-Process -Force
