@@ -82,6 +82,11 @@ struct LevelProfiles: Equatable {
 
     mutating func setDesk(_ v: Int, night: Bool) { desk[night] = v }
 
+    /// The day or the night begins. If all were dark when it last ended, it goes on from how bright they are now.
+    mutating func begin(night: Bool) {
+        if desk[night] == 0, let now = desk[!night] { desk[night] = now }
+    }
+
     /// As with the desk, the other half's counts until the user sets something in this one.
     func mac(night: Bool) -> String? { macs[night] ?? (hasBrightness(night: night) ? nil : macs[!night]) }
     mutating func setMac(_ screen: String?, night: Bool) { macs[night] = screen ?? "" }
@@ -108,6 +113,8 @@ struct LevelProfiles: Equatable {
     func brightness(of s: ScreenInfo, night: Bool) -> Int? {
         let own = saved[night]?[s.key]?[.brightness]
         guard let p = point(of: s, night: night), let now = desk(night: night), own != nil || now != desk(night: !night) else { return own }
+        // It doesn't go dark by itself because the others are, only when the user turns them down.
+        if now == 0, p.desk > 0, p.value > 0 { return nil }
         return DeskLight.value(p, at: now)
     }
 
@@ -129,7 +136,9 @@ struct LevelProfiles: Equatable {
         let isNew = self.desk(night: night) == nil
         for o in others {
             var point = isNew ? nil : self.point(of: o.screen, night: night)
-            if o.isApple, let p = point, let now = o.now, abs(DeskLight.value(p, at: old) - now) > 3 {
+            // How it was set while all were dark isn't how it goes with the others.
+            if old > 0, point?.desk == 0, o.now != nil { point = nil }
+            if o.isApple, old > 0, new > 0, let p = point, let now = o.now, abs(DeskLight.value(p, at: old) - now) > 3 {
                 point = nil
                 if byMac {
                     set(.init(desk: new, value: now), on: o.screen, night: night)
@@ -148,9 +157,12 @@ struct LevelProfiles: Equatable {
         return changes
     }
 
-    /// The others stay as they are now, and go along from there.
+    /// The others stay as they are now, and go along from there. One that's only dark because all were goes on as before.
     mutating func anchor(_ others: [Follower], at desk: Int, night: Bool) {
-        for o in others { if let now = o.now { set(.init(desk: desk, value: now), on: o.screen, night: night) } }
+        for o in others {
+            guard let now = o.now, now > 0 || point(of: o.screen, night: night)?.value ?? 0 == 0 else { continue }
+            set(.init(desk: desk, value: now), on: o.screen, night: night)
+        }
         setDesk(desk, night: night)
     }
 }

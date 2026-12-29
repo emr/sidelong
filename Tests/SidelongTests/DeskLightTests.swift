@@ -74,6 +74,11 @@ final class DeskLightTests: XCTestCase {
         f.set(0)
         f.set(50)
         XCTAssertEqual(steps(&f, [50, 50, 0, 0], from: 500), [[50, 0]])
+        // It went dark while nobody looked, such as without another screen.
+        var alone = MacFollower(at: 60)
+        XCTAssertEqual(steps(&alone, [60]), [])
+        alone.pause()
+        XCTAssertEqual(steps(&alone, [0, 0, 0], from: 1), [])
     }
 
     func testOnlyTheMacsScreenIsOff() {
@@ -164,6 +169,45 @@ final class DeskLightTests: XCTestCase {
             profiles.set(.init(desk: 0, value: 80), on: lg, night: false)
             profiles.set(.init(desk: 0, value: 50), on: lg, night: false)
             XCTAssertEqual(profiles.point(of: lg, night: false), .init(desk: 0, value: 50))
+            XCTAssertEqual(profiles.go(from: 0, to: 20, [.init(screen: lg, now: 50, isApple: false)], night: false, byMac: true).map(\.value), [60])
+            XCTAssertEqual(profiles.go(from: 20, to: 0, [.init(screen: lg, now: 60, isApple: false)], night: false, byMac: true).map(\.value), [0], "it goes dark too")
+            // Apple's own monitor, which macOS had dimmed.
+            let studio = info("Studio")
+            profiles.anchor([.init(screen: studio, now: 85, isApple: true)], at: 80, night: false)
+            XCTAssertEqual(profiles.go(from: 80, to: 0, [.init(screen: studio, now: 60, isApple: true)], night: false, byMac: true).map(\.value), [0])
+            XCTAssertEqual(profiles.go(from: 0, to: 80, [.init(screen: studio, now: 50, isApple: true)], night: false, byMac: true).map(\.value), [85])
+        }
+    }
+
+    func testOnlyTheMacGetsBrightWhenAllAreDark() throws {
+        try with { profiles, _ in
+            let dell = info("Dell"), lg = info("LG")
+            profiles.anchor([.init(screen: dell, now: 70, isApple: false)], at: 60, night: false)
+            profiles.set(.init(desk: 60, value: 0), on: lg, night: false)
+            let dark = [dell, lg].map { LevelProfiles.Follower(screen: $0, now: 0, isApple: false) }
+            profiles.anchor(dark, at: 40, night: false)
+            XCTAssertEqual(profiles.point(of: dell, night: false), .init(desk: 60, value: 70), "it was only dark with the others")
+            XCTAssertEqual(profiles.point(of: lg, night: false), .init(desk: 40, value: 0), "the user wants it dark")
+            XCTAssertEqual(profiles.go(from: 40, to: 60, dark, night: false, byMac: true).map(\.value), [70, 33])
+        }
+    }
+
+    func testNoScreenGoesDarkByItself() throws {
+        try with { profiles, _ in
+            let dell = info("Dell"), lg = info("LG")
+            profiles.anchor([.init(screen: dell, now: 70, isApple: false)], at: 60, night: false)
+            profiles.set(.init(desk: 50, value: 30), on: dell, night: true)
+            profiles.set(.init(desk: 50, value: 0), on: lg, night: true)
+            // The evening ended in the dark.
+            profiles.setDesk(0, night: true)
+            XCTAssertNil(profiles.brightness(of: dell, night: true), "one that's connected now stays on")
+            XCTAssertEqual(profiles.brightness(of: lg, night: true), 0, "the user turned this one down")
+            // The next one begins.
+            profiles.begin(night: true)
+            XCTAssertEqual(profiles.desk(night: true), 60)
+            XCTAssertEqual(profiles.brightness(of: dell, night: true), 44)
+            profiles.begin(night: false)
+            XCTAssertEqual(profiles.desk(night: false), 60)
         }
     }
 

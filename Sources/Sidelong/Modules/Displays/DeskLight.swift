@@ -66,7 +66,7 @@ struct MacFollower: Equatable {
         if now == 0 {
             guard at > 0 else { return nil }
             if own != .on { own = .off }
-            // One reading alone could be from a lid that's closing.
+            // One reading alone says little.
             guard own == .on, isStill else { return nil }
         } else if own == .off {
             // On its way back, the others wait for where it ends.
@@ -87,6 +87,9 @@ struct MacFollower: Equatable {
         if now != last { (last, changed) = (now, time) }
         return time.timeIntervalSince(changed) >= 1.4
     }
+
+    /// Nobody looks at the Mac's screen for now, so if it's dark later, the others didn't see it go.
+    mutating func pause() { own = .unknown }
 
     /// The desk is as bright as this for the others now. `mac`: and so is the Mac's own screen.
     mutating func set(_ now: Int, mac: Bool = true) {
