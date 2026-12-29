@@ -19,9 +19,10 @@ func TestOnlyAConfirmedMacPairs(t *testing.T) {
 		t.Fatal("a stranger got in without a code")
 	}
 	// The one it already belongs to doesn't need another code.
-	c.Mac = &pairedMac{Key: key.Public}
-	if err := pair(c, link.Mac{Address: "192.0.2.7:1"}, fakeMac(t, key, welcome), never); err != nil || c.Mac.Address != "192.0.2.7:1" {
-		t.Fatal(err)
+	c.Mac = &pairedMac{Key: key.Public, Name: "Mac"}
+	again := link.Mac{Name: "192.0.2.7", Address: "192.0.2.7:1"}
+	if err := pair(c, again, fakeMac(t, key, welcome), never); err != nil || c.Mac.Address != "192.0.2.7:1" || c.Mac.Name != "Mac" {
+		t.Fatal(err, c.Mac)
 	}
 
 	c = &config{}

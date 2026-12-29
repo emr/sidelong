@@ -152,6 +152,9 @@ func pair(c *config, mac link.Mac, conn *link.Conn, confirm func(name, code stri
 			if !isTrusted {
 				return errors.New("bad answer")
 			}
+			if !isAsked {
+				mac.Name = cmp.Or(c.Mac.Name, mac.Name) // the Mac only tells its name with the code
+			}
 			c.Mac = &pairedMac{Key: conn.PeerKey, Name: mac.Name, Address: mac.Address}
 			if err := c.save(); err != nil {
 				return err
