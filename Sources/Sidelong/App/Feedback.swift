@@ -14,7 +14,7 @@ enum Feedback: String, CaseIterable {
         return url.url!
     }
 
-    /// What helps to find a problem. Only what every Mac of its kind has too: no names, and nothing of what the user works on.
+    /// What helps to find a problem. No names, and nothing of what the user works on.
     static func details(version: String, isRelease: Bool, macOS: OperatingSystemVersion, hasPanel: Bool, modules: [String]) -> String {
         let system = "macOS \(macOS.majorVersion).\(macOS.minorVersion)" + (macOS.patchVersion > 0 ? ".\(macOS.patchVersion)" : "")
         return ["Sidelong \(version)" + (isRelease ? "" : ", built from source"),
@@ -39,7 +39,7 @@ struct FeedbackSettings: View {
     @State private var hasDetails = true
 
     private var details: String {
-        Feedback.details(version: Bundle.main.version, isRelease: Updater.shared.isOn, macOS: ProcessInfo.processInfo.operatingSystemVersion,
+        Feedback.details(version: Bundle.main.version, isRelease: Bundle.main.isRelease, macOS: ProcessInfo.processInfo.operatingSystemVersion,
                          hasPanel: panel.isEnabled, modules: modules.enabled.map(\.title))
     }
 
@@ -50,7 +50,7 @@ struct FeedbackSettings: View {
             } label: {
                 SettingLabel("Problem", "Something doesn't work or looks wrong.")
             }
-            Toggle(isOn: $hasDetails) { SettingLabel("Fill in about this Mac", details) }
+            Toggle(isOn: $hasDetails) { SettingLabel("Fill in these details", details) }
         }
         Section {
             LabeledContent {
