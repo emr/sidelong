@@ -51,7 +51,7 @@ Scroll up to go back in time. Card after card slides out of the pile and opens o
 
 Sidelong is light or dark, as you set your Mac. On macOS 26 and later the buttons are Liquid Glass, and the side panel is a sheet of it, through which your desktop shows around the cards.
 
-The button at the top right opens the settings in a window of their own, and so does Settings in the menu of Sidelong's menu-bar icon. General has the side panel, the size of the text, and which modules are on. Each module has its page: add API keys, choose which AI tools count, turn your Claude Projects on or off, or set up your workspace.
+The button at the top right opens the settings in a window of their own, and so does Settings in the menu of Sidelong's menu-bar icon. General has the side panel, how big everything on the dashboard is, and which modules are on. Each module has its page: add API keys, choose which AI tools count, turn your Claude Projects on or off, or set up your workspace.
 
 | Module | Needs |
 |---|---|

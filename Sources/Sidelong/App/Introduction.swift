@@ -20,6 +20,8 @@ final class Introduction: ObservableObject {
     /// The user opened the side panel in the step that shows how.
     @Published var hasOpenedPanel = false
     private var opened: IntroStep?
+    /// How big the XENEON EDGE is, if there's one.
+    var edge: () -> CGSize? = { MainWindowController.edge?.frame.size }
 
     /// The one on screen.
     func open(_ new: IntroStep) {
@@ -63,13 +65,13 @@ struct IntroductionView: View {
     private var steps: [IntroStep] { [welcome, place] + modules.enabled.compactMap(\.introduction) + [notifications, ready] }
 
     private var welcome: IntroStep {
-        IntroStep(id: "welcome", title: "Welcome to Sidelong", text: "Your coding agents, their limits and your desk on one pile of cards. What needs you is in front.") {
+        IntroStep(id: "welcome", title: "Welcome to Sidelong", text: "Your coding agents, their limits and your desk on one pile of cards.\nWhat needs you is in front.") {
             AnyView(PilePicture())
         }
     }
 
     private var place: IntroStep {
-        let edge = MainWindowController.edge, isLying = edge.map { $0.frame.width > $0.frame.height } ?? false
+        let edge = introduction.edge(), isLying = edge.map { $0.width > $0.height } ?? false
         let text = isLying ? "It's made for the XENEON EDGE standing upright. Turn it in macOS's settings for displays."
             : introduction.hasOpenedPanel ? "That's it. A click elsewhere closes it again."
             : panel.isEnabled ? "Try it: rest the pointer at the right edge of your screen, or press ⌃⌥S."
@@ -96,7 +98,8 @@ struct IntroductionView: View {
     private func buttons(_ step: IntroStep, at i: Int, of count: Int) -> some View {
         let isLast = i == count - 1
         return HStack(spacing: 8) {
-            Group {
+            // Also when it's empty, so that the dots stay in the middle.
+            HStack(spacing: 0) {
                 if i > 0 { PillButton("Back") { go(-1) } }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

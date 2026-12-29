@@ -229,15 +229,24 @@ private struct SetupSteps: View {
     let progress: SetupProgress
 
     var body: some View {
+        ViewThatFits(in: .horizontal) {
+            row(isShort: false)
+            row(isShort: true)
+        }
+    }
+
+    /// The short one only names what's next.
+    private func row(isShort: Bool) -> some View {
         let steps = progress.steps, next = steps.firstIndex { !$0.isDone }
-        HStack(spacing: 8) {
+        return HStack(spacing: 8) {
             ForEach(steps.indices, id: \.self) { i in
                 if i > 0 { Capsule().fill(steps[i - 1].isDone ? Theme.data : Theme.rule).frame(maxWidth: 44, maxHeight: 2) }
                 HStack(spacing: 5) {
                     Image(systemName: steps[i].isDone ? "checkmark.circle.fill" : "circle.dashed").font(.system(size: 15))
                         .foregroundStyle(steps[i].isDone || i == next ? Theme.data : Theme.secondary)
-                    Text(steps[i].title).fontWeight(i == next ? .semibold : .regular).foregroundStyle(i == next ? Theme.ink : Theme.secondary)
-                        .lineLimit(1).minimumScaleFactor(0.8)
+                    if !isShort || i == next {
+                        Text(steps[i].title).fontWeight(i == next ? .semibold : .regular).foregroundStyle(i == next ? Theme.ink : Theme.secondary).lineLimit(1)
+                    }
                 }
                 .accessibilityElement(children: .ignore).accessibilityLabel("\(steps[i].title), \(steps[i].isDone ? "done" : "to do")")
             }

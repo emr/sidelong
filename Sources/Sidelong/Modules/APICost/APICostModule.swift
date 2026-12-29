@@ -66,7 +66,7 @@ final class APICostModule: MonitorModule, ObservableObject {
         var problem: String?
     }
 
-    @Published private(set) var services = CostServices.all.map { ServiceState($0) }
+    @Published private(set) var services: [ServiceState]
     /// Over the last 31 days, all services together.
     @Published private(set) var totals = CostTotals()
     @Published private(set) var entry: Entry?
@@ -78,6 +78,8 @@ final class APICostModule: MonitorModule, ObservableObject {
     /// bring it back.
     @Published private(set) var isLoading = true
     var lastUpdated: Date? { services.compactMap(\.updated).max() }
+
+    init(_ services: [ServiceState]? = nil) { self.services = services ?? CostServices.all.map { ServiceState($0) } }
 
     private var timer: Timer?
     /// The data only refreshes every few hours, so there's no point asking often.

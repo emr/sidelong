@@ -165,9 +165,20 @@ struct TipsPicture: View {
             tip("gauge.with.dots.needle.33percent", "Find Sidelong in the menu bar")
             tip("slider.horizontal.3", "Change anything with the button at the top right")
             Divider()
-            LoginToggle().toggleStyle(.switch).font(.system(size: 15))
+            LoginToggle().toggleStyle(WideSwitch()).font(.system(size: 15))
         }
         .frame(maxWidth: 400)
+    }
+
+    /// The switch at the other end of the row, as in a form.
+    private struct WideSwitch: ToggleStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            HStack {
+                configuration.label.accessibilityHidden(true)
+                Spacer(minLength: 8)
+                Toggle(isOn: configuration.$isOn) { configuration.label }.labelsHidden().toggleStyle(.switch)
+            }
+        }
     }
 
     private func tip(_ symbol: String, _ text: String) -> some View {

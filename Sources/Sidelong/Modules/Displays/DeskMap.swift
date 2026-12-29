@@ -16,6 +16,7 @@ struct DeskMap: View {
     var menus: Menus? = nil
     /// A tap on a computer of an example goes there.
     var go: (ComputerID) -> Void = { _ in }
+    @State private var width: CGFloat = 0
     @Namespace private var places
     @Environment(\.accessibilityReduceMotion) private var reducesMotion
 
@@ -42,8 +43,12 @@ struct DeskMap: View {
             }
             .fixedSize(horizontal: false, vertical: true)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .animation(reducesMotion ? nil : .smooth(duration: 0.4), value: desk)
     }
+
+    /// A computer has only room for the icons of its devices.
+    private var isNarrow: Bool { width > 0 && width / CGFloat(desk.computers.count) < 120 }
 
     /// Where the computers and monitors are, from left to right.
     private struct Columns {
@@ -137,13 +142,13 @@ struct DeskMap: View {
     // MARK: Computers
 
     @ViewBuilder private func computer(_ c: Desk.Computer) -> some View {
-        let isCurrent = desk.current == c.id, isNarrow = desk.computers.count > 3
+        let isCurrent = desk.current == c.id
         VStack(alignment: .leading, spacing: 6) {
-            if c.id == .mac { title(c, isNarrow: isNarrow) } else {
-                menu { menus in Button("Remove \(c.name)", role: .destructive) { menus.store.remove(c.id) } } label: { title(c, isNarrow: isNarrow) }
+            if c.id == .mac { title(c) } else {
+                menu { menus in Button("Remove \(c.name)", role: .destructive) { menus.store.remove(c.id) } } label: { title(c) }
             }
             ForEach(desk.devices.filter { $0.place == c.id }) { d in
-                device(d, isNarrow: isNarrow).matchedGeometryEffect(id: d.id, in: places)
+                device(d).matchedGeometryEffect(id: d.id, in: places)
             }
         }
         .padding(8).frame(maxWidth: .infinity, minHeight: 112, maxHeight: .infinity, alignment: .top)
@@ -166,7 +171,7 @@ struct DeskMap: View {
         }
     }
 
-    private func title(_ c: Desk.Computer, isNarrow: Bool) -> some View {
+    private func title(_ c: Desk.Computer) -> some View {
         let name = Text(c.name).font(.system(size: isNarrow ? 13 : 14, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
@@ -196,7 +201,7 @@ struct DeskMap: View {
 
     // MARK: Keyboards and mice
 
-    private func device(_ d: Desk.Device, isNarrow: Bool) -> some View {
+    private func device(_ d: Desk.Device) -> some View {
         menu { menus in
             if isNarrow { Text(d.name) }
             if d.kind == .keyboard {

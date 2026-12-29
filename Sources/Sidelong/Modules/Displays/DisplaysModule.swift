@@ -73,7 +73,7 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     var introduction: IntroStep? {
         let isThere = store.isSettingUp || store.isUnreadable || workspace.isActive || isMember
         return IntroStep(id: id, title: "Other computers at this desk?", text: "Your monitor, keyboard and mouse go to another computer together.",
-                         choice: isThere ? nil : .init(yes: "Find My Computers", no: "Only This Mac", staysOnYes: true) { self.setUpWorkspace($0) },
+                         choice: isThere ? nil : .init(yes: "Find Them", no: "Only This Mac", staysOnYes: true) { self.setUpWorkspace($0) },
                          isLarge: isThere, opened: { self.openSetup() }, closed: { self.store.endSetup() }) {
             isThere ? AnyView(Form { WorkspaceSettings(module: self, store: self.store) }.formStyle(.grouped)) : AnyView(DeskDemo())
         }

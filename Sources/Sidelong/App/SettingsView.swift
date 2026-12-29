@@ -66,11 +66,11 @@ private struct GeneralSettings: View {
     @AppStorage(UIScale.key) private var uiScale = 1.0
 
     var body: some View {
-        Section("Dashboard") {
+        Section {
             Toggle(isOn: Binding { panel.isEnabled } set: { panel.setEnabled($0) }) {
                 SettingLabel("Side panel", "Rest the pointer at the right edge of the screen, or press ⌃⌥S.")
             }
-            LabeledContent("Size") {
+            LabeledContent("Size of the dashboard") {
                 HStack(spacing: 8) {
                     Slider(value: Binding { UIScale.clamped(uiScale) } set: { uiScale = $0.rounded(toPlaces: 2) }, in: UIScale.min...UIScale.max, step: 0.05) { editing in
                         // The user sees what it does.
@@ -83,7 +83,9 @@ private struct GeneralSettings: View {
         }
         Section("On the Dashboard") {
             ForEach(modules.all, id: \.id) { m in
-                Toggle(isOn: Binding { modules.isEnabled(m.id) } set: { modules.setEnabled($0, m.id) }) { Label(m.title, systemImage: m.symbol) }
+                Toggle(isOn: Binding { modules.isEnabled(m.id) } set: { modules.setEnabled($0, m.id) }) {
+                    Label { Text(m.title) } icon: { Image(systemName: m.symbol).frame(width: 26) }
+                }
             }
         }
         Section("Sidelong") {
