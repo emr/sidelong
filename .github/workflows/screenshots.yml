@@ -18,6 +18,9 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: command -v go || brew install go
       - name: Test
         env:
           WHAT: ${{ inputs.what }}
@@ -42,7 +45,7 @@ jobs:
           esac
           date
           grep -E "error:|fatal|Fatal|warning: (unre|var|imm|init|cap|dep|'|no |call|non|pas|main|ref|sen|ta)" "$RUNNER_TEMP/log.txt" | sed "s|$PWD/||g" | sort -u | head -200 > "$RUNNER_TEMP/errors.txt"
-          tail -n 40 "$RUNNER_TEMP/log.txt" | sed "s|$PWD/||g" > "$RUNNER_TEMP/tail.txt"
+          { grep -E "Executed [0-9]+ tests" "$RUNNER_TEMP/log.txt" | tail -n 2; tail -n 40 "$RUNNER_TEMP/log.txt"; } | sed "s|$PWD/||g" > "$RUNNER_TEMP/tail.txt"
           tell error "Errors" "$RUNNER_TEMP/errors.txt"
           tell notice "End" "$RUNNER_TEMP/tail.txt"
           exit $code
