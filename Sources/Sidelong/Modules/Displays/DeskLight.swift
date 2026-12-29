@@ -34,19 +34,26 @@ enum DeskLight {
 }
 
 /// Decides when the other screens go along with the Mac's own, whose brightness the brightness keys, Control Center and the
-/// light sensor change.
+/// light sensor change. They go all the way down with it, and come back with it.
 struct MacFollower: Equatable {
     /// How bright the desk is for the others.
     private(set) var at: Int?
     private var last: Int?
     /// When the last reading differed from the one before.
     private var changed = Date.distantPast
-    /// Where the last way down began, and when its last step was.
-    private var top: Int?, stepped = Date.distantPast
-    /// The Mac's own screen is dark, and the others aren't.
-    private var isOff = false
+    private enum Own {
+        /// The others were set without it, and it wasn't read since.
+        case unknown
+        /// Only this one is dark. The user turned it off on its own, or it was like that before.
+        case off
+        case on
+    }
+    private var own = Own.unknown
 
     init(at: Int?) { self.at = at }
+
+    /// The Mac's screen was on, so the others go dark with it.
+    var goesDark: Bool { own == .on }
 
     /// A new reading of the Mac's screen. Returns from where to where the others should go.
     mutating func read(_ now: Int, _ time: Date = Date()) -> (from: Int, to: Int)? {
@@ -57,25 +64,20 @@ struct MacFollower: Equatable {
             return nil
         }
         if now == 0 {
-            // Someone who turns the Mac's own screen off wants to see the others, as bright as they were before.
-            guard at > 0, !isOff else { return nil }
-            isOff = true
-            guard let top, top != at, time.timeIntervalSince(stepped) < 3 else { return nil }
-            self.at = top
-            return (at, top)
-        }
-        if isOff {
+            guard at > 0 else { return nil }
+            if own != .on { own = .off }
+            // One reading alone says little.
+            guard own == .on, isStill else { return nil }
+        } else if own == .off {
             // On its way back, the others wait for where it ends.
             guard isStill, time.timeIntervalSince(changed) >= 1.5 else { return nil }
-            isOff = false
-            top = nil
+            own = .on
         } else {
+            own = .on
             // The light sensor goes in tiny steps, and a monitor needs a moment for each.
             guard abs(now - at) >= 4 || isStill else { return nil }
         }
         guard now != at else { return nil }
-        if now > at { top = now } else if top == nil || time.timeIntervalSince(stepped) >= 3 { top = at }
-        stepped = time
         self.at = now
         return (at, now)
     }
@@ -86,13 +88,13 @@ struct MacFollower: Equatable {
         return time.timeIntervalSince(changed) >= 1.4
     }
 
-    /// The others have arrived, which can take a while when a monitor is slow.
-    mutating func arrived(_ time: Date = Date()) { stepped = max(stepped, time) }
+    /// Nobody looks at the Mac's screen for now, so if it's dark later, the others didn't see it go.
+    mutating func pause() { own = .unknown }
 
     /// The desk is as bright as this for the others now. `mac`: and so is the Mac's own screen.
     mutating func set(_ now: Int, mac: Bool = true) {
         at = now
-        top = nil
-        if mac { (last, isOff) = (now, false) }
+        own = mac && now > 0 ? .on : .unknown
+        if mac { last = now }
     }
 }

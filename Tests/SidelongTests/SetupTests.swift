@@ -75,7 +75,12 @@ final class SetupTests: XCTestCase {
         store.beginSetup(looks: false)
         XCTAssertNil(module.introduction?.choice)
         XCTAssertTrue(module.cards.isEmpty, "there's nothing to do yet but to add a computer")
+        // Both windows can show it. The last one that closes ends it.
+        let step = try XCTUnwrap(module.introduction)
+        step.opened()
         page.closed()
+        XCTAssertTrue(store.isSettingUp)
+        step.closed()
         XCTAssertFalse(store.isSettingUp)
     }
 

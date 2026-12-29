@@ -24,6 +24,8 @@ struct WorkspaceSettings: View {
                     PillButton("Find My Computers", isMain: true) { module.setUpWorkspace(true) }
                 }
                 .frame(maxWidth: .infinity).padding(.vertical, 14)
+                // Another Mac removed this one, for example.
+                if let p = module.member.problem { ProblemLine(text: p) }
             }
         }
     }
@@ -211,7 +213,6 @@ private struct WorkspaceSetup: View {
 struct SetupProgress: Equatable {
     let computers: Bool, monitors: Bool, devices: Bool
 
-    var isDone: Bool { computers && monitors && devices }
     /// What it's about, from left to right.
     var steps: [(title: String, isDone: Bool)] { [("Computers", computers), ("Monitors", monitors), ("Keyboards and mice", devices)] }
 }
@@ -220,8 +221,9 @@ extension SetupProgress {
     @MainActor init(_ workspace: WorkspaceSwitcher) {
         let isActive = workspace.isActive
         computers = isActive
-        monitors = isActive && workspace.maybes.isEmpty && workspace.monitors.allSatisfy { workspace.missing($0).isEmpty && workspace.toChoose($0).isEmpty }
-        devices = isActive && !workspace.needsPermission && workspace.toLearn.isEmpty
+        // The other computers tell their monitors a moment after they were added.
+        monitors = isActive && !workspace.store.config.monitors.isEmpty && !WorkspaceTasks.monitorsAreLeft(workspace)
+        devices = isActive && !WorkspaceTasks.devicesAreLeft(workspace)
     }
 }
 
@@ -261,8 +263,14 @@ struct WorkspaceTasks: View {
     @ObservedObject var member: WorkspaceMember
 
     @MainActor static func areLeft(_ workspace: WorkspaceSwitcher, _ member: WorkspaceMember) -> Bool {
-        !workspace.store.requests.isEmpty || member.joining != nil || workspace.isActive && !SetupProgress(workspace).isDone
+        !workspace.store.requests.isEmpty || member.joining != nil || workspace.isActive && (monitorsAreLeft(workspace) || devicesAreLeft(workspace))
     }
+
+    @MainActor static func monitorsAreLeft(_ workspace: WorkspaceSwitcher) -> Bool {
+        !workspace.maybes.isEmpty || workspace.monitors.contains { !workspace.missing($0).isEmpty || !workspace.toChoose($0).isEmpty }
+    }
+
+    @MainActor static func devicesAreLeft(_ workspace: WorkspaceSwitcher) -> Bool { workspace.needsPermission || !workspace.toLearn.isEmpty }
 
     var body: some View {
         ForEach(store.requests) { request($0) }
