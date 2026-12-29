@@ -129,6 +129,10 @@ There is no tracking and no Sidelong server. Once a day and at launch, Sidelong 
 
 Does something not work, or is something missing? Choose Send Feedback in the menu of Sidelong's menu-bar icon, or [report it on GitHub](https://github.com/emr/sidelong/issues/new/choose), as a problem or an idea. You need a GitHub account, and everyone can read what you write, so leave out names, keys and projects that others shouldn't see, also in screenshots.
 
+## Feedback
+
+Does something not work, or is something missing? [Report it on GitHub](https://github.com/emr/sidelong/issues/new/choose), as a problem or an idea. You need a GitHub account, and everyone can read what you write, so leave out names, keys and projects that others shouldn't see, also in screenshots.
+
 ## License
 
 [MIT](LICENSE). Updates are installed by [Sparkle](https://sparkle-project.org). The logos of the AI tools are trademarks of their owners, as drawn by [Lobe Icons](https://github.com/lobehub/lobe-icons). Not affiliated with Corsair or any of the tools it reads.
