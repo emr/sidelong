@@ -178,7 +178,9 @@ final class LevelStore: ObservableObject {
             profiles.set(c, v, on: s, night: isNight)
         } else if s.key == macScreen?.key {
             // The others stay as they are, and go along from where it comes to rest (`macRead`).
-            if dimmable.count > 1 { profiles.setMac(nil, night: isNight) }
+            if dimmable.count > 1 {
+                if v == 0 { macIsOff(s.key) } else { profiles.setMac(nil, night: isNight) }
+            }
         } else if s.key == lone?.key {
             // The desk is as bright as it would have to be with others there, so they fit once they're back.
             let point = profiles.point(of: s, night: isNight), at = point.flatMap { DeskLight.desk($0, for: v) } ?? v
@@ -217,8 +219,19 @@ final class LevelStore: ObservableObject {
         return dimmable.filter { $0.key != mac }.map { .init(screen: $0, now: levels[$0.key]?[.brightness], isApple: backend($0).isApple) }
     }
 
-    /// The Mac's own screen is dark while the others aren't. It then stays dark until the user makes it brighter itself.
-    private var isMacOff: Bool { macScreen.map { levels[$0.key]?[.brightness] == 0 } ?? false && macFollower.at ?? 0 > 0 }
+    /// The Mac's own screen is dark while the others aren't, and they won't follow. It then stays dark until the user makes it
+    /// brighter itself.
+    private var isMacOff: Bool {
+        guard let mac = macScreen?.key, levels[mac]?[.brightness] == 0, macFollower.at ?? 0 > 0 else { return false }
+        return !followsMac || profiles.mac(night: isNight) != mac || !macFollower.goesDark
+    }
+
+    /// The user turned only the Mac's own screen off. Once it's back, the others go along as before.
+    private func macIsOff(_ screen: String) {
+        profiles.setMac(screen, night: isNight)
+        if let at = macFollower.at { macFollower.set(at, mac: false) }
+        saveSoon()
+    }
 
     /// How bright the desk is for the screens that go along.
     private var anchor: Int? { (macScreen == nil ? nil : macFollower.at) ?? profiles.desk(night: isNight) ?? desk }
@@ -332,7 +345,8 @@ final class LevelStore: ObservableObject {
         if profiles.mac(night: isNight) != screen {
             // Another one than before, or the user set only this one: the others stay as they are, and go along from where it
             // comes to rest.
-            guard v > 0, macFollower.isAtRest(v) else { return }
+            guard macFollower.isAtRest(v) else { return }
+            if v == 0 { return macIsOff(screen) }
             let night = isNight
             isReadingMac = true
             return readFirst(followers.map(\.screen), at: anchor) {
@@ -352,7 +366,6 @@ final class LevelStore: ObservableObject {
             // Meanwhile the user may have set all of them.
             guard self.macFollower.at == step.to else { return }
             self.goAlong(from: step.from, to: step.to, byMac: true)
-            self.macFollower.arrived()
         }
     }
 
@@ -417,7 +430,8 @@ final class LevelStore: ObservableObject {
             let way = backend(s)
             // macOS looks after its own.
             guard !way.isApple else { continue }
-            for (c, v) in profiles.wanted(of: s, night: isNight) where way.controls.contains(c) { sendLevel(s, c, v) }
+            // Only the user makes a screen dark. It could be the one that's looked at.
+            for (c, v) in profiles.wanted(of: s, night: isNight) where way.controls.contains(c) && (c != .brightness || v > 0) { sendLevel(s, c, v) }
         }
     }
 

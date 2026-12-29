@@ -88,6 +88,8 @@ struct LevelProfiles: Equatable {
     mutating func forgetMac() { macs = [:] }
 
     mutating func set(_ p: DeskLight.Point, on s: ScreenInfo, night: Bool) {
+        // One that's turned up while all are dark is only needed now. It says nothing about how it goes with the others.
+        if p.desk == 0, let known = point(of: s, night: night), known.desk > 0 { return }
         // From now on the other half's doesn't count here anymore.
         if desk[night] == nil { desk[night] = desk(night: night) }
         if macs[night] == nil { macs[night] = mac(night: night) }

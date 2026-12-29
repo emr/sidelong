@@ -58,35 +58,42 @@ final class DeskLightTests: XCTestCase {
         XCTAssertEqual(new.at, 70)
     }
 
-    func testTurningTheMacsScreenOff() {
+    func testAllGoDarkWithTheMacAndComeBackWithIt() {
         var f = MacFollower(at: 60)
-        XCTAssertEqual(steps(&f, [60, 54, 48, 42, 24, 6, 0, 0, 0]).last, [6, 60], "the others are as bright as before again")
+        XCTAssertEqual(steps(&f, [60, 54, 42, 24, 6, 0, 0, 0]), [[60, 54], [54, 42], [42, 24], [24, 6], [6, 0]])
+        XCTAssertEqual(steps(&f, [6, 12, 30, 54, 60, 60], from: 4), [[0, 6], [6, 12], [12, 30], [30, 54], [54, 60]], "at once, not when it's at rest")
+        // One press up in the dark, and down again.
+        XCTAssertEqual(steps(&f, [30, 0, 0, 6, 6, 0, 0, 38, 100], from: 100), [[60, 30], [30, 0], [0, 6], [6, 0], [0, 38], [38, 100]])
+        // Down in one go.
+        XCTAssertEqual(steps(&f, [100, 0], from: 200), [], "a reading alone")
+        XCTAssertEqual(steps(&f, [0], from: 201), [[100, 0]])
+        XCTAssertEqual(steps(&f, [100, 0, 100, 100], from: 300), [[0, 100]])
+        // All of them were turned down and up with Sidelong.
+        f.set(0)
+        XCTAssertEqual(steps(&f, [0, 0, 6], from: 400), [[0, 6]])
+        f.set(0)
+        f.set(50)
+        XCTAssertEqual(steps(&f, [50, 50, 0, 0], from: 500), [[50, 0]])
+    }
+
+    func testOnlyTheMacsScreenIsOff() {
+        // It was dark before Sidelong looked.
+        var f = MacFollower(at: 60)
+        XCTAssertEqual(steps(&f, [0, 0, 0]), [], "the others stay on")
+        XCTAssertFalse(f.goesDark)
         XCTAssertEqual(steps(&f, [6, 12, 30, 54, 60, 60, 60, 60, 60], from: 100), [], "and nothing happens to them when it comes back")
-        XCTAssertEqual(steps(&f, [0, 0, 6, 12, 30, 30, 30, 30, 30], from: 200), [[60, 30]], "or they go to where it ends")
-        XCTAssertEqual(steps(&f, [40, 40, 0], from: 300), [[30, 40]], "a way up first")
-        XCTAssertEqual(f.at, 40)
-        // A monitor that took its time for the last step.
-        var slow = MacFollower(at: 60)
-        XCTAssertEqual(steps(&slow, [30]), [[60, 30]])
-        slow.arrived(Date(timeIntervalSince1970: 4))
-        XCTAssertEqual(steps(&slow, [0], from: 5), [[30, 60]])
-        // An evening with little light, and later the screen goes off.
-        var dim = MacFollower(at: 60)
-        XCTAssertEqual(steps(&dim, [30, 6]), [[60, 30], [30, 6]])
-        XCTAssertEqual(steps(&dim, [6, 0], from: 60), [])
-        XCTAssertEqual(dim.at, 6)
-        // All of them were turned down with Sidelong.
-        var all = MacFollower(at: 60)
-        all.set(0)
-        XCTAssertEqual(steps(&all, [0, 6]), [[0, 6]])
+        XCTAssertTrue(f.goesDark)
+        XCTAssertEqual(steps(&f, [0, 0], from: 200), [[60, 0]], "from then on they go along again")
+        // The user turned only this one off, or set the others while it was.
+        var off = MacFollower(at: 60)
+        XCTAssertEqual(steps(&off, [60, 60]), [])
+        off.set(60, mac: false)
+        XCTAssertEqual(steps(&off, [0, 0, 0], from: 1), [])
+        off.set(70, mac: false)
+        XCTAssertEqual(steps(&off, [0, 0, 6, 0, 0, 50, 50, 50, 50, 50], from: 3), [[70, 50]], "they go to where it ends")
         // Another screen of the Mac's, which someone is just setting.
         var other = MacFollower(at: 60)
         XCTAssertEqual([30, 40, 40, 40, 40].enumerated().map { other.isAtRest($1, Date(timeIntervalSince1970: Double($0) / 2)) }, [false, false, false, false, true])
-        // The others alone got brighter meanwhile.
-        var off = MacFollower(at: 60)
-        XCTAssertEqual(steps(&off, [0]), [])
-        off.set(70, mac: false)
-        XCTAssertEqual(steps(&off, [0, 50, 50, 50, 50, 50], from: 1), [[70, 50]])
     }
 
     // MARK: Where the screens go
@@ -141,6 +148,22 @@ final class DeskLightTests: XCTestCase {
             XCTAssertNil(profiles.brightness(of: dell, night: true), "it stays as it is in the evening")
             profiles.setDesk(30, night: true)
             XCTAssertEqual(profiles.brightness(of: dell, night: true), 20)
+        }
+    }
+
+    func testWhatIsSetInTheDarkIsOnlyForNow() throws {
+        try with { profiles, _ in
+            let dell = info("Dell"), lg = info("LG")
+            profiles.anchor([.init(screen: dell, now: 70, isApple: false)], at: 60, night: false)
+            XCTAssertEqual(profiles.go(from: 60, to: 0, [.init(screen: dell, now: 70, isApple: false)], night: false, byMac: true).map(\.value), [0])
+            // The user needs only this one.
+            profiles.set(.init(desk: 0, value: 80), on: dell, night: false)
+            XCTAssertEqual(profiles.point(of: dell, night: false), .init(desk: 60, value: 70))
+            XCTAssertEqual(profiles.go(from: 0, to: 60, [.init(screen: dell, now: 80, isApple: false)], night: false, byMac: true).map(\.value), [70], "as before the dark")
+            // One that nothing is known about.
+            profiles.set(.init(desk: 0, value: 80), on: lg, night: false)
+            profiles.set(.init(desk: 0, value: 50), on: lg, night: false)
+            XCTAssertEqual(profiles.point(of: lg, night: false), .init(desk: 0, value: 50))
         }
     }
 
