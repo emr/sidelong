@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/emr/sidelong/agent/internal/link"
 )
@@ -124,7 +125,13 @@ func (c *config) save() error {
 		err = closed
 	}
 	if err == nil {
-		err = os.Rename(f.Name(), file)
+		// Windows refuses it while another agent replaces the file or reads it.
+		for range 10 {
+			if err = os.Rename(f.Name(), file); err == nil {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
 	}
 	if err != nil {
 		os.Remove(f.Name())
