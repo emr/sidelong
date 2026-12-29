@@ -55,18 +55,18 @@ struct SettingsButton: View {
             Divider()
             Toggle("Side panel at the right edge (⌃⌥S)", isOn: Binding { panel.isEnabled } set: { panel.setEnabled($0) })
             NotificationSettings()
-            Toggle("Launch at login", isOn: $launchAtLogin)
-                .onChange(of: launchAtLogin) { _, on in
-                    do {
-                        on ? try SMAppService.mainApp.register() : try SMAppService.mainApp.unregister()
-                        loginProblem = nil
-                    } catch {
-                        launchAtLogin = SMAppService.mainApp.status == .enabled
-                        // The user turned it off under Login Items: only they can turn it on again there.
-                        loginProblem = SMAppService.mainApp.status == .requiresApproval ? "Turned off in macOS" : error.localizedDescription
-                    }
+            // Only the user's own change registers or unregisters, not one read from macOS.
+            Toggle("Launch at login", isOn: Binding { launchAtLogin } set: { on in
+                do {
+                    on ? try SMAppService.mainApp.register() : try SMAppService.mainApp.unregister()
+                    loginProblem = nil
+                } catch {
+                    // The user turned it off under Login Items: only they can turn it on again there.
+                    loginProblem = SMAppService.mainApp.status == .requiresApproval ? "Turned off in macOS" : error.localizedDescription
                 }
-                .task { launchAtLogin = SMAppService.mainApp.status == .enabled }
+                launchAtLogin = SMAppService.mainApp.status == .enabled
+            })
+            .task { launchAtLogin = SMAppService.mainApp.status == .enabled }
             if let loginProblem {
                 UnderSwitch {
                     HStack {

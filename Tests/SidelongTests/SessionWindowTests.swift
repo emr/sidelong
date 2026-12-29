@@ -116,7 +116,10 @@ final class SessionWindowTests: XCTestCase {
                                   process(6, "/Applications/Warp.app/Contents/MacOS/Warp"), process(7, in: 6, "fish", 10), process(8, in: 7, "tmux", 20)])
         let above = table.ancestors(of: 2_000_003).found
         XCTAssertEqual(above.map(\.path), ["zsh", "tmux"])
-        XCTAssertEqual(table.viewers(of: above).map(\.path), ["fish", "/Applications/Warp.app/Contents/MacOS/Warp"], "in the client that was started last")
+        XCTAssertEqual(table.viewers(of: above).count, 0, "two clients: which one shows it isn't known")
+        let one = ProcessTable([process(1, "tmux"), process(2, in: 1, "zsh"), process(3, in: 2, "claude"),
+                                process(6, "/Applications/Warp.app/Contents/MacOS/Warp"), process(7, in: 6, "fish", 10), process(8, in: 7, "tmux", 20)])
+        XCTAssertEqual(one.viewers(of: above).map(\.path), ["fish", "/Applications/Warp.app/Contents/MacOS/Warp"], "in its client")
         XCTAssertEqual(table.viewers(of: table.ancestors(of: 2_000_007).found).count, 0, "it isn't in tmux")
         XCTAssertEqual(ProcessTable([process(1, "tmux"), process(2, in: 1, "zsh")]).viewers(of: above).count, 0, "nobody is connected")
         XCTAssertFalse(table.isKnown, "this test itself isn't among them")

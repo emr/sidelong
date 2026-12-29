@@ -69,11 +69,13 @@ struct ProcessTable: Sendable {
         return (found, false)
     }
 
-    /// The server of tmux and its like has no app above it. What it runs shows in its clients: the processes above the one that was
-    /// started last.
+    /// The server of tmux and its like has no app above it. What it runs shows in its client: the processes above it. With several
+    /// clients it isn't known which one shows the session.
     func viewers(of ancestors: [Ancestor]) -> [Ancestor] {
-        guard let server = ancestors.last, let name = server.path.split(separator: "/").last, ["tmux", "screen", "zellij"].contains(name),
-              let client = byPid.values.filter({ $0.comm == name && $0.pid != server.pid && $0.ppid > 1 }).max(by: { $0.start < $1.start }) else { return [] }
+        guard let server = ancestors.last, let name = server.path.split(separator: "/").last, ["tmux", "screen", "zellij"].contains(name)
+        else { return [] }
+        let clients = byPid.values.filter { $0.comm == name && $0.pid != server.pid && $0.ppid > 1 }
+        guard clients.count == 1, let client = clients.first else { return [] }
         return self.ancestors(of: client.pid).found
     }
 
