@@ -445,7 +445,8 @@ final class LevelStore: ObservableObject {
         if profiles != before { saveSoon() }
         for s in screens where !s.isAirPlay && keys.map({ $0.contains(s.key) }) ?? true {
             if silentRounds[s.key] != nil { missedAll(s) }
-            sentLevels = sentLevels.filter { $0.key.screen != s.key }
+            // One that was just connected may be needed, even if all are dark.
+            if keys != nil { sentLevels = sentLevels.filter { $0.key.screen != s.key } }
             if levelProblems[s.key] == .noLink { continue }
             let way = backend(s)
             // macOS looks after its own.
