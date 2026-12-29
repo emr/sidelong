@@ -129,7 +129,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         let waiting = questions.reduce(0) { $0 + $1.sessions.count }
         return waiting > 0 ? "✋\(waiting)" : nil
     }
-    func makeSettings() -> AnyView? { AnyView(RuntimesSettings(module: self)) }
+    var settings: [SettingsPage] { [SettingsPage(id: id, title: title, symbol: symbol) { AnyView(RuntimesSettings(module: self)) }] }
     func makeMenuItems() -> AnyView? { AnyView(RuntimesMenuItems(module: self)) }
     var alerts: [ModuleAlert] {
         let projects = sources.readings.projectWaits, now = Date()

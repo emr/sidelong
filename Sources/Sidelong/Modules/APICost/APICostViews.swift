@@ -56,7 +56,7 @@ struct APICostSettings: View {
 
     var body: some View {
         ForEach(module.services) { s in
-            if s.hasKey == true, module.entry?.service != s.id { connected(s) } else if s.hasKey != nil { KeyEntry(module: module, service: s.service) }
+            Section { if s.hasKey == true, module.entry?.service != s.id { connected(s) } else if s.hasKey != nil { KeyEntry(module: module, service: s.service) } }
         }
     }
 
@@ -96,13 +96,14 @@ private struct KeyEntry: View {
             }
             if let entry {
                 HStack {
-                    SecureField("\(service.keyName), \(service.keyPrefix)…", text: $key).textFieldStyle(.roundedBorder).onSubmit(save)
+                    SecureField("Key", text: $key, prompt: Text("\(service.keyName), \(service.keyPrefix)…")).labelsHidden()
+                        .textFieldStyle(.roundedBorder).onSubmit(save)
                     Button("Save", action: save).disabled(key.isEmpty)
                 }
                 HStack(alignment: .firstTextBaseline) {
                     Text("Kept in your Keychain and sent only to \(service.host).").foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
-                    Button("Create a Key") { module.openKeyPage(of: service) }.buttonStyle(.link)
+                    Button("Create a Key") { NSWorkspace.shared.open(service.keyPage) }.buttonStyle(.link)
                 }
                 .font(.boardSmall)
                 if let problem = entry.problem { ProblemLine(text: problem) }

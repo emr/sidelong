@@ -87,6 +87,9 @@ final class ModuleRegistry: ObservableObject {
         if !undos.isEmpty { cleared.canUndo { for undo in undos { undo() } } }
     }
 
+    /// What the settings window has besides its own pages.
+    var settings: [SettingsPage] { enabled.flatMap(\.settings) }
+
     /// `sidelong://<module id>/<path…>`: hands the path to that module if it's enabled.
     @discardableResult
     func open(_ url: URL) -> Bool {

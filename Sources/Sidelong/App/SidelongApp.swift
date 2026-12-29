@@ -8,19 +8,22 @@ struct SidelongApp: App {
     @StateObject private var panel: SidePanel
     @StateObject private var alerts: AlertCenter
     private let statusItem: StatusItem
+    private let windows: SetupWindows
     @AppStorage(UIScale.key) private var uiScale = 1.0
     @Environment(\.openWindow) private var openWindow
 
     init() {
+        Introduction.prepare()
         let modules = ModuleRegistry(ModuleCatalog.make())
-        let panel = SidePanel(modules), alerts = AlertCenter(modules, panel)
+        let panel = SidePanel(modules), alerts = AlertCenter(modules, panel), windows = SetupWindows(modules, panel, alerts)
         _modules = StateObject(wrappedValue: modules)
         _panel = StateObject(wrappedValue: panel)
         _alerts = StateObject(wrappedValue: alerts)
         panel.content = {
-            AnyView(SidePanelView(panel: panel).environmentObject(modules).environmentObject(panel).environmentObject(alerts))
+            AnyView(SidePanelView(panel: panel).environmentObject(modules).environmentObject(panel).environment(\.showSettings) { windows.showSettings($0) })
         }
-        statusItem = StatusItem(modules, panel)
+        self.windows = windows
+        statusItem = StatusItem(modules, panel) { windows.showSettings() }
         URLRouter.panel = panel
     }
 
@@ -28,13 +31,17 @@ struct SidelongApp: App {
         // Only SwiftUI can open it, but not only views need to.
         let _ = MainWindowController.setOpen { openWindow(id: "main") }
         Window("Sidelong", id: "main") {
-            DashboardWindow().environmentObject(modules).environmentObject(panel).environmentObject(alerts)
+            DashboardWindow().environmentObject(modules).environmentObject(panel).environment(\.showSettings) { [windows] in windows.showSettings($0) }
         }
         .opensAtLaunch(!SidePanel.replacesWindow)
         .defaultSize(width: 540, height: 1400)
         .windowResizability(.contentMinSize)
         .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") { windows.showSettings() }.keyboardShortcut(",")
+            }
             CommandGroup(after: .toolbar) {
+                Button("Refresh") { modules.refreshAll(.user) }.keyboardShortcut("r")
                 Button("Zoom In") { uiScale = min(UIScale.max, (uiScale + UIScale.step).rounded(toPlaces: 2)) }
                     .keyboardShortcut("=")
                 Button("Zoom Out") { uiScale = max(UIScale.min, (uiScale - UIScale.step).rounded(toPlaces: 2)) }

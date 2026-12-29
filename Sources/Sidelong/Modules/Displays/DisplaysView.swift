@@ -67,22 +67,23 @@ struct DisplaysView: View {
 private struct WorkspaceButton: View {
     @ObservedObject var module: DisplaysModule
     @ObservedObject var store: WorkspaceStore
+    @Environment(\.showSettings) private var showSettings
 
     var body: some View {
-        let hasOne = module.workspace.isActive || module.isMember, isOn = store.isSettingUp
+        let hasOne = module.workspace.isActive || module.isMember
         let hasUpdate = !module.isMember && !store.outdated.isEmpty
-        Button { withAnimation(.snappy) { isOn ? store.endSetup() : module.setUpWorkspace(true) } } label: {
+        Button { showSettings(DisplaysModule.workspacePage) } label: {
             HStack(spacing: 6) {
                 Image(systemName: "rectangle.connected.to.line.below").font(.system(size: 16))
                 if !hasOne { Text("Workspace").font(.system(size: 14, weight: .medium)) }
             }
-            .levelKey(isOn: isOn).frame(minWidth: 52)
+            .levelKey(isOn: false).frame(minWidth: 52)
             .overlay(alignment: .topTrailing) {
-                if hasUpdate, !isOn { Image(systemName: "arrow.down.circle.fill").font(.system(size: 13)).foregroundStyle(Theme.data).padding(5) }
+                if hasUpdate { Image(systemName: "arrow.down.circle.fill").font(.system(size: 13)).foregroundStyle(Theme.data).padding(5) }
             }
         }
-        .buttonStyle(.plain).opensOnFirstClick().fixedSize().disabled(store.isUnreadable || isOn && module.isAddingComputer)
-        .accessibilityLabel(hasOne ? "Change Workspace" : "Set Up Workspace").accessibilityValue(hasUpdate ? "A computer needs an update" : "").accessibilityAddTraits(isOn ? .isSelected : [])
+        .buttonStyle(.plain).opensOnFirstClick().fixedSize()
+        .accessibilityLabel(hasOne ? "Change Workspace" : "Set Up Workspace").accessibilityValue(hasUpdate ? "A computer needs an update" : "")
     }
 }
 
@@ -215,22 +216,32 @@ private extension View {
 }
 
 struct DisplaysSettings: View {
-    @ObservedObject var module: DisplaysModule
     @ObservedObject var shared: SharedMonitorSwitcher
     @ObservedObject var levels: LevelStore
     @ObservedObject var keys: LevelKeys
 
     var body: some View {
-        Button(module.workspace.isActive || module.isMember ? "Change Workspace…" : "Set Up Workspace…") { module.setUpWorkspace(true) }
-            .disabled(module.store.isUnreadable || module.store.isSettingUp)
-        if shared.canFollow { Toggle("Follow keyboard and mouse", isOn: $shared.followKeyboard) }
+        if shared.canFollow {
+            Section { Toggle(isOn: $shared.followKeyboard) { SettingLabel("Follow keyboard and mouse", "The shared monitor goes where they go.") } }
+        }
         if !levels.dimmable.isEmpty {
-            if levels.canFollowMac { Toggle("Other screens follow this Mac's", isOn: $levels.followsMac) }
-            if keys.areFree {
-                Toggle("The keyboard's brightness keys", isOn: $keys.usesBrightnessKeys)
-                if keys.usesBrightnessKeys, !InputMonitoring.isAllowed { InputMonitoringProblem(text: "Needs Input Monitoring.") }
+            Section("Brightness") {
+                if levels.canFollowMac {
+                    Toggle(isOn: $levels.followsMac) {
+                        SettingLabel("Other screens follow this Mac's", "So the brightness keys, Control Center and the light sensor work for all of them.")
+                    }
+                }
+                if keys.areFree {
+                    Toggle(isOn: $keys.usesBrightnessKeys) { SettingLabel("The keyboard's brightness keys", "For the screen the pointer is on. Hold ⇧ for all.") }
+                    if keys.usesBrightnessKeys, !InputMonitoring.isAllowed { InputMonitoringProblem(text: "Needs Input Monitoring.") }
+                }
+                Toggle(isOn: $keys.hasShortcuts) { SettingLabel("\(keys.down) and \(keys.up)", "Darker and brighter, for the screen the pointer is on. Hold ⇧ for all.") }
             }
-            Toggle("Brightness with \(keys.down) and \(keys.up) (⇧ for all)", isOn: $keys.hasShortcuts)
+        }
+        let silent = levels.screens.filter { levels.levelProblems[$0.key] == .silent }
+        if !silent.isEmpty { Section { ForEach(silent) { ProblemLine(text: "\($0.name) doesn't answer. Turn on DDC/CI in its own menu.") } } }
+        if levels.dimmable.isEmpty, silent.isEmpty, !shared.canFollow {
+            Text("No screen here whose brightness Sidelong can change.").foregroundStyle(Theme.secondary)
         }
     }
 }
