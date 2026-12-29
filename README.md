@@ -125,7 +125,7 @@ There is no tracking and no Sidelong server. Once a day and at launch, Sidelong 
 
 ## Feedback
 
-Does something not work, or do you miss something? [Tell it on GitHub](https://github.com/emr/sidelong/issues/new/choose), as a problem or an idea. Everyone can read it there, so leave out names, keys and projects that others shouldn't see, also in screenshots.
+Does something not work, or is something missing? [Report it on GitHub](https://github.com/emr/sidelong/issues/new/choose), as a problem or an idea. You need a GitHub account, and everyone can read what you write, so leave out names, keys and projects that others shouldn't see, also in screenshots.
 
 ## License
 
