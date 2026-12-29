@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import IOKit
 
 /// A picture setting adjustable per screen, on a 0–100 scale.
 enum LevelControl: String, CaseIterable {
@@ -68,4 +69,12 @@ enum AppleBrightness {
     }
 
     static func set(_ id: CGDirectDisplayID, _ v: Float) { _ = setFn?(id, min(max(v, 0), 1)) }
+
+    /// The built-in screen is about to go, and isn't dark because of its brightness. False on a Mac without a lid.
+    static var isLidClosed: Bool {
+        let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+        guard root != 0 else { return false }
+        defer { IOObjectRelease(root) }
+        return IORegistryEntryCreateCFProperty(root, "AppleClamshellState" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? Bool ?? false
+    }
 }
