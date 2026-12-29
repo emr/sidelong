@@ -1,0 +1,24 @@
+name: Problem
+description: Something doesn't work or looks wrong
+labels: [bug]
+assignees: [emr]
+body:
+  - type: markdown
+    attributes:
+      value: "**Everyone can read this.** Leave out names, keys and projects that others shouldn't see, also in screenshots."
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: input
+    id: about
+    attributes:
+      label: Which AI tool, monitor or other device is it about?
+      description: If it's about one, with its version or model if you know it.
+  - type: textarea
+    id: details
+    attributes:
+      label: Your Sidelong and your Mac
+      description: The versions of Sidelong and macOS, and whether the Mac has Apple silicon or an Intel processor.

@@ -1,0 +1,18 @@
+name: Idea
+description: Something Sidelong could do, or do better
+labels: [enhancement]
+assignees: [emr]
+body:
+  - type: markdown
+    attributes:
+      value: "**Everyone can read this.** Leave out names, keys and projects that others shouldn't see, also in screenshots."
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like Sidelong to do?
+    validations:
+      required: true
+  - type: textarea
+    id: reason
+    attributes:
+      label: What would it help you with?
