@@ -17,12 +17,12 @@ A macOS dashboard for the **Corsair XENEON EDGE**, standing in portrait next to 
 You need a Mac with macOS 14 or later, with Apple silicon or an Intel processor.
 
 1. Download the zip from [Releases](https://github.com/emr/sidelong/releases), unzip it, and move Sidelong to Applications. That one copy is for every account on your Mac, each with its own settings and keys.
-2. Open it. The app isn't notarized by Apple, so macOS blocks it the first time: allow it in System Settings → Privacy & Security → Open Anyway.
+2. Open it. It's signed with a Developer ID and notarized by Apple, so macOS only asks once whether you want to open it.
 3. In System Settings → Displays, rotate the XENEON EDGE to portrait. On first launch Sidelong opens on it in full screen.
 
 No XENEON EDGE? Skip step 3: Sidelong opens as a [side panel](#side-panel).
 
-When there's a new version, Sidelong shows it at the bottom: click Update, and it installs and restarts. macOS may then ask you to allow Input Monitoring again, because the app isn't signed with an Apple certificate.
+When there's a new version, Sidelong shows it at the bottom: click Update, and it installs and restarts.
 
 Or build it yourself with Xcode 16 or later: `./build.sh --install`. That copy doesn't update itself, and only Xcode 26 builds it with Liquid Glass.
 

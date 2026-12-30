@@ -9,7 +9,10 @@ cd "$(dirname "$0")"
 NAME=Sidelong
 VERSION=$(cat VERSION)
 # Your own build settings, e.g. SIGN_IDENTITY="My Local Signing". Not in git.
+# One on the command line comes first.
+given=${SIGN_IDENTITY:-}
 if [[ -f build.local.env ]]; then source build.local.env; fi
+SIGN_IDENTITY=${given:-${SIGN_IDENTITY:-}}
 
 UPDATES=
 if [[ -n "${RELEASE:-}" ]]; then
@@ -72,9 +75,12 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 # A stable identity (SIGN_IDENTITY, a code signing certificate in your Keychain) keeps macOS permissions such as Input
 # Monitoring across rebuilds; an ad-hoc signature changes with every build, so macOS treats each build as a new app.
+SIGN=(--force --sign "${SIGN_IDENTITY:--}")
+# What Apple asks for to notarize an app (scripts/notarize.sh): the hardened runtime and a timestamp.
+if [[ "${SIGN_IDENTITY:-}" == "Developer ID Application"* ]]; then SIGN+=(--options runtime --timestamp); fi
 # From the inside out: each signature covers what's in it.
 for part in "$SPARKLE/Versions/B/Autoupdate" "$SPARKLE/Versions/B/Updater.app" "$SPARKLE" "$APP"; do
-  codesign --force --sign "${SIGN_IDENTITY:--}" "$part"
+  codesign "${SIGN[@]}" "$part"
 done
 codesign --verify --deep --strict "$APP"
 lipo "$APP/Contents/MacOS/$NAME" -verify_arch $ARCHS
