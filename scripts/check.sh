@@ -34,7 +34,7 @@ run_tests() {
     my $tests = fork;
     if (!$tests) { setpgrp; POSIX::close($_) for 8, 9; exec @ARGV; exit 1 }
     $SIG{TERM} = $SIG{ALRM} = sub {
-      print "The tests took too long.\n" if shift eq "ALRM";
+      print "\nerror: the tests took too long\n" if shift eq "ALRM";
       kill INT => $tests; $SIG{ALRM} = sub { kill KILL => $tests }; alarm 30
     };
     alarm 600;
@@ -160,8 +160,9 @@ for i in ${pids[@]+"${!pids[@]}"}; do
   if wait "${pids[i]}"; then
     count=$(grep -Eo 'Executed [0-9]+ tests' "$log" | tail -1 || true)
     echo "✓ $name${count:+ ($count)}"
-    # Warnings in this repository's own files, which a build only tells when it compiles them.
-    grep -E "^$PWD/(Sources|Tests)/.*warning:" "$log" | sort -u | sed "s|^$PWD/|  |" || true
+    # Warnings in this repository's own files, which a build only tells when it compiles them. The Keychain has no newer way for
+    # what the old one is used for.
+    grep -E "^$PWD/(Sources|Tests)/.*warning:" "$log" | grep -v 'SecKeychain is deprecated' | sort -u | sed "s|^$PWD/|  |" || true
     if [[ -n "${keys[i]}" && "$(state)" == "$before" ]]; then touch "${keys[i]}"; fi
   else
     failed=yes
