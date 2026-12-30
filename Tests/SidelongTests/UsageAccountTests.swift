@@ -147,7 +147,7 @@ final class UsageAccountTests: XCTestCase {
             do {
                 _ = try await CursorAccount().read(since: start, now: now, in: .gmt) { _, body in
                     count += 1
-                    return .init(status: body != nil || count == 1 ? 200 : status, json: json(count == 1 ? first : "{}"), retryAfter: nil)
+                    return .init(status: body != nil || count == 1 ? 200 : status, json: json(count == 1 ? first : body == nil ? #"{"data":[]}"# : "{}"), retryAfter: nil)
                 }
                 XCTFail("it has to say that something's missing")
             } catch { XCTAssertEqual(error as? LimitsError, expected) }
