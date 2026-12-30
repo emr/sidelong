@@ -7,6 +7,7 @@ Each release gets a section here, newest first. The release workflow uses it as 
 - **Introduction:** new users see in a few steps what the cards mean and where the dashboard is, which of their AI tools Sidelong found, how a workspace works, and are asked whether it may notify them. Everything in it can be skipped. To see it again, open the settings and press Show Again under General.
 - **Settings in a window of their own**, with a page for each module, instead of a list behind the button at the top right. ⌘, and Settings in the menu of the menu-bar icon open it too.
 - **Workspace setup:** it's a page of the settings now, which shows how far you are, your desk, what's left to do and what moves when you switch. What's left is on the dashboard too, in case the monitor with the settings goes to another computer on the way.
+- **Send Feedback** in the settings, in the menu of the menu-bar icon and in the Help menu opens a form on GitHub for a problem or an idea. The settings show what Sidelong fills in before your browser opens it.
 
 ## 1.0.0
 
