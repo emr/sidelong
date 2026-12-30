@@ -42,8 +42,8 @@ final class ClaudeCloudTests: XCTestCase {
     private let now = utc("2026-01-02T10:00:00Z")
 
     private func makeClient(_ service: Service, expires: Date? = nil) -> Client {
-        Client(login: { ClaudeLogin(token: "made-up", plan: nil, expires: expires) }, organization: { nil },
-               fetch: { url, _ in try service.answer(url) })
+        Client(service: .init(login: { ClaudeLogin(token: "made-up", plan: nil, expires: expires) }, organization: { nil },
+                              fetch: { url, _ in try service.answer(url) }))
     }
 
     private func readFailure(_ client: Client) async -> Client.Failure? {
@@ -71,11 +71,11 @@ final class ClaudeCloudTests: XCTestCase {
         // Header by header what a request that worked had.
         let expected = ["Authorization": "Bearer made-up", "anthropic-beta": "oauth-2025-04-20",
                         "anthropic-version": "2023-06-01", "x-organization-uuid": "org"]
-        let client = Client(login: { ClaudeLogin(token: "made-up", plan: nil, expires: nil) }, organization: { "org" },
-                            fetch: { url, headers in
+        let client = Client(service: .init(login: { ClaudeLogin(token: "made-up", plan: nil, expires: nil) }, organization: { "org" },
+                                           fetch: { url, headers in
             XCTAssertEqual(headers, expected)
             return try service.answer(url)
-        })
+        }))
         let reading = try await client.read(now: now)
         XCTAssertEqual(reading.threads.count, 1)
         XCTAssertEqual(service.asked().count, 2)
@@ -86,7 +86,7 @@ final class ClaudeCloudTests: XCTestCase {
         let expired = await readFailure(makeClient(service, expires: now.addingTimeInterval(-1)))
         XCTAssertEqual(expired, .expiredBefore)
         XCTAssertEqual(service.asked(), [])
-        let missing = await readFailure(Client(login: { nil }, organization: { nil }, fetch: { url, _ in try service.answer(url) }))
+        let missing = await readFailure(Client(service: .init(login: { nil }, organization: { nil }, fetch: { url, _ in try service.answer(url) })))
         XCTAssertEqual(missing, .notSignedIn)
     }
 

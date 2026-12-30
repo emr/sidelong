@@ -115,7 +115,7 @@ final class RuntimeSources {
     }
 
     private func readMultica() async -> TimeInterval {
-        guard MulticaClient.toolPath != nil else { return 300 }
+        guard MulticaCLI.toolPath != nil else { return 300 }
         // The dashboard waits for the first look, so that's a quick one, with the full one right after it. Only the very first
         // time is it full, because the machines' names come from it.
         let depth: MulticaClient.Depth = readings.snapshot == nil && !readings.homes.isEmpty ? .quick

@@ -24,7 +24,7 @@ for f in companions/linux/*.sh agent/*.sh; do sh -n "$f"; done
 for f in build.sh scripts/*.sh scripts/screenshots/*.sh; do bash -n "$f"; done
 
 # The picture script replaces these two lines. It only runs on GitHub, so nothing else tells here when one of them changes.
-if ! grep -qF '{ try await PrivateRequest.get($0, headers: $1) }' Sources/Sidelong/Modules/Runtimes/ClaudeProjectsClient.swift ||
+if ! grep -qF '{ try await PrivateRequest.get($0, headers: $1) }' Sources/Sidelong/Core/ClaudeProjectsService.swift ||
    ! grep -qxF '    private static func link(to monitor: String) throws -> DDCLink {' Sources/Sidelong/Modules/Displays/DDC.swift; then
   echo "scripts/screenshots/run.sh replaces a line that has changed or moved. Change it there too." >&2; exit 1
 fi

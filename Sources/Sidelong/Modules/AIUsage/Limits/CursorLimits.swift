@@ -8,14 +8,19 @@ struct CursorLimits: LimitsClient {
     private static let endpoint = URL(string: "https://cursor.com/api/usage-summary")!
 
     func fetch() async throws -> LimitsReading {
+        try parse(await PrivateRequest.get(Self.endpoint, headers: ["Cookie": try await login()]).limitsJSON())
+    }
+
+    /// The website's session cookie, for its service only.
+    func login() async throws -> String {
         let token = await Task.detached {
             SQLiteFile(database)?.query("SELECT value FROM ItemTable WHERE key = 'cursorAuth/accessToken'")?.first?.string("value")
         }.value
         guard let token, let cookie = try Self.cookie(token) else { throw LimitsError.notSignedIn }
-        return try parse(await PrivateRequest.get(Self.endpoint, headers: ["Cookie": cookie]).limitsJSON())
+        return cookie
     }
 
-    /// The website's session cookie: the user id inside the token, then the token. Nil when it isn't a readable token.
+    /// It's made of the user id inside the token, then the token. Nil when it isn't a readable token.
     static func cookie(_ token: String, now: Date = Date()) throws -> String? {
         let parts = token.split(separator: ".")
         guard parts.count == 3, token.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "._-".contains($0)) }) else { return nil }

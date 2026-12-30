@@ -9,16 +9,21 @@ struct CodexLimits: LimitsClient {
 
     func fetch() async throws -> LimitsReading {
         do {
-            guard let tokens = JSONFile.object(root.appendingPathComponent("auth.json"))?.object("tokens"),
-                  let token = tokens.string("access_token") else { throw LimitsError.notSignedIn }
-            var headers = ["Authorization": "Bearer \(token)"]
-            headers["ChatGPT-Account-Id"] = tokens.string("account_id")
-            return try parse(await PrivateRequest.get(Self.endpoint, headers: headers).limitsJSON())
+            return try parse(await PrivateRequest.get(Self.endpoint, headers: headers()).limitsJSON())
         } catch let error as LimitsError {
             if case .rateLimited = error { throw error }
             guard let logged = await Task.detached(operation: { lastLogged() }).value else { throw error }
             return logged
         }
+    }
+
+    /// The login, for ChatGPT's service only.
+    func headers() throws -> [String: String] {
+        guard let tokens = JSONFile.object(root.appendingPathComponent("auth.json"))?.object("tokens"),
+              let token = tokens.string("access_token") else { throw LimitsError.notSignedIn }
+        var headers = ["Authorization": "Bearer \(token)"]
+        headers["ChatGPT-Account-Id"] = tokens.string("account_id")
+        return headers
     }
 
     func parse(_ json: JSONObject) throws -> LimitsReading {

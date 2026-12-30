@@ -7,6 +7,7 @@ Each release gets a section here, newest first. The release workflow uses it as 
 - **Introduction:** new users see in a few steps what the cards mean and where the dashboard is, which of their AI tools Sidelong found, how a workspace works, and are asked whether it may notify them. Everything in it can be skipped. To see it again, open the settings and press Show Again under General.
 - **Settings in a window of their own**, with a page for each module, instead of a list behind the button at the top right. ⌘, and Settings in the menu of the menu-bar icon open it too.
 - **Workspace setup:** it's a page of the settings now, which shows how far you are, your desk, what's left to do and what moves when you switch. What's left is on the dashboard too, in case the monitor with the settings goes to another computer on the way.
+- **Tokens used elsewhere count too:** those of your Claude Projects, if you turned them on, of Multica's agents on your other computers and in your other accounts, and all that your Codex and Cursor accounts used. The Claude Projects service only tells totals, so the days before Sidelong first asks it are an estimate.
 
 ## 1.0.0
 

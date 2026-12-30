@@ -1,8 +1,6 @@
 import Foundation
 
-/// Reads runtimes, agents and their runs from Multica with the CLI inside Multica.app, which is signed in as the
-/// app's user. Its server knows every machine and account that runs a Multica daemon, so this one sign-in covers
-/// them all. Read-only; the CLI keeps the token, this never sees it.
+/// Reads runtimes, agents and their runs from Multica, of every machine and account it runs on (`MulticaCLI`). Read-only.
 actor MulticaClient {
     struct Runtime: Decodable, Sendable {
         let id: String, name: String, status: String
@@ -56,17 +54,6 @@ actor MulticaClient {
     /// Where reading a run's messages got to.
     private struct Progress { var seq = 0; var text = ""; var activity: String? }
 
-    static var toolPath: String? {
-        let inApp = "/Applications/Multica.app/Contents/Resources/app.asar.unpacked/resources/bin/multica"
-        return CommandLineTool.find([inApp, NSHomeDirectory() + inApp, "/opt/homebrew/bin/multica", "/usr/local/bin/multica"])
-    }
-
-    /// This account's own daemon.
-    static var localDaemonId: String? {
-        (try? String(contentsOfFile: NSHomeDirectory() + "/.multica/daemon.id", encoding: .utf8))?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
     private let started = Date()
     private var workspaces: [Workspace] = []
     /// What each told last, by its id.
@@ -88,7 +75,7 @@ actor MulticaClient {
     }
 
     func fetch(_ depth: Depth) async throws -> Snapshot {
-        if depth == .full || workspaces.isEmpty { workspaces = try await list(["workspace", "list"]) }
+        if depth == .full || workspaces.isEmpty { workspaces = try await MulticaCLI.list(["workspace", "list"]) }
         let answers = await Self.answers(of: workspaces.map(\.id)) { try await self.read($0, depth) }
         var out = try Self.whole(workspaces.map(\.id), answers, before: parts)
         parts = answers.reduce(into: parts.filter { answers[$0.key] != nil }) { all, answer in
@@ -145,8 +132,8 @@ actor MulticaClient {
     /// One workspace's runtimes, agents and active runs.
     private func read(_ workspace: String, _ depth: Depth) async throws -> Snapshot {
         var out = Snapshot()
-        async let runtimes: [Runtime] = list(["runtime", "list"], workspace: workspace)
-        async let agents: [Agent] = list(["agent", "list"], workspace: workspace)
+        async let runtimes: [Runtime] = MulticaCLI.list(["runtime", "list"], workspace: workspace)
+        async let agents: [Agent] = MulticaCLI.list(["agent", "list"], workspace: workspace)
         out.agents = try await agents.filter { $0.archivedAt == nil }
         out.runtimes = try await runtimes
         let toRead = out.agents.filter { a in
@@ -155,7 +142,7 @@ actor MulticaClient {
         }
         await withTaskGroup(of: (String, [Run]?).self) { group in
             for a in toRead {
-                group.addTask { (a.id, try? await self.list(["agent", "tasks", a.id, "--limit", "30"], workspace: workspace)) }
+                group.addTask { (a.id, try? await MulticaCLI.list(["agent", "tasks", a.id, "--limit", "30"], workspace: workspace)) }
             }
             // An agent whose runs can't be read right now keeps the ones read before.
             for await (id, list) in group { if let list { runs[id] = list } }
@@ -218,7 +205,7 @@ actor MulticaClient {
         }
         if let known = issues[id], !run.isActive || Date().timeIntervalSince(known.read) < 600 { return known.subject }
         if let last = unread[id], Date().timeIntervalSince(last) < 120 { return issues[id]?.subject }
-        guard let issue: Issue = try? Self.decode(await call(["issue", "get", id], workspace: workspace)) else {
+        guard let issue: Issue = try? MulticaCLI.decode(await MulticaCLI.call(["issue", "get", id], workspace: workspace)) else {
             unread[id] = Date()
             return issues[id]?.subject
         }
@@ -231,7 +218,7 @@ actor MulticaClient {
     private func activity(of run: Run, workspace: String) async -> String? {
         guard run.status == "running" else { return nil }
         var p = progress[run.id] ?? Progress()
-        guard let data = try? await call(["issue", "run-messages", run.id, "--since", String(p.seq)], workspace: workspace),
+        guard let data = try? await MulticaCLI.call(["issue", "run-messages", run.id, "--since", String(p.seq)], workspace: workspace),
               let messages = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return p.activity }
         for m in messages {
             p.seq = max(p.seq, m["seq"] as? Int ?? 0)
@@ -253,36 +240,6 @@ actor MulticaClient {
         }
         progress[run.id] = p
         return p.activity
-    }
-
-    // MARK: CLI
-
-    private func list<T: Decodable>(_ arguments: [String], workspace: String? = nil) async throws -> [T] {
-        try Self.list(await call(arguments, workspace: workspace))
-    }
-
-    static func list<T: Decodable>(_ data: Data) throws -> [T] { (try decode(data) as Lossy<T>).entries }
-
-    private static func decode<T: Decodable>(_ data: Data) throws -> T {
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        // What's wrong with it says nothing to the user.
-        do { return try decoder.decode(T.self, from: data) } catch { throw CommandLineTool.Failure(message: "unexpected answer") }
-    }
-
-    private func call(_ arguments: [String], workspace: String?) async throws -> Data {
-        guard let tool = Self.toolPath else { throw CommandLineTool.Failure(message: "not installed") }
-        let profile = Self.profile.map { ["--profile", $0] } ?? []
-        let scope = workspace.map { ["--workspace-id", $0] } ?? []
-        return try await CommandLineTool.run(tool, profile + scope + arguments + ["--output", "json"])
-    }
-
-    /// The desktop app signs its CLI in under a profile of its own.
-    private static var profile: String? {
-        let dir = NSHomeDirectory() + "/.multica/profiles", fm = FileManager.default
-        let names = ((try? fm.contentsOfDirectory(atPath: dir)) ?? []).sorted()
-            .filter { fm.fileExists(atPath: "\(dir)/\($0)/config.json") }
-        return names.first { fm.fileExists(atPath: "\(dir)/\($0)/.desktop-user-id") } ?? names.first
     }
 
     static func date(_ s: String?) -> Date? { Timestamp.parse(s) }

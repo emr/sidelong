@@ -34,7 +34,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
     /// The questions that were put off and are back.
     @Published private var due: Set<Inbox.Key> = []
     /// Off unless the user turns it on: it sends Claude Code's login to a service that isn't documented.
-    @Published private(set) var showsClaudeProjects = UserDefaults.standard.bool(forKey: projectsKey)
+    @Published private(set) var showsClaudeProjects = ClaudeProjectsService.isAllowed
     @Published private(set) var showsCopilotCloud = UserDefaults.standard.object(forKey: copilotKey) as? Bool ?? true
     /// Why each of these clouds can't be read.
     @Published private(set) var cloudTroubles: [RuntimeSession.Source: String] = [:]
@@ -43,7 +43,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
 
     /// How long the start waits for a slow source, and for the workspace's computers, which may be off.
     private static let startLimit: TimeInterval = 8, computersLimit: TimeInterval = 3
-    private static let projectsKey = "runtimes.claudeProjects", offerKey = "runtimes.claudeProjectsOffered", historyKey = "runtimes.history", inboxKey = "runtimes.inbox"
+    private static let offerKey = "runtimes.claudeProjectsOffered", historyKey = "runtimes.history", inboxKey = "runtimes.inbox"
     private static let copilotKey = "runtimes.showsCopilotCloud"
 
     private let sources = RuntimeSources()
@@ -278,6 +278,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         agentUpdates = []
         timer?.invalidate()
         timer = nil
+        NotificationCenter.default.post(name: ClaudeProjectsService.hasChanged, object: nil)     // it's off too, if Agents is
     }
 
     func refresh(_ reason: RefreshReason) {
@@ -289,7 +290,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         dismissOffer()
         guard on != showsClaudeProjects else { return }
         showsClaudeProjects = on
-        UserDefaults.standard.set(on, forKey: Self.projectsKey)
+        ClaudeProjectsService.isAllowed = on
         if !on { forget(.claudeProjects) }
         sources.turn(.claudeProjects, on: on)
         if timer != nil { pollIfDue() }
@@ -324,7 +325,7 @@ final class RuntimesModule: ObservableObject, MonitorModule {
         guard isOpen() else { return }
         Task {
             // Its file has much more in it.
-            let isSignedIn = await Task.detached(priority: .utility) { ClaudeProjectsClient.signedInOrganization() != nil }.value
+            let isSignedIn = await Task.detached(priority: .utility) { ClaudeProjectsService.signedInOrganization() != nil }.value
             if isSignedIn, isOpen() { offersClaudeProjects = true }
         }
     }

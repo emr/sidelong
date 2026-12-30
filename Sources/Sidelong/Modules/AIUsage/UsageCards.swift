@@ -57,7 +57,8 @@ private struct LimitsCard: View {
                     if isOpen {
                         HStack(alignment: .top) {
                             if let used = l.usedPercent { Text("\(Int(used.rounded()))%").font(.system(size: 20, weight: .bold)).frame(width: 60, alignment: .leading) }
-                            LimitDetails(limit: l, pace: pace, usage: store.usage(for: l), readAgo: l.readAgo(now: now))
+                            LimitDetails(limit: l, pace: pace, usage: store.usage(for: l), isUsedElsewhere: store.isUsedElsewhere(l.tool),
+                                         readAgo: l.readAgo(now: now))
                         }
                         .padding(.bottom, 8)
                     }
@@ -101,6 +102,7 @@ private struct LimitDetails: View {
     let pace: LimitPace
     /// What this Mac used of it.
     let usage: LimitUsage?
+    let isUsedElsewhere: Bool
     let readAgo: String?
 
     var body: some View {
@@ -111,7 +113,9 @@ private struct LimitDetails: View {
             Text(limit.resetsAt.map { "Resets \(pace.time($0))" }
                  ?? (limit.usedPercent == 0 ? "Starts with your next message" : "No reset time known"))
             if limit.usedPercent != nil, let a = limit.amount { Text(a) }
-            if let usage { Text("\(Fmt.compact(usage.tokens)) tokens · \(usage.requests.formatted()) requests") }
+            if let usage {
+                Text("\(isUsedElsewhere ? "On this Mac " : "")\(Fmt.compact(usage.tokens)) tokens · \(usage.requests.formatted()) requests").minimumScaleFactor(0.8)
+            }
             if limit.isEstimated { Text("Estimated from this Mac's logs") }
             if let readAgo { Text("Read \(readAgo) ago") }
         }
@@ -159,6 +163,7 @@ private struct TokensCard: View {
                 ShareRow(name: r.name, color: list == .models ? color(r.name) : nil, text: Fmt.compact(r.tokens), value: Double(r.tokens), most: Double(rows[0].tokens))
             }
             if rows.count > 8, !showsAll { MoreButton(count: rows.count - 8) { showsAll = true } }
+            ForEach(store.problems, id: \.self) { ProblemLine(text: $0) }
         }
     }
 
