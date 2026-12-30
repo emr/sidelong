@@ -45,15 +45,6 @@ run_tests() {
 }
 
 tests() {
-  exec 8>> "$shared/tests"
-  python3 -c 'import fcntl; fcntl.flock(8, fcntl.LOCK_EX)'
-  local result=0
-  perl -e 'alarm 600; exec @ARGV' swift test --skip-build "$@" 8>&- || result=$?
-  exec 8>&-
-  return $result
-}
-
-tests() {
   swift build --build-tests
   run_tests
 }
