@@ -94,8 +94,8 @@ Sources/Sidelong/
                     from the folders its runs used. A session that Multica or Orca started is merged into their line.
                     Plain terminal sessions of other accounts aren't visible. RuntimeSources asks them all, and RuntimeRows makes
                     the rows of what they told. ClaudeProjectsClient adds the threads of
-                    the user's Claude Projects (cloud) from an undocumented service; off until the user turns it on, which
-                    a card offers once. CopilotCloud adds the tasks of GitHub's agent, through the GitHub CLI. PlatformStatus
+                    the user's Claude Projects (cloud) from an undocumented service (Core/ClaudeProjectsService, which AI Usage
+                    asks too); off until the user turns it on, which a card offers once. CopilotCloud adds the tasks of GitHub's agent, through the GitHub CLI. PlatformStatus
                     sorts all of it by platform (AgentPlatform), for one PlatformCard each: closed, a picture of its agents that
                     suits the platform, open, a row for each group (a project, a Multica agent, an Orca bot, a tool's session).
                     Codex's sessions in the ChatGPT app are a platform of their own, by project. PlatformMarks has the marks and
@@ -108,8 +108,10 @@ Sources/Sidelong/
                     knows what happened while Sidelong ran.
                     UsageStore.worked fills in the rest for this Mac, from the logs
     AIUsage/        tokens and plan limits of the AI coding tools. Logs/: one UsageLog per tool, which finds its files
-                    through the tool's reader in Core/Agents; Limits/: one LimitsClient per tool with a plan. UsageStore says when
-                    they're read, UsageTotals adds up the tokens
+                    through the tool's reader in Core/Agents; Limits/: one LimitsClient per tool with a plan; Accounts/: one UsageAccount
+                    per service that counts what's in no log here (Claude Projects, Multica on other computers and accounts, the
+                    whole account of Codex and Cursor), by day. UsageAccountStore keeps what they told. UsageStore says when all
+                    of it is read, UsageTotals adds up the tokens, each only once (AccountReading.beyond)
     APICost/        usage and cost of API accounts: one CostService per provider (Anthropic, OpenAI, OpenRouter), and
                     CostTotals adds them up
 agent/       what runs on the other computers of a workspace: one Go program for Linux and Windows (README.md there has the
@@ -151,7 +153,7 @@ all of them behind blank cards, so nothing on screen moves.
 ## Adding an AI tool or an API provider
 
 Add the tool to `AITool` and its logo to `Core/ToolLogo.swift`, then whichever of these it has: a `UsageLog` (`UsageLogs.all`), a `LimitsClient`
-(`LimitsClients.all`), a session source (`AgentSources.readers()`, and its Go twin in `agent/internal/sessions`). An API provider is a `CostService` (`CostServices.all`).
+(`LimitsClients.all`), a `UsageAccount` if its service tells the tokens of the whole account (`UsageAccounts.all`), a session source (`AgentSources.readers()`, and its Go twin in `agent/internal/sessions`). An API provider is a `CostService` (`CostServices.all`).
 Views and stores need no change. A tool that isn't installed must cost nothing and show nothing. Test each reader with a
 made-up file in `Tests/`: `swift test`.
 
@@ -198,7 +200,7 @@ made-up file in `Tests/`: `swift test`.
 - Updates: the private key that signs them is only in the secret `SPARKLE_PRIVATE_KEY` of the GitHub environment `release`
   and in its owner's Keychain, and so are the Developer ID certificate and the key for notarizing (scripts/apple-signing.sh).
   Never print them. Changing `Resources/update-key.txt` cuts every installed copy off from updates.
-- Secrets: `Limits/` and `ClaudeProjectsClient` read the logins the AI tools keep (Keychain or their own files), and
+- Secrets: `Limits/`, `Accounts/` and `ClaudeProjectsService` read the logins the AI tools keep (Keychain or their own files), and
   send each one only to that tool's own service, through `PrivateRequest` (no redirects, no cookies). Never refresh,
   write or log them.
   API Cost keeps the keys the user pastes in in the login Keychain (`Core/Keychain.swift`), and sends each only to its

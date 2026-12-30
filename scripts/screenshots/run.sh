@@ -15,7 +15,7 @@ sudo ln -sf "/var/db/timezone/zoneinfo/Etc/GMT$(printf %+d $((-ahead)))" /etc/lo
 date
 
 # Claude Projects come from the network, so this app reads made-up ones from files instead.
-source=Sources/Sidelong/Modules/Runtimes/ClaudeProjectsClient.swift
+source=Sources/Sidelong/Core/ClaudeProjectsService.swift
 sed -i '' 's|{ try await PrivateRequest.get(\$0, headers: \$1) }|{ url, _ in .init(status: 200, json: JSONFile.object(URL(fileURLWithPath: NSHomeDirectory() + "/claude-projects" + url.path.replacingOccurrences(of: "/threads", with: "").replacingOccurrences(of: "channels/", with: "channels-"))), retryAfter: nil) }|' "$source"
 grep -q claude-projects "$source"
 # No monitor there answers, so a made-up one does.

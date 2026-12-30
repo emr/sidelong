@@ -1,7 +1,7 @@
 import Foundation
 
-/// Tokens, added up from the requests in the logs. The week is the last 7 days and the month the last 30, today included: the tools'
-/// own reset at different times.
+/// Tokens, added up from the requests in the logs and what the services tell beyond them. The week is the last 7 days and the month
+/// the last 30, today included: the tools' own reset at different times.
 struct UsageTotals: Equatable {
     /// How far back the month, `daily` and the lists go.
     static let days = 30
@@ -17,33 +17,41 @@ struct UsageTotals: Equatable {
 
     init() {}
 
-    init(_ entries: [UsageEntry], now: Date, in calendar: Calendar = .current) {
+    init(_ entries: [UsageEntry], beyond: [DayUsage] = [], now: Date, in calendar: Calendar = .current) {
         let startToday = calendar.startOfDay(for: now)
-        func daysAgo(_ n: Int) -> Date { calendar.date(byAdding: .day, value: -n, to: startToday)! }
+        func daysAgo(_ n: Int) -> Date { calendar.startOfDay(for: calendar.date(byAdding: .day, value: -n, to: startToday)!) }
         let startWeek = daysAgo(6), startMonth = daysAgo(Self.days - 1)
 
         var days: [Date: [String: Int]] = [:], names: [String: String] = [:]
         var models: [String: Int] = [:], projects: [String: Int] = [:], perTool: [String: Int] = [:]
+        /// `day` is when it began.
+        func count(_ tokens: Int, on day: Date, _ id: String, _ project: String, _ tool: AITool) {
+            month += tokens
+            if day >= startWeek { week += tokens }
+            if day >= startToday { today += tokens }
+            let model: String
+            if let known = names[id] { model = known } else {
+                model = ModelName.display(id)
+                names[id] = model
+            }
+            days[day, default: [:]][model, default: 0] += tokens
+            models[model, default: 0] += tokens
+            projects[project, default: 0] += tokens
+            perTool[tool.name, default: 0] += tokens
+        }
         // Most requests are on the day of the one before, and the calendar is slow.
         var day = DateInterval(start: .distantPast, duration: 0)
         for e in entries where e.timestamp >= startMonth {
-            let tokens = e.totalTokens
-            month += tokens
-            if e.timestamp >= startWeek { week += tokens }
-            if e.timestamp >= startToday { today += tokens }
-            let model: String
-            if let known = names[e.model] { model = known } else {
-                model = ModelName.display(e.model)
-                names[e.model] = model
-            }
             if e.timestamp < day.start || e.timestamp >= day.end {
                 let start = calendar.startOfDay(for: e.timestamp)
                 day = DateInterval(start: start, end: calendar.date(byAdding: .day, value: 1, to: start) ?? start)
             }
-            days[day.start, default: [:]][model, default: 0] += tokens
-            models[model, default: 0] += tokens
-            projects[e.project, default: 0] += tokens
-            perTool[e.tool.name, default: 0] += tokens
+            count(e.totalTokens, on: day.start, e.model, e.project, e.tool)
+        }
+        // For a service it can be tomorrow already.
+        let last = Day(of: now, in: calendar.timeZone)
+        for d in beyond where d.day > last - Self.days {
+            count(d.tokens, on: min(d.day, last).start(in: calendar), d.model ?? d.tool.shortName, d.project ?? d.tool.name, d.tool)
         }
 
         func sorted(_ all: [String: Int]) -> [Breakdown] {
@@ -112,7 +120,8 @@ struct ToolUsage: Equatable {
     }
 }
 
-/// What the store has to know of the requests in the logs. It's made off the main actor, because there can be hundreds of thousands.
+/// What the store has to know of the requests in the logs, and of what the services told. It's made off the main actor, because
+/// there can be hundreds of thousands.
 struct UsageSummary {
     /// What it was made from. As long as that's the same, so is the summary.
     struct Basis: Equatable {
@@ -121,14 +130,18 @@ struct UsageSummary {
         /// Ids of the tools the user turned off, which are left out.
         var hidden: Set<String> = []
         var day = Date.distantPast
+        /// What the services told.
+        var accounts: [AccountReading] = []
     }
 
     var basis = Basis()
     var totals = UsageTotals()
     /// When someone worked in each project in the last week.
     var worked: [String: [WorkBlock]] = [:]
-    /// The tool used last first.
+    /// What the logs here tell of each tool, the one used last first.
     var tools: [ToolUsage] = []
+    /// The tools that were used where there's no log of it here, also those the user turned off.
+    var toolsBeyond: Set<AITool> = []
 
     init() {}
 
@@ -136,7 +149,9 @@ struct UsageSummary {
     init(_ entries: [UsageEntry], _ basis: Basis, now: Date, in calendar: Calendar = .current) {
         self.basis = basis
         let counted = basis.hidden.isEmpty ? entries : entries.filter { !basis.hidden.contains($0.tool.id) }
-        totals = UsageTotals(counted, now: now, in: calendar)
+        let beyond = AccountReading.beyond(counted, basis.accounts)
+        toolsBeyond = Set(beyond.map(\.tool))
+        totals = UsageTotals(counted, beyond: beyond.filter { !basis.hidden.contains($0.tool.id) }, now: now, in: calendar)
         let lastWeek = now.addingTimeInterval(-7 * 24 * 3600)
         worked = UsageTotals.worked(counted.suffix(from: counted.firstIndex { $0.timestamp > lastWeek } ?? counted.endIndex))
         var perTool: [String: ToolUsage] = [:]

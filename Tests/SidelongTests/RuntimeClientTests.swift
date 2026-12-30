@@ -24,17 +24,17 @@ final class RuntimeClientTests: XCTestCase {
     // MARK: Multica
 
     private func snapshot(_ id: String) throws -> MulticaClient.Snapshot {
-        MulticaClient.Snapshot(runtimes: try MulticaClient.list(data(#"[{"id":"\#(id)","name":"Claude","status":"online"}]"#)))
+        MulticaClient.Snapshot(runtimes: try MulticaCLI.list(data(#"[{"id":"\#(id)","name":"Claude","status":"online"}]"#)))
     }
 
     func testMulticaAgents() throws {
         // The second one is made by a newer version.
-        let agents: [MulticaClient.Agent] = try MulticaClient.list(data(#"""
+        let agents: [MulticaClient.Agent] = try MulticaCLI.list(data(#"""
             [{"id":"a","name":"Gardener","runtime_id":"r","status":"idle"},{"id":7,"name":"New"},{"id":"b","name":"Planner","archived_at":"2026-01-02T09:00:00Z"}]
             """#))
         XCTAssertEqual(agents.map(\.id), ["a", "b"])
         XCTAssertEqual(agents[0].runtimeId, "r")
-        XCTAssertThrowsError(try MulticaClient.list(data("Please sign in")) as [MulticaClient.Agent])
+        XCTAssertThrowsError(try MulticaCLI.list(data("Please sign in")) as [MulticaClient.Agent])
     }
 
     func testOneWorkspaceThatFailsKeepsWhatItHad() throws {

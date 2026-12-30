@@ -144,7 +144,7 @@ struct RuntimeRows {
         guard let snapshot = readings.snapshot else { return [] }
         // Two rows can have the same name, and the first that fits gets what others tell: the order must be the same each time.
         let daemons = Dictionary(grouping: snapshot.runtimes, by: \.daemon).sorted { $0.key < $1.key }, daemonOf = snapshot.daemonOf, names = snapshot.agentNames
-        let current = MulticaClient.localDaemonId
+        let current = MulticaCLI.localDaemonId
         func home(_ daemon: String) -> HomeFolder? {
             HomeFolder(in: daemon == current ? NSHomeDirectory() : readings.homes[daemon] ?? "")
         }

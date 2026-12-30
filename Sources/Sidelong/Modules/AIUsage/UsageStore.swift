@@ -2,7 +2,7 @@ import Foundation
 import SwiftUI
 import Combine
 
-/// Token usage and plan limits of every AI coding tool used in this account.
+/// Token usage and plan limits of every AI coding tool used in this account, and what its services count elsewhere.
 @MainActor
 final class UsageStore: ObservableObject {
     /// Without the tools the user turned off.
@@ -15,9 +15,11 @@ final class UsageStore: ObservableObject {
     @Published private(set) var limitAlerts = LimitAlerts()
     /// False until it's known which tools have limits.
     @Published private(set) var hasReadLimits = false
-    /// The tools with usage or limits on this Mac, hidden ones included.
+    /// The tools with usage or limits, hidden ones included.
     @Published private(set) var tools: [AITool] = []
     @Published private(set) var hasReadLogs = false
+    /// Why the tokens may be too few.
+    @Published private(set) var problems: [String] = []
 
     /// Ids of tools the user turned off: neither their logs nor their logins are read.
     @AppStorage("usage.hiddenTools") private var hiddenTools = ""
@@ -27,6 +29,7 @@ final class UsageStore: ObservableObject {
     /// Has the sessions on the other computers, which use the same plans.
     private let workspace: WorkspaceStore
     private let limitsStore = LimitsStore()
+    private let accounts = UsageAccountStore()
     private let scanner = UsageScanner()
     private var summary = UsageSummary()
     private var isReading = false
@@ -46,6 +49,11 @@ final class UsageStore: ObservableObject {
         self.workspace = workspace
         limitsStore.$states.dropFirst().receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.updateLimits() }.store(in: &subscriptions)
+        accounts.$states.dropFirst().receive(on: DispatchQueue.main)
+            // Along with the logs of the tools whose whole account is counted: what's new in them isn't from elsewhere.
+            .sink { [weak self] _ in self?.scan(Set(UsageAccounts.all.filter(\.isWhole).compactMap(\.tool))) }.store(in: &subscriptions)
+        NotificationCenter.default.publisher(for: ClaudeProjectsService.hasChanged).receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.accounts.forgetWhatIsOff() }.store(in: &subscriptions)
         updateLimits()
     }
 
@@ -68,6 +76,7 @@ final class UsageStore: ObservableObject {
         guard timer != nil else { return }
         timer?.invalidate()
         timer = nil
+        accounts.stop()
         agents.onBusyChange = nil   // the agent store may keep running for another module
         agents.stop()
     }
@@ -91,6 +100,7 @@ final class UsageStore: ObservableObject {
         refreshLimits(minAge: 60) { finished.contains($0) }
         // A limit that has reset: get the new numbers, even though the tool isn't running.
         refreshLimits(minAge: 300) { limitsStore.hasReset($0) }
+        accounts.refresh(hidden: hiddenIds)
         updateLimits()
     }
 
@@ -99,6 +109,7 @@ final class UsageStore: ObservableObject {
     func refresh(limitsMinAge: TimeInterval) {
         let isAsked = limitsMinAge == 0
         refreshLimits(minAge: limitsMinAge, isAsked ? .asked : .background)
+        accounts.refresh(isAsked: isAsked, hidden: hiddenIds)
         if isAsked || Date().timeIntervalSince(lastFullScan) > 30 { scan(nil) }
     }
 
@@ -118,6 +129,7 @@ final class UsageStore: ObservableObject {
         if hidden { ids.insert(tool.id) } else { ids.remove(tool.id) }
         hiddenTools = ids.sorted().joined(separator: ",")
         if hidden { limitsStore.forget(tool) } else { refreshLimits(minAge: 60) { $0 == tool } }
+        if timer != nil { accounts.refresh(hidden: ids) }
         updateLimits()
         scan(hidden ? [] : [tool])
     }
@@ -134,11 +146,11 @@ final class UsageStore: ObservableObject {
         }
         isReading = true
         if only == nil { lastFullScan = Date() }
-        let scanner = scanner, before = summary.basis
+        let scanner = scanner, before = summary.basis, accounts = accounts.readings(hidden: hidden)
         Task.detached(priority: .utility) {
             let now = Date()
             scanner.read(wanted, since: now.addingTimeInterval(-Self.horizon))
-            let basis = UsageSummary.Basis(version: scanner.version, hidden: hidden, day: Calendar.current.startOfDay(for: now))
+            let basis = UsageSummary.Basis(version: scanner.version, hidden: hidden, day: Calendar.current.startOfDay(for: now), accounts: accounts)
             let new = basis == before ? nil : UsageSummary(scanner.entries, basis, now: now)
             await self.take(new)
         }
@@ -153,6 +165,8 @@ final class UsageStore: ObservableObject {
             if new.worked != worked { worked = new.worked }
         }
         if !hasReadLogs { hasReadLogs = true }
+        let problems = accounts.problems(hidden: hiddenIds)
+        if problems != self.problems { self.problems = problems }
         updateLimits()
         if let next = scanAgain {
             scanAgain = nil
@@ -184,9 +198,10 @@ final class UsageStore: ObservableObject {
     }
 
     private func updateTools() {
-        let used = Set(summary.tools.map(\.tool)).union(limitsStore.tools.map(\.tool))
-        let logged: [AITool] = UsageLogs.all.map(\.tool), limited: [AITool] = LimitsClients.all.map(\.tool)
-        let known = logged + limited.filter { !logged.contains($0) }
+        let used = Set(summary.tools.map(\.tool)).union(limitsStore.tools.map(\.tool)).union(summary.toolsBeyond)
+        var known: [AITool] = UsageLogs.all.map(\.tool)
+        let limited: [AITool] = LimitsClients.all.map(\.tool), others = AITool.all + summary.toolsBeyond.sorted { $0.id < $1.id }
+        for tool in limited + others where !known.contains(where: { $0.id == tool.id }) { known.append(tool) }
         let now = known.filter { used.contains($0) || isHidden($0) }
         if now != tools { tools = now }
     }
@@ -201,6 +216,9 @@ final class UsageStore: ObservableObject {
               !limit.isForOneModel, limit.tool != .gemini else { return nil }      // whose limits are all for one model
         return usage(of: limit.tool)?.since(start)
     }
+
+    /// Whether the tool's limits also count what no log here has.
+    func isUsedElsewhere(_ tool: AITool) -> Bool { summary.toolsBeyond.contains(tool) }
 
     /// The limits for the menu bar.
     var menuBarLimits: [UsageLimit] { Self.menuBarLimits(limits, busy: agents.busyTools, used: summary.tools.map(\.tool)) }

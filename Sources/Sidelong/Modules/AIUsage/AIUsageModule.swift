@@ -1,8 +1,8 @@
 import SwiftUI
 import Combine
 
-/// Token usage and plan limits of the AI coding tools on this Mac: usage from their own logs (`UsageLogs`), limits from
-/// each one's service (`LimitsClients`).
+/// Token usage and plan limits of the AI coding tools: usage from their own logs on this Mac (`UsageLogs`) and from the services that
+/// count what's used elsewhere (`UsageAccounts`), limits from each one's service (`LimitsClients`).
 @MainActor
 final class AIUsageModule: MonitorModule {
     let id = "usage"

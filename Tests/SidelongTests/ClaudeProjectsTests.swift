@@ -6,16 +6,17 @@ final class ClaudeProjectsTests: XCTestCase {
     private let project = ClaudeProjectsClient.Project(id: "chan_1", name: "Garden", lastActivity: nil)
 
     func testProjects() {
-        let projects = ClaudeProjectsClient.projects(json(#"""
+        let projects = ClaudeProjectsService.projects(json(#"""
             {"data":[{"id":"chan_1","name":"Garden","archived_at":null,"last_activity_at":"2026-01-02T09:00:00Z","membership":{"role":"owner"}},
                      {"id":"chan_2","name":"Kitchen","last_activity_at":"2026-01-02T10:00:00Z","membership":{"role":"owner"}},
                      {"id":"chan_3","name":"Archived","archived_at":"2026-01-01T00:00:00Z","membership":{"role":"owner"}},
                      {"id":"chan_4","name":"Someone else's","membership":null},
                      {"id":"../chan_5","name":"Not an id","membership":{"role":"owner"}}]}
             """#))
-        XCTAssertEqual(projects?.map(\.name), ["Kitchen", "Garden"])
+        XCTAssertEqual(projects?.filter { !$0.isArchived }.map(\.name), ["Kitchen", "Garden"])
+        XCTAssertEqual(projects?.filter(\.isArchived).map(\.name), ["Archived"])
         XCTAssertEqual(projects?.first?.lastActivity, utc("2026-01-02T10:00:00Z"))
-        XCTAssertNil(ClaudeProjectsClient.projects(json(#"{"error":"changed"}"#)))
+        XCTAssertNil(ClaudeProjectsService.projects(json(#"{"error":"changed"}"#)))
     }
 
     func testThreadStates() {
@@ -70,8 +71,8 @@ final class ClaudeProjectsTests: XCTestCase {
     }
 
     func testIcons() {
-        XCTAssertEqual(["🌊", "🗺️", "👩‍🌾", "1", "leaf", "", "é"].map(ClaudeProjectsClient.emoji), ["🌊", "🗺️", "👩‍🌾", nil, nil, nil, nil])
-        let projects = ClaudeProjectsClient.projects(json(#"{"data":[{"id":"a","name":"Garden","icon":"🌱","membership":{}},{"id":"b","name":"Kitchen","icon":"pot","membership":{}}]}"#))
+        XCTAssertEqual(["🌊", "🗺️", "👩‍🌾", "1", "leaf", "", "é"].map(ClaudeProjectsService.emoji), ["🌊", "🗺️", "👩‍🌾", nil, nil, nil, nil])
+        let projects = ClaudeProjectsService.projects(json(#"{"data":[{"id":"a","name":"Garden","icon":"🌱","membership":{}},{"id":"b","name":"Kitchen","icon":"pot","membership":{}}]}"#))
         XCTAssertEqual(projects?.map(\.emoji), ["🌱", nil])
         XCTAssertEqual(ClaudeProjectsClient.threads(json(#"{"sections":[{"status":"idle","data":[{"id":"t"}]}]}"#), of: projects![0])?.first?.emoji, "🌱")
     }
