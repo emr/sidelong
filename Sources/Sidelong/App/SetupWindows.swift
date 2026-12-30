@@ -120,6 +120,7 @@ final class SetupWindows: NSObject, NSWindowDelegate {
         case .settings:
             place.close()
             if hasOpenedPanel, !panel.isPinned { panel.close() }
+            hasOpenedPanel = false      // pinned, it's the user's
         case .introduction: introductionEnded()
         }
     }
