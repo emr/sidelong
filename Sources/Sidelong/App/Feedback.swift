@@ -18,17 +18,9 @@ enum Feedback: String, CaseIterable {
     static func details(version: String, isRelease: Bool, macOS: OperatingSystemVersion, hasPanel: Bool, modules: [String]) -> String {
         let system = "macOS \(macOS.majorVersion).\(macOS.minorVersion)" + (macOS.patchVersion > 0 ? ".\(macOS.patchVersion)" : "")
         return ["Sidelong \(version)" + (isRelease ? "" : ", built from source"),
-                "\(system), \(processor)",
+                "\(system), \(ProcessInfo.isIntelMac ? "Intel processor" : "Apple silicon")",
                 "Side panel \(hasPanel ? "on" : "off")",
                 "Modules: \(modules.isEmpty ? "none" : modules.joined(separator: ", "))"].joined(separator: "\n")
-    }
-
-    private static var processor: String {
-        #if arch(arm64)
-        return "Apple silicon"
-        #else
-        return "Intel processor"
-        #endif
     }
 }
 

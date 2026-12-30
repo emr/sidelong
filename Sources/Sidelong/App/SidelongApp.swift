@@ -40,10 +40,6 @@ struct SidelongApp: App {
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") { windows.showSettings() }.keyboardShortcut(",")
             }
-            // In place of a help book, which Sidelong doesn't have.
-            CommandGroup(replacing: .help) {
-                Button("Send Feedback…") { windows.showSettings(SettingsPage.feedback) }
-            }
             CommandGroup(after: .toolbar) {
                 Button("Refresh") { modules.refreshAll(.user) }.keyboardShortcut("r")
                 Button("Zoom In") { uiScale = min(UIScale.max, (uiScale + UIScale.step).rounded(toPlaces: 2)) }

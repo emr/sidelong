@@ -150,7 +150,7 @@ enum DDC {
         if let known = known.withLock({ $0 }) { return known }
         func look() -> [Screen] {
             let all = ScreenInfo.all().filter { !$0.isBuiltIn }.compactMap { s in
-                (IntelDDC.isIntelMac ? "" : AppleDDC.location(of: s.id)).map {
+                (ProcessInfo.isIntelMac ? "" : AppleDDC.location(of: s.id)).map {
                     Screen(id: s.id, name: s.name, key: s.key, identity: s.identity, location: $0)
                 }
             }
@@ -163,7 +163,7 @@ enum DDC {
     private static func link(to monitor: String) throws -> DDCLink {
         // The user wrote this one.
         let loosely = SharedMonitor.isConfigured && monitor == SharedMonitor.name, all = screens()
-        if IntelDDC.isIntelMac {
+        if ProcessInfo.isIntelMac {
             let screen = find(monitor, in: all) ?? (loosely ? findLoosely(monitor, in: all) : nil)
             if let screen, let link = IntelDDC.Link(display: screen.id) { return link }
         } else if let port = AppleDDC.port(to: monitor, among: all, loosely: loosely) {
