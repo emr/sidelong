@@ -9,7 +9,16 @@ import SQLite3
 final class FakeHome {
     let url = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("sidelong-\(UUID().uuidString)")
 
-    init() throws { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
+    /// XCTest keeps every test, and with it the test's home folder, until the process ends. So that's when they're deleted.
+    private static var all: [URL] = {
+        atexit { for url in FakeHome.all { try? FileManager.default.removeItem(at: url) } }
+        return []
+    }()
+
+    init() throws {
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        Self.all.append(url)
+    }
     deinit { try? FileManager.default.removeItem(at: url) }
 
     func folder(_ path: String) -> URL { url.appendingPathComponent(path) }

@@ -101,6 +101,7 @@ if [[ -z "$(changes)" ]]; then clean=yes; fi
 not_app='^(docs|changes|companions|examples|scripts/(mockup|screenshots)|\.github/workflows)/|^[^/]*\.md$'
 
 names=() pids=() keys=()
+trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
 start() { # <part> <the version of its tools> <its files, as arguments of grep>...
   local name=$1 tools=$2 key
   shift 2
@@ -139,7 +140,12 @@ for i in ${pids[@]+"${!pids[@]}"}; do
   else
     failed=yes
     echo "✗ $name. The whole output is in $PWD/$log"
-    { grep -E 'error:|Fatal error|unexpected signal|^--- FAIL|^FAIL' "$log" || tail -40 "$log"; } | sort -u | head -60
+    # Of a long output only the errors.
+    if [[ $(wc -l < "$log") -gt 40 ]]; then
+      { grep -E 'error:|Fatal error|unexpected signal|^ *--- FAIL|^FAIL' "$log" || tail -40 "$log"; } | awk '!seen[$0]++' | head -60
+    else
+      cat "$log"
+    fi
   fi
 done
 if [[ -n "$failed" ]]; then echo "Checks failed for $(git rev-parse --short HEAD)."; exit 1; fi

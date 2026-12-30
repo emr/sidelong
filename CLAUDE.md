@@ -15,8 +15,9 @@ Never commit an unedited one.
 - `./build.sh`: release build, then wraps it into `build/Sidelong.app` and signs it (see below).
 - `UNIVERSAL=1 ./build.sh`: for Apple silicon and Intel, as releases are. Without it, only for the Mac you build on.
 - `./build.sh --install`: also replaces `~/Applications/Sidelong.app` and launches it, or the one in `/Applications` if it's there.
-- `scripts/check.sh`: every check a branch must pass (tests, build, companion scripts). It needs a Mac, and there is no CI
-  build on GitHub.
+- `scripts/check.sh`: every check a branch must pass (tests, also with optimization, the app, the agent, scripts, personal data).
+  It needs a Mac, and there is no CI build on GitHub. It skips what passed before with the same files. `--quick` is for
+  unfinished work.
 - `swift build` alone only checks that it compiles; the app needs the bundle (Info.plist, LSUIElement).
 - Signed ad-hoc by default. Set `SIGN_IDENTITY` in `build.local.env` (not in git) to a certificate of your own, so
   Input Monitoring survives rebuilds. Releases are signed with the owner's Developer ID and notarized by Apple.
@@ -25,18 +26,26 @@ Never commit an unedited one.
 
 No GitHub pull requests. Each change gets its own branch:
 
-1. Merge `main` into the branch and push it.
-2. Someone who didn't write the change reviews it, also for personal data. A fresh agent will do.
-3. Fix what the review finds. If `main` has moved, merge it in again. Then run `scripts/check.sh` on a Mac on the branch's
-   latest commit.
-4. Squash the branch into one commit on `main`, with the repository's owner as its author (`git commit --author`, as in the
-   merges already on `main`; their name there is fine, unlike in the code). If `main` moved after the check, go back to
-   step 3. Never force-push `main`.
+1. Push it. Merge `main` in only if they conflict: the check does that by itself. What users will notice gets a file of its own in
+   `changes/`, such as `changes/swipes.md`, written like the entries of `CHANGELOG.md`, which only a new version changes.
+2. Someone who didn't write the change reviews it, also for personal data. A fresh agent will do. Fix what the review finds.
+3. Check it on a Mac, as it would be in `main`. This needs no other copy of the repository and leaves nothing to clean up:
+
+   ```sh
+   cd ~/Library/Caches/sidelong-check/repo && git fetch -q origin main && bash <(git show origin/main:scripts/check-branch.sh) <branch>
+   ```
+
+   On a new Mac, first `git clone https://github.com/emr/sidelong.git ~/Library/Caches/sidelong-check/repo`. With `--quick`
+   before the branch it only runs the tests, to see early whether something written elsewhere compiles.
+4. `scripts/merge.sh <branch> <files> <message file>`, on any computer, as the check's last line says. It squashes the branch into
+   one commit on `main`, with the repository's owner as its author (their name there is fine, unlike in the code). If `main` or
+   the branch has moved since the check, it refuses: go back to step 3, which then only runs what's affected. Never force-push
+   `main`.
 
 ## Releases
 
-Every new version follows docs/releasing.md: bump `VERSION`, add its section to `CHANGELOG.md`, get it into `main`, then
-push the tag `vX.Y.Z`. `.github/workflows/release.yml` builds and publishes it. Never upload a build by hand.
+Every new version follows docs/releasing.md: `scripts/new-version.sh X.Y.Z`, get it into `main`, then push the tag `vX.Y.Z`.
+`.github/workflows/release.yml` builds and publishes it. Never upload a build by hand.
 
 ## Layout
 

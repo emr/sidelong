@@ -2,9 +2,9 @@
 
 Every version goes through these steps. Versions are `major.minor.patch`: patch for fixes, minor for new features, major when users have to change their setup.
 
-1. On a branch, set the new number in `VERSION`, and rename `## Unreleased` in `CHANGELOG.md` to `## X.Y.Z`, or add that section if there's no unreleased one.
-2. If the dashboard looks different, run the **Screenshots** workflow on that branch. It redraws the README images from made-up data: the dashboard, and the desk picture with that dashboard on it (`scripts/mockup`).
-3. Get the branch into `main`, including the commit that the Screenshots workflow added. "Getting a change into main" in [CLAUDE.md](../CLAUDE.md) has the steps: a review, also for personal data, and `scripts/check.sh` on a Mac.
+1. On a branch, run `scripts/new-version.sh X.Y.Z`. It writes `VERSION` and moves what's in `changes/` to a new section of `CHANGELOG.md`. That section becomes the release notes, so read it as a user would: order it, and merge what belongs together.
+2. Run the **Screenshots** workflow on that branch, also if nothing looks different, because no other check opens the finished app. It redraws the README images from made-up data: the dashboard, and the desk picture with that dashboard on it (`scripts/mockup`). It fails when a card is missing in them. It uses an Intel Mac, because GitHub often has no other one free.
+3. Get the branch into `main`, including the commit that the Screenshots workflow added. "Getting a change into main" in [CLAUDE.md](../CLAUDE.md) has the steps: a review, also for personal data, a check on a Mac, and `scripts/merge.sh`.
 4. Tag that commit:
 
    ```sh
@@ -12,7 +12,7 @@ Every version goes through these steps. Versions are `major.minor.patch`: patch 
    git tag "v$(cat VERSION)" && git push origin "v$(cat VERSION)"
    ```
 
-Then approve the run: GitHub sends you a mail, or open it under Actions. The **Release** workflow checks that the tag, `VERSION` and `CHANGELOG.md` agree, builds the app (for Apple silicon and Intel) and the agent for other computers, signs the app with a Developer ID certificate, has Apple notarize it, signs it as an update, and publishes both with checksums on the Releases page. If it fails, nothing is published: fix the cause, then delete the tag and push it again. If only GitHub or Apple had a bad moment, run the failed job again instead.
+Then approve the run: GitHub sends you a mail, or open it under Actions. The **Release** workflow checks that the tag, `VERSION` and `CHANGELOG.md` agree and that the commit is in `main`, runs the tests with the compiler that builds the release, builds the app (for Apple silicon and Intel) and the agent for other computers, signs the app with a Developer ID certificate, has Apple notarize it, signs it as an update, and publishes both with checksums on the Releases page. Then it downloads them as users do and checks that installed copies are offered the version. If it fails before "Publish", nothing is published: fix the cause, then delete the tag and push it again. If only GitHub or Apple had a bad moment, run the failed job again instead.
 
 ## Signing with an Apple Developer account
 

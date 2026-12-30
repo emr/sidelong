@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        # Of 79 jobs for macos-26, which is Apple silicon, 38 never got a Mac. All 130 for an Intel one did, most within seconds.
+        # GitHub often has no Apple silicon Mac free: half of the jobs for macos-26 never got one. An Intel one comes within seconds.
         description: The kind of Mac
         type: choice
         options: [macos-26-intel, macos-26]
@@ -16,7 +16,7 @@ permissions:
 
 # A newer run on a branch replaces the one before.
 concurrency:
-  group: try-2-${{ github.ref }}
+  group: screenshots-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
