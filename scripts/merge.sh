@@ -3,23 +3,28 @@
 # the branch has moved since, it stops: check again, which only runs what those changes touch. Runs on any computer that may push.
 # Usage: scripts/merge.sh <branch> <the files, as check-branch.sh names them> <file with the commit message>
 set -euo pipefail
+branch=${1:?Which branch?} checked=${2:?Which files were checked?} message=$(cat "${3:?Which file has the commit message?}")
 cd "$(dirname "$0")/.."
-branch=${1:?Which branch?} checked=${2:?Which files were checked?} message=${3:?Which file has the commit message?}
 if [[ ${#checked} -lt 12 ]]; then echo "The files are named by at least 12 characters." >&2; exit 1; fi
-if [[ -z "$(head -1 "$message")" ]]; then echo "The first line of $message is empty." >&2; exit 1; fi
+if [[ -z "${message%%$'\n'*}" ]]; then echo "The first line of $3 is empty." >&2; exit 1; fi
 
+# Merging needs the history, which a copy in the cloud often doesn't have.
+if [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then git fetch -q --unshallow origin; fi
 git fetch -q origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/$branch:refs/remotes/origin/$branch"
-files=$(git merge-tree --write-tree origin/main "origin/$branch") || { echo "Doesn't merge with main by itself. Merge main into $branch." >&2; exit 1; }
+# From here on only these two, whatever another fetch does to the names.
+onto=$(git rev-parse origin/main) from=$(git rev-parse "origin/$branch")
+files=$(git merge-tree --write-tree "$onto" "$from") || { echo "Doesn't merge with main by itself. Merge main into $branch." >&2; exit 1; }
 if [[ "$files" != "$checked"* ]]; then
-  echo "Not what was checked: main is at $(git log -1 --format='%h, %s' origin/main), $branch at $(git log -1 --format='%h, %s' "origin/$branch"). Check again." >&2
+  echo "Not what was checked: main is at $(git log -1 --format='%h, %s' "$onto"), $branch at $(git log -1 --format='%h, %s' "$from"). Check again." >&2
   exit 1
 fi
-if [[ "$files" == "$(git rev-parse 'origin/main^{tree}')" ]]; then echo "$branch changes nothing in main." >&2; exit 1; fi
+if [[ "$files" == "$(git rev-parse "$onto^{tree}")" ]]; then echo "$branch changes nothing in main." >&2; exit 1; fi
 
-# main's commits have the repository's owner as their author, so it's the author of the last one.
+# The author is the repository's owner, as of main's first commit.
+first=$(git rev-list --max-parents=0 "$onto" | tail -1)
 export GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL
-GIT_AUTHOR_NAME=$(git log -1 --format=%an origin/main) GIT_AUTHOR_EMAIL=$(git log -1 --format=%ae origin/main)
-commit=$(git commit-tree "$files" -p origin/main -F "$message")
+GIT_AUTHOR_NAME=$(git log -1 --format=%an "$first") GIT_AUTHOR_EMAIL=$(git log -1 --format=%ae "$first")
+commit=$(git commit-tree "$files" -p "$onto" -F - <<< "$message")
 # Not forced, so GitHub refuses it if main has moved in this second.
-git push -q origin "$commit:refs/heads/main" || { echo "main has moved. Check again." >&2; exit 1; }
+git push -q origin "$commit:refs/heads/main" || { echo "Not pushed, for the reason above. If main has moved, check again." >&2; exit 1; }
 git --no-pager log -1 --format='In main: %h %s (%an)' "$commit"

@@ -2,8 +2,7 @@
 # Checks a branch on this Mac as it would be in main: its latest pushed commit, merged with the latest main. It works in a copy of
 # the repository of its own, ~/Library/Caches/sidelong-check/repo, which stays, so that the next check only builds what's new.
 # It installs and opens nothing and touches no other copy. One runs at a time, the next one waits.
-# Usage: scripts/check-branch.sh [--quick] <branch>, or, with main's version of this script and from anywhere:
-#   cd ~/Library/Caches/sidelong-check/repo && git fetch -q origin main && bash <(git show origin/main:scripts/check-branch.sh) <branch>
+# Usage: scripts/check-branch.sh [--quick] <branch>. CLAUDE.md has the line that runs main's version of it from that copy.
 set -euo pipefail
 
 main() {
@@ -13,7 +12,7 @@ main() {
   local branch=${1:?Which branch?} home=~/Library/Caches/sidelong-check
   mkdir -p "$home"
 
-  # The lock is the open file, so it's gone when this script is, however it ends.
+  # The lock is the open file, so it's gone when this script and check.sh are, however they end.
   exec 9>>"$home/lock"
   if ! lock -n; then
     echo "Waiting for the check of $(cat "$home/lock")."
@@ -23,20 +22,23 @@ main() {
 
   [[ -d "$home/repo" ]] || git clone -q https://github.com/emr/sidelong.git "$home/repo"
   cd "$home/repo"
-  git fetch -q origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/$branch:refs/remotes/origin/$branch"
-  local files commit
-  if ! files=$(git merge-tree --write-tree origin/main "origin/$branch"); then
+  # Another fetch must not take FETCH_HEAD from the line that runs this, nor move main in the middle of a check.
+  git fetch -q --no-write-fetch-head origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/$branch:refs/remotes/origin/$branch"
+  local onto from files commit
+  onto=$(git rev-parse origin/main) from=$(git rev-parse "origin/$branch")
+  if ! files=$(git merge-tree --write-tree "$onto" "$from"); then
     echo "$files" | tail -n +2
     echo "Doesn't merge with main by itself. Merge main into $branch and push it." >&2; exit 1
   fi
   export GIT_AUTHOR_NAME=check GIT_AUTHOR_EMAIL=check@example.com GIT_COMMITTER_NAME=check GIT_COMMITTER_EMAIL=check@example.com
-  commit=$(git commit-tree "$files" -p origin/main -p "origin/$branch" -m "$branch in main")
+  commit=$(git commit-tree "$files" -p "$onto" -p "$from" -m "$branch in main")
   git checkout -q --force --detach "$commit"
   git clean -fdq
-  echo "$branch at $(git rev-parse --short "origin/$branch"), with main at $(git rev-parse --short origin/main): $(git log -1 --format=%s "origin/$branch")"
+  echo "$branch at $(git log -1 --format='%h, %s' "$from")"
+  echo "with main at $(git log -1 --format='%h, %s' "$onto")"
 
   local start=$SECONDS
-  scripts/check.sh $quick 9>&-
+  CHECK_BASE=$onto scripts/check.sh $quick
   echo "Took $(((SECONDS - start) / 60))m $(((SECONDS - start) % 60))s."
   if [[ -z "$quick" ]]; then echo "To merge what was checked: scripts/merge.sh $branch ${files:0:12} <file with the commit message>"; fi
 }

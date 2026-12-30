@@ -1,7 +1,7 @@
 #!/bin/bash
 # Every check a change must pass before it goes into main. It runs on a Mac of yours, because GitHub's can take half an hour to
 # start, and installs and opens nothing. scripts/check-branch.sh runs it for a branch as it would be in main.
-#   scripts/check.sh           everything. What passed before with the same files and the same tools isn't run again
+#   scripts/check.sh           everything
 #   scripts/check.sh --quick   for unfinished work: without the tests with optimization and the app
 # Without a Mac it checks what doesn't need one. The whole output of each part is in build/check.
 set -euo pipefail
@@ -11,24 +11,32 @@ quick=
 if [[ "${1:-}" == --quick ]]; then quick=yes; fi
 mac=
 if [[ "$(uname)" == Darwin ]]; then mac=yes; fi
+# What the checks of all copies of the repository on this computer share.
+if [[ -n "$mac" ]]; then shared=~/Library/Caches/sidelong-check; else shared=~/.cache/sidelong-check; fi
 logs=build/check
 rm -rf "$logs"
-mkdir -p "$logs"
+mkdir -p "$logs" "$shared/passed"
+
+# What the files are compared with. Only check-branch.sh sets CHECK_BASE, in its own copy. Nobody works in that one, so there, and
+# only there, what passed is remembered by its files and its tools, and isn't run again with the same.
+base=${CHECK_BASE:-origin/main}
 
 # The parts. Each runs in a shell of its own that ends at the first error.
 
-# The tests share their settings on disk, so only one of the two runs at a time.
-alone() {
-  until mkdir "$logs/testing" 2>/dev/null; do sleep 0.2; done
+# Runs the tests, which take about a minute, and ends them after ten. They share their settings on disk, so only one runs at a time,
+# whichever copy of the repository it's in. The lock is an open file: it's gone when this shell is, however it ends.
+run_tests() {
+  exec 8>> "$shared/tests"
+  python3 -c 'import fcntl; fcntl.flock(8, fcntl.LOCK_EX)'
   local result=0
-  "$@" || result=$?
-  rmdir "$logs/testing"
+  perl -e 'alarm 600; exec @ARGV' swift test --skip-build "$@" 8>&- || result=$?
+  exec 8>&-
   return $result
 }
 
 tests() {
   swift build --build-tests
-  alone swift test --skip-build
+  run_tests
 }
 
 # Again as the app is built for users: the compiler's optimization has broken what worked without it. In a folder of its own,
@@ -36,7 +44,7 @@ tests() {
 optimized() {
   local how=(-c release -Xswiftc -enable-testing --scratch-path .build/optimized)
   swift build --build-tests "${how[@]}"
-  alone swift test --skip-build "${how[@]}"
+  run_tests "${how[@]}"
 }
 
 app() { SCRATCH=.build/app UNIVERSAL=1 ./build.sh; }
@@ -79,10 +87,11 @@ personal() {
     git grep -nIowE '([0-9]{1,3}\.){3}[0-9]{1,3}' -- . ':!*.sum' ':!*go.mod' |
       grep -vE ':(0\.0\.0\.0|127\.0\.0\.1|192\.0\.2\.[0-9]+|192\.168\.1\.(20|50))$'
     git grep -nIowiE '([0-9a-f]{2}:){5}[0-9a-f]{2}'
-    if [[ -n "$mac" ]] && git rev-parse -q --verify origin/main > /dev/null; then
+    if [[ -n "$mac" ]] && git rev-parse -q --verify "$base" > /dev/null; then
       # Only in new lines: somebody's name can be a word that was there before.
-      { id -un; id -F; scutil --get ComputerName; hostname -s; } | grep -vxE '.{0,3}|root|admin|runner' > "$logs/names"
-      git diff origin/main -- . | grep -E '^\+' | grep -nwFf "$logs/names"
+      { id -un; id -F; scutil --get ComputerName; hostname -s; } |
+        grep -vxiE '.{0,3}|root|admin|runner|(macbook|imac|mac)([ -](pro|air|mini|studio))?' > "$logs/names"
+      git diff "$base" -- . | grep -E '^\+' | grep -nwFf "$logs/names"
     fi
   } || true)
   if [[ -n "$found" ]]; then
@@ -90,27 +99,38 @@ personal() {
   fi
 }
 
-# What passed is remembered by its files and tools, for all copies of the repository on this computer.
-if [[ -n "$mac" ]]; then passed=~/Library/Caches/sidelong-check/passed; else passed=~/.cache/sidelong-check/passed; fi
-mkdir -p "$passed"
-commit=$(git rev-parse HEAD)
-changes() { git status --porcelain; }
-clean=
-if [[ -z "$(changes)" ]]; then clean=yes; fi
-# None of the app's build and tests reads these. Two tests do read files of agent/ and .github/ISSUE_TEMPLATE.
-not_app='^(docs|changes|companions|examples|scripts/(mockup|screenshots)|\.github/workflows)/|^[^/]*\.md$'
+# Everything the parts read, except files that git doesn't know yet.
+state() { git rev-parse HEAD; git status --porcelain; git diff HEAD | git hash-object --stdin; }
+before=$(state)
+what=$(git rev-parse --short HEAD)
+if [[ -n "$(git status --porcelain)" ]]; then what="$what plus uncommitted changes"; fi
 
 names=() pids=() keys=()
-trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
-start() { # <part> <the version of its tools> <its files, as arguments of grep>...
-  local name=$1 tools=$2 key
-  shift 2
-  key="$passed/$name-$({ echo "$tools"; git ls-tree -r HEAD | sed $'s/^\\([^\t]*\\)\t\\(.*\\)/\\2\t\\1/' | grep -E "$@"; } | git hash-object --stdin)"
-  if [[ -n "$clean" && -e "$key" ]]; then echo "✓ $name (passed before with the same files)"; return; fi
-  ( set -e; "$name" ) > "$logs/$name.log" 2>&1 &
+# Each part is a process group of its own, so that nothing goes on when the check is stopped.
+trap 'for pid in ${pids[@]+"${pids[@]}"}; do kill -- "-$pid" 2>/dev/null || true; done' EXIT
+trap 'exit 130' INT TERM HUP
+start() { # <part> [the version of its tools, and its files, as arguments of grep...]
+  local name=$1 key=
+  if [[ -n "${CHECK_BASE:-}" && $# -gt 1 ]]; then
+    key="$shared/passed/$name-$({ echo "$2"; git ls-tree -r HEAD | awk -F '\t' '{ print $2 "\t" $1 }' | grep -E "${@:3}"; } | git hash-object --stdin)"
+    if [[ -e "$key" ]]; then echo "✓ $name (passed before with the same files)"; return; fi
+  fi
+  set -m
+  ( set -e; "$name" ) > "$logs/$name.log" 2>&1 < /dev/null 9>&- &
+  set +m
   names+=("$name") pids+=($!) keys+=("$key")
 }
 
+# None of the app's build and tests reads these. Two tests do read files of agent/ and .github/ISSUE_TEMPLATE.
+not_app=$'^(docs|changes|companions|examples|scripts/(mockup|screenshots)|\\.github/workflows)/|^[^/]*\\.md\t'
+left_out=
+if command -v go > /dev/null; then
+  start agent "$(go version)" '^(agent/|VERSION|scripts/check\.sh)'
+elif git diff --quiet "$base" -- agent; then
+  left_out=" But not the agent: Go isn't installed here. This branch doesn't change it."
+else
+  echo "This branch changes the agent. Install Go to check it: brew install go" >&2; exit 1
+fi
 if [[ -n "$mac" ]]; then
   swift=$(swift --version 2>/dev/null; sw_vers)
   start tests "$swift" -v "$not_app"
@@ -119,14 +139,8 @@ if [[ -n "$mac" ]]; then
     start app "$swift" -v "$not_app"
   fi
 fi
-if command -v go > /dev/null; then
-  start agent "$(go version)" '^(agent/|VERSION|scripts/check\.sh)'
-elif ! git diff --quiet origin/main -- agent; then
-  echo "This branch changes the agent. Install Go to check it: brew install go" >&2; exit 1
-fi
-# These two take a second, so they always run.
-start scripts "$(date)$RANDOM" ''
-start personal "$(date)$RANDOM" ''
+start scripts
+start personal
 
 failed=
 for i in ${pids[@]+"${!pids[@]}"}; do
@@ -136,25 +150,25 @@ for i in ${pids[@]+"${!pids[@]}"}; do
     echo "✓ $name${count:+ ($count)}"
     # Warnings in this repository's own files, which a build only tells when it compiles them.
     grep -E "^$PWD/(Sources|Tests)/.*warning:" "$log" | sort -u | sed "s|^$PWD/|  |" || true
-    if [[ -n "$clean" && -z "$(changes)" && "$(git rev-parse HEAD)" == "$commit" ]]; then touch "${keys[i]}"; fi
+    if [[ -n "${keys[i]}" && "$(state)" == "$before" ]]; then touch "${keys[i]}"; fi
   else
     failed=yes
     echo "✗ $name. The whole output is in $PWD/$log"
     # Of a long output only the errors.
     if [[ $(wc -l < "$log") -gt 40 ]]; then
-      { grep -E 'error:|Fatal error|unexpected signal|^ *--- FAIL|^FAIL' "$log" || tail -40 "$log"; } | awk '!seen[$0]++' | head -60
+      { grep -E 'error:|Fatal error|unexpected signal|^ *--- FAIL|^FAIL' "$log" || tail -40 "$log"; } | awk '!seen[$0]++ && ++n <= 60'
     else
       cat "$log"
     fi
   fi
 done
-if [[ -n "$failed" ]]; then echo "Checks failed for $(git rev-parse --short HEAD)."; exit 1; fi
+if [[ -n "$failed" ]]; then echo "Checks failed for $what."; exit 1; fi
+if [[ "$(state)" != "$before" ]]; then echo "The files changed during the check, so it says nothing about them. Run it again."; exit 1; fi
 
-what="$(git rev-parse --short HEAD)$([[ -n "$clean" ]] || echo " plus uncommitted changes")"
 if [[ -z "$mac" ]]; then
-  echo "Passed for $what, but the app wasn't built or tested: that needs a Mac."
+  echo "Passed for $what, but the app wasn't built or tested: that needs a Mac.$left_out"
 elif [[ -n "$quick" ]]; then
-  echo "Quick checks passed for $what. Before it goes into main it needs all of them."
+  echo "Quick checks passed for $what. Before it goes into main it needs all of them.$left_out"
 else
-  echo "All checks passed for $what"
+  echo "All checks passed for $what.$left_out"
 fi

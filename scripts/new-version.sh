@@ -10,6 +10,7 @@ old=$(cat VERSION)
 if [[ "$(printf '%s\n' "$old" "$version" | sort -V | tail -1)" == "$old" ]]; then echo "$version isn't higher than $old." >&2; exit 1; fi
 notes=(changes/*.md)
 [[ -e "${notes[0]}" ]] || { echo "changes/ is empty: nothing to release." >&2; exit 1; }
+if grep -q '^## Unreleased' CHANGELOG.md; then echo "Move what's under Unreleased in CHANGELOG.md to files in changes/ first." >&2; exit 1; fi
 
 echo "$version" > VERSION
 new=$(mktemp)

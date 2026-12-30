@@ -67,6 +67,7 @@ final class HTMLFormTests: XCTestCase {
         for part in ["<p>Which map", "<label>The river", "<p>a < b</p>", "<a href=\"", "<", "<!--", "&amp", "<select><option>", "<p a='", "<input type=radio name=a id=b>", "<label for=b>"] {
             _ = HTMLForm(String(repeating: part, count: 5000))
         }
-        XCTAssertLessThan(Date().timeIntervalSince(started), 10)
+        // An old Mac of GitHub's takes ten seconds.
+        XCTAssertLessThan(Date().timeIntervalSince(started), 60)
     }
 }

@@ -24,6 +24,10 @@ jobs:
     runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     timeout-minutes: 45
     steps:
+      - name: Check that this isn't main
+        if: github.ref == 'refs/heads/main'
+        run: |
+          echo "::error::This commits its pictures, and nothing goes into main without a review. Choose a branch."; exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: scripts/screenshots/run.sh
       - name: Put the screenshot on the desk picture
