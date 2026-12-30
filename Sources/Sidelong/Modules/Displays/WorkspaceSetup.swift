@@ -20,7 +20,7 @@ struct WorkspaceSettings: View {
             Section {
                 VStack(spacing: 18) {
                     DeskDemo()
-                    Text("Your monitor, keyboard and mouse go to another computer together.").foregroundStyle(Theme.secondary)
+                    Text("Your monitor, keyboard and mouse go to another computer together.").foregroundStyle(Theme.secondary).multilineTextAlignment(.center)
                     PillButton("Find My Computers", isMain: true) { module.setUpWorkspace(true) }
                 }
                 .frame(maxWidth: .infinity).padding(.vertical, 14)
