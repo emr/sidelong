@@ -24,13 +24,14 @@ final class SettingsPlace: ObservableObject {
 }
 
 extension SettingsPage {
-    static let general = "app.general"
+    static let general = "app.general", feedback = "app.feedback"
 
     /// The app's own, then the modules'.
     @MainActor static func all(_ modules: ModuleRegistry) -> [SettingsPage] { own + modules.settings }
     @MainActor static let own = [
         SettingsPage(id: general, title: "General", symbol: "gearshape") { AnyView(GeneralSettings()) },
         SettingsPage(id: "app.notifications", title: "Notifications", symbol: "bell") { AnyView(NotificationSettings()) },
+        SettingsPage(id: feedback, title: "Feedback", symbol: "bubble.left") { AnyView(FeedbackSettings()) },
     ]
 }
 

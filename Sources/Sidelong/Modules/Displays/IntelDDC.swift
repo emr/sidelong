@@ -6,13 +6,6 @@ import IOKit.i2c
 /// DDC/CI on a Mac with an Intel processor, where macOS itself lets an app talk to a monitor (IOI2CInterface.h). Blocking: call
 /// off the main actor.
 enum IntelDDC {
-    /// Also false for an Intel build that runs on an Apple chip with Rosetta.
-    static let isIntelMac: Bool = {
-        var isAppleChip: Int32 = 0
-        var size = MemoryLayout<Int32>.size
-        return sysctlbyname("hw.optional.arm64", &isAppleChip, &size, nil, 0) != 0 || isAppleChip == 0
-    }()
-
     struct Link: DDCLink {
         let display: CGDirectDisplayID
 

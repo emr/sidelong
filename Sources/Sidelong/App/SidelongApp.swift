@@ -23,7 +23,7 @@ struct SidelongApp: App {
             AnyView(SidePanelView(panel: panel).environmentObject(modules).environmentObject(panel).environment(\.showSettings) { windows.showSettings($0) })
         }
         self.windows = windows
-        statusItem = StatusItem(modules, panel) { windows.showSettings() }
+        statusItem = StatusItem(modules, panel) { windows.showSettings($0) }
         URLRouter.panel = panel
     }
 

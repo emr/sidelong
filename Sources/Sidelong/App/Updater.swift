@@ -29,7 +29,7 @@ final class Updater: NSObject, ObservableObject {
     }
 
     func start() {
-        guard sparkle == nil, Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") != nil else { return }
+        guard sparkle == nil, Bundle.main.isRelease else { return }
         let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: self, delegate: self)
         do { try updater.start() } catch { return NSLog("Updates are off: %@", error.localizedDescription) }
         objectWillChange.send()

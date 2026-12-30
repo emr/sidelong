@@ -58,4 +58,15 @@ extension Calendar {
 extension Bundle {
     /// The app's version, such as "1.2.3". Empty when only the program runs, without the app around it.
     var version: String { object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }
+    /// Whether it's a build of the Releases page. Only those look for updates.
+    var isRelease: Bool { object(forInfoDictionaryKey: "SUFeedURL") != nil }
+}
+
+extension ProcessInfo {
+    /// Also false for an Intel build that runs on an Apple chip with Rosetta.
+    static let isIntelMac: Bool = {
+        var isAppleChip: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        return sysctlbyname("hw.optional.arm64", &isAppleChip, &size, nil, 0) != 0 || isAppleChip == 0
+    }()
 }
