@@ -12,7 +12,17 @@ Every version goes through these steps. Versions are `major.minor.patch`: patch 
    git tag "v$(cat VERSION)" && git push origin "v$(cat VERSION)"
    ```
 
-Then approve the run: GitHub sends you a mail, or open it under Actions. The **Release** workflow checks that the tag, `VERSION` and `CHANGELOG.md` agree and that the commit is in `main`, runs the tests with the compiler that builds the release, builds the app (for Apple silicon and Intel) and the agent for other computers, signs the app with a Developer ID certificate, has Apple notarize it, signs it as an update, and publishes both with checksums on the Releases page. If this fails, nothing is published: fix the cause, then delete the tag and push it again. If only GitHub or Apple had a bad moment, run the failed job again instead.
+Then approve the run: GitHub sends you a mail, or open it under Actions. Or do it in a terminal where `gh` is signed in as the reviewer:
+
+```sh
+run=$(gh run list --workflow release.yml --branch "v$(cat VERSION)" --limit 1 --json databaseId --jq '.[0].databaseId')
+pending="repos/emr/sidelong/actions/runs/$run/pending_deployments"
+gh api "$pending" -F "environment_ids[]=$(gh api "$pending" --jq '.[0].environment.id')" -f state=approved -f comment="Approved by the owner"
+```
+
+If the owner has told an agent to publish this version, that is the approval: the agent then approves the run like this and doesn't wait for a second yes on GitHub. Without the owner's yes to this very version, it doesn't approve anything.
+
+The **Release** workflow checks that the tag, `VERSION` and `CHANGELOG.md` agree and that the commit is in `main`, runs the tests with the compiler that builds the release, builds the app (for Apple silicon and Intel) and the agent for other computers, signs the app with a Developer ID certificate, has Apple notarize it, signs it as an update, and publishes both with checksums on the Releases page. If this fails, nothing is published: fix the cause, then delete the tag and push it again. If only GitHub or Apple had a bad moment, run the failed job again instead.
 
 A second job, "published", then downloads the files as users do and checks them, and that installed copies are offered the version. If that one fails, the version is already out: leave the tag alone. Run that job again, and if it's right, publish a fixed version with a higher number.
 
