@@ -25,7 +25,6 @@ base=${CHECK_BASE:-origin/main}
 
 # Runs the tests, which take about a minute, and ends them after ten. They share their settings on disk, so only one runs at a time,
 # whichever copy of the repository it's in. The lock is an open file, which is closed when the tests are over, however they end.
-# swift test only ends the tests themselves when it's interrupted, not when it's terminated.
 run_tests() {
   exec 8>> "$shared/tests"
   python3 -c 'import fcntl; fcntl.flock(8, fcntl.LOCK_EX)'
@@ -33,7 +32,7 @@ run_tests() {
   perl -MPOSIX -e '
     my $tests = fork;
     if (!$tests) { setpgrp; POSIX::close($_) for 8, 9; exec @ARGV; exit 1 }
-    $SIG{TERM} = $SIG{ALRM} = sub {
+    $SIG{INT} = $SIG{TERM} = $SIG{ALRM} = sub {
       print "\nerror: the tests took too long\n" if shift eq "ALRM";
       kill INT => $tests; $SIG{ALRM} = sub { kill KILL => $tests }; alarm 30
     };
@@ -116,8 +115,9 @@ what=$(git rev-parse --short HEAD)
 if [[ -n "$(git status --porcelain)" ]]; then what="$what plus uncommitted changes"; fi
 
 names=() pids=() keys=()
-# Each part is a process group of its own, so that nothing goes on for long when the check is stopped.
-trap 'for pid in ${pids[@]+"${pids[@]}"}; do kill -- "-$pid" 2>/dev/null || true; done' EXIT
+# Each part is a process group of its own, so that nothing goes on when the check is stopped. Swift ends its compilers and its tests
+# only when it's interrupted, not when it's terminated.
+trap 'for pid in ${pids[@]+"${pids[@]}"}; do kill -INT -- "-$pid" 2>/dev/null || true; kill "$pid" 2>/dev/null || true; done' EXIT
 trap 'exit 130' INT TERM HUP
 start() { # <part> [the version of its tools, and its files, as arguments of grep...]
   local name=$1 key=
