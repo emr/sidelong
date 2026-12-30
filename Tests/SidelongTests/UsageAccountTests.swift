@@ -99,6 +99,45 @@ final class UsageAccountTests: XCTestCase {
         XCTAssertThrowsError(try CursorAccount().parse(json(#"{"error":"?"}"#), in: .gmt))
     }
 
+    /// An account with Cursor's new billing has its requests in another list.
+    func testCursorBilling() async throws {
+        let start = utc("2026-02-01T00:00:00Z"), now = utc("2026-03-10T15:00:00Z"), days = [used("2026-02-20", 4321, .cursor, model: "composer-2", project: nil),
+                                                                                         used("2026-03-10", 7, .cursor, model: nil, project: nil)]
+        let item = #"{"billingItemId":"1","product":"cursor","chargeCategory":"usage","eventTime":"2026-02-20T10:00:00.000Z","displayExtras":{"model":"composer-2"},"#
+            + #""usage":{"prompt-text-tokens":"1","completion-text-tokens":20,"cached-prompt-text-tokens":300,"cache-write-text-tokens":"4000"}}"#
+        var asked: [String] = []
+        let billed = try await CursorAccount().read(since: start, now: now, in: .gmt) { url, body in
+            XCTAssertNil(body, "the old list isn't needed")
+            let query = Dictionary(uniqueKeysWithValues: URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!.map { ($0.name, $0.value!) })
+            asked.append("\(query["startTime"]!) \(query["endTime"]!) \(query["cursor"] ?? "")")
+            let page = switch asked.count {
+            case 1: #"{"data":[\#(item)],"pagination":{"hasMore":true,"nextCursor":"more"}}"#
+            case 2: #"{"data":[{"billingItemId":"2","product":"cursor","chargeCategory":"subscription","eventTime":"2026-02-21T10:00:00.000Z"},"#
+                + #"{"billingItemId":"3","product":"other","eventTime":"2026-02-21T10:00:00.000Z","usage":{"prompt-text-tokens":5}}],"pagination":{"hasMore":false,"nextCursor":"no"}}"#
+            default: #"{"data":[\#(item),{"eventTime":"2026-03-10T10:00:00.000Z","usage":{"completion-text-tokens":7}}]}"#
+            }
+            return .init(status: 200, json: json(page), retryAfter: nil)
+        }
+        XCTAssertEqual(billed.days, days, "each once, and only Cursor's tokens")
+        XCTAssertEqual(asked, ["2026-02-01T00:00:00Z 2026-03-03T00:00:00Z ", "2026-02-01T00:00:00Z 2026-03-03T00:00:00Z more", "2026-03-03T00:00:00Z 2026-03-10T15:00:00Z "],
+                       "a month at once, page by page")
+
+        // The others don't have the new list, or it's empty.
+        for (status, answer) in [(404, "{}"), (400, #"{"error":"missing_team_id"}"#), (200, #"{"data":[]}"#)] {
+            let old = try await CursorAccount().read(since: start, now: now, in: .gmt) { _, body in
+                guard body != nil else { return .init(status: status, json: json(answer), retryAfter: nil) }
+                return .init(status: 200, json: json(#"{"totalUsageEventsCount":1,"usageEventsDisplay":[{"timestamp":"1773154800000","tokenUsage":{"outputTokens":7}}]}"#), retryAfter: nil)
+            }
+            XCTAssertEqual(old.days, [days[1]])
+        }
+        for (status, answer, expected) in [(503, "{}", LimitsError.http(503)), (429, "{}", .rateLimited(retryAfter: nil)), (200, #"{"items":[]}"#, .badResponse)] {
+            do {
+                _ = try await CursorAccount().read(since: start, now: now, in: .gmt) { _, _ in .init(status: status, json: json(answer), retryAfter: nil) }
+                XCTFail("it has to say that something's missing")
+            } catch { XCTAssertEqual(error as? LimitsError, expected) }
+        }
+    }
+
     // MARK: Claude Projects
 
     private typealias Span = ClaudeProjectsAccount.Span
