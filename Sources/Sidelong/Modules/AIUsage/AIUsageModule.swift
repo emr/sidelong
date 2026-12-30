@@ -30,7 +30,13 @@ final class AIUsageModule: MonitorModule {
     }
 
     var isLoading: Bool { !store.hasReadLimits || !store.hasReadLogs }
-    func makeSettings() -> AnyView? { AnyView(AIUsageSettings(store: store)) }
+    var settings: [SettingsPage] { [SettingsPage(id: id, title: title, symbol: symbol) { [store] in AnyView(AIUsageSettings(store: store)) }] }
+
+    var introduction: IntroStep? {
+        let text = !store.hasReadLogs ? "Looking for them…" : store.tools.isEmpty ? "None yet. Sidelong shows a tool once you've used it."
+            : "Sidelong found these by itself. Click one to leave it out."
+        return IntroStep(id: id, title: "Your AI tools", text: text) { [store] in AnyView(ToolChips(store: store)) }
+    }
 
     /// No tool tells about its limits outside its own window.
     var alerts: [ModuleAlert] {
@@ -68,10 +74,60 @@ private struct AIUsageSettings: View {
     @ObservedObject var store: UsageStore
 
     var body: some View {
-        ForEach(store.tools) { tool in
-            let plan = store.limits.first { $0.tool == tool }?.plan
-            Toggle([tool.name, plan].compactMap { $0 }.joined(separator: " · "), isOn: Binding { !store.isHidden(tool) } set: { store.setHidden(!$0, tool) })
+        if store.tools.isEmpty {
+            Text("Sidelong shows a tool once you've used it.").foregroundStyle(Theme.secondary)
+        } else {
+            Section("Count These") {
+                ForEach(store.tools) { tool in
+                    Toggle(isOn: Binding { !store.isHidden(tool) } set: { store.setHidden(!$0, tool) }) {
+                        HStack(spacing: 8) {
+                            ToolLogo(tool: tool, size: 16).frame(width: 20).accessibilityHidden(true)
+                            Text(tool.name)
+                            if let plan = store.limits.first(where: { $0.tool == tool })?.plan { Text(plan).foregroundStyle(Theme.secondary) }
+                        }
+                    }
+                }
+            }
         }
+    }
+}
+
+/// The same choice in the introduction.
+private struct ToolChips: View {
+    @ObservedObject var store: UsageStore
+
+    var body: some View {
+        if !store.hasReadLogs {
+            ProgressView().controlSize(.large)
+        } else if store.tools.isEmpty {
+            Image(systemName: "sparkles").font(.system(size: 72)).foregroundStyle(Theme.data).accessibilityHidden(true)
+        } else {
+            ViewThatFits(in: .vertical) {
+                chips
+                ScrollView { chips }
+            }
+        }
+    }
+
+    private var chips: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.fixed(230), spacing: 12), count: store.tools.count > 1 ? 2 : 1), spacing: 12) {
+            ForEach(store.tools) { chip($0) }
+        }
+    }
+
+    private func chip(_ tool: AITool) -> some View {
+        let isOn = !store.isHidden(tool), shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        return Button { store.setHidden(isOn, tool) } label: {
+            HStack(spacing: 10) {
+                ToolLogo(tool: tool, size: 22).accessibilityHidden(true)
+                Text(tool.name).font(.system(size: 15, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
+                Spacer(minLength: 4)
+                Image(systemName: isOn ? "checkmark.circle.fill" : "circle").font(.system(size: 18)).foregroundStyle(isOn ? Theme.data : Theme.secondary)
+            }
+            .opacity(isOn ? 1 : 0.6).padding(.horizontal, 14).frame(height: 52)
+            .background(shape.fill(Theme.surface)).overlay(shape.strokeBorder(isOn ? Theme.data : Theme.rule, lineWidth: isOn ? 1.5 : 1)).contentShape(shape)
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }
 

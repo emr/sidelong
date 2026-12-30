@@ -23,7 +23,7 @@ protocol MonitorModule: AnyObject {
     /// Stable identifier: persisted (enabled state) and used as the settings-key prefix.
     var id: String { get }
     var title: String { get }
-    /// SF Symbol name, for the settings.
+    /// SF Symbol name, for its switch in the settings.
     var symbol: String { get }
     /// Short status for the menu-bar title, e.g. "12% · 40%". Nil shows nothing.
     var menuBarText: String? { get }
@@ -47,10 +47,12 @@ protocol MonitorModule: AnyObject {
     var isLoading: Bool { get }
     /// What stays at the bottom of the screen, where it's easiest to reach, while the cards scroll.
     func makeDock() -> AnyView?
-    /// The user is in the middle of something that sends them to other windows. Meanwhile the side panel stays open.
-    var isInSetup: Bool { get }
-    /// The module's own settings, under its switch behind the settings button.
-    func makeSettings() -> AnyView?
+    /// Its pages in the settings window.
+    var settings: [SettingsPage] { get }
+    /// What a new user should see or choose, as a step of the introduction.
+    var introduction: IntroStep? { get }
+    /// Screens on which the user sees another computer now, so no window should open there.
+    var coveredScreens: Set<CGDirectDisplayID> { get }
     /// What the user should know right now, for notifications: usually what the cards in front are about.
     var alerts: [ModuleAlert] { get }
     /// Where alerts can come from at the moment.
@@ -83,8 +85,9 @@ extension MonitorModule {
     var work: WorkLog { WorkLog() }
     var isLoading: Bool { false }
     func makeDock() -> AnyView? { nil }
-    var isInSetup: Bool { cards.contains { $0.rank == .setup } }
-    func makeSettings() -> AnyView? { nil }
+    var settings: [SettingsPage] { [] }
+    var introduction: IntroStep? { nil }
+    var coveredScreens: Set<CGDirectDisplayID> { [] }
     var alerts: [ModuleAlert] { [] }
     var alertSources: [ModuleAlert.Source] { [] }
     func openAlert(_ ids: Set<String>) async -> Bool { false }

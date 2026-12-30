@@ -5,6 +5,7 @@ struct WorkspaceButtons: View {
     @ObservedObject var workspace: WorkspaceSwitcher
     @ObservedObject var store: WorkspaceStore
     @ObservedObject var agents: AgentStore
+    @Environment(\.showSettings) private var showSettings
 
     var body: some View {
         let computers = workspace.computers
@@ -21,7 +22,7 @@ struct WorkspaceButtons: View {
                     }
                 }
                 // It may tell another code than the one that switches it. The setup asks for its input.
-                if workspace.failed?.wasThere ?? false, !store.isSettingUp { PillButton("Choose Its Input") { store.beginSetup(looks: false) } }
+                if workspace.failed?.wasThere ?? false, !store.isSettingUp { PillButton("Choose Its Input") { showSettings(DisplaysModule.workspacePage) } }
                 if workspace.needsPermission, !store.isSettingUp { InputMonitoringProblem(text: "Needs Input Monitoring for your keyboards and mice.") }
                 ForEach(workspace.leftBehind) { d in
                     HStack(spacing: 8) {

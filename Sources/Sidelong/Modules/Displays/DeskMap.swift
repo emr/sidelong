@@ -4,11 +4,19 @@ import SwiftUI
 /// connected to. Blue is where the workspace is. Dashed is what Sidelong can't switch yet. Faded is what isn't connected now, or
 /// a monitor that the user leaves out. Tapping something opens its menu.
 struct DeskMap: View {
+    /// What the menus are about.
+    struct Menus {
+        let workspace: WorkspaceSwitcher, store: WorkspaceStore
+        /// The user wants to add the first other computer.
+        let add: () -> Void
+    }
+
     let desk: Desk
-    @ObservedObject var workspace: WorkspaceSwitcher
-    @ObservedObject var store: WorkspaceStore
-    /// The user wants to add the first other computer.
-    let add: () -> Void
+    /// None in an example.
+    var menus: Menus? = nil
+    /// A tap on a computer of an example goes there.
+    var go: (ComputerID) -> Void = { _ in }
+    @State private var width: CGFloat = 0
     @Namespace private var places
     @Environment(\.accessibilityReduceMotion) private var reducesMotion
 
@@ -35,8 +43,12 @@ struct DeskMap: View {
             }
             .fixedSize(horizontal: false, vertical: true)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .animation(reducesMotion ? nil : .smooth(duration: 0.4), value: desk)
     }
+
+    /// A computer has only room for the icons of its devices.
+    private var isNarrow: Bool { width > 0 && width / CGFloat(desk.computers.count) < 120 }
 
     /// Where the computers and monitors are, from left to right.
     private struct Columns {
@@ -56,13 +68,13 @@ struct DeskMap: View {
 
     private func monitor(_ m: Desk.Monitor) -> some View {
         let shown = desk.computers.first { $0.id == m.shows }, isOn = shown != nil
-        return Menu {
+        return menu { menus in
             // With one monitor, they're on its cables.
             if desk.monitors.count > 1 {
-                ForEach(m.cables.filter { $0.port != nil }, id: \.computer.raw) { c in Text("\(store.name(of: c.computer)): \(c.port ?? "")") }
+                ForEach(m.cables.filter { $0.port != nil }, id: \.computer.raw) { c in Text("\(menus.store.name(of: c.computer)): \(c.port ?? "")") }
             }
-            Toggle("Switch This Monitor", isOn: Binding(get: { !m.staysPut }, set: { workspace.setStaysPut(m.id, !$0) }))
-            if !m.staysPut { Button("Learn Its Inputs Again") { workspace.forgetInputs(m.id) } }
+            Toggle("Switch This Monitor", isOn: Binding(get: { !m.staysPut }, set: { menus.workspace.setStaysPut(m.id, !$0) }))
+            if !m.staysPut { Button("Learn Its Inputs Again") { menus.workspace.forgetInputs(m.id) } }
         } label: {
             VStack(spacing: 0) {
                 VStack(spacing: 6) {
@@ -71,13 +83,22 @@ struct DeskMap: View {
                 }
                 .padding(.horizontal, 8).frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(RoundedRectangle(cornerRadius: 8).fill(isOn ? Theme.dataTrack : Theme.background))
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(isOn ? Theme.data : Theme.surfaceRaised, lineWidth: 2))
-                UnevenRoundedRectangle(bottomLeadingRadius: 3, bottomTrailingRadius: 3).fill(isOn ? Theme.data : Theme.surfaceRaised)
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(isOn ? Theme.data : Theme.outline, lineWidth: 2))
+                UnevenRoundedRectangle(bottomLeadingRadius: 3, bottomTrailingRadius: 3).fill(isOn ? Theme.data : Theme.outline)
                     .frame(width: 36, height: 5)
             }
             .opacity(m.staysPut ? 0.5 : 1).contentShape(Rectangle())
         }
-        .deskMenu().accessibilityLabel(m.staysPut ? "\(m.name), not switched" : shown.map { "\(m.name) shows \($0.name)" } ?? m.name)
+        .accessibilityLabel(m.staysPut ? "\(m.name), not switched" : shown.map { "\(m.name) shows \($0.name)" } ?? m.name)
+    }
+
+    /// Something of the desk that opens a menu, unless it's in an example.
+    @ViewBuilder private func menu(@ViewBuilder _ items: (Menus) -> some View, @ViewBuilder label: () -> some View) -> some View {
+        if let menus {
+            Menu { items(menus) } label: { label() }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+        } else {
+            label()
+        }
     }
 
     private func cables(_ m: Desk.Monitor, _ index: Int, _ columns: Columns) -> some View {
@@ -121,21 +142,36 @@ struct DeskMap: View {
     // MARK: Computers
 
     @ViewBuilder private func computer(_ c: Desk.Computer) -> some View {
-        let isCurrent = desk.current == c.id, isNarrow = desk.computers.count > 3
+        let isCurrent = desk.current == c.id
         VStack(alignment: .leading, spacing: 6) {
-            if c.id == .mac { title(c, isNarrow: isNarrow) } else {
-                Menu { Button("Remove \(c.name)", role: .destructive) { store.remove(c.id) } } label: { title(c, isNarrow: isNarrow) }.deskMenu()
+            if c.id == .mac { title(c) } else {
+                menu { menus in Button("Remove \(c.name)", role: .destructive) { menus.store.remove(c.id) } } label: { title(c) }
             }
             ForEach(desk.devices.filter { $0.place == c.id }) { d in
-                device(d, isNarrow: isNarrow).matchedGeometryEffect(id: d.id, in: places)
+                device(d).matchedGeometryEffect(id: d.id, in: places)
             }
         }
         .padding(8).frame(maxWidth: .infinity, minHeight: 112, maxHeight: .infinity, alignment: .top)
         .background(RoundedRectangle(cornerRadius: 12).fill(isCurrent ? Theme.dataTrack : .clear))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(isCurrent ? Theme.data : Theme.surfaceRaised, lineWidth: 2))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(isCurrent ? Theme.data : Theme.outline, lineWidth: 2))
+        .modifier(Example(isOne: menus == nil, name: c.name, isCurrent: isCurrent) { go(c.id) })
     }
 
-    private func title(_ c: Desk.Computer, isNarrow: Bool) -> some View {
+    private struct Example: ViewModifier {
+        let isOne: Bool, name: String, isCurrent: Bool
+        let go: () -> Void
+
+        func body(content: Content) -> some View {
+            if isOne {
+                Button(action: go) { content.contentShape(RoundedRectangle(cornerRadius: 12)) }.buttonStyle(.plain)
+                    .accessibilityLabel(name).accessibilityAddTraits(isCurrent ? .isSelected : [])
+            } else {
+                content
+            }
+        }
+    }
+
+    private func title(_ c: Desk.Computer) -> some View {
         let name = Text(c.name).font(.system(size: isNarrow ? 13 : 14, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
@@ -151,7 +187,7 @@ struct DeskMap: View {
     }
 
     private var addTile: some View {
-        Button(action: add) {
+        Button { menus?.add() } label: {
             VStack(spacing: 6) {
                 Image(systemName: "plus").font(.system(size: 20))
                 Text("Another computer").font(.board).lineLimit(1).minimumScaleFactor(0.8)
@@ -165,17 +201,17 @@ struct DeskMap: View {
 
     // MARK: Keyboards and mice
 
-    private func device(_ d: Desk.Device, isNarrow: Bool) -> some View {
-        Menu {
+    private func device(_ d: Desk.Device) -> some View {
+        menu { menus in
             if isNarrow { Text(d.name) }
             if d.kind == .keyboard {
-                Toggle("Typing on It Switches", isOn: Binding(get: { d.keysCount }, set: { workspace.setKeysCount(d.id, $0) }))
+                Toggle("Typing on It Switches", isOn: Binding(get: { d.keysCount }, set: { menus.workspace.setKeysCount(d.id, $0) }))
             }
-            Button("Forget") { workspace.forget(d.id) }
+            Button("Forget") { menus.workspace.forget(d.id) }
         } label: {
             DeskChip(symbol: d.kind.symbol, name: isNarrow ? nil : d.name, isLearned: d.isLearned, color: Theme.control).opacity(d.isConnected ? 1 : 0.5)
         }
-        .deskMenu().accessibilityLabel(d.isConnected ? d.name : "\(d.name), not connected")
+        .accessibilityLabel(d.isConnected ? d.name : "\(d.name), not connected")
     }
 }
 
@@ -204,7 +240,7 @@ struct SwitchFlow: View {
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 Text(title).font(.boardSmall.weight(.semibold)).foregroundStyle(Theme.secondary).accessibilityAddTraits(.isHeader)
-                ForEach(items) { DeskChip(symbol: symbol($0.kind), name: $0.name, isLearned: $0.isLearned, color: Theme.rule) }
+                ForEach(items) { DeskChip(symbol: symbol($0.kind), name: $0.name, isLearned: $0.isLearned, color: Theme.control) }
             }
         }
     }
@@ -239,9 +275,4 @@ private struct DeskChip: View {
         .overlay { if !isLearned { RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.data, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])) } }
         .contentShape(Rectangle())
     }
-}
-
-private extension View {
-    /// A menu that looks like its label.
-    func deskMenu() -> some View { menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden) }
 }

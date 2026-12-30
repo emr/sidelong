@@ -40,6 +40,10 @@ enum Theme {
     static let selectedInk = Color.white
     /// The other buttons. See-through, because they also lie on glass.
     static let control = ink.opacity(0.08)
+    /// What's chosen in a picker, on a control.
+    static let chosen = color(light: 0xFFFFFF, dark: 0x363B44)
+    /// Around something in a picture, on any background.
+    static let outline = secondary.opacity(0.35)
     /// What a part of a card lies on, and one that's opened.
     static let tile = color(light: 0xFFFFFF, dark: 0xF3F4F6, opacity: (0.5, 0.06))
     static let openTile = color(light: 0xFFFFFF, dark: 0xF3F4F6, opacity: (1, 0.13))

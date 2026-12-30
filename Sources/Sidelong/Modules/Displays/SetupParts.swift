@@ -15,6 +15,7 @@ struct SetupQuestion<Answers: View>: View {
             Text(text).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) { answers }
         }
+        .padding(.vertical, 2)
     }
 }
 
@@ -59,26 +60,30 @@ struct SetupCard<Content: View>: View {
     }
 }
 
+/// A computer, with what can be done about it.
+struct SetupRow<Trailing: View>: View {
+    let os: String, name: String
+    @ViewBuilder let trailing: Trailing
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ComputerIcon(os: os, size: 14).foregroundStyle(Theme.secondary).frame(width: 20)
+            Text(name).lineLimit(1)
+            Spacer(minLength: 4)
+            trailing
+        }
+        .frame(minHeight: 34)
+    }
+}
+
 struct SetupTitle: View {
     var text = "Workspace"
-    var isBusy = false
 
     var body: some View {
         HStack(spacing: 9) {
             Image(systemName: "rectangle.connected.to.line.below").font(.system(size: 17)).foregroundStyle(Theme.data)
             Text(text).font(.system(size: 18, weight: .semibold)).lineLimit(1)
             Spacer(minLength: 4)
-            if isBusy { ProgressView().controlSize(.small).accessibilityLabel("Looking for computers") }
         }
-    }
-}
-
-/// At the bottom, like the buttons of every card.
-struct DoneButton: View {
-    let store: WorkspaceStore
-    var isMain = true
-
-    var body: some View {
-        Button("Done") { withAnimation(.snappy) { store.endSetup() } }.buttonStyle(CardButtonStyle(isMain: isMain)).opensOnFirstClick().padding(.top, 6)
     }
 }

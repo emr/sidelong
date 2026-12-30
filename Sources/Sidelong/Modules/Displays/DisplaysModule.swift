@@ -27,6 +27,8 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     /// The user hasn't said yet whether there are other computers.
     @Published private(set) var asksForComputers = !UserDefaults.standard.bool(forKey: "displays.askedForComputers")
     private var workspaceChanges: [AnyCancellable] = []
+    /// How many pages show the setup: the settings and the introduction can be open at the same time.
+    private var setupPages = 0
     private var timer: Timer?
 
     init(workspace store: WorkspaceStore, agents: AgentStore) {
@@ -48,26 +50,54 @@ final class DisplaysModule: MonitorModule, ObservableObject {
             .sink { [weak self] _ in self?.workspaceTurned() }.store(in: &workspaceChanges)
     }
 
-    /// The setup lies in front while the user is at it.
+    /// What's left to do in the setup lies in front.
     var cards: [BoardCard] {
         if store.isSettingUp {
-            let end: @MainActor () -> Undo? = { [store] in
-                store.endSetup()
-                return { store.beginSetup() }
-            }
-            return [BoardCard(id: "\(id).setup", rank: .setup, swipe: isAddingComputer ? nil : .clear("Done", end)) { isOpen, _ in
-                !isOpen ? AnyView(SetupCard { SetupTitle() })
-                    : self.isMember ? AnyView(MemberSetup(member: self.member, devices: self.devices, store: self.store))
-                    : AnyView(WorkspaceSetup(workspace: self.workspace, store: self.store, member: self.member))
-            }]
+            guard !isMember, WorkspaceTasks.areLeft(workspace, member) else { return [] }
+            return [BoardCard(id: "\(id).setup", rank: .setup) { isOpen, _ in AnyView(WorkspaceTasksCard(module: self, isOpen: isOpen)) }]
         }
         guard asksForComputers, !workspace.isActive, !isMember, !store.isUnreadable else { return [] }
         return [BoardCard(id: "\(id).offer", rank: .facts, swipe: .clear("Not Now", declineWorkspace)) { isOpen, _ in AnyView(WorkspaceOffer(module: self, isOpen: isOpen)) }]
     }
 
-    /// Then the setup only closes with Done, because nobody could take that back.
-    var isAddingComputer: Bool {
-        !store.requests.isEmpty || member.joining.map { if case .failed = $0.step { false } else { true } } ?? false
+    static let workspacePage = "displays.workspace"
+
+    var settings: [SettingsPage] {
+        [SettingsPage(id: Self.workspacePage, title: "Workspace", symbol: "rectangle.connected.to.line.below", opened: { self.setupOpened() }, closed: { self.setupClosed() }) {
+            AnyView(WorkspaceSettings(module: self, store: self.store))
+        },
+         SettingsPage(id: id, title: "Displays", symbol: "sun.max") {
+             AnyView(DisplaysSettings(shared: self.shared, levels: self.levels, keys: self.levels.keys))
+         }]
+    }
+
+    /// The same setup, once the user wants one.
+    var introduction: IntroStep? {
+        let isThere = store.isSettingUp || store.isUnreadable || workspace.isActive || isMember || member.problem != nil
+        return IntroStep(id: id, title: "Other computers at this desk?", text: "Your monitor, keyboard and mouse go to another computer together.",
+                         choice: isThere ? nil : .init(yes: "Find Them", no: "Only This Mac", staysOnYes: true) { self.setUpWorkspace($0) },
+                         isLarge: isThere, opened: { self.setupOpened() }, closed: { self.setupClosed() }) {
+            isThere ? AnyView(Form { WorkspaceSettings(module: self, store: self.store) }.formStyle(.grouped)) : AnyView(DeskDemo())
+        }
+    }
+
+    /// While a page shows the setup, and only then, other computers can join. Before there's a workspace, the user has to ask for it.
+    private func setupOpened() {
+        setupPages += 1
+        if workspace.isActive || isMember { store.beginSetup() }
+    }
+
+    private func setupClosed() {
+        setupPages -= 1
+        guard setupPages == 0 else { return }
+        store.endSetup()
+        member.forgetProblem()      // they've read it there
+    }
+
+    /// Shared monitors that show another computer.
+    var coveredScreens: Set<CGDirectDisplayID> {
+        guard workspace.isActive || isMember else { return [] }
+        return Set(ScreenInfo.all().filter { !$0.isBuiltIn && (isMember ? devices.isAway($0.identity) : workspace.isAway($0.identity)) }.map(\.id))
     }
 
     func declineWorkspace() -> Undo? {
@@ -100,7 +130,6 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     }
 
     func makeDock() -> AnyView? { AnyView(DisplaysView(module: self, shared: shared, levels: levels)) }
-    func makeSettings() -> AnyView? { AnyView(DisplaysSettings(module: self, shared: shared, levels: levels, keys: levels.keys)) }
     func makeMenuItems() -> AnyView? { AnyView(DisplaysMenuItems(module: self)) }
 
     func start() {
@@ -120,7 +149,7 @@ final class DisplaysModule: MonitorModule, ObservableObject {
     func stop() {
         timer?.invalidate(); timer = nil
         levels.stop()
-        // Its card is gone, and nobody would see who asks to join.
+        // Its page is gone, and nobody would see who asks to join.
         store.endSetup()
         workspace.stop()
         devices.stop()

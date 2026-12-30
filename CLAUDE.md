@@ -45,7 +45,9 @@ Sources/Sidelong/
   App/       shell: @main app, dashboard window, menu bar, ModuleRegistry + ModuleCatalog. DashboardView has the
              buttons at the top, the dock at the bottom and between them StackView: the modules' `cards` as a pile, and behind
              them what's over, which StackHistory makes from their `work`. ModuleRegistry says what lies on it, PilePlan where.
-             ClearedCards remembers the cards swiped away. SettingsButton has the app's settings.
+             ClearedCards remembers the cards swiped away. SettingsView has the app's settings, with a page for each of the modules'
+             `settings`, and Introduction what a new user sees first, with the modules' `introduction` as steps. SetupWindows has
+             the windows of both, on a screen that shows this Mac; IntroPictures draws what the introduction shows.
              SidePanel shows the same DashboardView at the screen's edge, on a sheet of glass; StatusItem is the menu-bar icon that opens it; AlertCenter shows the
              modules' `alerts` as notifications, each once (AlertLog), unless another app has told the user: no app may ask macOS
              whether another one is allowed to notify, so ShownNotification reads in the system's log what was shown. Updater installs new releases with Sparkle, only in release builds
@@ -74,7 +76,7 @@ Sources/Sidelong/
                     goes in its own way; with a screen that macOS dims, it's that one's (MacFollower). LevelKeys has the
                     shortcuts and the keyboard's brightness keys. Plus the workspace: WorkspaceSwitcher feeds the rules with what
                     this Mac (MacInputs, MacScreens, DDC) and the agents see, and does what they say. MonitorPort knows how to
-                    select a monitor's input, also in the makers' own ways. WorkspaceSetup has the setup, with a picture of the
+                    select a monitor's input, also in the makers' own ways. WorkspaceSetup has the setup, on a page of the settings, with a picture of the
                     desk (DeskMap draws a Desk), and ComputerButtons the dock's buttons. MemberDevices does this Mac's part in
                     another Mac's workspace. The older way, until a computer is added (only with a
                     ~/.config/sidelong/displays.json, read by DisplaysSetup.swift): SharedMonitorSwitcher switches a monitor
@@ -124,11 +126,12 @@ examples/    templates for the user's own config files
 2. Add an instance to `ModuleCatalog.make()` in `App/ModuleRegistry.swift`. The first ones
    lie nearer the front.
 3. That's it: the shell gives it a menu-bar dropdown section, a slot in the menu-bar title (`menuBarText`), and an on/off
-   toggle behind the settings button.
+   toggle in the settings, under General.
 
 What it shows are its `cards` (`Core/BoardCard.swift`): what's in front is decided by a card's rank. A card has two contents,
 closed (its first lines) and open, and opens as the pile scrolls. What must always be in reach goes into `makeDock()`, and what
-the user can set into `makeSettings()`, which shows under the module's toggle.
+the user can set into its `settings`: pages of the settings window (`Core/SettingsPage.swift`), as sections of a `Form`. If a new
+user has to choose or set up something, `introduction` is a step for it. It can always be skipped, and is in the settings too.
 
 A module that knows who worked when returns that as `work` (`Core/WorkLog.swift`). The shell makes the cards of earlier agents
 and days from it, except for the `lanes` that a card says it's about: that card shows their earlier work itself, with
@@ -161,7 +164,7 @@ made-up file in `Tests/`: `swift test`.
   (540×1920 pt, often at 130% UI scale), so lay modules out to fit ~380–540 pt wide and keep tap targets reasonable.
 - There is one design, the pile. Don't add views, or a switch between any.
 - Most urgent in front, at the bottom, which is the easiest to reach: agents that need the user, then what's done, the agents at
-  work, limits and usage, and at the back what's over. A setup the user is in the middle of lies in front of all (`.setup`). The display buttons are docked
+  work, limits and usage, and at the back what's over. What's left of a setup lies in front of all (`.setup`). The display buttons are docked
   below it and don't scroll away.
 - Colors, fonts and shared controls come from `Core/Theme.swift` and `Core/Components.swift`. The dashboard is light or dark
   as macOS says, so every color has both: never write a plain `Color` in a view, and look at a change in both. Yellow only
@@ -182,8 +185,11 @@ made-up file in `Tests/`: `swift test`.
   everything can be undone. Nothing opens because the pointer rests on it.
 - Little text: one line per item, with icons and colors (`CountBadge`) instead of words that repeat them. No captions,
   explanations, section titles or "updated at" lines on screen: details open with a tap (tooltips don't work on the
-  touchscreen), rare facts and actions go in a "…" menu (`MoreMenu`), settings behind the top bar's button. Only problems and things that
+  touchscreen), rare facts and actions go in a "…" menu (`MoreMenu`), settings and setups in the settings window. Only problems and things that
   need the user get a line of their own. No endless animations (a pulsing symbol redraws the window all the time).
+- The settings window looks like macOS's own settings: a `Form` with system controls, where a section may have a title and a switch
+  a line on what it does. The introduction is one picture, one title and one line per step. `SIDELONG_PICTURES=<folder> swift test
+  --filter SetupPictures` draws all pages and steps, light and dark, from made-up data: look at them after a change.
 - Window placement and full screen live in `App/MainWindowController.swift`: it opens full screen on the XENEON EDGE
   the first time (or, without one, the side panel is on and the window stays closed), then restores the window's frame
   and macOS (native) full screen at launch. SwiftUI disables native full screen for this window by default (the green

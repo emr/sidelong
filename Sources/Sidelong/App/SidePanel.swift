@@ -24,7 +24,7 @@ final class SidePanel: ObservableObject {
     /// By number, because macOS makes new objects when the screens change.
     private var screenNumber: CGDirectDisplayID?
     private var screen: NSScreen? { NSScreen.screens.first { $0.displayId == screenNumber } }
-    private(set) var isOpen = false
+    @Published private(set) var isOpen = false
     private var opened = Date.distantPast
     /// Opened by the pointer and not clicked yet, so it also closes when the pointer leaves.
     private var followsPointer = false
@@ -35,17 +35,14 @@ final class SidePanel: ObservableObject {
 
     init(_ modules: ModuleRegistry) {
         self.modules = modules
-        let isNew = Self.setDefault()
-        if isNew { isEnabled = true }
+        if Self.setDefault() { isEnabled = true }
         // Windows and events need the app to be running.
         NotificationCenter.default.publisher(for: NSApplication.didFinishLaunchingNotification).first().sink { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.isEnabled else { return }
                 self.start()
-                // A new user sees where it is; a pinned panel comes back. Neither takes the keys from another app.
-                if isNew || self.isPinned { self.open(takesKeyboard: false) }
-                // Answering macOS's questions of a first launch is a click elsewhere.
-                self.isIntroduction = isNew
+                // It comes back, and doesn't take the keys from another app.
+                if self.isPinned { self.open(takesKeyboard: false) }
             }
         }
         .store(in: &subscriptions)
@@ -55,9 +52,7 @@ final class SidePanel: ObservableObject {
     private static func setDefault() -> Bool {
         let d = UserDefaults.standard
         guard d.object(forKey: enabledKey) == nil else { return false }
-        // SwiftUI's own key is there after any earlier launch.
-        let isKnown = MainWindowController.wasUsed || d.object(forKey: "NSWindow Frame main") != nil
-        let on = MainWindowController.edge == nil && !isKnown
+        let on = MainWindowController.edge == nil && !MainWindowController.ranBefore
         d.set(on, forKey: enabledKey)
         return on
     }
@@ -68,17 +63,18 @@ final class SidePanel: ObservableObject {
             && !MainWindowController.wasFullScreen
     }
 
-    func setEnabled(_ on: Bool) {
+    /// `shows`: the user sees at once what they've turned on, or what's there instead.
+    func setEnabled(_ on: Bool, shows: Bool = true) {
         guard on != isEnabled else { return }
         isEnabled = on
         UserDefaults.standard.set(on, forKey: Self.enabledKey)
         if on {
             start()
-            open()
+            if shows { open() }
         } else {
             stop()
             // The menu-bar icon shouldn't be all that's left.
-            if !MainWindowController.isOpen { MainWindowController.show() }
+            if shows, !MainWindowController.isOpen { MainWindowController.show() }
         }
     }
 
@@ -116,6 +112,15 @@ final class SidePanel: ObservableObject {
         }
         if takesKeyboard { window?.makeKey() }
     }
+
+    /// Shows a new user where it is, until they touch it: answering macOS's questions of a first launch is a click elsewhere.
+    func introduce() {
+        open(takesKeyboard: false)
+        isIntroduction = isOpen
+    }
+
+    /// Where it is while it's open.
+    var openFrame: NSRect? { isOpen ? frame : nil }
 
     func close() {
         guard isOpen, let w = window else { return }
@@ -213,9 +218,10 @@ final class SidePanel: ObservableObject {
                 MainActor.assumeIsolated { self?.handle(event) }
             },
             NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
-                // Of its own clicks only those in the main window: the others are in the panel, its popovers and menus.
+                // Of its own clicks only those in the main window: the others are in the panel and its menus, or in the settings, whose
+                // changes the user can see on the panel.
                 MainActor.assumeIsolated {
-                    if event.type == .mouseMoved || event.window?.canBecomeMain == true { self?.handle(event) }
+                    if event.type == .mouseMoved || event.window.map(MainWindowController.isDashboard) ?? false { self?.handle(event) }
                 }
                 return event
             },
@@ -270,9 +276,8 @@ final class SidePanel: ObservableObject {
         if !isOnIcon, !staysOpen { close() }
     }
 
-    /// In the middle of a setup, which sends the user to other windows, it stays too, unless the pointer only came by.
-    private var staysOpen: Bool { isPinned || isIntroduction || !followsPointer && modules.enabled.contains(where: \.isInSetup) }
-    /// It opened by itself at the first launch, and the user hasn't touched it yet.
+    private var staysOpen: Bool { isPinned || isIntroduction }
+    /// It opened by itself after the introduction, and the user hasn't touched it yet.
     private var isIntroduction = false
 
     /// Every screen's menu bar has a copy of the icon, in a window of its own. One that isn't shown, for example without

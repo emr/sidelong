@@ -32,7 +32,9 @@ final class MainWindowController: ObservableObject {
         NSApp.activate(ignoringOtherApps: true)
     }
     /// Also when it's on another space or minimized, which is when `canBecomeMain` is false.
-    static var isOpen: Bool { NSApp.windows.contains { $0.isMiniaturized || $0.canBecomeMain && $0.isVisible } }
+    static var isOpen: Bool { NSApp.windows.contains { isDashboard($0) && ($0.isMiniaturized || $0.isVisible) } }
+    /// The panel can't become the main window, and the others are the settings and the introduction.
+    static func isDashboard(_ w: NSWindow) -> Bool { (w.isMiniaturized || w.canBecomeMain) && !(w is SetupWindows.Window) }
 
     func attach(_ w: NSWindow) {
         guard window !== w else { return }
@@ -116,6 +118,8 @@ final class MainWindowController: ObservableObject {
 
     /// Whether the window was open before, and whether it was full screen when it was last used.
     static var wasUsed: Bool { [frameKey, fullScreenKey].contains { UserDefaults.standard.object(forKey: $0) != nil } }
+    /// Whether Sidelong ran before in this account. Only before there's a window: SwiftUI's own key is there as soon as one opens.
+    static var ranBefore: Bool { wasUsed || UserDefaults.standard.object(forKey: "NSWindow Frame main") != nil }
     static var wasFullScreen: Bool { UserDefaults.standard.bool(forKey: fullScreenKey) }
 
     /// The Corsair XENEON EDGE, the screen the window is made for.

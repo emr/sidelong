@@ -10,14 +10,16 @@ import Combine
 final class StatusItem: NSObject {
     private let modules: ModuleRegistry
     private let panel: SidePanel
+    private let showSettings: () -> Void
     private var item: NSStatusItem?
     private lazy var menu = makeMenu()
     private var title: String?
     private var subscriptions: [AnyCancellable] = []
 
-    init(_ modules: ModuleRegistry, _ panel: SidePanel) {
+    init(_ modules: ModuleRegistry, _ panel: SidePanel, showSettings: @escaping () -> Void) {
         self.modules = modules
         self.panel = panel
+        self.showSettings = showSettings
         super.init()
         on(NSApplication.didFinishLaunchingNotification) { $0.start() }
     }
@@ -109,12 +111,12 @@ final class StatusItem: NSObject {
 
     private func makeMenu() -> NSMenu {
         if #available(macOS 14.4, *) {
-            return NSHostingMenu(rootView: MenuBarMenu().environmentObject(modules).environmentObject(panel))
+            return NSHostingMenu(rootView: MenuBarMenu(showSettings: showSettings).environmentObject(modules).environmentObject(panel))
         }
         // Without the modules' numbers, which are SwiftUI views.
         let menu = NSMenu()
         for (title, action, key) in [("Open Sidelong", #selector(openWindow), "o"), ("Refresh", #selector(refresh), "r"),
-                                     ("Quit", #selector(quit), "q")] {
+                                     ("Settings…", #selector(openSettings), ","), ("Quit", #selector(quit), "q")] {
             menu.addItem(withTitle: title, action: action, keyEquivalent: key).target = self
         }
         return menu
@@ -139,12 +141,14 @@ final class StatusItem: NSObject {
     }
 
     @objc private func openWindow() { MainWindowController.show() }
+    @objc private func openSettings() { showSettings() }
     @objc private func refresh() { modules.refreshAll(.user) }
     @objc private func quit() { NSApp.terminate(nil) }
 }
 
 /// The menu of the menu-bar icon: each module's quick numbers, plus a way back to the window.
 private struct MenuBarMenu: View {
+    let showSettings: () -> Void
     @EnvironmentObject var modules: ModuleRegistry
     @EnvironmentObject var panel: SidePanel
 
@@ -162,6 +166,7 @@ private struct MenuBarMenu: View {
             Button("Refresh") { modules.refreshAll(.user) }.keyboardShortcut("r")
         }
         Section {
+            Button("Settings…", action: showSettings).keyboardShortcut(",")
             UpdateMenuItem()
             Button("Quit") { NSApp.terminate(nil) }.keyboardShortcut("q")
         }

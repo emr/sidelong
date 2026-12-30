@@ -59,16 +59,14 @@ final class APICostModule: MonitorModule, ObservableObject {
         }
     }
 
-    /// The service whose key the user is entering, and what was wrong with the last one. It's kept here because the settings can close
-    /// while they get the key from the service's page.
+    /// The service whose key the user is entering, and what was wrong with the last one. It's kept here because they can look at another
+    /// page of the settings meanwhile.
     struct Entry: Equatable {
         let service: String
         var problem: String?
-        /// When they went to that page.
-        var left: Date?
     }
 
-    @Published private(set) var services = CostServices.all.map { ServiceState($0) }
+    @Published private(set) var services: [ServiceState]
     /// Over the last 31 days, all services together.
     @Published private(set) var totals = CostTotals()
     @Published private(set) var entry: Entry?
@@ -81,14 +79,14 @@ final class APICostModule: MonitorModule, ObservableObject {
     @Published private(set) var isLoading = true
     var lastUpdated: Date? { services.compactMap(\.updated).max() }
 
+    init(_ services: [ServiceState]? = nil) { self.services = services ?? CostServices.all.map { ServiceState($0) } }
+
     private var timer: Timer?
     /// The data only refreshes every few hours, so there's no point asking often.
     private static let pollInterval: TimeInterval = 30 * 60
 
-    func makeSettings() -> AnyView? { AnyView(APICostSettings(module: self)) }
+    var settings: [SettingsPage] { [SettingsPage(id: id, title: title, symbol: symbol) { AnyView(APICostSettings(module: self)) }] }
     func makeMenuItems() -> AnyView? { isConnected && lastUpdated != nil ? AnyView(APICostMenuItems(module: self)) : nil }
-    /// Not for ever, in case they thought better of it.
-    var isInSetup: Bool { entry?.left.map { Date().timeIntervalSince($0) < 10 * 60 } ?? false }
 
     func start() {
         for s in services {
@@ -122,11 +120,6 @@ final class APICostModule: MonitorModule, ObservableObject {
 
     /// Nil when they no longer want to.
     func enterKey(for service: (any CostService)?) { entry = service.map { Entry(service: $0.id) } }
-
-    func openKeyPage(of service: any CostService) {
-        entry?.left = Date()
-        NSWorkspace.shared.open(service.keyPage)
-    }
 
     func saveKey(_ key: String, for service: any CostService) {
         let key = key.trimmingCharacters(in: .whitespacesAndNewlines)

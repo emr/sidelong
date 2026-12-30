@@ -17,6 +17,9 @@ final class AlertCenter: NSObject, ObservableObject, UNUserNotificationCenterDel
     private static let key = "app.notifications", newsKey = "app.notifications.news", sourceKey = "app.notifications.source."
     private nonisolated static let later = "later", category = "alert"
 
+    /// macOS's notifications quit a program that isn't one, such as a test.
+    private static let isApp = Bundle.main.bundleURL.pathExtension == "app"
+
     /// On with the side panel, which is usually closed when something comes up, unless the user chose otherwise.
     @Published private(set) var isOn = false
     /// It's on, but the user turned Sidelong's notifications off in System Settings.
@@ -57,6 +60,14 @@ final class AlertCenter: NSObject, ObservableObject, UNUserNotificationCenterDel
         }
     }
 
+    /// Whether the user has said if they want any.
+    var isChosen: Bool { UserDefaults.standard.object(forKey: Self.key) != nil }
+
+    /// The user closed the introduction. macOS asks now if they skipped that part.
+    func introductionEnded() {
+        if isOn, !isChosen { Task { await askPermission() } }
+    }
+
     /// Everything that alerts can come from now.
     var sources: [ModuleAlert.Source] { modules.enabled.flatMap(\.alertSources) }
 
@@ -72,6 +83,7 @@ final class AlertCenter: NSObject, ObservableObject, UNUserNotificationCenterDel
 
     /// The user can change it in System Settings at any time, and nobody tells.
     func checkPermission() async {
+        guard Self.isApp else { return }
         let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
         let blocked = isOn && status == .denied
         if blocked != isBlocked { isBlocked = blocked }
@@ -84,6 +96,7 @@ final class AlertCenter: NSObject, ObservableObject, UNUserNotificationCenterDel
 
     /// macOS asks the user the first time only. The switch isn't on for someone who refused.
     private func askPermission() async {
+        guard Self.isApp else { return }
         let center = UNUserNotificationCenter.current()
         if (try? await center.requestAuthorization(options: [.alert, .sound])) != true { setOn(false) }
     }
@@ -102,7 +115,8 @@ final class AlertCenter: NSObject, ObservableObject, UNUserNotificationCenterDel
             MainActor.assumeIsolated {
                 guard let self, self.isOn != chosen ?? on else { return }
                 self.isOn = chosen ?? on
-                if chosen == nil, on { Task { await self.askPermission() } }
+                // A new user is asked in the introduction.
+                if chosen == nil, on, !Introduction.isPending { Task { await self.askPermission() } }
             }
         }
         .store(in: &subscriptions)

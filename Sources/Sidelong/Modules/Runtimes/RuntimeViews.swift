@@ -5,15 +5,19 @@ struct RuntimesSettings: View {
     @ObservedObject var module: RuntimesModule
 
     var body: some View {
-        Toggle("Claude Projects (sends your Claude login to Anthropic)",
-               isOn: Binding { module.showsClaudeProjects } set: { module.setShowsClaudeProjects($0) })
-            .fixedSize(horizontal: false, vertical: true)
-        trouble(with: .claudeProjects)
+        Section {
+            Toggle(isOn: Binding { module.showsClaudeProjects } set: { module.setShowsClaudeProjects($0) }) {
+                SettingLabel("Claude Projects", "Sends your Claude login to a service of Anthropic that isn't documented. Anthropic's terms reserve that login for its own apps.")
+            }
+            trouble(with: .claudeProjects)
+        }
         if CopilotCloud.toolPath != nil {
-            Toggle("Copilot's cloud agent (the GitHub CLI asks GitHub)",
-                   isOn: Binding { module.showsCopilotCloud } set: { module.setShowsCopilotCloud($0) })
-                .fixedSize(horizontal: false, vertical: true)
-            trouble(with: .copilotCloud)
+            Section {
+                Toggle(isOn: Binding { module.showsCopilotCloud } set: { module.setShowsCopilotCloud($0) }) {
+                    SettingLabel("Copilot's cloud agent", "The GitHub CLI asks GitHub for its tasks.")
+                }
+                trouble(with: .copilotCloud)
+            }
         }
     }
 

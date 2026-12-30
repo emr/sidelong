@@ -62,7 +62,6 @@ final class APICostTests: XCTestCase {
         module.saveKey("sk-ant-api03-abc", for: AnthropicCost())
         XCTAssertEqual(module.entry?.service, "anthropic", "the field stays")
         XCTAssertEqual(module.entry?.problem, "Anthropic's Admin API key starts with sk-ant-admin.")
-        XCTAssertFalse(module.isInSetup, "the side panel can close")
         module.enterKey(for: nil)
         XCTAssertNil(module.entry)
     }
