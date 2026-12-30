@@ -53,6 +53,20 @@ final class RuntimeClientTests: XCTestCase {
         XCTAssertEqual(ids(try MulticaClient.whole([], [:], before: before)), [], "no workspace at all")
     }
 
+    /// Release builds lost them all once, which only the tests with optimization show (scripts/check.sh).
+    func testEachWorkspaceAnswers() async throws {
+        struct Offline: Error {}
+        let made = ["one": try snapshot("one"), "two": try snapshot("two")]
+        let answers = await MulticaClient.answers(of: ["one", "off", "two"]) { id in
+            guard let s = made[id] else { throw Offline() }
+            return s
+        }
+        XCTAssertEqual(answers.count, 3)
+        XCTAssertEqual(try answers["one"]?.get().runtimes.map(\.id), ["one"])
+        XCTAssertEqual(try answers["two"]?.get().runtimes.map(\.id), ["two"])
+        XCTAssertThrowsError(try XCTUnwrap(answers["off"]).get()) { XCTAssertTrue($0 is Offline) }
+    }
+
     // MARK: Orca
 
     func testOrcaServers() throws {

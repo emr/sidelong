@@ -52,7 +52,7 @@ photograph() {
   defaults delete "$app"
   defaults import "$app" "$tmp/settings.plist"
   open build/Sidelong.app
-  sleep 30
+  sleep 45
   screencapture -x -D 2 "$2"
   pkill -x Sidelong
   sips -g pixelWidth -g pixelHeight "$2"
