@@ -41,8 +41,9 @@ struct CursorAccount: UsageAccount {
             url.queryItems = [("scope", "user"), ("product", "cursor"), ("startTime", Self.text(from)), ("endTime", Self.text(to)), ("pageSize", "500")]
                 .map { URLQueryItem(name: $0, value: $1) } + (next.map { [URLQueryItem(name: "cursor", value: $0)] } ?? [])
             let answer = try await ask(url.url!, nil)
-            // Without the new billing there's no such list. If it's the login that was refused, the old one says so too.
-            if (400..<500).contains(answer.status), answer.status != 429 { return [] }
+            // Without the new billing there's no such list. A login that's over is told only here: the old one answers with the page for
+            // signing in.
+            if (400..<500).contains(answer.status), ![401, 429].contains(answer.status) { return [] }
             let json = try answer.limitsJSON()
             guard json["data"] is [Any] else { throw LimitsError.badResponse }
             // One at the end of a month can be in the next one too.

@@ -130,7 +130,7 @@ final class UsageAccountTests: XCTestCase {
             }
             XCTAssertEqual(old.days, [days[1]])
         }
-        for (status, answer, expected) in [(503, "{}", LimitsError.http(503)), (429, "{}", .rateLimited(retryAfter: nil)), (200, #"{"items":[]}"#, .badResponse)] {
+        for (status, answer, expected) in [(503, "{}", LimitsError.http(503)), (401, #"{"error":"not_authenticated"}"#, .expired), (429, "{}", .rateLimited(retryAfter: nil)), (200, #"{"items":[]}"#, .badResponse)] {
             do {
                 _ = try await CursorAccount().read(since: start, now: now, in: .gmt) { _, _ in .init(status: status, json: json(answer), retryAfter: nil) }
                 XCTFail("it has to say that something's missing")
