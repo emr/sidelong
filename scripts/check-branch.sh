@@ -12,7 +12,7 @@ main() {
   local branch=${1:?Which branch?} home=~/Library/Caches/sidelong-check
   mkdir -p "$home"
 
-  # The lock is the open file, so it's gone when this script and check.sh are, however they end.
+  # The lock is the open file, which everything started here has too, so it's gone when all of it has ended.
   exec 9>>"$home/lock"
   if ! lock -n; then
     echo "Waiting for the check of $(cat "$home/lock")."
@@ -22,6 +22,7 @@ main() {
 
   [[ -d "$home/repo" ]] || git clone -q https://github.com/emr/sidelong.git "$home/repo"
   cd "$home/repo"
+  rm -f .git/index.lock     # A git that was killed leaves it.
   # Another fetch must not take FETCH_HEAD from the line that runs this, nor move main in the middle of a check.
   git fetch -q --no-write-fetch-head origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/$branch:refs/remotes/origin/$branch"
   local onto from files commit

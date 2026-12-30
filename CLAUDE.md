@@ -36,7 +36,7 @@ No GitHub pull requests. Each change gets its own branch:
    ```
 
    On a new Mac, first `git clone https://github.com/emr/sidelong.git ~/Library/Caches/sidelong-check/repo`. With `--quick`
-   before the branch it only runs the tests, to see early whether something written elsewhere compiles. What passed before with
+   before the branch it leaves out the slow parts, to see early whether something written elsewhere compiles. What passed before with
    the same files isn't run again.
 4. `scripts/merge.sh <branch> <files> <message file>`, on any computer, as the check's last line says. It squashes the branch into
    one commit on `main`, with the repository's owner as its author (their name there is fine, unlike in the code). If `main` or

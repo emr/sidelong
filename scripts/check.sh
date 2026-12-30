@@ -24,8 +24,24 @@ base=${CHECK_BASE:-origin/main}
 # The parts. Each runs in a shell of its own that ends at the first error.
 
 # Runs the tests, which take about a minute, and ends them after ten. They share their settings on disk, so only one runs at a time,
-# whichever copy of the repository it's in. The lock is an open file: it's gone when this shell is, however it ends.
+# whichever copy of the repository it's in. The lock is an open file, which is closed when the tests are over, however they end.
+# swift test only ends the tests themselves when it's interrupted, not when it's terminated.
 run_tests() {
+  exec 8>> "$shared/tests"
+  python3 -c 'import fcntl; fcntl.flock(8, fcntl.LOCK_EX)'
+  local result=0
+  perl -MPOSIX -e '
+    my $tests = fork;
+    if (!$tests) { setpgrp; POSIX::close($_) for 8, 9; exec @ARGV; exit 1 }
+    $SIG{TERM} = $SIG{ALRM} = sub { print "Ending the tests.\n"; kill INT => $tests; $SIG{ALRM} = sub { kill KILL => $tests }; alarm 30 };
+    alarm 600;
+    1 while waitpid($tests, 0) < 0 && $! == EINTR;
+    exit($? ? 1 : 0)' swift test --skip-build "$@" || result=$?
+  exec 8>&-
+  return $result
+}
+
+tests() {
   exec 8>> "$shared/tests"
   python3 -c 'import fcntl; fcntl.flock(8, fcntl.LOCK_EX)'
   local result=0
@@ -106,7 +122,7 @@ what=$(git rev-parse --short HEAD)
 if [[ -n "$(git status --porcelain)" ]]; then what="$what plus uncommitted changes"; fi
 
 names=() pids=() keys=()
-# Each part is a process group of its own, so that nothing goes on when the check is stopped.
+# Each part is a process group of its own, so that nothing goes on for long when the check is stopped.
 trap 'for pid in ${pids[@]+"${pids[@]}"}; do kill -- "-$pid" 2>/dev/null || true; done' EXIT
 trap 'exit 130' INT TERM HUP
 start() { # <part> [the version of its tools, and its files, as arguments of grep...]
@@ -116,7 +132,7 @@ start() { # <part> [the version of its tools, and its files, as arguments of gre
     if [[ -e "$key" ]]; then echo "✓ $name (passed before with the same files)"; return; fi
   fi
   set -m
-  ( set -e; "$name" ) > "$logs/$name.log" 2>&1 < /dev/null 9>&- &
+  ( set -e; "$name" ) > "$logs/$name.log" 2>&1 < /dev/null &
   set +m
   names+=("$name") pids+=($!) keys+=("$key")
 }
@@ -133,6 +149,8 @@ else
 fi
 if [[ -n "$mac" ]]; then
   swift=$(swift --version 2>/dev/null; sw_vers)
+  # What the app needs is downloaded here if it's new, because the parts would get in each other's way.
+  swift package resolve > "$logs/resolve.log" 2>&1 || { cat "$logs/resolve.log"; exit 1; }
   start tests "$swift" -v "$not_app"
   if [[ -z "$quick" ]]; then
     start optimized "$swift" -v "$not_app"

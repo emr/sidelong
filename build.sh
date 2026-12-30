@@ -31,6 +31,8 @@ if [[ -n "${RELEASE:-}${UNIVERSAL:-}" ]]; then ARCHS="arm64 x86_64"; fi
 SCRATCH=${SCRATCH:-.build}
 # Both kinds at once, and so each in a folder of its own.
 folder() { if [[ "$1" == "${ARCHS%% *}" ]]; then echo "$SCRATCH"; else echo "$SCRATCH/$1"; fi; }
+# A new Sparkle is downloaded first, because two builds would get in each other's way.
+if [[ "$ARCHS" == *" "* ]]; then swift package --scratch-path "$SCRATCH" resolve; fi
 BUILDS=()
 for arch in $ARCHS; do
   swift build -c release --arch "$arch" --scratch-path "$(folder "$arch")" &
