@@ -180,7 +180,7 @@ private struct WorkspaceSetup: View {
         let command = os == "mac" ? nil : AgentInstall.command(os, mac: NetworkScan.ownAddress(near: address))
         VStack(alignment: .leading, spacing: 10) {
             if asksSystem { TabPicker(options: [("linux", "Linux"), ("windows", "Windows"), ("mac", "Mac")], selection: $os) }
-            Text(command == nil ? "Open Sidelong on \(name) too, go to Workspace in its settings, and press Join next to \(WorkspaceStore.macName)."
+            Text(command == nil ? "Open Sidelong on \(name) too. Under Workspace in its settings, press Find My Computers, then Join next to \(WorkspaceStore.macName)."
                  : "Run this in \(os == "windows" ? "PowerShell" : "a terminal") on \(name):").fixedSize(horizontal: false, vertical: true)
             if let command {
                 HStack(spacing: 8) {
@@ -221,8 +221,9 @@ extension SetupProgress {
     @MainActor init(_ workspace: WorkspaceSwitcher) {
         let isActive = workspace.isActive
         computers = isActive
-        // The other computers tell their monitors a moment after they were added. There may be none in common.
-        let areKnown = !workspace.store.config.monitors.isEmpty || workspace.store.agents.values.contains { !$0.monitors.isEmpty }
+        // The other computers tell their monitors a moment after they were added. There may be none in common, also while they're off.
+        let agents = workspace.store.agents.values
+        let areKnown = !workspace.store.config.monitors.isEmpty || agents.contains { !$0.monitors.isEmpty } || !agents.contains { $0.isConnected }
         monitors = isActive && areKnown && !WorkspaceTasks.monitorsAreLeft(workspace)
         devices = isActive && !WorkspaceTasks.devicesAreLeft(workspace)
     }
