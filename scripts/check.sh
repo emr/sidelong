@@ -5,6 +5,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 swift test
+# Again as the app is built for users: the compiler's optimization has broken what worked without it. In a folder of its own,
+# because the app itself is built without -enable-testing.
+swift test -c release -Xswiftc -enable-testing --scratch-path .build/optimized
 UNIVERSAL=1 ./build.sh
 
 # The agent for Linux and Windows. It doesn't need a Mac, but a branch that changes it does need Go.

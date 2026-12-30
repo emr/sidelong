@@ -19,7 +19,7 @@ Never commit an unedited one.
   build on GitHub.
 - `swift build` alone only checks that it compiles; the app needs the bundle (Info.plist, LSUIElement).
 - Signed ad-hoc by default. Set `SIGN_IDENTITY` in `build.local.env` (not in git) to a certificate of your own, so
-  Input Monitoring survives rebuilds.
+  Input Monitoring survives rebuilds. Releases are signed with the owner's Developer ID and notarized by Apple.
 
 ## Getting a change into main
 
@@ -195,7 +195,8 @@ made-up file in `Tests/`: `swift test`.
   and macOS (native) full screen at launch. SwiftUI disables native full screen for this window by default (the green
   button then only zooms); `.allowsNativeFullScreen()` on DashboardWindow turns it back on. Keep that.
 - Updates: the private key that signs them is only in the secret `SPARKLE_PRIVATE_KEY` of the GitHub environment `release`
-  and in its owner's Keychain. Never print it. Changing `Resources/update-key.txt` cuts every installed copy off from updates.
+  and in its owner's Keychain, and so are the Developer ID certificate and the key for notarizing (scripts/apple-signing.sh).
+  Never print them. Changing `Resources/update-key.txt` cuts every installed copy off from updates.
 - Secrets: `Limits/` and `ClaudeProjectsClient` read the logins the AI tools keep (Keychain or their own files), and
   send each one only to that tool's own service, through `PrivateRequest` (no redirects, no cookies). Never refresh,
   write or log them.

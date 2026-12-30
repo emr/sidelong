@@ -89,14 +89,7 @@ actor MulticaClient {
 
     func fetch(_ depth: Depth) async throws -> Snapshot {
         if depth == .full || workspaces.isEmpty { workspaces = try await list(["workspace", "list"]) }
-        let answers = await withTaskGroup(of: (String, Result<Snapshot, Error>).self) { group in
-            for w in workspaces {
-                group.addTask {
-                    do { return (w.id, .success(try await self.read(w.id, depth))) } catch { return (w.id, .failure(error)) }
-                }
-            }
-            return await group.reduce(into: [String: Result<Snapshot, Error>]()) { $0[$1.0] = $1.1 }
-        }
+        let answers = await Self.answers(of: workspaces.map(\.id)) { try await self.read($0, depth) }
         var out = try Self.whole(workspaces.map(\.id), answers, before: parts)
         parts = answers.reduce(into: parts.filter { answers[$0.key] != nil }) { all, answer in
             if case .success(let part) = answer.value { all[answer.key] = part }
@@ -114,6 +107,21 @@ actor MulticaClient {
             }
         }
         return out
+    }
+
+    /// Asks all workspaces at once. An answer is a struct because Swift 6.3 loses tuples here in a release build: when a task
+    /// returns one from `do` or `catch`, the group ends as if there were no more.
+    static func answers(of workspaces: [String],
+                        _ read: @escaping @Sendable (String) async throws -> Snapshot) async -> [String: Result<Snapshot, Error>] {
+        struct Answer { let workspace: String, result: Result<Snapshot, Error> }
+        return await withTaskGroup(of: Answer.self) { group in
+            for id in workspaces {
+                group.addTask {
+                    do { return Answer(workspace: id, result: .success(try await read(id))) } catch { return Answer(workspace: id, result: .failure(error)) }
+                }
+            }
+            return await group.reduce(into: [:]) { $0[$1.workspace] = $1.result }
+        }
     }
 
     /// What all workspaces have. One that can't be read now has what it had `before`.

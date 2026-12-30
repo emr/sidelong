@@ -12,7 +12,15 @@ Every version goes through these steps. Versions are `major.minor.patch`: patch 
    git tag "v$(cat VERSION)" && git push origin "v$(cat VERSION)"
    ```
 
-Then approve the run: GitHub sends you a mail, or open it under Actions. The **Release** workflow checks that the tag, `VERSION` and `CHANGELOG.md` agree, builds the app (for Apple silicon and Intel) and the agent for other computers, signs the app as an update, and publishes both with checksums on the Releases page. If it fails, nothing is published: fix the cause, then delete the tag and push it again.
+Then approve the run: GitHub sends you a mail, or open it under Actions. The **Release** workflow checks that the tag, `VERSION` and `CHANGELOG.md` agree, builds the app (for Apple silicon and Intel) and the agent for other computers, signs the app with a Developer ID certificate, has Apple notarize it, signs it as an update, and publishes both with checksums on the Releases page. If it fails, nothing is published: fix the cause, then delete the tag and push it again. If only GitHub or Apple had a bad moment, run the failed job again instead.
+
+## Signing with an Apple Developer account
+
+macOS opens a downloaded app without a warning only if it's signed with a Developer ID certificate and Apple has notarized it, which means checked it for malware. It also keeps permissions such as Input Monitoring from one version to the next.
+
+Before the first release, and again each year before the certificate ends, the repository's owner runs `scripts/apple-signing.sh`, after `scripts/update-key.sh`. It asks in windows for a certificate and a key from Apple's website, and puts them into the GitHub environment `release` and the login Keychain. Versions that are already out keep working when a certificate ends. After renewing, delete the old certificate in Keychain Access, because codesign refuses a name that two of them have.
+
+To try it on that Mac: `RELEASE=1 SIGN_IDENTITY="Developer ID Application" ./build.sh && scripts/notarize.sh`. Apple usually answers within minutes, but can take days for an account's first app. The Mac App Store isn't an option: its apps can't use the private parts of macOS that Sidelong needs to talk to monitors.
 
 ## Updates inside the app
 

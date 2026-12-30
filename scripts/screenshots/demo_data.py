@@ -166,6 +166,7 @@ for day, work in WEEK.items():
         remember(f"earlier|{day}|{i}", [(*minutes, title, said)], None, project, waits=[(minutes[1], minutes[1] - rnd.choice([4, 11, 26, 48]))] if i % 2 == 0 else ())
 
 # Multica: two machines, with a stand-in for its command-line tool.
+# It runs in this Python: /usr/bin/python3 first looks for one, which takes seconds on a new Mac, and Sidelong calls it 20 times.
 runtimes = [
     {"id": "r1", "name": "Claude", "status": "online", "custom_name": "Mac (Personal)", "provider": "claude",
      "device_info": "studio-mac", "daemon_id": "d1"},
@@ -208,7 +209,7 @@ answers = {
     "issue get i6": {"identifier": "TIDE-5", "title": "Plan the next harbors"},
     "issue get i7": {"identifier": "TIDE-3", "title": "Test the tide curve"},
 }
-write(home / "Applications/Multica.app/Contents/Resources/app.asar.unpacked/resources/bin/multica", f"""#!/usr/bin/python3
+write(home / "Applications/Multica.app/Contents/Resources/app.asar.unpacked/resources/bin/multica", f"""#!{sys.executable}
 import json, sys
 answers = json.loads({json.dumps(json.dumps(answers))})
 words = sys.argv[1:]
@@ -231,7 +232,7 @@ def chat(name, title, state, minutes, tool=None, said=None, bot=True):
 answers = {"worktree": {"worktrees": [
     chat("helper", "Weekly summary", "working", 6, "Web search"), chat("helper", "Order parts", "done", 14, said="The parts arrive on Thursday."),
     chat("inbox", "Sort receipts", "working", 1, "Read"), chat("atlas-tiles", "Try the new tiles", "done", 130, bot=False)]}, "environment": {"environments": []}}
-write(orca / "Resources/bin/orca", f"""#!/usr/bin/python3
+write(orca / "Resources/bin/orca", f"""#!{sys.executable}
 import json, sys
 print(json.dumps({{"result": json.loads({json.dumps(json.dumps(answers))}).get(sys.argv[1])}}))
 """, 0o755)
