@@ -3,15 +3,27 @@ name: Screenshots
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        # Of 79 jobs for macos-26, which is Apple silicon, 38 never got a Mac. All 130 for an Intel one did, most within seconds.
+        description: The kind of Mac
+        type: choice
+        options: [macos-26-intel, macos-26]
 
 permissions:
   contents: write
 
+# A newer run on a branch replaces the one before.
+concurrency:
+  group: screenshots-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   screenshots:
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: scripts/screenshots/run.sh
       - name: Put the screenshot on the desk picture
         run: |
@@ -23,4 +35,8 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add docs/images
-          git diff --cached --quiet || { git commit -m "Update screenshots"; git push; }
+          if ! git diff --cached --quiet; then
+            git commit -m "Update screenshots"
+            # The branch may have moved in the meantime.
+            git push || { git pull --rebase && git push; }
+          fi

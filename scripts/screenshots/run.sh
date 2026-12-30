@@ -46,15 +46,37 @@ sleep 5
 [[ -s "$tmp/display-id" ]]
 system_profiler SPDisplaysDataType
 
+# One text from every card of the made-up data, and from the dock. The app can lose a card without an error: 1.0.0 nearly came out
+# without Multica's, and a picture was the only thing that showed it.
+cards=("Tokens today" "Claude week" "Codex week" "Claude Code" "Orca" "Multica" "Claude Projects" "Order parts" "Fix the login loop" "This Mac")
+swiftc scripts/screenshots/read.swift -o "$tmp/read"
+
+# take <file>: a picture of the second display. Leaves in `missing` which cards aren't on it.
+take() {
+  screencapture -x -D 2 "$1"
+  "$tmp/read" "$1" > "$tmp/text"
+  missing=
+  for card in "${cards[@]}"; do grep -qF "$card" "$tmp/text" || missing+=" [$card]"; done
+}
+
 # photograph <dark: true or false> <file>. Each time as at the first launch, when the window opens on the XENEON EDGE.
 photograph() {
   osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $1"
   defaults delete "$app"
   defaults import "$app" "$tmp/settings.plist"
   open build/Sidelong.app
-  sleep 45
-  screencapture -x -D 2 "$2"
+  for _ in {1..30}; do
+    sleep 5
+    take "$2"
+    [[ -n "$missing" ]] || break
+  done
+  # Once more, in case something still moved.
+  sleep 5
+  take "$2"
   pkill -x Sidelong
+  if [[ -n "$missing" ]]; then
+    echo "Missing in $2:$missing. What it shows:" >&2; cat "$tmp/text" >&2; exit 1
+  fi
   sips -g pixelWidth -g pixelHeight "$2"
 }
 photograph false docs/images/dashboard-light.png
