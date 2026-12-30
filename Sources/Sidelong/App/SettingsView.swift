@@ -69,14 +69,17 @@ private struct GeneralSettings: View {
 
     var body: some View {
         Section {
-            Toggle(isOn: Binding { panel.isEnabled } set: { panel.setEnabled($0); showPanel() }) {
+            Toggle(isOn: Binding { panel.isEnabled } set: { on in
+                panel.setEnabled(on, shows: !on)
+                if on { showPanel() }
+            }) {
                 SettingLabel("Side panel", "Rest the pointer at the right edge of the screen, or press ⌃⌥S.")
             }
             LabeledContent("Size of the dashboard") {
                 HStack(spacing: 8) {
                     Slider(value: Binding { UIScale.clamped(uiScale) } set: { uiScale = $0.rounded(toPlaces: 2) }, in: UIScale.min...UIScale.max, step: 0.05) { editing in
                         // The user sees what it did. Not before they let go, because this window may have to make room.
-                        if !editing { showPanel() }
+                        if !editing, panel.isEnabled, !MainWindowController.isOpen { showPanel() }
                     }
                     .labelsHidden().frame(maxWidth: 220)
                     Text("\(Int((uiScale * 100).rounded()))%").monospacedDigit().foregroundStyle(.secondary).frame(width: 42, alignment: .trailing)
@@ -136,6 +139,6 @@ struct LoginToggle: View {
 extension EnvironmentValues {
     /// Opens the introduction.
     @Entry var showIntroduction: @MainActor () -> Void = {}
-    /// Opens the side panel next to the settings, if it's on.
+    /// Opens the side panel next to the settings.
     @Entry var showPanel: @MainActor () -> Void = {}
 }

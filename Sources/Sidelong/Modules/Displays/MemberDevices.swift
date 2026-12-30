@@ -151,6 +151,12 @@ final class MemberDevices: ObservableObject {
 
     // MARK: Monitors
 
+    /// Whether a shared monitor shows another computer now. Not every monitor tells.
+    func isAway(_ m: MonitorIdentity) -> Bool {
+        guard let here = member.main?.rules.inputs[key(m)]?.read, let code = readings.shows[key(m)], code != 0 else { return false }
+        return code != here
+    }
+
     private func key(_ m: MonitorIdentity) -> String { "\(m.maker)-\(m.product)-\(m.serial)-\(m.name)" }
 
     /// Brings the shared monitors here without the main Mac, which is asleep or gone. With it, that one decides.

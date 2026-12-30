@@ -221,8 +221,9 @@ extension SetupProgress {
     @MainActor init(_ workspace: WorkspaceSwitcher) {
         let isActive = workspace.isActive
         computers = isActive
-        // The other computers tell their monitors a moment after they were added.
-        monitors = isActive && !workspace.store.config.monitors.isEmpty && !WorkspaceTasks.monitorsAreLeft(workspace)
+        // The other computers tell their monitors a moment after they were added. There may be none in common.
+        let areKnown = !workspace.store.config.monitors.isEmpty || workspace.store.agents.values.contains { !$0.monitors.isEmpty }
+        monitors = isActive && areKnown && !WorkspaceTasks.monitorsAreLeft(workspace)
         devices = isActive && !WorkspaceTasks.devicesAreLeft(workspace)
     }
 }

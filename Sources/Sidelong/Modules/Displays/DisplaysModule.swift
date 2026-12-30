@@ -73,7 +73,7 @@ final class DisplaysModule: MonitorModule, ObservableObject {
 
     /// The same setup, once the user wants one.
     var introduction: IntroStep? {
-        let isThere = store.isSettingUp || store.isUnreadable || workspace.isActive || isMember
+        let isThere = store.isSettingUp || store.isUnreadable || workspace.isActive || isMember || member.problem != nil
         return IntroStep(id: id, title: "Other computers at this desk?", text: "Your monitor, keyboard and mouse go to another computer together.",
                          choice: isThere ? nil : .init(yes: "Find Them", no: "Only This Mac", staysOnYes: true) { self.setUpWorkspace($0) },
                          isLarge: isThere, opened: { self.setupOpened() }, closed: { self.setupClosed() }) {
@@ -96,8 +96,8 @@ final class DisplaysModule: MonitorModule, ObservableObject {
 
     /// Shared monitors that show another computer.
     var coveredScreens: Set<CGDirectDisplayID> {
-        guard workspace.isActive else { return [] }
-        return Set(ScreenInfo.all().filter { !$0.isBuiltIn && workspace.isAway($0.identity) }.map(\.id))
+        guard workspace.isActive || isMember else { return [] }
+        return Set(ScreenInfo.all().filter { !$0.isBuiltIn && (isMember ? devices.isAway($0.identity) : workspace.isAway($0.identity)) }.map(\.id))
     }
 
     func declineWorkspace() -> Undo? {
