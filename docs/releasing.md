@@ -15,7 +15,8 @@ Every version goes through these steps. Versions are `major.minor.patch`: patch 
 Then approve the run: GitHub sends you a mail, or open it under Actions. Or do it in a terminal where `gh` is signed in as the reviewer:
 
 ```sh
-run=$(gh run list --workflow release.yml --branch "v$(cat VERSION)" --limit 1 --json databaseId --jq '.[0].databaseId')
+commit=$(git rev-list -n 1 "v$(cat VERSION)")
+run=$(gh run list --workflow release.yml --commit "$commit" --status waiting --json databaseId --jq '.[0].databaseId')
 pending="repos/emr/sidelong/actions/runs/$run/pending_deployments"
 gh api "$pending" -F "environment_ids[]=$(gh api "$pending" --jq '.[0].environment.id')" -f state=approved -f comment="Approved by the owner"
 ```
