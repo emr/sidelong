@@ -110,8 +110,9 @@ final class UsageAccountTests: XCTestCase {
             XCTAssertNil(body, "the old list isn't needed")
             let query = Dictionary(uniqueKeysWithValues: URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!.map { ($0.name, $0.value!) })
             asked.append("\(query["startTime"]!) \(query["endTime"]!) \(query["cursor"] ?? "")")
+            XCTAssertFalse(url.absoluteString.contains("+"), "it would arrive as a space")
             let page = switch asked.count {
-            case 1: #"{"data":[\#(item)],"pagination":{"hasMore":true,"nextCursor":"more"}}"#
+            case 1: #"{"data":[\#(item)],"pagination":{"hasMore":true,"nextCursor":"a+b="}}"#
             case 2: #"{"data":[{"billingItemId":"2","product":"cursor","chargeCategory":"subscription","eventTime":"2026-02-21T10:00:00.000Z"},"#
                 + #"{"billingItemId":"3","product":"other","eventTime":"2026-02-21T10:00:00.000Z","usage":{"prompt-text-tokens":5}}],"pagination":{"hasMore":false,"nextCursor":"no"}}"#
             default: #"{"data":[\#(item),{"eventTime":"2026-03-10T10:00:00.000Z","usage":{"completion-text-tokens":7}}]}"#
@@ -119,7 +120,7 @@ final class UsageAccountTests: XCTestCase {
             return .init(status: 200, json: json(page), retryAfter: nil)
         }
         XCTAssertEqual(billed.days, days, "each once, and only Cursor's tokens")
-        XCTAssertEqual(asked, ["2026-02-01T00:00:00Z 2026-03-03T00:00:00Z ", "2026-02-01T00:00:00Z 2026-03-03T00:00:00Z more", "2026-03-03T00:00:00Z 2026-03-10T15:00:00Z "],
+        XCTAssertEqual(asked, ["2026-02-01T00:00:00Z 2026-03-03T00:00:00Z ", "2026-02-01T00:00:00Z 2026-03-03T00:00:00Z a+b=", "2026-03-03T00:00:00Z 2026-03-10T15:00:00Z "],
                        "a month at once, page by page")
 
         // The others don't have the new list, or it's empty.
@@ -132,7 +133,22 @@ final class UsageAccountTests: XCTestCase {
         }
         for (status, answer, expected) in [(503, "{}", LimitsError.http(503)), (401, #"{"error":"not_authenticated"}"#, .expired), (429, "{}", .rateLimited(retryAfter: nil)), (200, #"{"items":[]}"#, .badResponse)] {
             do {
-                _ = try await CursorAccount().read(since: start, now: now, in: .gmt) { _, _ in .init(status: status, json: json(answer), retryAfter: nil) }
+                _ = try await CursorAccount().read(since: start, now: now, in: .gmt) { _, body in
+                    // The old list answers with a page for signing in.
+                    body == nil ? .init(status: status, json: json(answer), retryAfter: nil) : .init(status: 200, json: nil, retryAfter: nil)
+                }
+                XCTFail("it has to say that something's missing")
+            } catch { XCTAssertEqual(error as? LimitsError, expected) }
+        }
+        // Once the new list has answered, all of it is needed: the old one would say that there was nothing.
+        let more = #"{"data":[\#(item)],"pagination":{"hasMore":true,"nextCursor":"more"}}"#
+        for (first, status, expected) in [(more, 400, LimitsError.http(400)), (#"{"data":[],"pagination":{"hasMore":true}}"#, 200, .badResponse), (#"{"data":[]}"#, 404, .http(404))] {
+            var count = 0
+            do {
+                _ = try await CursorAccount().read(since: start, now: now, in: .gmt) { _, body in
+                    count += 1
+                    return .init(status: body != nil || count == 1 ? 200 : status, json: json(count == 1 ? first : "{}"), retryAfter: nil)
+                }
                 XCTFail("it has to say that something's missing")
             } catch { XCTAssertEqual(error as? LimitsError, expected) }
         }

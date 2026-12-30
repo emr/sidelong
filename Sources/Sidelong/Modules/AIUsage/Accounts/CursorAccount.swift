@@ -10,7 +10,7 @@ struct CursorAccount: UsageAccount {
 
     private static let requests = URL(string: "https://cursor.com/api/dashboard/get-filtered-usage-events")!
     private static let billed = "https://cursor.com/api/dashboard/v2/query-billing-items"
-    /// The service sends at most 100 requests at once, so this is enough for 600 a day in the month that's read first.
+    /// The old list has at most 100 requests on a page, so this is enough for 600 a day in the month that's read first.
     private static let maxPages = 200
 
     func fetch(since start: Day, _: [String: AccountAnswer.Counter], now: Date) async throws -> AccountAnswer {
@@ -40,17 +40,22 @@ struct CursorAccount: UsageAccount {
             var url = URLComponents(string: Self.billed)!
             url.queryItems = [("scope", "user"), ("product", "cursor"), ("startTime", Self.text(from)), ("endTime", Self.text(to)), ("pageSize", "500")]
                 .map { URLQueryItem(name: $0, value: $1) } + (next.map { [URLQueryItem(name: "cursor", value: $0)] } ?? [])
+            url.percentEncodedQuery = url.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")       // else it's read as a space
             let answer = try await ask(url.url!, nil)
             // Without the new billing there's no such list. A login that's over is told only here: the old one answers with the page for
             // signing in.
-            if (400..<500).contains(answer.status), ![401, 429].contains(answer.status) { return [] }
+            if from == start, next == nil, (400..<500).contains(answer.status), ![401, 429].contains(answer.status) { return [] }
             let json = try answer.limitsJSON()
             guard json["data"] is [Any] else { throw LimitsError.badResponse }
             // One at the end of a month can be in the next one too.
             usage += json.objects("data").filter { $0.string("billingItemId").map { seen.insert($0).inserted } ?? true }.compactMap { Self.usage($0, in: zone) }
             let pages = json.object("pagination")
-            next = pages?.bool("hasMore") == true ? pages?.string("nextCursor") : nil
-            if next != nil { continue }
+            if pages?.bool("hasMore") == true {
+                next = pages?.string("nextCursor")
+                guard next != nil else { throw LimitsError.badResponse }        // some are missing
+                continue
+            }
+            next = nil
             if to >= now { return usage }
             from = to
         }

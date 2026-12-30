@@ -2,8 +2,8 @@ import Foundation
 
 /// The tokens of the user's Claude Projects, whose threads run in Claude's cloud. The service tells how much each project has used so
 /// far, not when and with which models, so a day's usage is what came on top between two readings. Of its answers, only numbers, times
-/// and the projects' names are kept. What a thread has done on this Mac, through Remote Control, the service doesn't count: that's in the
-/// logs here. Whether it counts a thread that as a whole runs on a Mac isn't known.
+/// and the projects' names are kept. What a thread has done on this Mac, through Remote Control, the service doesn't count, as far as
+/// seen: that's in the logs here. Whether it counts a thread that as a whole runs on a Mac isn't known.
 struct ClaudeProjectsAccount: UsageAccount {
     let id = "claude-projects", name = "Claude Projects", tool: AITool? = .claudeCode, isWhole = false
     var isOn: Bool { ClaudeProjectsService.isOn }
