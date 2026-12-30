@@ -3,6 +3,7 @@
 # /Applications if Sidelong is there, for every account of this Mac.
 # RELEASE=1 makes the build for the Releases page, the only one that updates itself (docs/releasing.md).
 # UNIVERSAL=1 builds for both Apple silicon and Intel, as RELEASE=1 does. Otherwise it's only for the kind of Mac you build on.
+# SCRATCH is the folder the compiler works in, .build by default.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -27,10 +28,22 @@ fi
 
 ARCHS=$(uname -m)
 if [[ -n "${RELEASE:-}${UNIVERSAL:-}" ]]; then ARCHS="arm64 x86_64"; fi
+SCRATCH=${SCRATCH:-.build}
+# Both kinds at once, and so each in a folder of its own.
+folder() { if [[ "$1" == "${ARCHS%% *}" ]]; then echo "$SCRATCH"; else echo "$SCRATCH/$1"; fi; }
+# A new Sparkle is downloaded first, because two builds would get in each other's way.
+if [[ "$ARCHS" == *" "* ]]; then swift package --scratch-path "$SCRATCH" resolve; fi
+BUILDS=()
+for arch in $ARCHS; do
+  swift build -c release --arch "$arch" --scratch-path "$(folder "$arch")" &
+  BUILDS+=($!)
+done
+failed=
+for build in "${BUILDS[@]}"; do wait "$build" || failed=1; done
+if [[ -n "$failed" ]]; then exit 1; fi
 BINARIES=()
 for arch in $ARCHS; do
-  swift build -c release --arch "$arch"
-  BIN=$(swift build -c release --arch "$arch" --show-bin-path)
+  BIN=$(swift build -c release --arch "$arch" --scratch-path "$(folder "$arch")" --show-bin-path)
   BINARIES+=("$BIN/$NAME")
 done
 APP=build/$NAME.app
@@ -42,7 +55,7 @@ lipo -create "${BINARIES[@]}" -output "$APP/Contents/MacOS/$NAME"
 SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
 cp -R "$BIN/Sparkle.framework" "$SPARKLE"   # already for both
 for part in XPCServices Headers PrivateHeaders Modules; do rm -rf "$SPARKLE/$part" "$SPARKLE/Versions/B/$part"; done
-cp .build/artifacts/sparkle/Sparkle/LICENSE "$APP/Contents/Resources/Sparkle-LICENSE.txt"
+cp "$SCRATCH/artifacts/sparkle/Sparkle/LICENSE" "$APP/Contents/Resources/Sparkle-LICENSE.txt"
 cp Resources/LobeIcons-LICENSE.txt "$APP/Contents/Resources/"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

@@ -1,5 +1,5 @@
-.build/
-build/
+/.build/
+/build/
 __pycache__/
 .DS_Store
 # Your own settings: never commit these.

@@ -13,6 +13,8 @@ jobs:
     runs-on: macos-26
     # Holds the key that signs updates. Only tags v* may use it, and only after the owner approves the run.
     environment: release
+    # Apple alone may take two hours (scripts/notarize.sh).
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,6 +29,20 @@ jobs:
           if ! grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md"; then
             echo "::error::CHANGELOG.md has no section \"## $version\""; exit 1
           fi
+      - name: Check that the tag is on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Only what's in main was reviewed and checked.
+          where=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq .status)
+          if [[ "$where" != identical && "$where" != behind ]]; then
+            echo "::error::The commit of $GITHUB_REF_NAME isn't in main"; exit 1
+          fi
+      # With this Mac's compiler, which builds the app and can be another one than where scripts/check.sh ran.
+      - name: Run the tests with optimization
+        run: |
+          swift --version
+          swift test -c release -Xswiftc -enable-testing --scratch-path .build/optimized
       - name: Get the certificate that signs the app
         env:
           CERTIFICATE: ${{ secrets.DEVELOPER_ID_CERTIFICATE }}
@@ -51,6 +67,7 @@ jobs:
       - name: Build the agent for the other computers of a workspace
         run: |
           command -v go || brew install go
+          (cd agent && go test ./...)
           agent/build.sh
       - name: Have Apple notarize the app
         env:
@@ -76,3 +93,33 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" build/Sidelong-*.zip build/sidelong-agent* build/SHA256SUMS.txt build/appcast.xml \
             --title "Sidelong $(cat VERSION)" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag
+
+  # On its own, so that it can be run again without publishing anything.
+  published:
+    needs: release
+    # GitHub always has one of these free. That the app is notarized is the same on both kinds.
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    permissions: {}
+    steps:
+      - name: Check what's public now
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          cd "$(mktemp -d)"
+          # What installed copies read. It can take a moment until GitHub calls this release the latest.
+          for _ in {1..20}; do
+            curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/appcast.xml" -o appcast.xml || true
+            if grep -qsF "<sparkle:version>$version<" appcast.xml; then break; fi
+            sleep 15
+          done
+          if ! grep -qsF "<sparkle:version>$version<" appcast.xml; then
+            echo "::error::$version is public, but installed copies aren't offered it"; exit 1
+          fi
+          files="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"
+          curl -fsSL "$files/SHA256SUMS.txt" -o SHA256SUMS.txt
+          cut -c 67- SHA256SUMS.txt | while read -r file; do curl -fsSL "$files/$file" -o "$file"; done
+          shasum -a 256 -c SHA256SUMS.txt
+          ditto -x -k "Sidelong-$version.zip" .
+          codesign --verify --deep --strict Sidelong.app
+          xcrun stapler validate Sidelong.app
+          spctl --assess --type execute --verbose=2 Sidelong.app

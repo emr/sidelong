@@ -3,15 +3,32 @@ name: Screenshots
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        # GitHub often has no Apple silicon Mac free: half of the jobs for macos-26 never got one. An Intel one comes within seconds.
+        description: The kind of Mac
+        type: choice
+        options: [macos-26-intel, macos-26]
+        default: macos-26-intel
 
 permissions:
   contents: write
 
+# A newer run on a branch replaces the one before.
+concurrency:
+  group: screenshots-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   screenshots:
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - name: Check that this isn't main
+        if: github.ref == 'refs/heads/main'
+        run: |
+          echo "::error::This commits its pictures, and nothing goes into main without a review. Choose a branch."; exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: scripts/screenshots/run.sh
       - name: Put the screenshot on the desk picture
         run: |
@@ -23,4 +40,8 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add docs/images
-          git diff --cached --quiet || { git commit -m "Update screenshots"; git push; }
+          if ! git diff --cached --quiet; then
+            git commit -m "Update screenshots"
+            # The branch may have moved in the meantime.
+            git push || { git pull --rebase && git push; }
+          fi
