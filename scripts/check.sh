@@ -33,7 +33,10 @@ run_tests() {
   perl -MPOSIX -e '
     my $tests = fork;
     if (!$tests) { setpgrp; POSIX::close($_) for 8, 9; exec @ARGV; exit 1 }
-    $SIG{TERM} = $SIG{ALRM} = sub { print "Ending the tests.\n"; kill INT => $tests; $SIG{ALRM} = sub { kill KILL => $tests }; alarm 30 };
+    $SIG{TERM} = $SIG{ALRM} = sub {
+      print "The tests took too long.\n" if shift eq "ALRM";
+      kill INT => $tests; $SIG{ALRM} = sub { kill KILL => $tests }; alarm 30
+    };
     alarm 600;
     1 while waitpid($tests, 0) < 0 && $! == EINTR;
     exit($? ? 1 : 0)' swift test --skip-build "$@" || result=$?
