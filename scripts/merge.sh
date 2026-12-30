@@ -20,10 +20,9 @@ if [[ "$files" != "$checked"* ]]; then
 fi
 if [[ "$files" == "$(git rev-parse "$onto^{tree}")" ]]; then echo "$branch changes nothing in main." >&2; exit 1; fi
 
-# The author is the repository's owner, as of main's first commit.
-first=$(git rev-list --max-parents=0 "$onto" | tail -1)
+# The author is the repository's owner, as of main's last commit that no bot or agent wrote.
+IFS=$'\t' read -r GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL < <(git log --format='%an%x09%ae' "$onto" | awk '!/\[bot\]|@anthropic\.com$/ && !n++')
 export GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL
-GIT_AUTHOR_NAME=$(git log -1 --format=%an "$first") GIT_AUTHOR_EMAIL=$(git log -1 --format=%ae "$first")
 commit=$(git commit-tree "$files" -p "$onto" -F - <<< "$message")
 # Not forced, so GitHub refuses it if main has moved in this second.
 git push -q origin "$commit:refs/heads/main" || { echo "Not pushed, for the reason above. If main has moved, check again." >&2; exit 1; }

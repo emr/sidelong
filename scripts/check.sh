@@ -127,7 +127,7 @@ left_out=
 if command -v go > /dev/null; then
   start agent "$(go version)" '^(agent/|VERSION|scripts/check\.sh)'
 elif git diff --quiet "$base" -- agent; then
-  left_out=" But not the agent: Go isn't installed here. This branch doesn't change it."
+  left_out=" The agent wasn't checked: Go isn't installed here. This branch doesn't change it."
 else
   echo "This branch changes the agent. Install Go to check it: brew install go" >&2; exit 1
 fi

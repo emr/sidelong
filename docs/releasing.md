@@ -12,7 +12,9 @@ Every version goes through these steps. Versions are `major.minor.patch`: patch 
    git tag "v$(cat VERSION)" && git push origin "v$(cat VERSION)"
    ```
 
-Then approve the run: GitHub sends you a mail, or open it under Actions. The **Release** workflow checks that the tag, `VERSION` and `CHANGELOG.md` agree and that the commit is in `main`, runs the tests with the compiler that builds the release, builds the app (for Apple silicon and Intel) and the agent for other computers, signs the app with a Developer ID certificate, has Apple notarize it, signs it as an update, and publishes both with checksums on the Releases page. Then it downloads them as users do and checks that installed copies are offered the version. If it fails before "Publish", nothing is published: fix the cause, then delete the tag and push it again. If only GitHub or Apple had a bad moment, run the failed job again instead.
+Then approve the run: GitHub sends you a mail, or open it under Actions. The **Release** workflow checks that the tag, `VERSION` and `CHANGELOG.md` agree and that the commit is in `main`, runs the tests with the compiler that builds the release, builds the app (for Apple silicon and Intel) and the agent for other computers, signs the app with a Developer ID certificate, has Apple notarize it, signs it as an update, and publishes both with checksums on the Releases page. If this fails, nothing is published: fix the cause, then delete the tag and push it again. If only GitHub or Apple had a bad moment, run the failed job again instead.
+
+A second job, "published", then downloads the files as users do and checks them, and that installed copies are offered the version. If that one fails, the version is already out: leave the tag alone. Run that job again, and if it's right, publish a fixed version with a higher number.
 
 ## Signing with an Apple Developer account
 

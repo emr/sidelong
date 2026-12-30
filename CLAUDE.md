@@ -16,8 +16,7 @@ Never commit an unedited one.
 - `UNIVERSAL=1 ./build.sh`: for Apple silicon and Intel, as releases are. Without it, only for the Mac you build on.
 - `./build.sh --install`: also replaces `~/Applications/Sidelong.app` and launches it, or the one in `/Applications` if it's there.
 - `scripts/check.sh`: every check a branch must pass (tests, also with optimization, the app, the agent, scripts, personal data).
-  It needs a Mac, and there is no CI build on GitHub. It skips what passed before with the same files. `--quick` is for
-  unfinished work.
+  It needs a Mac, and there is no CI build on GitHub. `--quick` is for unfinished work.
 - `swift build` alone only checks that it compiles; the app needs the bundle (Info.plist, LSUIElement).
 - Signed ad-hoc by default. Set `SIGN_IDENTITY` in `build.local.env` (not in git) to a certificate of your own, so
   Input Monitoring survives rebuilds. Releases are signed with the owner's Developer ID and notarized by Apple.
@@ -32,11 +31,13 @@ No GitHub pull requests. Each change gets its own branch:
 3. Check it on a Mac, as it would be in `main`. This needs no other copy of the repository and leaves nothing to clean up:
 
    ```sh
-   cd ~/Library/Caches/sidelong-check/repo && git fetch -q origin main && bash <(git show origin/main:scripts/check-branch.sh) <branch>
+   cd ~/Library/Caches/sidelong-check/repo && git fetch -q origin main &&
+     s=$(git show FETCH_HEAD:scripts/check-branch.sh) && bash -c "$s" check-branch <branch>
    ```
 
    On a new Mac, first `git clone https://github.com/emr/sidelong.git ~/Library/Caches/sidelong-check/repo`. With `--quick`
-   before the branch it only runs the tests, to see early whether something written elsewhere compiles.
+   before the branch it only runs the tests, to see early whether something written elsewhere compiles. What passed before with
+   the same files isn't run again.
 4. `scripts/merge.sh <branch> <files> <message file>`, on any computer, as the check's last line says. It squashes the branch into
    one commit on `main`, with the repository's owner as its author (their name there is fine, unlike in the code). If `main` or
    the branch has moved since the check, it refuses: go back to step 3, which then only runs what's affected. Never force-push

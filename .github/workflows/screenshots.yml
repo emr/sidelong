@@ -20,28 +20,42 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  screenshots:
-    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
+  tests:
+    runs-on: macos-26-intel
     timeout-minutes: 45
     steps:
-      - name: Check that this isn't main
-        if: github.ref == 'refs/heads/main'
-        run: |
-          echo "::error::This commits its pictures, and nothing goes into main without a review. Choose a branch."; exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: scripts/screenshots/run.sh
-      - name: Put the screenshot on the desk picture
+      - run: |
+          swift --version
+          swift test -c release -Xswiftc -enable-testing --scratch-path .build/optimized
+      - run: |
+          command -v go || brew install go
+          (cd agent && go test ./...)
+  published:
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    permissions: {}
+    env:
+      TAG: v1.0.0
+    steps:
+      - name: Check what's public now
         run: |
-          python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install --only-binary :all: numpy==2.5.5 pillow==13.0.0
-          "$RUNNER_TEMP/venv/bin/python" scripts/mockup/compose.py
-      - name: Commit
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/images
-          if ! git diff --cached --quiet; then
-            git commit -m "Update screenshots"
-            # The branch may have moved in the meantime.
-            git push || { git pull --rebase && git push; }
+          version=${TAG#v}
+          cd "$(mktemp -d)"
+          # What installed copies read. It can take a moment until GitHub calls this release the latest.
+          for _ in {1..20}; do
+            curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/appcast.xml" -o appcast.xml || true
+            if grep -qsF "<sparkle:version>$version<" appcast.xml; then break; fi
+            sleep 15
+          done
+          if ! grep -qsF "<sparkle:version>$version<" appcast.xml; then
+            echo "::error::$version is public, but installed copies aren't offered it"; exit 1
           fi
+          files="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          curl -fsSL "$files/SHA256SUMS.txt" -o SHA256SUMS.txt
+          cut -c 67- SHA256SUMS.txt | while read -r file; do curl -fsSL "$files/$file" -o "$file"; done
+          shasum -a 256 -c SHA256SUMS.txt
+          ditto -x -k "Sidelong-$version.zip" .
+          codesign --verify --deep --strict Sidelong.app
+          xcrun stapler validate Sidelong.app
+          spctl --assess --type execute --verbose=2 Sidelong.app
