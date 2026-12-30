@@ -7,6 +7,7 @@
 set -euo pipefail
 
 main() {
+  [[ "$(uname)" == Darwin ]] || { echo "The app needs a Mac to be checked." >&2; exit 1; }
   local quick=
   if [[ "${1:-}" == --quick ]]; then quick=$1; shift; fi
   local branch=${1:?Which branch?} home=~/Library/Caches/sidelong-check

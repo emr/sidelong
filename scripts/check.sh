@@ -63,6 +63,10 @@ scripts() {
      ! grep -qxF '    private static func link(to monitor: String) throws -> DDCLink {' Sources/Sidelong/Modules/Displays/DDC.swift; then
     echo "error: scripts/screenshots/run.sh replaces a line that has changed or moved. Change it there too."; exit 1
   fi
+  # Branches that all write to the same lines of CHANGELOG.md get in each other's way.
+  if grep -q '^## Unreleased' CHANGELOG.md; then
+    echo "error: what's new goes in a file of its own in changes/, not in CHANGELOG.md. scripts/new-version.sh puts it there."; exit 1
+  fi
 }
 
 # Nothing personal goes into this repository, which is public. This finds what has a fixed form, and the names of this account and

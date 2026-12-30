@@ -9,18 +9,19 @@ on:
         description: The kind of Mac
         type: choice
         options: [macos-26-intel, macos-26]
+        default: macos-26-intel
 
 permissions:
   contents: write
 
 # A newer run on a branch replaces the one before.
 concurrency:
-  group: screenshots-${{ github.ref }}
+  group: try-2-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   screenshots:
-    runs-on: ${{ inputs.runner }}
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -40,14 +41,3 @@ jobs:
             # The branch may have moved in the meantime.
             git push || { git pull --rebase && git push; }
           fi
-  # Temporary: do the tests with optimization pass on GitHub's Macs?
-  tests:
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix: {runner: [macos-26, macos-26-intel]}
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: swift --version; command -v go && go version; sysctl hw.ncpu
-      - run: swift test -c release -Xswiftc -enable-testing --scratch-path .build/optimized
